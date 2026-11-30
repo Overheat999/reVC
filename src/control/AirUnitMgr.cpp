@@ -393,8 +393,12 @@ CAirUnitMgr::Update(void)
 				}
 			}
 
-			// Detect vehicle blown up / wrecked
-			if(pVeh->GetStatus() == STATUS_WRECKED){
+			// Detect vehicle blown up / wrecked, or pilot killed (unit ditched).
+			// Both must leave ACTIVE: the unit is released to native falling/crashing
+			// physics (ProcessManagedBoatFlight returns false on m_bPilotLost) and the
+			// WRECKED flow below keeps it briefly, cleans it up and schedules a respawn.
+			// Without this, a ditched unit stays ACTIVE forever and never respawns.
+			if(pVeh->GetStatus() == STATUS_WRECKED || slot.m_bPilotLost){
 				slot.m_eState = AIRSLOT_WRECKED;
 				slot.m_nWreckTimeMs = now;
 				slot.m_nRespawnReadyMs = now + slot.m_profile.m_nRespawnMs;
