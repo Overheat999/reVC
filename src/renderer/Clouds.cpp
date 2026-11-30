@@ -329,7 +329,8 @@ CClouds::RenderBackground(int16 topred, int16 topgreen, int16 topblue,
 	if(right.z < 0.0f)
 		ms_cameraRoll = -ms_cameraRoll;
 
-	ms_HorizonTilt = SCREEN_WIDTH/2.0f * Tan(ms_cameraRoll);
+	float fSafeRoll = Clamp(ms_cameraRoll, -1.35f, 1.35f);
+	ms_HorizonTilt = SCREEN_WIDTH/2.0f * Tan(fSafeRoll);
 
 	if(UseDarkBackground()){
 		ms_colourTop.r = 50;

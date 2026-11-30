@@ -64,6 +64,59 @@ int32 DropOffCesnaMissionStatus;
 int32 DropOffCesnaMissionStartTime;
 CPlane *pDropOffCesna;
 
+#ifdef AERIAL_TARGETS_EXPANDED
+static uint32 s_aAirtrainRespawnMs[3] = { 0, 0, 0 };
+static uint32 s_aAirtrainHitTimeMs[3] = { 0, 0, 0 };
+static int32 s_aAirtrainExplodeStage[3] = { 0, 0, 0 };
+static uint32 s_nAirCrimeCounter = 1983;
+
+static void
+ResetAirtrainRuntimeState(void)
+{
+	for(int32 i = 0; i < 3; i++){
+		s_aAirtrainRespawnMs[i] = 0;
+		s_aAirtrainHitTimeMs[i] = 0;
+		s_aAirtrainExplodeStage[i] = 0;
+	}
+}
+
+static void
+SpawnAirtrainExplosionDebris(const CVector &pos, int32 count)
+{
+	static int32 s_nDebrisFrame = 0;
+	CRGBA colors[8];
+	colors[0] = CRGBA(255, 160, 40, 255);
+	colors[1] = CRGBA(224, 230, 238, 255);
+	colors[2] = CRGBA(40, 40, 40, 255);
+	colors[3] = CRGBA(255, 90, 20, 255);
+	colors[4] = CRGBA(200, 205, 215, 255);
+	colors[5] = CRGBA(25, 25, 25, 255);
+	colors[6] = CRGBA(224, 230, 238, 255);
+	colors[7] = CRGBA(255, 120, 30, 255);
+
+	CVector dir;
+	for(int32 i = 0; i < count; i++){
+		dir.x = CGeneral::GetRandomNumberInRange(-2.6f, 2.6f);
+		dir.y = CGeneral::GetRandomNumberInRange(-2.6f, 2.6f);
+		dir.z = CGeneral::GetRandomNumberInRange(-0.8f, 2.6f);
+		int32 rotSpeed = CGeneral::GetRandomNumberInRange(12, 35);
+		if(CGeneral::GetRandomNumber() & 1)
+			rotSpeed = -rotSpeed;
+		int32 f = ++s_nDebrisFrame & 3;
+		tParticleType pType = (i & 1) ? PARTICLE_HELI_DEBRIS : PARTICLE_CAR_DEBRIS;
+		CParticle::AddParticle(pType, pos, dir,
+			nil, CGeneral::GetRandomNumberInRange(0.25f, 1.35f),
+			colors[s_nDebrisFrame & 7], rotSpeed, 0, f, 0);
+	}
+	for(int32 s = 0; s < 6; s++){
+		dir.x = CGeneral::GetRandomNumberInRange(-0.8f, 0.8f);
+		dir.y = CGeneral::GetRandomNumberInRange(-0.8f, 0.8f);
+		dir.z = CGeneral::GetRandomNumberInRange(0.1f, 0.8f);
+		CParticle::AddParticle(PARTICLE_CARFLAME_SMOKE, pos + dir * 2.0f, dir, nil, 4.5f);
+	}
+}
+#endif
+
 CPlane::CPlane(int32 id, uint8 CreatedBy)
  : CVehicle(CreatedBy)
 {
@@ -77,7 +130,13 @@ CPlane::CPlane(int32 id, uint8 CreatedBy)
 	m_fAirResistance = 0.9994f;
 	m_fElasticity = 0.05f;
 
-	bUsesCollision = false;
+	bUsesCollision =
+#ifdef AERIAL_TARGETS_EXPANDED
+		(id == MI_AIRTRAIN);
+#else
+		false;
+#endif
+	bIsVisible = true;
 	m_bHasBeenHit = false;
 	m_bIsDrugRunCesna = false;
 	m_bIsDropOffCesna = false;
@@ -145,8 +204,27 @@ CPlane::ProcessControl(void)
 		return;
 
 	if(GetModelIndex() == MI_AIRTRAIN){
+#ifdef AERIAL_TARGETS_EXPANDED
+		if(!bIsVisible){
+			uint32 now = CTimer::GetTimeInMilliseconds();
+			bool bCooldownDone = (m_nPlaneId >= 0 && m_nPlaneId < 3) &&
+				(now >= s_aAirtrainRespawnMs[m_nPlaneId] ||
+				 (s_aAirtrainRespawnMs[m_nPlaneId] > AIRTRAIN_RESPAWN_MS && now < s_aAirtrainRespawnMs[m_nPlaneId] - AIRTRAIN_RESPAWN_MS));
+			if(bCooldownDone &&
+			   (GetPosition() - TheCamera.GetPosition()).MagnitudeSqr2D() > SQR(1200.0f)){
+				m_bHasBeenHit = false;
+				bRenderScorched = false;
+				bIsVisible = true;
+				bUsesCollision = true;
+				s_aAirtrainExplodeStage[m_nPlaneId] = 0;
+			}
+		}
+		if(bIsVisible && GetPosition().z > 100.0f)
+			CPlaneTrails::RegisterPoint(GetPosition(), m_nPlaneId);
+#else
 		if(GetPosition().z > 100.0f)
 			CPlaneTrails::RegisterPoint(GetPosition(), m_nPlaneId);
+#endif
 	}else if(GetModelIndex() == MI_DEADDODO)
 		CPlaneBanners::RegisterPoint(GetPosition(), m_nPlaneId);
 
@@ -154,6 +232,37 @@ CPlane::ProcessControl(void)
 	if(m_bHasBeenHit){
 		// BUG: since this is all based on frames, you can skip the explosion processing when you go into the menu
 		if(GetModelIndex() == MI_AIRTRAIN){
+#ifdef AERIAL_TARGETS_EXPANDED
+			if(bIsVisible && m_nPlaneId >= 0 && m_nPlaneId < 3){
+				uint32 now = CTimer::GetTimeInMilliseconds();
+				uint32 elapsed = (now >= s_aAirtrainHitTimeMs[m_nPlaneId]) ? (now - s_aAirtrainHitTimeMs[m_nPlaneId]) : 2500;
+				static const uint32 stageTimes[5] = { 50, 480, 920, 1360, 1800 };
+				static const float stageOffsetY[5] = { 0.0f, 12.0f, -8.0f, 18.0f, -18.0f };
+				while(s_aAirtrainExplodeStage[m_nPlaneId] < 5 && elapsed >= stageTimes[s_aAirtrainExplodeStage[m_nPlaneId]]){
+					int32 st = s_aAirtrainExplodeStage[m_nPlaneId];
+					if(st == 0){
+						CVector centerPos = GetMatrix() * CVector(0.0f, 0.0f, 0.0f);
+						CExplosion::AddExplosion(nil, FindPlayerPed(), EXPLOSION_HELI, centerPos, 0);
+						SpawnAirtrainExplosionDebris(centerPos, 55);
+					}else{
+						pos.x = ((CGeneral::GetRandomNumber() & 0x3F) - 32) * 0.25f;
+						pos.z = ((CGeneral::GetRandomNumber() & 0x3F) - 32) * 0.15f;
+						pos.y = stageOffsetY[st];
+						pos = GetMatrix() * pos;
+						CExplosion::AddExplosion(nil, FindPlayerPed(), EXPLOSION_HELI, pos, 0);
+						SpawnAirtrainExplosionDebris(pos, 25);
+						if(st == 1)
+							bRenderScorched = true;
+					}
+					s_aAirtrainExplodeStage[m_nPlaneId]++;
+				}
+				if(elapsed >= 2400){
+					bIsVisible = false;
+					bUsesCollision = false;
+					s_aAirtrainRespawnMs[m_nPlaneId] = now + AIRTRAIN_RESPAWN_MS;
+				}
+			}
+#else
 			int frm = CTimer::GetFrameCounter() - m_nFrameWhenHit;
 			if(frm == 20){
 				static int nFrameGen;
@@ -207,6 +316,7 @@ CPlane::ProcessControl(void)
 				TheCamera.Fade(1.0f, FADE_IN);
 				FlagToDestroyWhenNextProcessed();
 			}
+#endif
 		}else{
 			int frm = CTimer::GetFrameCounter() - m_nFrameWhenHit;
 			if(frm == 20){
@@ -415,7 +525,11 @@ CPlane::ProcessControl(void)
 			m_fSpeed = PlanePathSpeed[m_nPlaneId]/60.0f;
 			m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 
+#ifdef AERIAL_TARGETS_EXPANDED
+			m_isFarAway = !((posFront - TheCamera.GetPosition()).MagnitudeSqr2D() < sq(AIRTRAIN_DETAIL_DIST));
+#else
 			m_isFarAway = !((posFront - TheCamera.GetPosition()).MagnitudeSqr2D() < sq(300.0f));
+#endif
 		}else{
 			float planePathPosition;
 			float totalLengthOfFlightPath;
@@ -548,7 +662,11 @@ CPlane::ProcessControl(void)
 			m_fSpeed = planePathSpeed/60.0f;
 			m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 
+#ifdef AERIAL_TARGETS_EXPANDED
+			m_isFarAway = !((posFront - TheCamera.GetPosition()).MagnitudeSqr2D() < sq(AIRTRAIN_DETAIL_DIST));
+#else
 			m_isFarAway = !((posFront - TheCamera.GetPosition()).MagnitudeSqr2D() < sq(300.0f));
+#endif
 		}
 	}
 
@@ -597,6 +715,13 @@ CPlane::ProcessControl(void)
 void
 CPlane::PreRender(void)
 {
+#ifdef AERIAL_TARGETS_EXPANDED
+	if(!bIsVisible)
+		return;
+	float fCoronaDist = (GetModelIndex() == MI_AIRTRAIN) ? AIRTRAIN_DETAIL_DIST : 240.0f;
+#else
+	float fCoronaDist = 240.0f;
+#endif
 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex());
 
 	CVector lookVector = GetPosition() - TheCamera.GetPosition();
@@ -621,20 +746,20 @@ CPlane::PreRender(void)
 		if(behindness < -0.9f && camDist < 50.0f){
 			// directly in front
 			CCoronas::RegisterCorona((uintptr)this + 10, 255*intensity, 255*intensity, 255*intensity, 255,
-				lightL, size, 240.0f,
+				lightL, size, fCoronaDist,
 				CCoronas::TYPE_NORMAL, CCoronas::FLARE_HEADLIGHTS, CCoronas::REFLECTION_ON,
 				CCoronas::LOSCHECK_OFF, CCoronas::STREAK_ON, 0.0f);
 			CCoronas::RegisterCorona((uintptr)this + 11, 255*intensity, 255*intensity, 255*intensity, 255,
-				lightR, size, 240.0f,
+				lightR, size, fCoronaDist,
 				CCoronas::TYPE_NORMAL, CCoronas::FLARE_HEADLIGHTS, CCoronas::REFLECTION_ON,
 				CCoronas::LOSCHECK_OFF, CCoronas::STREAK_ON, 0.0f);
 		}else{
 			CCoronas::RegisterCorona((uintptr)this + 10, 255*intensity, 255*intensity, 255*intensity, 255,
-				lightL, size, 240.0f,
+				lightL, size, fCoronaDist,
 				CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE, CCoronas::REFLECTION_ON,
 				CCoronas::LOSCHECK_OFF, CCoronas::STREAK_ON, 0.0f);
 			CCoronas::RegisterCorona((uintptr)this + 11, 255*intensity, 255*intensity, 255*intensity, 255,
-				lightR, size, 240.0f,
+				lightR, size, fCoronaDist,
 				CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE, CCoronas::REFLECTION_ON,
 				CCoronas::LOSCHECK_OFF, CCoronas::STREAK_ON, 0.0f);
 		}
@@ -645,7 +770,7 @@ CPlane::PreRender(void)
 		CVector pos = GetMatrix() * mi->m_positions[PLANE_POS_LIGHT_TAIL];
 
 		CCoronas::RegisterCorona((uintptr)this + 12, 255, 0, 0, 255,
-			pos, 1.0f, 120.0f,
+			pos, 1.0f, fCoronaDist,
 			CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE, CCoronas::REFLECTION_ON,
 			CCoronas::LOSCHECK_OFF, CCoronas::STREAK_ON, 0.0f);
 	}
@@ -677,7 +802,7 @@ CPlane::PreRender(void)
 void
 CPlane::Render(void)
 {
-	if(!CCutsceneMgr::IsRunning())
+	if(!CCutsceneMgr::IsRunning() && bIsVisible)
 		CEntity::Render();
 }
 
@@ -690,6 +815,9 @@ CPlane::InitPlanes(void)
 	int i;
 
 	CesnaMissionStatus = CESNA_STATUS_NONE;
+#ifdef AERIAL_TARGETS_EXPANDED
+	ResetAirtrainRuntimeState();
+#endif
 
 	// Jumbo
 	if(pPathNodes == nil){
@@ -978,28 +1106,166 @@ CPlane::RemoveTemporaryPlanes(void)
 }
 
 bool
-CPlane::TestRocketCollision(CVector *rocketPos)
+CPlane::TestRocketSegmentCollision(const CVector &p0, const CVector &p1, CVector *pOutHit)
 {
-	int i;
-
-	i = CPools::GetVehiclePool()->GetSize();
+	int i = CPools::GetVehiclePool()->GetSize();
 	while(--i >= 0){
 		CPlane *plane = (CPlane*)CPools::GetVehiclePool()->GetSlot(i);
-		if(plane &&
+		if(!plane || !plane->IsPlane() || !plane->bIsVisible || plane->m_bHasBeenHit)
+			continue;
+
+		bool canHit = false;
 #ifdef EXPLODING_AIRTRAIN
-		   (plane->GetModelIndex() == MI_AIRTRAIN || plane->GetModelIndex() == MI_DEADDODO) &&
+		canHit = (plane->GetModelIndex() == MI_AIRTRAIN || plane->GetModelIndex() == MI_DEADDODO);
 #else
-		   plane->GetModelIndex() != MI_AIRTRAIN && plane->GetModelIndex() == MI_DEADDODO &&	// strange check
+		canHit = (plane->GetModelIndex() == MI_DEADDODO);
 #endif
-		   !plane->m_bHasBeenHit && (*rocketPos - plane->GetPosition()).Magnitude() < 25.0f){
+		if(!canHit)
+			continue;
+
+		bool bHit = false;
+		CVector hitPos = p1;
+		CColModel *colModel = plane->GetColModel();
+		if(plane->GetModelIndex() == MI_AIRTRAIN && colModel && (colModel->numSpheres > 0 || colModel->numTriangles > 0 || colModel->numBoxes > 0)){
+			CColPoint colPoint;
+			float minDist = 1.0f;
+			if(CCollision::ProcessLineOfSight(CColLine(p0, p1), plane->GetMatrix(), *colModel, colPoint, minDist, false, false)){
+				hitPos = colPoint.point;
+				bHit = true;
+			}
+		}
+		if(!bHit){
+			CVector closest;
+			float d = CCollision::DistToLine(&p0, &p1, &plane->GetPosition(), closest);
+			float thresh = (plane->GetModelIndex() == MI_AIRTRAIN) ? 16.0f : 25.0f;
+			if(d < thresh){
+				hitPos = closest;
+				bHit = true;
+			}
+		}
+
+		if(bHit){
+			if(pOutHit)
+				*pOutHit = hitPos;
 			plane->m_nFrameWhenHit = CTimer::GetFrameCounter();
 			plane->m_bHasBeenHit = true;
+#ifdef AERIAL_TARGETS_EXPANDED
+			if(plane->GetModelIndex() == MI_AIRTRAIN){
+				if(plane->m_nPlaneId >= 0 && plane->m_nPlaneId < 3){
+					s_aAirtrainHitTimeMs[plane->m_nPlaneId] = CTimer::GetTimeInMilliseconds();
+					s_aAirtrainExplodeStage[plane->m_nPlaneId] = 0;
+				}
+				CExplosion::AddExplosion(nil, FindPlayerPed(), EXPLOSION_HELI, hitPos, 0);
+				SpawnAirtrainExplosionDebris(hitPos, 35);
+			}
+			if(FindPlayerPed() && FindPlayerPed()->m_pWanted){
+				FindPlayerPed()->m_pWanted->RegisterCrime_Immediately(CRIME_DESTROYED_CESSNA,
+					hitPos, s_nAirCrimeCounter++, false);
+			}
+#else
 			CWorld::Players[CWorld::PlayerInFocus].m_pPed->m_pWanted->RegisterCrime_Immediately(CRIME_DESTROYED_CESSNA,
 				plane->GetPosition(), i+1983, false);
+#endif
 			return true;
 		}
 	}
 	return false;
+}
+
+bool
+CPlane::TestRocketCollision(CVector *rocketPos)
+{
+	return TestRocketSegmentCollision(*rocketPos, *rocketPos, nil);
+}
+
+void
+CPlane::TestFighterCollision(CVehicle *pFighter)
+{
+#ifdef AERIAL_TARGETS_EXPANDED
+	if(!pFighter || !pFighter->GetColModel())
+		return;
+
+	int32 i = CPools::GetVehiclePool()->GetSize();
+	while(--i >= 0){
+		CPlane *plane = (CPlane*)CPools::GetVehiclePool()->GetSlot(i);
+		if(!plane || !plane->IsPlane() || plane->GetModelIndex() != MI_AIRTRAIN || !plane->bIsVisible || plane->m_bHasBeenHit)
+			continue;
+		if((plane->GetPosition() - pFighter->GetPosition()).MagnitudeSqr() > SQR(70.0f))
+			continue;
+
+		CColModel *planeCol = plane->GetColModel();
+		if(!planeCol)
+			continue;
+
+		CColPoint aLinePts[16];
+		float aLineDists[16];
+		for(int32 l = 0; l < 16; l++)
+			aLineDists[l] = 1.0f;
+
+		int32 numPts = CCollision::ProcessColModels(
+			pFighter->GetMatrix(), *pFighter->GetColModel(),
+			plane->GetMatrix(), *planeCol,
+			CWorld::m_aTempColPts, aLinePts, aLineDists);
+
+		CVector avgNormal(0.0f, 0.0f, 0.0f);
+		CVector avgPoint(0.0f, 0.0f, 0.0f);
+		float maxDepth = 0.0f;
+		int32 hitCount = 0;
+		for(int32 p = 0; p < numPts; p++){
+			avgNormal += CWorld::m_aTempColPts[p].normal;
+			avgPoint += CWorld::m_aTempColPts[p].point;
+			if(CWorld::m_aTempColPts[p].depth > maxDepth)
+				maxDepth = CWorld::m_aTempColPts[p].depth;
+			hitCount++;
+		}
+		int32 numLines = Min((int32)pFighter->GetColModel()->numLines, 16);
+		for(int32 l = 0; l < numLines; l++){
+			if(aLineDists[l] < 1.0f){
+				avgNormal += aLinePts[l].normal;
+				avgPoint += aLinePts[l].point;
+				float lineDepth = (1.0f - aLineDists[l]) * 0.5f;
+				if(lineDepth > maxDepth)
+					maxDepth = lineDepth;
+				hitCount++;
+			}
+		}
+
+		if(hitCount > 0){
+			if(avgNormal.MagnitudeSqr() > 0.0001f)
+				avgNormal.Normalise();
+			else
+				avgNormal = CVector(0.0f, 0.0f, 1.0f);
+			avgPoint *= (1.0f / (float)hitCount);
+
+			pFighter->GetMatrix().GetPosition() += avgNormal * Min(maxDepth + 0.35f, 3.0f);
+			CVector relVel = pFighter->m_vecMoveSpeed - plane->m_vecMoveSpeed;
+			float impactVn = DotProduct(relVel, avgNormal);
+			if(impactVn < 0.0f)
+				pFighter->m_vecMoveSpeed -= avgNormal * (impactVn * 1.45f);
+			pFighter->InflictDamage(plane, WEAPONTYPE_RAMMEDBYCAR, 140.0f, avgPoint);
+
+			for(int32 sp = 0; sp < 10; sp++){
+				CParticle::AddParticle(PARTICLE_SPARK, avgPoint,
+					avgNormal * 0.4f + CVector(CGeneral::GetRandomNumberInRange(-0.3f, 0.3f), CGeneral::GetRandomNumberInRange(-0.3f, 0.3f), CGeneral::GetRandomNumberInRange(-0.2f, 0.4f)));
+			}
+
+			if(relVel.Magnitude() > 0.9f){
+				plane->m_nFrameWhenHit = CTimer::GetFrameCounter();
+				plane->m_bHasBeenHit = true;
+				if(plane->m_nPlaneId >= 0 && plane->m_nPlaneId < 3){
+					s_aAirtrainHitTimeMs[plane->m_nPlaneId] = CTimer::GetTimeInMilliseconds();
+					s_aAirtrainExplodeStage[plane->m_nPlaneId] = 0;
+				}
+				CExplosion::AddExplosion(nil, FindPlayerPed(), EXPLOSION_HELI, avgPoint, 0);
+				SpawnAirtrainExplosionDebris(avgPoint, 45);
+				if(FindPlayerPed() && FindPlayerPed()->m_pWanted){
+					FindPlayerPed()->m_pWanted->RegisterCrime_Immediately(CRIME_DESTROYED_CESSNA,
+						avgPoint, s_nAirCrimeCounter++, false);
+				}
+			}
+		}
+	}
+#endif
 }
 
 // unused
@@ -1060,6 +1326,9 @@ void
 CPlane::Load(void)
 {
 	RemoveTemporaryPlanes();
+#ifdef AERIAL_TARGETS_EXPANDED
+	ResetAirtrainRuntimeState();
+#endif
 }
 
 void

@@ -434,6 +434,67 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 // Vehicles
 #define EXPLODING_AIRTRAIN	// can blow up jumbo jet with rocket launcher
 #define CPLANE_ROTORS		// make the rotors of the NPC police heli rotate
+#define EXTENDED_AIRSPACE
+#ifdef EXTENDED_AIRSPACE
+#define EXTENDED_AIRSPACE_LIMIT 20000.0f
+#define EXTENDED_AIRSPACE_WATER_LIMIT 25000.0f
+#define EXTENDED_AIRSPACE_MAX_ALTITUDE 5000.0f
+#endif
+#define ACE_COMBAT_FLIGHT_MODEL
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+#define INVERT_FLIGHT_PITCH
+#define ACE_ROLL_RATE           0.058f
+#define ACE_PITCH_RATE          0.036f
+#define ACE_YAW_RATE            0.0048f
+#define ACE_ROLL_DAMPING        0.82f
+#define ACE_PITCH_DAMPING       0.80f
+#define ACE_YAW_DAMPING         0.86f
+#define ACE_VEL_ALIGN_RATE      0.085f
+#define ACE_STALL_SPEED         0.45f
+#define ACE_CRUISE_SPEED        0.95f
+#define ACE_TAKEOFF_SPEED       0.40f
+#define ACE_MAX_AIRSPEED        3.20f
+#define ACE_THRUST_ACCEL        0.024f
+#define ACE_AIRBRAKE_DRAG       0.018f
+#define ACE_INDUCED_DRAG        0.0045f
+#define ACE_STALL_PITCH_TORQUE  0.0085f
+#define ACE_CAM_POS_DAMPING     0.82f
+#define ACE_CAM_UP_DAMPING      0.86f
+#define ACE_CAM_ROLL_COUPLING   0.18f
+#define ACE_CAM_FOV_MAX_ADD     18.0f
+#define ACE_CAM_FOV_DAMPING     0.90f
+#define ACE_CAM_SPEED_PULLBACK  2.2f
+#define ACE_COMBAT_FLIGHT_HUD
+#ifdef ACE_COMBAT_FLIGHT_HUD
+#define ACE_HUD_BORESIGHT_DIST  800.0f
+#endif
+#define JET_EXHAUST_FX
+#ifdef JET_EXHAUST_FX
+#define JET_EXHAUST_DUAL        0
+#define JET_EXHAUST_POS_X       -0.02f
+#define JET_EXHAUST_POS_Y       -10.55f
+#define JET_EXHAUST_POS_Z       -0.44f
+#define JET_EXHAUST_RADIUS      0.38f
+#define JET_CRUISE_FLAME_LEN    0.95f
+#define JET_AB_FLAME_LEN        5.40f
+#define JET_AB_THROTTLE_THRESH  0.65f
+#endif
+#define FIGHTER_MISSILES
+#ifdef FIGHTER_MISSILES
+#define FIGHTER_MISSILE_SPEED_MS    275.0f
+#define FIGHTER_MISSILE_SPEED       (FIGHTER_MISSILE_SPEED_MS / 50.0f)
+#define FIGHTER_MISSILE_ACCEL       0.32f
+#define FIGHTER_MISSILE_DROP_TIME   250
+#define FIGHTER_MISSILE_LIFETIME_MS 10000
+#define FIGHTER_MISSILE_RELOAD_MS   4000
+#define FIGHTER_MISSILE_PROX_RADIUS 5.5f
+#endif
+#define AERIAL_TARGETS_EXPANDED
+#ifdef AERIAL_TARGETS_EXPANDED
+#define AIRTRAIN_DETAIL_DIST        2500.0f
+#define AIRTRAIN_RESPAWN_MS         60000
+#endif
+#endif
 
 // Pickups
 //#define MONEY_MESSAGES

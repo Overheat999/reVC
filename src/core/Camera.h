@@ -245,6 +245,9 @@ public:
 	// custom stuff
 	void Process_FollowPed_Rotation(const CVector &CameraTarget, float TargetOrientation, float, float);
 	void Process_FollowCar_SA(const CVector &CameraTarget, float TargetOrientation, float, float);
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	void Process_AceCombatPlane(const CVector &CameraTarget, float TargetOrientation, float, float);
+#endif
 };
 
 class CCamPathSplines

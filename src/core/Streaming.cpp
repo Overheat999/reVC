@@ -918,6 +918,14 @@ void
 CStreaming::RequestIslands(eLevelName level)
 {
 	ISLAND_LOADING_ISNT(HIGH)
+#ifdef EXTENDED_AIRSPACE
+	if(TheCamera.GetPosition().z > 150.0f || level == LEVEL_GENERIC){
+		if(islandLODbeach != -1)
+			RequestModel(islandLODbeach, BIGBUILDINGFLAGS);
+		if(islandLODmainland != -1)
+			RequestModel(islandLODmainland, BIGBUILDINGFLAGS);
+	}else
+#endif
 	switch(level){
 	case LEVEL_MAINLAND:
 		if(islandLODbeach != -1)
@@ -1300,6 +1308,9 @@ CStreaming::RemoveIslandsNotUsed(eLevelName level)
 		DeleteIsland(pIslandLODmainlandEntity);
 		DeleteIsland(pIslandLODbeachEntity);
 	} else
+#endif
+#ifdef EXTENDED_AIRSPACE
+	if(TheCamera.GetPosition().z <= 150.0f && level != LEVEL_GENERIC)
 #endif
 	switch(level){
 	case LEVEL_MAINLAND:
@@ -2686,6 +2697,10 @@ CStreaming::DeleteFarAwayRwObjects(const CVector &pos)
 
 	posx = CWorld::GetSectorIndexX(pos.x);
 	posy = CWorld::GetSectorIndexY(pos.y);
+#ifdef EXTENDED_AIRSPACE
+	posx = Clamp(posx, 0, NUMSECTORS_X - 1);
+	posy = Clamp(posy, 0, NUMSECTORS_Y - 1);
+#endif
 
 	// Move oldSectorX/Y to new sector and delete RW objects in its "wake" for every step:
 	// O is the old sector, <- is the direction in which we move it,
@@ -2857,6 +2872,15 @@ CStreaming::DeleteRwObjectsBehindCamera(size_t mem)
 
 	ix = CWorld::GetSectorIndexX(TheCamera.GetPosition().x);
 	iy = CWorld::GetSectorIndexY(TheCamera.GetPosition().y);
+#ifdef EXTENDED_AIRSPACE
+	if(ix < 0 || ix >= NUMSECTORS_X || iy < 0 || iy >= NUMSECTORS_Y){
+		while(RemoveLoadedZoneModel())
+			if(ms_memoryUsed < mem)
+				return;
+		while(ms_memoryUsed >= mem && RemoveLeastUsedModel(0));
+		return;
+	}
+#endif
 
 	if(Abs(TheCamera.GetForward().x) > Abs(TheCamera.GetForward().y)){
 		// looking west/east

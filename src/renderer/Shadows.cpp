@@ -39,6 +39,7 @@ RwTexture *gpShadowPedTex;
 RwTexture *gpShadowHeliTex;
 RwTexture *gpShadowBikeTex;
 RwTexture *gpShadowBaronTex;
+RwTexture *gpShadowFighterTex;
 RwTexture *gpShadowExplosionTex;
 RwTexture *gpShadowHeadLightsTex;
 RwTexture *gpOutline1Tex;
@@ -75,6 +76,9 @@ CShadows::Init(void)
 	gpShadowHeliTex       = RwTextureRead("shad_heli",    nil);
 	gpShadowBikeTex       = RwTextureRead("shad_bike",    nil);
 	gpShadowBaronTex      = RwTextureRead("shad_rcbaron", nil);
+	gpShadowFighterTex    = RwTextureRead("shad_fighter", nil);
+	if (gpShadowFighterTex == nil)
+		gpShadowFighterTex = gpShadowBaronTex;
 	gpShadowExplosionTex  = RwTextureRead("shad_exp",     nil);
 	gpShadowHeadLightsTex = RwTextureRead("headlight",    nil);
 	gpOutline1Tex         = RwTextureRead("outline_64",   nil);
@@ -188,6 +192,9 @@ CShadows::Shutdown(void)
 	RwTextureDestroy(gpShadowHeliTex);
 	RwTextureDestroy(gpShadowBikeTex);
 	RwTextureDestroy(gpShadowBaronTex);
+	if (gpShadowFighterTex != nil && gpShadowFighterTex != gpShadowBaronTex)
+		RwTextureDestroy(gpShadowFighterTex);
+	gpShadowFighterTex = nil;
 	RwTextureDestroy(gpShadowExplosionTex);
 	RwTextureDestroy(gpShadowHeadLightsTex);
 	RwTextureDestroy(gpOutline1Tex);
@@ -503,6 +510,7 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 		{
 			case VEH_SHD_TYPE_SEAPLANE:
 			case VEH_SHD_TYPE_RCPLANE:
+			case VEH_SHD_TYPE_FIGHTER:
 				fDrawDistance = 144.0f;
 				break;
 				
@@ -622,6 +630,12 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 					fVehicleHeight *= 1.5f;
 					fVehicleWidth  *= 2.2f;
 					break;
+
+				case VEH_SHD_TYPE_FIGHTER:
+					tex = gpShadowFighterTex;
+					fVehicleHeight *= 1.13f;
+					fVehicleWidth  *= 1.13f;
+					break;
 				
 				case VEH_SHD_TYPE_CAR:
 					tex = gpShadowCarTex;
@@ -655,7 +669,22 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 						fronty = pCar->GetUp().y;
 					}
 					break;
+
+				case VEH_SHD_TYPE_FIGHTER:
+					if ( Abs(pCar->GetRight().z) > 0.82f )
+					{
+						sidex = pCar->GetUp().x;
+						sidey = pCar->GetUp().y;
+					}
+					if ( Abs(pCar->GetForward().z) > 0.82f )
+					{
+						frontx = pCar->GetUp().x;
+						fronty = pCar->GetUp().y;
+					}
+					break;
 			}
+
+			float fZDistance = (type == VEH_SHD_TYPE_FIGHTER) ? 25.0f : 4.5f;
 
 			bool bDrawOnBuildings = false;
 			if (   pCar->GetModelIndex() == MI_RCBANDIT
@@ -677,7 +706,7 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 						sidex  * (fVehicleWidth  / 2),
 						sidey  * (fVehicleWidth  / 2),
 						nColorStrength, nColorStrength, nColorStrength, nColorStrength,
-						4.5f, false, 1.0f, nil, bDrawOnBuildings);
+						fZDistance, false, 1.0f, nil, bDrawOnBuildings);
 				}
 				else
 				{
@@ -687,7 +716,7 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 						-sidex * (fVehicleWidth  / 2),
 						-sidey * (fVehicleWidth  / 2),
 						nColorStrength, nColorStrength, nColorStrength, nColorStrength,
-						4.5f, false, 1.0f, nil, bDrawOnBuildings);
+						fZDistance, false, 1.0f, nil, bDrawOnBuildings);
 				}
 			}
 			else
@@ -700,7 +729,7 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 						sidex  * (fVehicleWidth  / 2),
 						sidey  * (fVehicleWidth  / 2),
 						nColorStrength, nColorStrength, nColorStrength, nColorStrength,
-						4.5f, 1.0f, 0.0f, false, 0.1f);
+						fZDistance, 1.0f, 0.0f, false, 0.1f);
 				}
 				else
 				{
@@ -710,7 +739,7 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 						-sidex * (fVehicleWidth  / 2),
 						-sidey * (fVehicleWidth  / 2),
 						nColorStrength, nColorStrength, nColorStrength, nColorStrength,
-						4.5f, 1.0f, 0.0f, false, 0.1f);
+						fZDistance, 1.0f, 0.0f, false, 0.1f);
 				}
 			}
 		}

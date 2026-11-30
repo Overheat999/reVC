@@ -249,4 +249,70 @@ public:
 	static void UpdateBoatFoamAnimation(CMatrix*); //not used
 };
 
+#ifdef JET_EXHAUST_FX
+#define MAX_JET_EXHAUSTS 16
+
+struct CJetExhaustEntry
+{
+	CVector m_pos;
+	CVector m_right;
+	CVector m_fwd;
+	CVector m_up;
+	float m_radius;
+	float m_throttle;
+	uint32 m_seed;
+};
+
+class CJetExhausts
+{
+	static int NumExhausts;
+	static CJetExhaustEntry aExhausts[MAX_JET_EXHAUSTS];
+public:
+	static void Init(void);
+	static void Register(const CVector &pos, const CVector &right, const CVector &fwd, const CVector &up,
+		float radius, float throttle, uint32 seed);
+	static void Render(void);
+};
+#endif
+
+#ifdef FIGHTER_MISSILES
+#define MAX_FIGHTER_MISSILES 16
+
+class CVehicle;
+class CPed;
+
+struct CFighterMissile
+{
+	bool m_bActive;
+	RpAtomic *m_pAtomic;
+	CMatrix m_mat;
+	CVector m_pos;
+	CVector m_prevPos;
+	CVector m_fwd;
+	float m_fSpeed;
+	uint32 m_nLaunchTimeMs;
+	uint32 m_nExpireTimeMs;
+	CVehicle *m_pOwnerVeh;
+	CPed *m_pOwnerPed;
+	int32 m_nOwnerModelId;
+};
+
+class CFighterMissiles
+{
+	static CFighterMissile aMissiles[MAX_FIGHTER_MISSILES];
+	static CVehicle *s_pLauncherVeh;
+	static bool s_bLauncherLoaded;
+	static uint32 s_nLastFireTimeMs;
+public:
+	static void Init(void);
+	static void Shutdown(void);
+	static bool SyncLauncher(CVehicle *pVeh, uint32 nowMs, bool *pOutNeedShow);
+	static void MarkLauncherFired(CVehicle *pVeh, uint32 nowMs);
+	static void Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
+		float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed);
+	static void Update(void);
+	static void Render(void);
+};
+#endif
+
 #endif // __GTA_SPECIALFX_H__

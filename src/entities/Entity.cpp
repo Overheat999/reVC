@@ -517,10 +517,19 @@ CEntity::Add(void)
 	ystart = CWorld::GetSectorIndexY(bounds.top);
 	yend   = CWorld::GetSectorIndexY(bounds.bottom);
 	ymid   = CWorld::GetSectorIndexY((bounds.top + bounds.bottom)/2.0f);
+#ifdef EXTENDED_AIRSPACE
+	xstart = Clamp(xstart, 0, NUMSECTORS_X - 1);
+	xend   = Clamp(xend, 0, NUMSECTORS_X - 1);
+	xmid   = Clamp(xmid, 0, NUMSECTORS_X - 1);
+	ystart = Clamp(ystart, 0, NUMSECTORS_Y - 1);
+	yend   = Clamp(yend, 0, NUMSECTORS_Y - 1);
+	ymid   = Clamp(ymid, 0, NUMSECTORS_Y - 1);
+#else
 	assert(xstart >= 0);
 	assert(xend < NUMSECTORS_X);
 	assert(ystart >= 0);
 	assert(yend < NUMSECTORS_Y);
+#endif
 
 	for(y = ystart; y <= yend; y++)
 		for(x = xstart; x <= xend; x++){
@@ -577,10 +586,19 @@ CEntity::Remove(void)
 	ystart = CWorld::GetSectorIndexY(bounds.top);
 	yend   = CWorld::GetSectorIndexY(bounds.bottom);
 	ymid   = CWorld::GetSectorIndexY((bounds.top + bounds.bottom)/2.0f);
+#ifdef EXTENDED_AIRSPACE
+	xstart = Clamp(xstart, 0, NUMSECTORS_X - 1);
+	xend   = Clamp(xend, 0, NUMSECTORS_X - 1);
+	xmid   = Clamp(xmid, 0, NUMSECTORS_X - 1);
+	ystart = Clamp(ystart, 0, NUMSECTORS_Y - 1);
+	yend   = Clamp(yend, 0, NUMSECTORS_Y - 1);
+	ymid   = Clamp(ymid, 0, NUMSECTORS_Y - 1);
+#else
 	assert(xstart >= 0);
 	assert(xend < NUMSECTORS_X);
 	assert(ystart >= 0);
 	assert(yend < NUMSECTORS_Y);
+#endif
 
 	for(y = ystart; y <= yend; y++)
 		for(x = xstart; x <= xend; x++){

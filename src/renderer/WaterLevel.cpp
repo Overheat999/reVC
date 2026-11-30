@@ -707,6 +707,29 @@ CWaterLevel::RemoveIsolatedWater()
 bool
 CWaterLevel::GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool bDontCheckZ)
 {
+#ifdef EXTENDED_AIRSPACE
+	int32 x = (int32)Floor(WATER_TO_SMALL_SECTOR_X(fX + WATER_X_OFFSET));
+	int32 y = (int32)Floor(WATER_TO_SMALL_SECTOR_Y(fY));
+	bool bInGrid = (x >= 0 && x < MAX_SMALL_SECTORS && y >= 0 && y < MAX_SMALL_SECTORS);
+	if ( bInGrid )
+	{
+		int8 nBlock = aWaterFineBlockList[x][y];
+
+		if ( nBlock == NO_WATER )
+			return false;
+
+		ASSERT( pfOutLevel != nil );
+		*pfOutLevel = ms_aWaterZs[nBlock];
+	}
+	else
+	{
+		if ( Abs(fX) > EXTENDED_AIRSPACE_WATER_LIMIT || Abs(fY) > EXTENDED_AIRSPACE_WATER_LIMIT )
+			return false;
+
+		ASSERT( pfOutLevel != nil );
+		*pfOutLevel = 0.0f;
+	}
+#else
 	int32 x = WATER_TO_SMALL_SECTOR_X(fX + WATER_X_OFFSET);
 	int32 y = WATER_TO_SMALL_SECTOR_Y(fY);
 		
@@ -722,6 +745,7 @@ CWaterLevel::GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool
 
 	ASSERT( pfOutLevel != nil );
 	*pfOutLevel = ms_aWaterZs[nBlock];
+#endif
 
 	float fAngle = (CTimer::GetTimeInMilliseconds() & 4095) * (TWOPI / 4096.0f);
 	
@@ -749,6 +773,28 @@ CWaterLevel::GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool
 bool
 CWaterLevel::GetWaterLevelNoWaves(float fX, float fY, float fZ, float *pfOutLevel)
 {
+#ifdef EXTENDED_AIRSPACE
+	int32 x = (int32)Floor(WATER_TO_SMALL_SECTOR_X(fX + WATER_X_OFFSET));
+	int32 y = (int32)Floor(WATER_TO_SMALL_SECTOR_Y(fY));
+	if ( x >= 0 && x < MAX_SMALL_SECTORS && y >= 0 && y < MAX_SMALL_SECTORS )
+	{
+		int8 nBlock = aWaterFineBlockList[x][y];
+
+		if ( nBlock == NO_WATER )
+			return false;
+
+		ASSERT( pfOutLevel != nil );
+		*pfOutLevel = ms_aWaterZs[nBlock];
+
+		return true;
+	}
+	if ( Abs(fX) > EXTENDED_AIRSPACE_WATER_LIMIT || Abs(fY) > EXTENDED_AIRSPACE_WATER_LIMIT )
+		return false;
+
+	ASSERT( pfOutLevel != nil );
+	*pfOutLevel = 0.0f;
+	return true;
+#else
 	int32 x = WATER_TO_SMALL_SECTOR_X(fX + WATER_X_OFFSET);
 	int32 y = WATER_TO_SMALL_SECTOR_Y(fY);
 		
@@ -766,6 +812,7 @@ CWaterLevel::GetWaterLevelNoWaves(float fX, float fY, float fZ, float *pfOutLeve
 	*pfOutLevel = ms_aWaterZs[nBlock];
 
 	return true;
+#endif
 }
 
 float
@@ -808,9 +855,18 @@ CWaterLevel::GetWaterNormal(float fX, float fY)
 inline float
 _GetWaterDrawDist()
 {
+#ifdef EXTENDED_AIRSPACE
+	float fBaseDist = 1200.0f;
+	if ( TheCamera.GetPosition().z > 60.0f )
+		fBaseDist = 2000.0f;
+	else if ( TheCamera.GetPosition().z >= 15.0f )
+		fBaseDist = ( TheCamera.GetPosition().z - 15.0f ) * 800.0f / 45.0f + 1200.0f;
+	return Max(fBaseDist, CTimeCycle::GetFarClip());
+#else
 	if     ( TheCamera.GetPosition().z < 15.0f  ) return 1200.0f;
 	if     ( TheCamera.GetPosition().z > 60.0f  ) return 2000.0f;
 	return ( TheCamera.GetPosition().z + -15.0f ) * 800.0f / 45.0f + 1200.0f;
+#endif
 }
 
 inline float
@@ -892,6 +948,60 @@ SectorRadius(float fSize)
 {
 	return Sqrt(Pow(fSize, 2) + Pow(fSize, 2));
 }
+
+#ifdef EXTENDED_AIRSPACE
+#define OUTER_OCEAN_SUPER_SIZE 1024.0f
+#define OUTER_OCEAN_MIN_SUPER -23
+#define OUTER_OCEAN_MAX_SUPER 27
+
+static void
+_RenderOneFlatOceanTile(float fX, float fY, float fSize, float fZ, RwRGBA const &color)
+{
+	if ( TempBufferIndicesStored >= TEMPBUFFERINDEXSIZE-6 || TempBufferVerticesStored >= TEMPBUFFERVERTSIZE-4 )
+		CWaterLevel::RenderAndEmptyRenderBuffer();
+
+	int32 vidx = TempBufferVerticesStored;
+	float fUVRepeat = fSize / float(SMALL_SECTOR_SIZE);
+
+	RwRGBA c;
+	c.red   = color.red;
+	c.green = color.green;
+	c.blue  = color.blue;
+	c.alpha = 255;
+
+	RwIm3DVertexSetPos  (&TempBufferRenderVertices[vidx + 0], fX, fY, fZ - _fWaterZOffset);
+	RwIm3DVertexSetU    (&TempBufferRenderVertices[vidx + 0], TEXTURE_ADDU);
+	RwIm3DVertexSetV    (&TempBufferRenderVertices[vidx + 0], TEXTURE_ADDV);
+	RwIm3DVertexSet_RGBA(&TempBufferRenderVertices[vidx + 0], c);
+
+	RwIm3DVertexSetPos  (&TempBufferRenderVertices[vidx + 1], fX, fY + fSize, fZ - _fWaterZOffset);
+	RwIm3DVertexSetU    (&TempBufferRenderVertices[vidx + 1], TEXTURE_ADDU);
+	RwIm3DVertexSetV    (&TempBufferRenderVertices[vidx + 1], TEXTURE_ADDV + fUVRepeat);
+	RwIm3DVertexSet_RGBA(&TempBufferRenderVertices[vidx + 1], c);
+
+	RwIm3DVertexSetPos  (&TempBufferRenderVertices[vidx + 2], fX + fSize, fY + fSize, fZ - _fWaterZOffset);
+	RwIm3DVertexSetU    (&TempBufferRenderVertices[vidx + 2], TEXTURE_ADDU + fUVRepeat);
+	RwIm3DVertexSetV    (&TempBufferRenderVertices[vidx + 2], TEXTURE_ADDV + fUVRepeat);
+	RwIm3DVertexSet_RGBA(&TempBufferRenderVertices[vidx + 2], c);
+
+	RwIm3DVertexSetPos  (&TempBufferRenderVertices[vidx + 3], fX + fSize, fY, fZ - _fWaterZOffset);
+	RwIm3DVertexSetU    (&TempBufferRenderVertices[vidx + 3], TEXTURE_ADDU + fUVRepeat);
+	RwIm3DVertexSetV    (&TempBufferRenderVertices[vidx + 3], TEXTURE_ADDV);
+	RwIm3DVertexSet_RGBA(&TempBufferRenderVertices[vidx + 3], c);
+
+	int32 iidx = TempBufferIndicesStored;
+
+	TempBufferRenderIndexList[iidx + 0] = TempBufferVerticesStored + 0;
+	TempBufferRenderIndexList[iidx + 1] = TempBufferVerticesStored + 2;
+	TempBufferRenderIndexList[iidx + 2] = TempBufferVerticesStored + 1;
+	TempBufferRenderIndexList[iidx + 3] = TempBufferVerticesStored + 0;
+	TempBufferRenderIndexList[iidx + 4] = TempBufferVerticesStored + 3;
+	TempBufferRenderIndexList[iidx + 5] = TempBufferVerticesStored + 2;
+
+	TempBufferVerticesStored += 4;
+	TempBufferIndicesStored += 6;
+}
+#endif
 
 void
 CWaterLevel::RenderWater()
@@ -1073,6 +1183,79 @@ CWaterLevel::RenderWater()
 	bottom -> top && left -> right
 	*/
 
+#ifdef EXTENDED_AIRSPACE
+	const float fInnerOriginX = WATER_START_X - WATER_X_OFFSET;
+	const float fInnerOriginY = WATER_START_Y;
+	int32 nSuperStartX = Clamp((int32)Floor((camPos.x - fHugeSectorMaxRenderDist - fInnerOriginX) / OUTER_OCEAN_SUPER_SIZE), OUTER_OCEAN_MIN_SUPER, OUTER_OCEAN_MAX_SUPER);
+	int32 nSuperEndX   = Clamp((int32)Floor((camPos.x + fHugeSectorMaxRenderDist - fInnerOriginX) / OUTER_OCEAN_SUPER_SIZE), OUTER_OCEAN_MIN_SUPER, OUTER_OCEAN_MAX_SUPER);
+	int32 nSuperStartY = Clamp((int32)Floor((camPos.y - fHugeSectorMaxRenderDist - fInnerOriginY) / OUTER_OCEAN_SUPER_SIZE), OUTER_OCEAN_MIN_SUPER, OUTER_OCEAN_MAX_SUPER);
+	int32 nSuperEndY   = Clamp((int32)Floor((camPos.y + fHugeSectorMaxRenderDist - fInnerOriginY) / OUTER_OCEAN_SUPER_SIZE), OUTER_OCEAN_MIN_SUPER, OUTER_OCEAN_MAX_SUPER);
+	float fMaxTileDrawDistSqr = SQR(fHugeSectorMaxRenderDist + SectorRadius(OUTER_OCEAN_SUPER_SIZE));
+
+	for ( int32 sx = nSuperStartX; sx <= nSuperEndX; sx++ )
+	{
+		for ( int32 sy = nSuperStartY; sy <= nSuperEndY; sy++ )
+		{
+			if ( sx >= 0 && sx < 4 && sy >= 0 && sy < 4 )
+				continue;
+
+			float fTileX = fInnerOriginX + float(sx) * OUTER_OCEAN_SUPER_SIZE;
+			float fTileY = fInnerOriginY + float(sy) * OUTER_OCEAN_SUPER_SIZE;
+			CVector2D vecSuperCentre(fTileX + OUTER_OCEAN_SUPER_SIZE * 0.5f, fTileY + OUTER_OCEAN_SUPER_SIZE * 0.5f);
+			float fDistSqr = (camPos - vecSuperCentre).MagnitudeSqr();
+			if ( fDistSqr > fMaxTileDrawDistSqr )
+				continue;
+
+			if ( !TheCamera.IsSphereVisible(CVector(vecSuperCentre.x, vecSuperCentre.y, 0.0f), SectorRadius(OUTER_OCEAN_SUPER_SIZE)) )
+				continue;
+
+			if ( fDistSqr > SQR(1500.0f) )
+			{
+				_RenderOneFlatOceanTile(fTileX, fTileY, OUTER_OCEAN_SUPER_SIZE, 0.0f, color);
+			}
+			else
+			{
+				for ( int32 subx = 0; subx < 4; subx++ )
+				{
+					for ( int32 suby = 0; suby < 4; suby++ )
+					{
+						float fSubX = fTileX + float(subx) * EXTRAHUGE_SECTOR_SIZE;
+						float fSubY = fTileY + float(suby) * EXTRAHUGE_SECTOR_SIZE;
+						CVector2D vecSubCentre(fSubX + EXTRAHUGE_SECTOR_SIZE * 0.5f, fSubY + EXTRAHUGE_SECTOR_SIZE * 0.5f);
+						float fSubDistSqr = (camPos - vecSubCentre).MagnitudeSqr();
+
+						if ( !TheCamera.IsSphereVisible(CVector(vecSubCentre.x, vecSubCentre.y, 0.0f), SectorRadius(EXTRAHUGE_SECTOR_SIZE)) )
+							continue;
+
+						if ( fSubDistSqr >= SQR(700.0f) )
+						{
+							RenderOneFlatExtraHugeWaterPoly(fSubX, fSubY, 0.0f, color);
+						}
+						else
+						{
+							for ( int32 hx = 0; hx < 2; hx++ )
+							{
+								for ( int32 hy = 0; hy < 2; hy++ )
+								{
+									float fHugeX = fSubX + float(hx) * HUGE_SECTOR_SIZE;
+									float fHugeY = fSubY + float(hy) * HUGE_SECTOR_SIZE;
+									CVector2D vecHugeCentre(fHugeX + HUGE_SECTOR_SIZE * 0.5f, fHugeY + HUGE_SECTOR_SIZE * 0.5f);
+									float fHugeDistSqr = (camPos - vecHugeCentre).MagnitudeSqr();
+
+									if ( fHugeDistSqr >= SQR(500.0f) &&
+									     TheCamera.IsSphereVisible(CVector(vecHugeCentre.x, vecHugeCentre.y, 0.0f), SectorRadius(HUGE_SECTOR_SIZE)) )
+									{
+										RenderOneFlatHugeWaterPoly(fHugeX, fHugeY, 0.0f, color);
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+#else
 	for ( int32 x = 0; x < 26; x++ )
 	{
 		for ( int32 y = 0; y < 5; y++ )
@@ -1167,6 +1350,7 @@ CWaterLevel::RenderWater()
 			}
 		}
 	}
+#endif
 	
 	RenderAndEmptyRenderBuffer();
 
@@ -1420,6 +1604,77 @@ CWaterLevel::RenderTransparentWater(void)
 			}
 		}
 	}
+
+#ifdef EXTENDED_AIRSPACE
+	const float fInnerOriginX = WATER_START_X - WATER_X_OFFSET;
+	const float fInnerOriginY = WATER_START_Y;
+	int32 nOuterHugeStartX = (int32)Floor((camPos.x - 500.0f - fInnerOriginX) / HUGE_SECTOR_SIZE);
+	int32 nOuterHugeEndX   = (int32)Floor((camPos.x + 500.0f - fInnerOriginX) / HUGE_SECTOR_SIZE);
+	int32 nOuterHugeStartY = (int32)Floor((camPos.y - 500.0f - fInnerOriginY) / HUGE_SECTOR_SIZE);
+	int32 nOuterHugeEndY   = (int32)Floor((camPos.y + 500.0f - fInnerOriginY) / HUGE_SECTOR_SIZE);
+
+	for ( int32 hx = nOuterHugeStartX; hx <= nOuterHugeEndX; hx++ )
+	{
+		for ( int32 hy = nOuterHugeStartY; hy <= nOuterHugeEndY; hy++ )
+		{
+			if ( hx >= 0 && hx < MAX_HUGE_SECTORS && hy >= 0 && hy < MAX_HUGE_SECTORS )
+				continue;
+
+			float fHugeX = fInnerOriginX + float(hx) * HUGE_SECTOR_SIZE;
+			float fHugeY = fInnerOriginY + float(hy) * HUGE_SECTOR_SIZE;
+			if ( Abs(fHugeX + HUGE_SECTOR_SIZE * 0.5f) > EXTENDED_AIRSPACE_WATER_LIMIT ||
+			     Abs(fHugeY + HUGE_SECTOR_SIZE * 0.5f) > EXTENDED_AIRSPACE_WATER_LIMIT )
+				continue;
+
+			CVector2D vecHugeSectorCentre(fHugeX + HUGE_SECTOR_SIZE * 0.5f, fHugeY + HUGE_SECTOR_SIZE * 0.5f);
+			float fHugeSectorDistToCamSqr = (camPos - vecHugeSectorCentre).MagnitudeSqr();
+			if ( fHugeSectorDistToCamSqr >= SQR(500.0f) )
+				continue;
+
+			if ( !TheCamera.IsSphereVisible(CVector(vecHugeSectorCentre.x, vecHugeSectorCentre.y, 0.0f), SectorRadius(HUGE_SECTOR_SIZE)) )
+				continue;
+
+			for ( int32 lx = 0; lx < 2; lx++ )
+			{
+				for ( int32 ly = 0; ly < 2; ly++ )
+				{
+					float fLargeX = fHugeX + float(lx) * LARGE_SECTOR_SIZE;
+					float fLargeY = fHugeY + float(ly) * LARGE_SECTOR_SIZE;
+					CVector2D vecLargeSectorCentre(fLargeX + LARGE_SECTOR_SIZE * 0.5f, fLargeY + LARGE_SECTOR_SIZE * 0.5f);
+					float fLargeSectorDistToCamSqr = (camPos - vecLargeSectorCentre).MagnitudeSqr();
+
+					if ( !TheCamera.IsSphereVisible(CVector(vecLargeSectorCentre.x, vecLargeSectorCentre.y, 0.0f), SectorRadius(LARGE_SECTOR_SIZE)) )
+						continue;
+
+					float fLargeSectorDrawDistSqr = SQR((fWaterDrawDistLarge + 16.0f));
+					if ( fLargeSectorDistToCamSqr < fLargeSectorDrawDistSqr )
+					{
+						_bSeaLife = true;
+						for ( int32 sx = 0; sx < 2; sx++ )
+						{
+							for ( int32 sy = 0; sy < 2; sy++ )
+							{
+								float fSmallX = fLargeX + float(sx) * SMALL_SECTOR_SIZE;
+								float fSmallY = fLargeY + float(sy) * SMALL_SECTOR_SIZE;
+								CVector2D vecSmallSectorCentre(fSmallX + SMALL_SECTOR_SIZE * 0.5f, fSmallY + SMALL_SECTOR_SIZE * 0.5f);
+								float fSmallSectorDistToCamSqr = (camPos - vecSmallSectorCentre).MagnitudeSqr();
+
+								if ( fSmallSectorDistToCamSqr < fWavySectorMaxRenderDistSqr )
+									RenderOneWavySector(fSmallX, fSmallY, 0.0f, colorTrans);
+								else
+									RenderOneFlatSmallWaterPolyBlended(fSmallX, fSmallY, 0.0f, camPos.x, camPos.y, color, colorTrans, fWaterDrawDist);
+							}
+						}
+					}
+					else
+					{
+						RenderOneFlatLargeWaterPoly(fLargeX, fLargeY, 0.0f, color);
+					}
+				}
+			}
+		}
+	}
+#endif
 	
 	RenderAndEmptyRenderBuffer();
 	
@@ -1468,15 +1723,42 @@ CWaterLevel::RenderTransparentWater(void)
 		int32 BlockX = WATER_TO_SMALL_SECTOR_X(fCamX + WATER_X_OFFSET) + 1;
 		int32 BlockY = WATER_TO_SMALL_SECTOR_Y(fCamY) + 1;
 
+#ifdef EXTENDED_AIRSPACE
+		bool bHasMaskWater = false;
+		float fWaterZ = 0.0f;
+		float fSectorX = 0.0f;
+		float fSectorY = 0.0f;
+		if ( BlockX >= 0 && BlockX + 2 < MAX_SMALL_SECTORS && BlockY >= 0 && BlockY + 2 < MAX_SMALL_SECTORS )
+		{
+			if ( _IsColideWithBlock(BlockX, BlockY, nBlock) )
+			{
+				bHasMaskWater = true;
+				fWaterZ = CWaterLevel::ms_aWaterZs[nBlock];
+				fSectorX = WATER_FROM_SMALL_SECTOR_X(BlockX) - WATER_X_OFFSET;
+				fSectorY = WATER_FROM_SMALL_SECTOR_Y(BlockY);
+			}
+		}
+		else if ( Abs(fCamX) <= EXTENDED_AIRSPACE_WATER_LIMIT && Abs(fCamY) <= EXTENDED_AIRSPACE_WATER_LIMIT )
+		{
+			bHasMaskWater = true;
+			fWaterZ = 0.0f;
+			fSectorX = Floor((fCamX + WATER_X_OFFSET) / SMALL_SECTOR_SIZE) * SMALL_SECTOR_SIZE - WATER_X_OFFSET;
+			fSectorY = Floor(fCamY / SMALL_SECTOR_SIZE) * SMALL_SECTOR_SIZE;
+		}
+		if ( bHasMaskWater )
+#else
 		if (_IsColideWithBlock(BlockX, BlockY, nBlock))
+#endif
 		{
 			if (m_nRenderWaterLayers != 1 && m_nRenderWaterLayers != 6)
 			{
 				float fMaskX = Floor(fCamX / 2.0f) * 2.0f;
 				float fMaskY = Floor(fCamY / 2.0f) * 2.0f;
+#ifndef EXTENDED_AIRSPACE
 				float fWaterZ = CWaterLevel::ms_aWaterZs[nBlock];
 				float fSectorX = WATER_FROM_SMALL_SECTOR_X(BlockX) - WATER_X_OFFSET;
 				float fSectorY = WATER_FROM_SMALL_SECTOR_Y(BlockY);
+#endif
 
 				RenderWavyMask(fMaskX, fMaskY, fWaterZ,
 					fSectorX, fSectorY,
@@ -2172,6 +2454,54 @@ CWaterLevel::PreCalcWaterGeometry(void)
 	int32 BlockX = WATER_TO_SMALL_SECTOR_X(fCamX + WATER_X_OFFSET) + 1;
 	int32 BlockY = WATER_TO_SMALL_SECTOR_Y(fCamY                 ) + 1;
 	
+#ifdef EXTENDED_AIRSPACE
+	if ( BlockX >= 0 && BlockX + 2 < MAX_SMALL_SECTORS && BlockY >= 0 && BlockY + 2 < MAX_SMALL_SECTORS )
+	{
+		if ( _IsColideWithBlock(BlockX, BlockY, nBlock) )
+		{
+			float fMaskX = Floor(fCamX / 2.0f) * 2.0f;
+			float fMaskY = Floor(fCamY / 2.0f) * 2.0f;
+
+			float fSectorX = WATER_FROM_SMALL_SECTOR_X(BlockX) - WATER_X_OFFSET;
+			float fSectorY = WATER_FROM_SMALL_SECTOR_Y(BlockY);
+
+			if ( PreCalcWavyMask( fMaskX, fMaskY, ms_aWaterZs[nBlock],
+					fSectorX, fSectorY, fCamX, fCamY, CamFwdDir.x, CamFwdDir.y, color ) )
+			{
+				PreCalculatedMaskPosn.x = fMaskX;
+				PreCalculatedMaskPosn.y = fMaskY;
+				PreCalculatedMaskPosn.z = ms_aWaterZs[nBlock] + 0.05f;
+
+				MaskCalculatedThisFrame = true;
+			}
+			else
+				MaskCalculatedThisFrame = false;
+		}
+		else
+			MaskCalculatedThisFrame = false;
+	}
+	else if ( Abs(fCamX) <= EXTENDED_AIRSPACE_WATER_LIMIT && Abs(fCamY) <= EXTENDED_AIRSPACE_WATER_LIMIT )
+	{
+		float fMaskX = Floor(fCamX / 2.0f) * 2.0f;
+		float fMaskY = Floor(fCamY / 2.0f) * 2.0f;
+		float fSectorX = Floor((fCamX + WATER_X_OFFSET) / SMALL_SECTOR_SIZE) * SMALL_SECTOR_SIZE - WATER_X_OFFSET;
+		float fSectorY = Floor(fCamY / SMALL_SECTOR_SIZE) * SMALL_SECTOR_SIZE;
+
+		if ( PreCalcWavyMask( fMaskX, fMaskY, 0.0f,
+				fSectorX, fSectorY, fCamX, fCamY, CamFwdDir.x, CamFwdDir.y, color ) )
+		{
+			PreCalculatedMaskPosn.x = fMaskX;
+			PreCalculatedMaskPosn.y = fMaskY;
+			PreCalculatedMaskPosn.z = 0.05f;
+
+			MaskCalculatedThisFrame = true;
+		}
+		else
+			MaskCalculatedThisFrame = false;
+	}
+	else
+		MaskCalculatedThisFrame = false;
+#else
 	ASSERT( BlockX >= 0 && BlockX < MAX_SMALL_SECTORS );
 	ASSERT( BlockY >= 0 && BlockY < MAX_SMALL_SECTORS );
 	
@@ -2197,6 +2527,7 @@ CWaterLevel::PreCalcWaterGeometry(void)
 	}
 	else
 		MaskCalculatedThisFrame = false;
+#endif
 }
 
 bool
@@ -2881,6 +3212,14 @@ CWaterLevel::RenderOneFlatSmallWaterPolyBlended(float fX, float fY, float fZ, fl
 float
 CWaterLevel::CalcDistanceToWater(float fX, float fY)
 {
+#ifdef EXTENDED_AIRSPACE
+	if ( fX < WATER_START_X - WATER_X_OFFSET || fX > WATER_END_X - WATER_X_OFFSET ||
+	     fY < WATER_START_Y || fY > WATER_END_Y )
+	{
+		if ( Abs(fX) <= EXTENDED_AIRSPACE_WATER_LIMIT && Abs(fY) <= EXTENDED_AIRSPACE_WATER_LIMIT )
+			return 0.0f;
+	}
+#endif
 	const float fSectorMaxRenderDist = 250.0f;
 	
 	int32 nStartX = WATER_TO_SMALL_SECTOR_X(fX - fSectorMaxRenderDist + WATER_X_OFFSET) - 1;

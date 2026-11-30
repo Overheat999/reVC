@@ -25,6 +25,11 @@
 #include "main.h"
 #include "General.h"
 #include "VarConsole.h"
+#ifdef ACE_COMBAT_FLIGHT_HUD
+#include "Draw.h"
+#include "ModelIndices.h"
+#include "Vehicle.h"
+#endif
 
 #if defined(FIX_BUGS)
 	#define SCREEN_SCALE_X_FIX(a) SCREEN_SCALE_X(a)
@@ -1081,6 +1086,158 @@ void CHud::Draw()
 			}
 			CRadar::DrawBlips();
 		}
+#ifdef ACE_COMBAT_FLIGHT_HUD
+		if (FrontEndMenuManager.m_PrefsShowHud && !CCutsceneMgr::IsRunning() && !CTimer::GetIsUserPaused()) {
+			CVehicle *pFlightVeh = FindPlayerVehicle();
+			if (pFlightVeh && pFlightVeh->IsRealPlane() && pFlightVeh->GetModelIndex() != MI_RCBARON) {
+				const CRGBA hudCol(75, 255, 130, 225);
+				const CRGBA hudBgCol(0, 24, 12, 85);
+				const CRGBA hudShadowCol(0, 10, 4, 160);
+				float tX = Max(1.5f, SCREEN_SCALE_X(1.6f));
+				float tY = Max(1.5f, SCREEN_SCALE_Y(1.6f));
+				float shX = Max(1.0f, SCREEN_SCALE_X(1.0f));
+				float shY = Max(1.0f, SCREEN_SCALE_Y(1.0f));
+
+				RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+				RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
+
+				// 1. Central boresight reticle projected 800m ahead along nose vector
+				if (Mode == CCam::MODE_CAM_ON_A_STRING || Mode == CCam::MODE_1STPERSON) {
+					if (TheCamera.Cams[TheCamera.ActiveCam].DirectionWasLooking == LOOKING_FORWARD) {
+						CVector aimWorldPos = pFlightVeh->GetPosition() + pFlightVeh->GetForward() * ACE_HUD_BORESIGHT_DIST;
+						RwV3d screenPos;
+						float projW = 0.0f, projH = 0.0f;
+						if (CSprite::CalcScreenCoors(aimWorldPos, &screenPos, &projW, &projH, false)) {
+							float marginX = SCREEN_SCALE_X(40.0f);
+							float marginY = SCREEN_SCALE_Y(32.0f);
+							float rx = Clamp(screenPos.x, marginX, SCREEN_WIDTH - marginX);
+							float ry = Clamp(screenPos.y, marginY, SCREEN_HEIGHT - marginY);
+							float gapX = SCREEN_SCALE_X(6.5f);
+							float gapY = SCREEN_SCALE_Y(6.5f);
+							float armX = SCREEN_SCALE_X(10.0f);
+							float armY = SCREEN_SCALE_Y(10.0f);
+
+							CRect aimParts[5];
+							// Center dot
+							aimParts[0] = CRect(rx - tX * 0.7f, ry - tY * 0.7f, rx + tX * 0.7f, ry + tY * 0.7f);
+							// Left / Right / Top / Bottom notched arms
+							aimParts[1] = CRect(rx - gapX - armX, ry - tY * 0.5f, rx - gapX, ry + tY * 0.5f);
+							aimParts[2] = CRect(rx + gapX, ry - tY * 0.5f, rx + gapX + armX, ry + tY * 0.5f);
+							aimParts[3] = CRect(rx - tX * 0.5f, ry - gapY - armY, rx + tX * 0.5f, ry - gapY);
+							aimParts[4] = CRect(rx - tX * 0.5f, ry + gapY, rx + tX * 0.5f, ry + gapY + armY);
+							for (int32 p = 0; p < 5; p++) {
+								CRect sr(aimParts[p].left + shX, aimParts[p].top + shY, aimParts[p].right + shX, aimParts[p].bottom + shY);
+								CSprite2d::DrawRect(sr, hudShadowCol);
+								CSprite2d::DrawRect(aimParts[p], hudCol);
+							}
+						}
+					}
+				}
+
+				// 2. Left SPEED (KM/H) & Right ALT (M) numeric boxes
+				float cy = SCREEN_HEIGHT * 0.50f;
+				float offsetX = SCREEN_SCALE_X(165.0f);
+				float boxW = SCREEN_SCALE_X(78.0f);
+				float boxH = SCREEN_SCALE_Y(26.0f);
+				float capW = SCREEN_SCALE_X(34.0f);
+				float ptrLen = SCREEN_SCALE_X(6.0f);
+
+				float boxCentersX[2];
+				boxCentersX[0] = SCREEN_WIDTH * 0.5f - offsetX;
+				boxCentersX[1] = SCREEN_WIDTH * 0.5f + offsetX;
+
+				for (int32 side = 0; side < 2; side++) {
+					float bx = boxCentersX[side];
+					float left = bx - boxW * 0.5f;
+					float right = bx + boxW * 0.5f;
+					float top = cy - boxH * 0.5f;
+					float bottom = cy + boxH * 0.5f;
+
+					CSprite2d::DrawRect(CRect(left, top, right, bottom), hudBgCol);
+
+					CRect lines[4];
+					if (side == 0) {
+						// Left '[' bracket + right-pointing center tick
+						lines[0] = CRect(left, top, left + tX, bottom);
+						lines[1] = CRect(left, top, left + capW, top + tY);
+						lines[2] = CRect(left, bottom - tY, left + capW, bottom);
+						lines[3] = CRect(right, cy - tY * 0.5f, right + ptrLen, cy + tY * 0.5f);
+					} else {
+						// Right ']' bracket + left-pointing center tick
+						lines[0] = CRect(right - tX, top, right, bottom);
+						lines[1] = CRect(right - capW, top, right, top + tY);
+						lines[2] = CRect(right - capW, bottom - tY, right, bottom);
+						lines[3] = CRect(left - ptrLen, cy - tY * 0.5f, left, cy + tY * 0.5f);
+					}
+					for (int32 l = 0; l < 4; l++) {
+						CRect sr(lines[l].left + shX, lines[l].top + shY, lines[l].right + shX, lines[l].bottom + shY);
+						CSprite2d::DrawRect(sr, hudShadowCol);
+						CSprite2d::DrawRect(lines[l], hudCol);
+					}
+				}
+
+				int32 nSpeedKmh = (pFlightVeh->m_vecMoveSpeed.MagnitudeSqr() < 0.0001f)
+					? 0
+					: (int32)(pFlightVeh->m_vecMoveSpeed.Magnitude() * 180.0f + 0.5f);
+				int32 nAltMeters = Max(0, (int32)Floor(pFlightVeh->GetPosition().z + 0.5f));
+
+				char spdNumBuf[16];
+				char altNumBuf[16];
+				wchar wBuf[16];
+				sprintf(spdNumBuf, "%d", nSpeedKmh);
+				sprintf(altNumBuf, "%d", nAltMeters);
+
+				float leftBoxL = boxCentersX[0] - boxW * 0.5f;
+				float leftBoxR = boxCentersX[0] + boxW * 0.5f;
+				float rightBoxR = boxCentersX[1] + boxW * 0.5f;
+				float boxTop = cy - boxH * 0.5f;
+				float boxBottom = cy + boxH * 0.5f;
+				float numY = boxTop + SCREEN_SCALE_Y(2.5f);
+				float lblTopY = boxTop - SCREEN_SCALE_Y(14.0f);
+				float lblBotY = boxBottom + SCREEN_SCALE_Y(1.5f);
+
+				CFont::SetBackgroundOff();
+				CFont::SetBackGroundOnlyTextOff();
+				CFont::SetCentreOff();
+				CFont::SetJustifyOff();
+				CFont::SetWrapx(SCREEN_STRETCH_X(DEFAULT_SCREEN_WIDTH));
+				CFont::SetFontStyle(FONT_STANDARD);
+				CFont::SetDropShadowPosition(1);
+				CFont::SetDropColor(hudShadowCol);
+				CFont::SetColor(hudCol);
+
+				// Main numeric values (monospaced, right-justified inside each box)
+				CFont::SetPropOff();
+				CFont::SetRightJustifyOn();
+				CFont::SetRightJustifyWrap(0.0f);
+				CFont::SetScale(SCREEN_SCALE_X(0.54f), SCREEN_SCALE_Y(1.05f));
+
+				AsciiToUnicode(spdNumBuf, wBuf);
+				CFont::PrintString(leftBoxR - SCREEN_SCALE_X(5.0f), numY, wBuf);
+				AsciiToUnicode(altNumBuf, wBuf);
+				CFont::PrintString(rightBoxR - SCREEN_SCALE_X(7.0f), numY, wBuf);
+
+				// Small labels: SPD + KM/H (left), ALT + M (right)
+				CFont::SetPropOn();
+				CFont::SetScale(SCREEN_SCALE_X(0.35f), SCREEN_SCALE_Y(0.66f));
+
+				CFont::SetRightJustifyOff();
+				AsciiToUnicode("SPD", wBuf);
+				CFont::PrintString(leftBoxL + SCREEN_SCALE_X(3.0f), lblTopY, wBuf);
+				AsciiToUnicode("KM/H", wBuf);
+				CFont::PrintString(leftBoxL + SCREEN_SCALE_X(3.0f), lblBotY, wBuf);
+
+				CFont::SetRightJustifyOn();
+				AsciiToUnicode("ALT", wBuf);
+				CFont::PrintString(rightBoxR - SCREEN_SCALE_X(3.0f), lblTopY, wBuf);
+				AsciiToUnicode("M", wBuf);
+				CFont::PrintString(rightBoxR - SCREEN_SCALE_X(3.0f), lblBotY, wBuf);
+
+				CFont::SetRightJustifyOff();
+				CFont::SetDropShadowPosition(0);
+			}
+		}
+#endif
 	}
 
 	/*

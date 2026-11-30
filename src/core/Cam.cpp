@@ -225,6 +225,14 @@ CCam::Process(void)
 		Process_FlyBy(CameraTarget, TargetOrientation, SpeedVar, TargetSpeedVar);
 		break;
 	case MODE_CAM_ON_A_STRING:
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		if(CamTargetEntity && CamTargetEntity->IsVehicle() &&
+		   ((((CVehicle*)CamTargetEntity)->IsRealPlane() && CamTargetEntity->GetModelIndex() != MI_RCBARON) ||
+		    (CVehicle::bAllDodosCheat && !((CVehicle*)CamTargetEntity)->IsRealHeli()))){
+			Process_AceCombatPlane(CameraTarget, TargetOrientation, SpeedVar, TargetSpeedVar);
+			break;
+		}
+#endif
 #ifdef FREE_CAM
 		if(CCamera::bFreeCam && !CVehicle::bCheat5)
 			Process_FollowCar_SA(CameraTarget, TargetOrientation, SpeedVar, TargetSpeedVar);
@@ -317,7 +325,9 @@ CCam::Process(void)
 		if((Mode == MODE_CAM_ON_A_STRING || Mode == MODE_1STPERSON || Mode == MODE_BEHINDBOAT || Mode == MODE_BEHINDCAR) &&
 		   CamTargetEntity->IsVehicle()){
 			bool bDisableLR = CamTargetEntity &&
-				(((CVehicle*)CamTargetEntity)->GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI || CamTargetEntity->GetModelIndex() == MI_RCBARON);
+				(((CVehicle*)CamTargetEntity)->GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI ||
+				 ((CVehicle*)CamTargetEntity)->GetVehicleAppearance() == VEHICLE_APPEARANCE_PLANE ||
+				 CamTargetEntity->GetModelIndex() == MI_RCBARON);
 			if(CPad::GetPad(0)->GetLookBehindForCar()){
 				LookBehind();
 				if(DirectionWasLooking != LOOKING_BEHIND)
@@ -1907,6 +1917,145 @@ CCam::Process_Cam_On_A_String(const CVector &CameraTarget, float TargetOrientati
 
 	ResetStatics = false;
 }
+
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+void
+CCam::Process_AceCombatPlane(const CVector &CameraTarget, float TargetOrientation, float, float)
+{
+	if(!CamTargetEntity || !CamTargetEntity->IsVehicle())
+		return;
+
+	CVehicle *pPlane = (CVehicle*)CamTargetEntity;
+	float dt = CTimer::GetTimeStep();
+	if(dt <= 0.0f)
+		dt = 1.0f;
+
+	static CEntity *s_pLastAceTarget = NULL;
+	static CVector s_vecCamOffset(0.0f, -12.0f, 3.0f);
+	static CVector s_vecCamUp(0.0f, 0.0f, 1.0f);
+	static CVector s_vecLookOffset(0.0f, 6.0f, 1.0f);
+	static float s_fSmoothFOV = DefaultFOV;
+
+	CBaseModelInfo *mi = CModelInfo::GetModelInfo(pPlane->GetModelIndex());
+	CVector vecDims = mi->GetColModel()->boundingBox.max - mi->GetColModel()->boundingBox.min;
+	float fVehLen = Max(vecDims.y, 7.0f);
+	float fVehHeight = Max(vecDims.z, 2.0f);
+
+	float fZoomScale = 1.0f;
+	if(TheCamera.CarZoomIndicator == CAM_ZOOM_1)
+		fZoomScale = 0.85f;
+	else if(TheCamera.CarZoomIndicator == CAM_ZOOM_3)
+		fZoomScale = 1.25f;
+
+	float fSpeed = pPlane->m_vecMoveSpeed.Magnitude();
+	float fMaxAirSpeed = ACE_MAX_AIRSPEED;
+	if(pPlane->pHandling && pPlane->pHandling->Transmission.fMaxVelocity > 0.0f)
+		fMaxAirSpeed = Max(fMaxAirSpeed, pPlane->pHandling->Transmission.fMaxVelocity * 1.6f);
+	fMaxAirSpeed = Clamp(fMaxAirSpeed, ACE_CRUISE_SPEED * 1.5f, 5.5f);
+
+	float fSpeedRatio = Clamp((fSpeed - ACE_STALL_SPEED) / Max(0.1f, fMaxAirSpeed - ACE_STALL_SPEED), 0.0f, 1.0f);
+
+	float fFollowDist = (fVehLen * 1.35f + 3.5f) * fZoomScale + fSpeedRatio * ACE_CAM_SPEED_PULLBACK;
+	float fHeightOffset = (fVehHeight * 0.95f + 1.2f) * fZoomScale;
+	CA_MAX_DISTANCE = fFollowDist;
+	CA_MIN_DISTANCE = fFollowDist * 0.5f;
+
+	CVector vecPlaneFwd = pPlane->GetForward();
+	vecPlaneFwd.Normalise();
+	CVector vecPlaneUp = pPlane->GetUp();
+	vecPlaneUp.Normalise();
+
+	// Horizon-stable chase Up: normalize world Up perpendicular to flight vector first
+	// so climbing/diving never amplifies roll coupling, and cap bank tilt so barrel rolls never flip the sky/horizon.
+	CVector vecWorldUp(0.0f, 0.0f, 1.0f);
+	CVector vecHorizonUp = vecWorldUp - vecPlaneFwd * DotProduct(vecWorldUp, vecPlaneFwd);
+	float fHorizonUpLen = vecHorizonUp.Magnitude();
+	if(fHorizonUpLen > 0.15f){
+		vecHorizonUp *= (1.0f / fHorizonUpLen);
+	}else{
+		vecHorizonUp = s_vecCamUp - vecPlaneFwd * DotProduct(s_vecCamUp, vecPlaneFwd);
+		float fFallbackLen = vecHorizonUp.Magnitude();
+		if(fFallbackLen > 0.001f)
+			vecHorizonUp *= (1.0f / fFallbackLen);
+		else
+			vecHorizonUp = vecPlaneUp;
+	}
+
+	CVector vecHorizonLeft = CrossProduct(vecHorizonUp, vecPlaneFwd);
+	float fHorizonLeftLen = vecHorizonLeft.Magnitude();
+	CVector vecTargetUp = vecHorizonUp;
+	if(fHorizonLeftLen > 0.001f){
+		vecHorizonLeft *= (1.0f / fHorizonLeftLen);
+		float fBankSin = Clamp(DotProduct(vecPlaneUp, vecHorizonLeft), -1.0f, 1.0f);
+		vecTargetUp = vecHorizonUp + vecHorizonLeft * (fBankSin * ACE_CAM_ROLL_COUPLING);
+		vecTargetUp.Normalise();
+	}
+
+	CVector vecIdealOffset = -vecPlaneFwd * fFollowDist + vecTargetUp * fHeightOffset;
+	CVector vecIdealLookOffset = vecPlaneFwd * (fVehLen * 0.65f) + vecTargetUp * (fHeightOffset * 0.35f);
+
+	if(ResetStatics || s_pLastAceTarget != CamTargetEntity){
+		s_pLastAceTarget = CamTargetEntity;
+		s_vecCamOffset = vecIdealOffset;
+		s_vecCamUp = vecTargetUp;
+		s_vecLookOffset = vecIdealLookOffset;
+		s_fSmoothFOV = DefaultFOV;
+	}else{
+		float fPosAlpha = 1.0f - Pow(ACE_CAM_POS_DAMPING, dt);
+		float fUpAlpha = 1.0f - Pow(ACE_CAM_UP_DAMPING, dt);
+
+		s_vecCamOffset += (vecIdealOffset - s_vecCamOffset) * fPosAlpha;
+		s_vecLookOffset += (vecIdealLookOffset - s_vecLookOffset) * fPosAlpha;
+
+		float fCurOffLen = s_vecCamOffset.Magnitude();
+		float fTargetOffLen = vecIdealOffset.Magnitude();
+		if(fCurOffLen > 0.1f){
+			float fClampedLen = Clamp(fCurOffLen, fTargetOffLen * 0.82f, fTargetOffLen * 1.18f);
+			s_vecCamOffset *= (fClampedLen / fCurOffLen);
+		}
+
+		s_vecCamUp += (vecTargetUp - s_vecCamUp) * fUpAlpha;
+		float fSmoothUpLen = s_vecCamUp.Magnitude();
+		if(fSmoothUpLen > 0.001f)
+			s_vecCamUp *= (1.0f / fSmoothUpLen);
+		else
+			s_vecCamUp = vecTargetUp;
+	}
+
+	float fTargetFOV = DefaultFOV + ACE_CAM_FOV_MAX_ADD * fSpeedRatio;
+	float fFovAlpha = 1.0f - Pow(ACE_CAM_FOV_DAMPING, dt);
+	s_fSmoothFOV += (fTargetFOV - s_fSmoothFOV) * fFovAlpha;
+	FOV = Clamp(s_fSmoothFOV, DefaultFOV, DefaultFOV + ACE_CAM_FOV_MAX_ADD);
+
+	CVector vecPlanePos = CameraTarget;
+	CVector TargetCoors = vecPlanePos + s_vecLookOffset;
+	Source = vecPlanePos + s_vecCamOffset;
+	m_cvecTargetCoorsForFudgeInter = TargetCoors;
+
+	CVector OrigSource = Source;
+	TheCamera.AvoidTheGeometry(OrigSource, vecPlanePos, Source, FOV);
+
+	Front = TargetCoors - Source;
+	Front.Normalise();
+
+	CVector vecLeft = CrossProduct(s_vecCamUp, Front);
+	float fLeftLen = vecLeft.Magnitude();
+	if(fLeftLen > 0.001f){
+		vecLeft *= (1.0f / fLeftLen);
+		Up = CrossProduct(Front, vecLeft);
+		Up.Normalise();
+	}else{
+		Up = vecPlaneUp;
+	}
+
+	Beta = CGeneral::GetATanOfXY(TargetCoors.x - Source.x, TargetCoors.y - Source.y);
+	Alpha = CGeneral::GetATanOfXY((TargetCoors - Source).Magnitude2D(), TargetCoors.z - Source.z);
+	Beta = CGeneral::LimitRadianAngle(Beta);
+	Alpha = CGeneral::LimitRadianAngle(Alpha);
+
+	ResetStatics = false;
+}
+#endif
 
 // Basic Cam on a string algorithm
 void

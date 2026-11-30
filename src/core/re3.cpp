@@ -1252,6 +1252,21 @@ void re3_assert(const char *expr, const char *filename, unsigned int lineno, con
 	strcat_s(re3_buff, re3_buffsize, "\n" );
 	strcat_s(re3_buff, re3_buffsize, "(Press Retry to debug the application)");
 
+	{
+		char szExePath[MAX_PATH];
+		char szLogPath[MAX_PATH];
+		GetModuleFileNameA(NULL, szExePath, MAX_PATH);
+		char *pSlash = strrchr(szExePath, '\\');
+		if(!pSlash) pSlash = strrchr(szExePath, '/');
+		if(pSlash) *(pSlash + 1) = '\0';
+		_snprintf(szLogPath, sizeof(szLogPath), "%sreVC_assert.log", szExePath);
+		szLogPath[sizeof(szLogPath) - 1] = '\0';
+		FILE *fp = fopen(szLogPath, "a");
+		if(fp){
+			fprintf(fp, "%s\n---\n", re3_buff);
+			fclose(fp);
+		}
+	}
 
 	nCode = ::MessageBoxA(nil, re3_buff, "reVC Assertion Failed!",
 		MB_ABORTRETRYIGNORE|MB_ICONHAND|MB_SETFOREGROUND|MB_TASKMODAL);

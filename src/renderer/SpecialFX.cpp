@@ -25,6 +25,13 @@
 #include "Coronas.h"
 #include "Script.h"
 #include "DMAudio.h"
+#include "ModelInfo.h"
+#include "Vehicle.h"
+#include "Heli.h"
+#include "Plane.h"
+#include "Explosion.h"
+#include "WaterLevel.h"
+#include "Automobile.h"
 
 RwIm3DVertex StreakVertices[4];
 RwImVertexIndex StreakIndexList[12];
@@ -88,6 +95,15 @@ CSpecialFX::Init(void)
 	CShinyTexts::Init();
 	CMoneyMessages::Init();
 	C3dMarkers::Init();
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	CVehicle::ResetAceCombatState();
+#endif
+#ifdef JET_EXHAUST_FX
+	CJetExhausts::Init();
+#endif
+#ifdef FIGHTER_MISSILES
+	CFighterMissiles::Init();
+#endif
 	CSpecialFX::bSnapShotActive = false;
 	CSpecialFX::bVideoCam = false;
 	CSpecialFX::SnapShotFrames = 0;
@@ -149,12 +165,18 @@ CSpecialFX::Update(void)
 {
 	CMotionBlurStreaks::Update();
 	CBulletTraces::Update();
+#ifdef FIGHTER_MISSILES
+	CFighterMissiles::Update();
+#endif
 }
 
 void
 CSpecialFX::Shutdown(void)
 {
 	C3dMarkers::Shutdown();
+#ifdef FIGHTER_MISSILES
+	CFighterMissiles::Shutdown();
+#endif
 	if (gpSmokeTrailTexture) {
 		RwTextureDestroy(gpSmokeTrailTexture);
 		gpSmokeTrailTexture = nil;
@@ -174,6 +196,12 @@ CSpecialFX::Render(void)
 	if(!(gbNewRenderer && FredIsInFirstPersonCam()))
 #endif
 	C3dMarkers::Render();
+#ifdef FIGHTER_MISSILES
+	CFighterMissiles::Render();
+#endif
+#ifdef JET_EXHAUST_FX
+	CJetExhausts::Render();
+#endif
 	POP_RENDERGROUP();
 }
 
@@ -1491,3 +1519,539 @@ CSpecialParticleStuff::UpdateBoatFoamAnimation(CMatrix* pMatrix)
 		dZ = 2.0f;
 	}
 }
+
+#ifdef JET_EXHAUST_FX
+int CJetExhausts::NumExhausts;
+CJetExhaustEntry CJetExhausts::aExhausts[MAX_JET_EXHAUSTS];
+
+static void
+SetExhaustVertex(RwIm3DVertex *pVert, const CVector &pos, uint8 r, uint8 g, uint8 b, uint8 a)
+{
+	RwIm3DVertexSetPos(pVert, pos.x, pos.y, pos.z);
+	RwIm3DVertexSetRGBA(pVert, r, g, b, a);
+	RwIm3DVertexSetU(pVert, 0.0f);
+	RwIm3DVertexSetV(pVert, 0.0f);
+}
+
+void
+CJetExhausts::Init(void)
+{
+	NumExhausts = 0;
+}
+
+void
+CJetExhausts::Register(const CVector &pos, const CVector &right, const CVector &fwd, const CVector &up,
+	float radius, float throttle, uint32 seed)
+{
+	if(throttle <= 0.02f)
+		return;
+	int32 slot = -1;
+	for(int32 i = 0; i < NumExhausts; i++){
+		if(aExhausts[i].m_seed == seed){
+			slot = i;
+			break;
+		}
+	}
+	if(slot == -1){
+		if(NumExhausts >= MAX_JET_EXHAUSTS)
+			return;
+		slot = NumExhausts++;
+	}
+
+	CJetExhaustEntry &entry = aExhausts[slot];
+	entry.m_pos = pos;
+	entry.m_right = right;
+	entry.m_fwd = fwd;
+	entry.m_up = up;
+	entry.m_radius = radius;
+	entry.m_throttle = Clamp(throttle, 0.0f, 1.0f);
+	entry.m_seed = seed;
+}
+
+void
+CJetExhausts::Render(void)
+{
+	if(NumExhausts == 0)
+		return;
+
+	static const int32 kConeSides = 8;
+	static const int32 kDiamondSides = 6;
+	float cos8[8];
+	float sin8[8];
+	float cos6[6];
+	float sin6[6];
+	int32 s;
+	for(s = 0; s < kConeSides; s++){
+		float ang = (TWOPI * (float)s) / (float)kConeSides;
+		cos8[s] = Cos(ang);
+		sin8[s] = Sin(ang);
+	}
+	for(s = 0; s < kDiamondSides; s++){
+		float ang = (TWOPI * (float)s) / (float)kDiamondSides;
+		cos6[s] = Cos(ang);
+		sin6[s] = Sin(ang);
+	}
+
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDONE);
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
+	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
+
+	RenderBuffer::ClearRenderBuffer();
+
+	uint32 timeMs = CTimer::GetTimeInMilliseconds();
+	int32 e;
+	for(e = 0; e < NumExhausts; e++){
+		const CJetExhaustEntry &ex = aExhausts[e];
+		CVector thrustDir = -ex.m_fwd;
+
+		float cruiseRatio = Clamp(ex.m_throttle / JET_AB_THROTTLE_THRESH, 0.0f, 1.0f);
+		float abRatio = Clamp((ex.m_throttle - JET_AB_THROTTLE_THRESH) / (1.0f - JET_AB_THROTTLE_THRESH), 0.0f, 1.0f);
+
+		float phase = (float)((timeMs + (ex.m_seed & 0xFF)) & 0x3FF) * 0.032f;
+		float flicker = 1.0f + (0.045f * Sin(phase) + 0.030f * Cos(phase * 2.37f)) * (0.25f + 0.75f * abRatio);
+
+		float flameLen = (0.28f + (JET_CRUISE_FLAME_LEN - 0.28f) * cruiseRatio
+			+ (JET_AB_FLAME_LEN - JET_CRUISE_FLAME_LEN) * abRatio) * flicker;
+		float baseR = ex.m_radius * (0.72f + 0.28f * cruiseRatio + 0.16f * abRatio) * (0.97f + 0.03f * flicker);
+
+		RwImVertexIndex *pIdx = NULL;
+		RwIm3DVertex *pVert = NULL;
+
+		// 1. Incandescent nozzle interior glow disc (9 verts, 24 indices)
+		RenderBuffer::StartStoring(kConeSides * 3, kConeSides + 1, &pIdx, &pVert);
+		uint8 glowCenterA = (uint8)Clamp((int32)(110.0f * cruiseRatio + 135.0f * abRatio), 0, 255);
+		uint8 glowRimA = (uint8)Clamp((int32)(45.0f * cruiseRatio + 85.0f * abRatio), 0, 255);
+		CVector glowCenter = ex.m_pos + thrustDir * 0.04f;
+		SetExhaustVertex(&pVert[0], glowCenter, 255, (uint8)(220 + 30 * abRatio), (uint8)(165 + 55 * abRatio), glowCenterA);
+		for(s = 0; s < kConeSides; s++){
+			CVector p = glowCenter + (ex.m_right * cos8[s] + ex.m_up * sin8[s]) * (baseR * 0.96f);
+			SetExhaustVertex(&pVert[1 + s], p, 255, 125, 35, glowRimA);
+			int32 nextS = (s + 1) % kConeSides;
+			pIdx[s * 3 + 0] = 0;
+			pIdx[s * 3 + 1] = (RwImVertexIndex)(1 + s);
+			pIdx[s * 3 + 2] = (RwImVertexIndex)(1 + nextS);
+		}
+		RenderBuffer::StopStoring();
+
+		// 2. Outer warm gold/orange plume cone (17 verts, 72 indices)
+		float midDist = flameLen * 0.36f;
+		float midR = baseR * (0.64f + 0.14f * abRatio);
+		uint8 outerBaseA = (uint8)Clamp((int32)(85.0f * cruiseRatio + 130.0f * abRatio), 0, 255);
+		uint8 outerMidA = (uint8)Clamp((int32)(28.0f * cruiseRatio + 110.0f * abRatio), 0, 255);
+		uint8 outerBaseG = (uint8)(185 - 25 * abRatio);
+		uint8 outerBaseB = (uint8)(100 - 35 * abRatio);
+
+		RenderBuffer::StartStoring(kConeSides * 9, kConeSides * 2 + 1, &pIdx, &pVert);
+		for(s = 0; s < kConeSides; s++){
+			CVector dirRad = ex.m_right * cos8[s] + ex.m_up * sin8[s];
+			SetExhaustVertex(&pVert[s], ex.m_pos + dirRad * baseR, 255, outerBaseG, outerBaseB, outerBaseA);
+			SetExhaustVertex(&pVert[kConeSides + s], ex.m_pos + thrustDir * midDist + dirRad * midR, 255, 110, 22, outerMidA);
+		}
+		SetExhaustVertex(&pVert[kConeSides * 2], ex.m_pos + thrustDir * flameLen, 255, 45, 5, 0);
+
+		int32 idxOut = 0;
+		for(s = 0; s < kConeSides; s++){
+			int32 nextS = (s + 1) % kConeSides;
+			pIdx[idxOut++] = (RwImVertexIndex)s;
+			pIdx[idxOut++] = (RwImVertexIndex)(kConeSides + s);
+			pIdx[idxOut++] = (RwImVertexIndex)(kConeSides + nextS);
+
+			pIdx[idxOut++] = (RwImVertexIndex)s;
+			pIdx[idxOut++] = (RwImVertexIndex)(kConeSides + nextS);
+			pIdx[idxOut++] = (RwImVertexIndex)nextS;
+
+			pIdx[idxOut++] = (RwImVertexIndex)(kConeSides + s);
+			pIdx[idxOut++] = (RwImVertexIndex)(kConeSides * 2);
+			pIdx[idxOut++] = (RwImVertexIndex)(kConeSides + nextS);
+		}
+		RenderBuffer::StopStoring();
+
+		// 3. Inner bright core (pale blue-white in cruise, hot white-gold in afterburner) (9 verts, 24 indices)
+		float coreLen = flameLen * (0.44f + 0.14f * abRatio);
+		float coreR = baseR * (0.55f + 0.08f * abRatio);
+		uint8 coreA = (uint8)Clamp((int32)(95.0f * cruiseRatio + 145.0f * abRatio), 0, 255);
+		uint8 coreRCol = (uint8)(185 + 70 * abRatio);
+		uint8 coreGCol = (uint8)(220 + 25 * abRatio);
+		uint8 coreBCol = (uint8)(255 - 40 * abRatio);
+
+		RenderBuffer::StartStoring(kConeSides * 3, kConeSides + 1, &pIdx, &pVert);
+		SetExhaustVertex(&pVert[kConeSides], ex.m_pos + thrustDir * coreLen, 255, 195, 105, 0);
+		for(s = 0; s < kConeSides; s++){
+			CVector p = ex.m_pos + (ex.m_right * cos8[s] + ex.m_up * sin8[s]) * coreR;
+			SetExhaustVertex(&pVert[s], p, coreRCol, coreGCol, coreBCol, coreA);
+			int32 nextS = (s + 1) % kConeSides;
+			pIdx[s * 3 + 0] = (RwImVertexIndex)s;
+			pIdx[s * 3 + 1] = (RwImVertexIndex)kConeSides;
+			pIdx[s * 3 + 2] = (RwImVertexIndex)nextS;
+		}
+		RenderBuffer::StopStoring();
+
+		// 4. Mach shock diamonds during afterburner (3 x 6-sided bicones)
+		if(abRatio > 0.08f){
+			static const float diamondDistFrac[3] = { 0.21f, 0.43f, 0.65f };
+			for(int32 d = 0; d < 3; d++){
+				float dFade = (1.0f - 0.24f * (float)d) * abRatio;
+				float dCenterDist = flameLen * diamondDistFrac[d];
+				float dHalfLen = flameLen * (0.095f - 0.015f * (float)d);
+				float dRad = baseR * (0.46f - 0.08f * (float)d) * (0.92f + 0.08f * Sin(phase * 1.3f + (float)d));
+				uint8 dAlpha = (uint8)Clamp((int32)(175.0f * dFade), 0, 255);
+
+				CVector dCenter = ex.m_pos + thrustDir * dCenterDist;
+				CVector dFront = dCenter - thrustDir * dHalfLen;
+				CVector dRear = dCenter + thrustDir * (dHalfLen * 1.25f);
+
+				RenderBuffer::StartStoring(kDiamondSides * 6, kDiamondSides + 2, &pIdx, &pVert);
+				SetExhaustVertex(&pVert[0], dFront, 255, 225, 165, 0);
+				SetExhaustVertex(&pVert[1], dRear, 255, 175, 95, 0);
+				for(s = 0; s < kDiamondSides; s++){
+					CVector p = dCenter + (ex.m_right * cos6[s] + ex.m_up * sin6[s]) * dRad;
+					SetExhaustVertex(&pVert[2 + s], p, 255, 240, 200, dAlpha);
+				}
+				int32 idxD = 0;
+				for(s = 0; s < kDiamondSides; s++){
+					int32 nextS = (s + 1) % kDiamondSides;
+					pIdx[idxD++] = 0;
+					pIdx[idxD++] = (RwImVertexIndex)(2 + s);
+					pIdx[idxD++] = (RwImVertexIndex)(2 + nextS);
+
+					pIdx[idxD++] = 1;
+					pIdx[idxD++] = (RwImVertexIndex)(2 + nextS);
+					pIdx[idxD++] = (RwImVertexIndex)(2 + s);
+				}
+				RenderBuffer::StopStoring();
+			}
+		}
+	}
+
+	RenderBuffer::RenderStuffInBuffer();
+	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLBACK);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)TRUE);
+
+	NumExhausts = 0;
+}
+#endif
+
+#ifdef FIGHTER_MISSILES
+CFighterMissile CFighterMissiles::aMissiles[MAX_FIGHTER_MISSILES];
+CVehicle *CFighterMissiles::s_pLauncherVeh = nil;
+bool CFighterMissiles::s_bLauncherLoaded = true;
+uint32 CFighterMissiles::s_nLastFireTimeMs = 0;
+
+static void
+DestroyFighterMissileSlot(CFighterMissile &m)
+{
+	if(m.m_pAtomic){
+		RwFrame *frame = RpAtomicGetFrame(m.m_pAtomic);
+		RpAtomicDestroy(m.m_pAtomic);
+		if(frame)
+			RwFrameDestroy(frame);
+		m.m_pAtomic = nil;
+	}
+	if(m.m_nOwnerModelId >= 0){
+		CBaseModelInfo *mi = CModelInfo::GetModelInfo(m.m_nOwnerModelId);
+		if(mi)
+			mi->RemoveRef();
+		m.m_nOwnerModelId = -1;
+	}
+	m.m_bActive = false;
+	m.m_pOwnerVeh = nil;
+	m.m_pOwnerPed = nil;
+}
+
+void
+CFighterMissiles::Init(void)
+{
+	s_pLauncherVeh = nil;
+	s_bLauncherLoaded = true;
+	s_nLastFireTimeMs = 0;
+	for(int32 i = 0; i < MAX_FIGHTER_MISSILES; i++){
+		aMissiles[i].m_bActive = false;
+		aMissiles[i].m_pAtomic = nil;
+		aMissiles[i].m_nOwnerModelId = -1;
+		aMissiles[i].m_pOwnerVeh = nil;
+		aMissiles[i].m_pOwnerPed = nil;
+	}
+}
+
+void
+CFighterMissiles::Shutdown(void)
+{
+	s_pLauncherVeh = nil;
+	s_bLauncherLoaded = true;
+	s_nLastFireTimeMs = 0;
+	for(int32 i = 0; i < MAX_FIGHTER_MISSILES; i++){
+		if(aMissiles[i].m_bActive || aMissiles[i].m_pAtomic)
+			DestroyFighterMissileSlot(aMissiles[i]);
+	}
+}
+
+bool
+CFighterMissiles::SyncLauncher(CVehicle *pVeh, uint32 nowMs, bool *pOutNeedShow)
+{
+	bool needShow = false;
+	if(s_pLauncherVeh != pVeh){
+		s_pLauncherVeh = pVeh;
+		s_bLauncherLoaded = true;
+		s_nLastFireTimeMs = 0;
+		needShow = true;
+	}else if(!s_bLauncherLoaded){
+		if(nowMs < s_nLastFireTimeMs || (nowMs - s_nLastFireTimeMs) >= FIGHTER_MISSILE_RELOAD_MS){
+			s_bLauncherLoaded = true;
+			needShow = true;
+		}
+	}
+	if(pOutNeedShow)
+		*pOutNeedShow = needShow;
+	return s_bLauncherLoaded;
+}
+
+void
+CFighterMissiles::MarkLauncherFired(CVehicle *pVeh, uint32 nowMs)
+{
+	s_pLauncherVeh = pVeh;
+	s_bLauncherLoaded = false;
+	s_nLastFireTimeMs = nowMs;
+}
+
+void
+CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
+	float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed)
+{
+	if(!pSrcAtomic || !pOwnerVeh)
+		return;
+
+	int32 slot = -1;
+	uint32 oldestLaunch = 0xFFFFFFFF;
+	int32 oldestSlot = 0;
+	for(int32 i = 0; i < MAX_FIGHTER_MISSILES; i++){
+		if(!aMissiles[i].m_bActive){
+			slot = i;
+			break;
+		}
+		if(aMissiles[i].m_nLaunchTimeMs < oldestLaunch){
+			oldestLaunch = aMissiles[i].m_nLaunchTimeMs;
+			oldestSlot = i;
+		}
+	}
+	if(slot == -1){
+		slot = oldestSlot;
+		DestroyFighterMissileSlot(aMissiles[slot]);
+	}
+
+	RwFrame *frame = RwFrameCreate();
+	if(!frame)
+		return;
+	RpAtomic *cloned = RpAtomicClone(pSrcAtomic);
+	if(!cloned){
+		RwFrameDestroy(frame);
+		return;
+	}
+
+	CFighterMissile &m = aMissiles[slot];
+	m.m_mat = worldMat;
+	m.m_pos = m.m_mat.GetPosition();
+	m.m_prevPos = m.m_pos;
+	m.m_fwd = initFwd;
+	float fFwdLen = m.m_fwd.Magnitude();
+	if(fFwdLen > 0.001f)
+		m.m_fwd *= (1.0f / fFwdLen);
+	else
+		m.m_fwd = m.m_mat.GetForward();
+
+	CMatrix frameAttach;
+	frameAttach.Attach(RwFrameGetMatrix(frame));
+	frameAttach = m.m_mat;
+	frameAttach.UpdateRW();
+	frameAttach.Detach();
+	RwFrameUpdateObjects(frame);
+
+	RpAtomicSetFrame(cloned, frame);
+	CVisibilityPlugins::SetAtomicRenderCallback(cloned, nil);
+	RpAtomicSetFlags(cloned, rpATOMICRENDER);
+
+	m.m_pAtomic = cloned;
+	m.m_fSpeed = Max(initFwdSpeed, 0.0f) + 0.35f;
+	uint32 now = CTimer::GetTimeInMilliseconds();
+	m.m_nLaunchTimeMs = now;
+	m.m_nExpireTimeMs = now + FIGHTER_MISSILE_LIFETIME_MS;
+	m.m_pOwnerVeh = pOwnerVeh;
+	m.m_pOwnerPed = pOwnerPed;
+	m.m_nOwnerModelId = pOwnerVeh->GetModelIndex();
+	CBaseModelInfo *mi = CModelInfo::GetModelInfo(m.m_nOwnerModelId);
+	if(mi)
+		mi->AddRef();
+	m.m_bActive = true;
+}
+
+void
+CFighterMissiles::Update(void)
+{
+	float dt = CTimer::GetTimeStep();
+	if(dt <= 0.0f)
+		return;
+
+	uint32 now = CTimer::GetTimeInMilliseconds();
+	for(int32 i = 0; i < MAX_FIGHTER_MISSILES; i++){
+		CFighterMissile &m = aMissiles[i];
+		if(!m.m_bActive)
+			continue;
+
+		if(now >= m.m_nExpireTimeMs){
+			DestroyFighterMissileSlot(m);
+			continue;
+		}
+
+		if(m.m_pOwnerVeh && !IsVehiclePointerValid(m.m_pOwnerVeh))
+			m.m_pOwnerVeh = nil;
+		if(m.m_pOwnerPed && !m.m_pOwnerPed->IsPointerValid())
+			m.m_pOwnerPed = nil;
+
+		uint32 elapsed = now - m.m_nLaunchTimeMs;
+		float targetSpeed = Max(FIGHTER_MISSILE_SPEED, m.m_fSpeed);
+		m.m_fSpeed = Min(targetSpeed, m.m_fSpeed + FIGHTER_MISSILE_ACCEL * dt);
+
+		m.m_prevPos = m.m_pos;
+		m.m_pos += m.m_fwd * (m.m_fSpeed * dt);
+		if(elapsed < FIGHTER_MISSILE_DROP_TIME){
+			float dropFrac = 1.0f - ((float)elapsed / (float)FIGHTER_MISSILE_DROP_TIME);
+			m.m_pos.z -= 0.025f * dropFrac * dt;
+		}
+
+#ifdef EXTENDED_AIRSPACE
+		const float fBound = EXTENDED_AIRSPACE_WATER_LIMIT;
+#else
+		const float fBound = 2000.0f;
+#endif
+		if(Abs(m.m_pos.x) > fBound || Abs(m.m_pos.y) > fBound || m.m_pos.z < -200.0f || m.m_pos.z > 10000.0f){
+			DestroyFighterMissileSlot(m);
+			continue;
+		}
+
+		m.m_mat.GetPosition() = m.m_pos;
+		if(m.m_pAtomic){
+			RwFrame *frame = RpAtomicGetFrame(m.m_pAtomic);
+			if(frame){
+				CMatrix frameAttach;
+				frameAttach.Attach(RwFrameGetMatrix(frame));
+				frameAttach = m.m_mat;
+				frameAttach.UpdateRW();
+				frameAttach.Detach();
+				RwFrameUpdateObjects(frame);
+			}
+		}
+
+		// Rocket exhaust trail, glow & smoke
+		CVector prevTail = m.m_prevPos - m.m_fwd * 1.58f;
+		CVector curTail = m.m_pos - m.m_fwd * 1.58f;
+		CParticle::AddParticlesAlongLine(PARTICLE_ROCKET_SMOKE, prevTail, curTail, CVector(0.0f, 0.0f, 0.0f), 0.7f, 0, 0, 0, 2600);
+#ifdef JET_EXHAUST_FX
+		CJetExhausts::Register(curTail, m.m_mat.GetRight(), m.m_fwd, m.m_mat.GetUp(),
+			0.16f, 0.92f, (uint32)(uintptr)&aMissiles[i] + 101);
+#endif
+		CCoronas::RegisterCorona((uint32)(uintptr)&aMissiles[i] + 201, 255, 195, 105, 255,
+			curTail, 0.85f, 800.0f, CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
+			CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
+
+		// Continuous segment collision check after clearing launcher wing
+		bool canCollide = (elapsed >= 80);
+		if(canCollide && m.m_pOwnerVeh){
+			if((m.m_pos - m.m_pOwnerVeh->GetPosition()).MagnitudeSqr() < SQR(14.0f))
+				canCollide = false;
+		}
+
+		if(canCollide){
+			bool bHit = false;
+			CVector hitPos = m.m_pos;
+			CColPoint colPoint;
+			CEntity *pHitEntity = nil;
+
+			CWorld::pIgnoreEntity = m.m_pOwnerVeh;
+			if(CWorld::ProcessLineOfSight(m.m_prevPos, m.m_pos, colPoint, pHitEntity,
+			   true, true, true, true, false, false, false)){
+				hitPos = colPoint.point;
+				bHit = true;
+			}
+			CWorld::pIgnoreEntity = nil;
+
+			if(!bHit){
+				float waterZ = 0.0f;
+				if(CWaterLevel::GetWaterLevelNoWaves(m.m_pos.x, m.m_pos.y, m.m_pos.z, &waterZ) && m.m_pos.z <= waterZ){
+					hitPos.z = waterZ;
+					bHit = true;
+				}
+#ifdef EXTENDED_AIRSPACE
+				else if(m.m_pos.z <= 0.0f && Abs(m.m_pos.x) <= EXTENDED_AIRSPACE_WATER_LIMIT && Abs(m.m_pos.y) <= EXTENDED_AIRSPACE_WATER_LIMIT){
+					hitPos.z = 0.0f;
+					bHit = true;
+				}
+#endif
+			}
+
+			if(!bHit){
+#ifdef AERIAL_TARGETS_EXPANDED
+				CVector aerialHit = m.m_pos;
+				if(CPlane::TestRocketSegmentCollision(m.m_prevPos, m.m_pos, &aerialHit)){
+					hitPos = aerialHit;
+					bHit = true;
+				}else{
+					CVector seg = m.m_pos - m.m_prevPos;
+					float segLen = seg.Magnitude();
+					int32 steps = Clamp((int32)(segLen / 4.0f) + 1, 1, 8);
+					for(int32 s = 1; s <= steps; s++){
+						CVector sample = m.m_prevPos + seg * ((float)s / (float)steps);
+						if(CHeli::TestRocketCollision(&sample)){
+							hitPos = sample;
+							bHit = true;
+							break;
+						}
+					}
+				}
+#else
+				CVector seg = m.m_pos - m.m_prevPos;
+				float segLen = seg.Magnitude();
+				int32 steps = Clamp((int32)(segLen / 4.0f) + 1, 1, 8);
+				for(int32 s = 1; s <= steps; s++){
+					CVector sample = m.m_prevPos + seg * ((float)s / (float)steps);
+					if(CHeli::TestRocketCollision(&sample) || CPlane::TestRocketCollision(&sample)){
+						hitPos = sample;
+						bHit = true;
+						break;
+					}
+				}
+#endif
+			}
+
+			if(bHit){
+				CPed *pShooter = m.m_pOwnerPed ? m.m_pOwnerPed : FindPlayerPed();
+				CExplosion::AddExplosion(nil, pShooter, EXPLOSION_ROCKET, hitPos, 0);
+				DestroyFighterMissileSlot(m);
+			}
+		}
+	}
+}
+
+void
+CFighterMissiles::Render(void)
+{
+	bool bAny = false;
+	for(int32 i = 0; i < MAX_FIGHTER_MISSILES; i++){
+		if(aMissiles[i].m_bActive && aMissiles[i].m_pAtomic){
+			if(!bAny){
+				ActivateDirectional();
+				SetAmbientColours();
+				bAny = true;
+			}
+			RpAtomicRender(aMissiles[i].m_pAtomic);
+		}
+	}
+	if(bAny)
+		ReSetAmbientAndDirectionalColours();
+}
+#endif

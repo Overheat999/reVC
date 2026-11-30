@@ -333,8 +333,10 @@ void CControllerConfigManager::InitDefaultControlConfiguration()
 	SetControllerKeyAssociatedWithAction    (VEHICLE_TURRETRIGHT,                 rsPAD5,     KEYBOARD);
 										    
 	SetControllerKeyAssociatedWithAction    (VEHICLE_TURRETUP,                    rsPADPGUP,  KEYBOARD);
+	SetControllerKeyAssociatedWithAction    (VEHICLE_TURRETUP,                    rsPGUP,     OPTIONAL_EXTRA);
 
 	SetControllerKeyAssociatedWithAction    (VEHICLE_TURRETDOWN,                  rsPADRIGHT, KEYBOARD);
+	SetControllerKeyAssociatedWithAction    (VEHICLE_TURRETDOWN,                  rsPGDN,     OPTIONAL_EXTRA);
 										    
 	SetControllerKeyAssociatedWithAction    (CAMERA_CHANGE_VIEW_ALL_SITUATIONS,   rsHOME,     KEYBOARD);
 	SetControllerKeyAssociatedWithAction    (CAMERA_CHANGE_VIEW_ALL_SITUATIONS,   'V',        OPTIONAL_EXTRA);
@@ -841,13 +843,13 @@ void CControllerConfigManager::AffectControllerStateOn_ButtonDown_Driving(int32 
 	{
 		if (isDodo == true)
 		{
-			if (state.LeftStickY == -128 || m_aSimCheckers[SIM_Y1][type]) // BUG: should be SIM_Y2. SIM_Y1 it's DPAD
+			if (state.LeftStickY == 128 || m_aSimCheckers[SIM_Y1][type]) // BUG: should be SIM_Y2. SIM_Y1 it's DPAD
 			{
 				state.LeftStickY = 0;
 				m_aSimCheckers[SIM_Y2][type] = true;
 			}
 			else
-				state.LeftStickY = 128;
+				state.LeftStickY = -128;
 		}
 
 		else if (state.RightStickY == -128 || m_aSimCheckers[SIM_Y2][type])
@@ -865,13 +867,13 @@ void CControllerConfigManager::AffectControllerStateOn_ButtonDown_Driving(int32 
 	{
 		if (isDodo == true)
 		{
-			if (state.LeftStickY == 128 || m_aSimCheckers[SIM_Y1][type]) // BUG: should be SIM_Y2. SIM_Y1 it's DPAD
+			if (state.LeftStickY == -128 || m_aSimCheckers[SIM_Y1][type]) // BUG: should be SIM_Y2. SIM_Y1 it's DPAD
 			{
 				state.LeftStickY = 0;
 				m_aSimCheckers[SIM_Y2][type] = true;
 			}
 			else
-				state.LeftStickY = -128;
+				state.LeftStickY = 128;
 		}
 
 		else if (state.RightStickY == 128 || m_aSimCheckers[SIM_Y2][type])

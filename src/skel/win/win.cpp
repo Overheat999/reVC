@@ -15,6 +15,7 @@
 #include <shlobj.h>
 
 #include <dbt.h>
+#include <dbghelp.h>
 
 #pragma warning( push )
 #pragma warning( disable : 4005)
@@ -37,6 +38,7 @@
 #pragma comment( lib, "dxguid.lib" )
 #pragma comment( lib, "strmiids.lib" )
 #pragma comment( lib, "dinput8.lib" )
+#pragma comment( lib, "dbghelp.lib" )
 
 #define WITHD3D
 #define WITHDINPUT
@@ -93,6 +95,12 @@ static psGlobalType PsGlobal;
 #include "PCSave.h"
 #include "AnimViewer.h"
 #include "MemoryMgr.h"
+#include "Camera.h"
+#include "Timecycle.h"
+#include "World.h"
+#include "Vehicle.h"
+#include "PlayerPed.h"
+#include "Draw.h"
 
 #ifdef PS2_MENU
 #include "MemoryCard.h"
@@ -2004,6 +2012,266 @@ void HandleExit()
 	}
 }
  
+static const char *
+GetExceptionCodeName(DWORD code)
+{
+	switch(code){
+	case EXCEPTION_ACCESS_VIOLATION:         return "EXCEPTION_ACCESS_VIOLATION";
+	case EXCEPTION_ARRAY_BOUNDS_EXCEEDED:    return "EXCEPTION_ARRAY_BOUNDS_EXCEEDED";
+	case EXCEPTION_BREAKPOINT:               return "EXCEPTION_BREAKPOINT";
+	case EXCEPTION_DATATYPE_MISALIGNMENT:    return "EXCEPTION_DATATYPE_MISALIGNMENT";
+	case EXCEPTION_FLT_DENORMAL_OPERAND:     return "EXCEPTION_FLT_DENORMAL_OPERAND";
+	case EXCEPTION_FLT_DIVIDE_BY_ZERO:       return "EXCEPTION_FLT_DIVIDE_BY_ZERO";
+	case EXCEPTION_FLT_INVALID_OPERATION:    return "EXCEPTION_FLT_INVALID_OPERATION";
+	case EXCEPTION_FLT_OVERFLOW:             return "EXCEPTION_FLT_OVERFLOW";
+	case EXCEPTION_ILLEGAL_INSTRUCTION:      return "EXCEPTION_ILLEGAL_INSTRUCTION";
+	case EXCEPTION_IN_PAGE_ERROR:            return "EXCEPTION_IN_PAGE_ERROR";
+	case EXCEPTION_INT_DIVIDE_BY_ZERO:       return "EXCEPTION_INT_DIVIDE_BY_ZERO";
+	case EXCEPTION_INT_OVERFLOW:             return "EXCEPTION_INT_OVERFLOW";
+	case EXCEPTION_PRIV_INSTRUCTION:         return "EXCEPTION_PRIV_INSTRUCTION";
+	case EXCEPTION_STACK_OVERFLOW:           return "EXCEPTION_STACK_OVERFLOW";
+	default:                                 return "UNKNOWN_EXCEPTION";
+	}
+}
+
+static void
+WriteCrashGameTelemetry(FILE *fp)
+{
+	__try{
+		fprintf(fp, "\n=== Game Telemetry ===\n");
+		fprintf(fp, "Level: %d | GameState: %u | TimeMs: %u | Frame: %u\n",
+			(int)CGame::currLevel, (unsigned int)gGameState,
+			CTimer::GetTimeInMilliseconds(), CTimer::GetFrameCounter());
+
+		CVector camPos = TheCamera.GetPosition();
+		fprintf(fp, "Camera Pos: (%.2f, %.2f, %.2f) | FarClip: %.2f | FOV: %.2f\n",
+			camPos.x, camPos.y, camPos.z, CTimeCycle::GetFarClip(), CDraw::GetFOV());
+
+		CPlayerPed *pPed = FindPlayerPed();
+		if(pPed){
+			CVector pedPos = pPed->GetPosition();
+			fprintf(fp, "Player Pos: (%.2f, %.2f, %.2f) | Health: %.1f\n",
+				pedPos.x, pedPos.y, pedPos.z, pPed->m_fHealth);
+		}
+
+		CVehicle *pVeh = FindPlayerVehicle();
+		if(pVeh){
+			CVector vehPos = pVeh->GetPosition();
+			CVector vehVel = pVeh->m_vecMoveSpeed;
+			fprintf(fp, "Vehicle Model: %d | Type: %d | Status: %d | InWater: %d | Health: %.1f\n",
+				(int)pVeh->GetModelIndex(), (int)pVeh->m_vehType, (int)pVeh->GetStatus(),
+				(int)pVeh->bIsInWater, pVeh->m_fHealth);
+			fprintf(fp, "Vehicle Pos: (%.2f, %.2f, %.2f) | Vel: (%.3f, %.3f, %.3f) | Speed: %.3f\n",
+				vehPos.x, vehPos.y, vehPos.z, vehVel.x, vehVel.y, vehVel.z, vehVel.Magnitude());
+		}else{
+			fprintf(fp, "Vehicle: None (On Foot)\n");
+		}
+	}__except(EXCEPTION_EXECUTE_HANDLER){
+		fprintf(fp, "Game Telemetry: <unavailable due to secondary fault>\n");
+	}
+}
+
+static LONG WINAPI
+ReVCCrashHandler(EXCEPTION_POINTERS *pExceptionInfo)
+{
+	static volatile LONG s_inCrashHandler = 0;
+	if(InterlockedExchange(&s_inCrashHandler, 1) != 0)
+		return EXCEPTION_EXECUTE_HANDLER;
+
+	char szExePath[MAX_PATH];
+	char szExeDir[MAX_PATH];
+	char szLogPath[MAX_PATH];
+	char szDmpPath[MAX_PATH];
+
+	szExePath[0] = '\0';
+	GetModuleFileNameA(NULL, szExePath, MAX_PATH);
+	lstrcpynA(szExeDir, szExePath, MAX_PATH);
+	char *pLastSlash = strrchr(szExeDir, '\\');
+	if(!pLastSlash) pLastSlash = strrchr(szExeDir, '/');
+	if(pLastSlash)
+		*(pLastSlash + 1) = '\0';
+	else
+		lstrcpynA(szExeDir, ".\\", MAX_PATH);
+
+	_snprintf(szLogPath, sizeof(szLogPath), "%sreVC_crash.log", szExeDir);
+	szLogPath[sizeof(szLogPath) - 1] = '\0';
+	_snprintf(szDmpPath, sizeof(szDmpPath), "%sreVC_crash.dmp", szExeDir);
+	szDmpPath[sizeof(szDmpPath) - 1] = '\0';
+
+	SYSTEMTIME st;
+	GetLocalTime(&st);
+
+	FILE *fp = fopen(szLogPath, "w");
+	char szTopFrame[512];
+	lstrcpynA(szTopFrame, "Unknown", sizeof(szTopFrame));
+
+	if(fp){
+		setvbuf(fp, NULL, _IONBF, 0);
+
+		PEXCEPTION_RECORD pRec = pExceptionInfo->ExceptionRecord;
+		PCONTEXT pCtx = pExceptionInfo->ContextRecord;
+
+		fprintf(fp, "=== reVC Crash Report ===\n");
+		fprintf(fp, "Time: %04d-%02d-%02d %02d:%02d:%02d.%03d\n",
+			st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+		fprintf(fp, "Exception: 0x%08lX (%s)\n",
+			pRec->ExceptionCode, GetExceptionCodeName(pRec->ExceptionCode));
+		fprintf(fp, "Fault Address: 0x%p\n", pRec->ExceptionAddress);
+
+		HMODULE hFaultMod = NULL;
+		if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			(LPCSTR)pRec->ExceptionAddress, &hFaultMod) && hFaultMod){
+			char szModPath[MAX_PATH];
+			szModPath[0] = '\0';
+			GetModuleFileNameA(hFaultMod, szModPath, MAX_PATH);
+			const char *pModName = strrchr(szModPath, '\\');
+			pModName = pModName ? (pModName + 1) : szModPath;
+			ULONG_PTR offset = (ULONG_PTR)pRec->ExceptionAddress - (ULONG_PTR)hFaultMod;
+			fprintf(fp, "Module: %s + 0x%llX\n", pModName, (unsigned long long)offset);
+		}
+
+		if((pRec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION || pRec->ExceptionCode == EXCEPTION_IN_PAGE_ERROR) &&
+		   pRec->NumberParameters >= 2){
+			const char *op = "ACCESS";
+			if(pRec->ExceptionInformation[0] == 0) op = "READ";
+			else if(pRec->ExceptionInformation[0] == 1) op = "WRITE";
+			else if(pRec->ExceptionInformation[0] == 8) op = "DEP";
+			fprintf(fp, "Violation: %s at address 0x%llX\n",
+				op, (unsigned long long)pRec->ExceptionInformation[1]);
+		}
+
+		if(pCtx){
+#ifdef _WIN64
+			fprintf(fp, "\n=== Registers (x64) ===\n");
+			fprintf(fp, "RIP=%016llX RSP=%016llX RBP=%016llX\n", pCtx->Rip, pCtx->Rsp, pCtx->Rbp);
+			fprintf(fp, "RAX=%016llX RBX=%016llX RCX=%016llX RDX=%016llX\n", pCtx->Rax, pCtx->Rbx, pCtx->Rcx, pCtx->Rdx);
+			fprintf(fp, "RSI=%016llX RDI=%016llX R8 =%016llX R9 =%016llX\n", pCtx->Rsi, pCtx->Rdi, pCtx->R8, pCtx->R9);
+			fprintf(fp, "R10=%016llX R11=%016llX R12=%016llX R13=%016llX\n", pCtx->R10, pCtx->R11, pCtx->R12, pCtx->R13);
+			fprintf(fp, "R14=%016llX R15=%016llX EFlags=%08lX\n", pCtx->R14, pCtx->R15, pCtx->EFlags);
+#else
+			fprintf(fp, "\n=== Registers (x86) ===\n");
+			fprintf(fp, "EIP=%08lX ESP=%08lX EBP=%08lX\n", pCtx->Eip, pCtx->Esp, pCtx->Ebp);
+			fprintf(fp, "EAX=%08lX EBX=%08lX ECX=%08lX EDX=%08lX\n", pCtx->Eax, pCtx->Ebx, pCtx->Ecx, pCtx->Edx);
+#endif
+		}
+		fflush(fp);
+
+		WriteCrashGameTelemetry(fp);
+		fflush(fp);
+
+		fprintf(fp, "\n=== Call Stack ===\n");
+		HANDLE hProc = GetCurrentProcess();
+		HANDLE hThread = GetCurrentThread();
+		SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+		BOOL bSymInit = SymInitialize(hProc, szExeDir, TRUE);
+
+		if(pCtx){
+			CONTEXT ctxCopy = *pCtx;
+			STACKFRAME64 frame;
+			memset(&frame, 0, sizeof(frame));
+#ifdef _WIN64
+			DWORD machineType = IMAGE_FILE_MACHINE_AMD64;
+			frame.AddrPC.Offset    = ctxCopy.Rip;
+			frame.AddrFrame.Offset = ctxCopy.Rbp;
+			frame.AddrStack.Offset = ctxCopy.Rsp;
+#else
+			DWORD machineType = IMAGE_FILE_MACHINE_I386;
+			frame.AddrPC.Offset    = ctxCopy.Eip;
+			frame.AddrFrame.Offset = ctxCopy.Ebp;
+			frame.AddrStack.Offset = ctxCopy.Esp;
+#endif
+			frame.AddrPC.Mode    = AddrModeFlat;
+			frame.AddrFrame.Mode = AddrModeFlat;
+			frame.AddrStack.Mode = AddrModeFlat;
+
+			BYTE symBuf[sizeof(SYMBOL_INFO) + 512];
+			for(int f = 0; f < 32; f++){
+				if(!StackWalk64(machineType, hProc, hThread, &frame, &ctxCopy, NULL, SymFunctionTableAccess64, SymGetModuleBase64, NULL))
+					break;
+				if(frame.AddrPC.Offset == 0)
+					break;
+
+				char szFrameLine[512];
+				szFrameLine[0] = '\0';
+
+				const char *pModName = "?";
+				char szModFile[MAX_PATH];
+				DWORD64 modBase = SymGetModuleBase64(hProc, frame.AddrPC.Offset);
+				if(modBase && GetModuleFileNameA((HMODULE)(ULONG_PTR)modBase, szModFile, MAX_PATH)){
+					const char *pSlash = strrchr(szModFile, '\\');
+					pModName = pSlash ? (pSlash + 1) : szModFile;
+				}
+
+				if(bSymInit){
+					PSYMBOL_INFO pSym = (PSYMBOL_INFO)symBuf;
+					memset(symBuf, 0, sizeof(symBuf));
+					pSym->SizeOfStruct = sizeof(SYMBOL_INFO);
+					pSym->MaxNameLen = 511;
+					DWORD64 symDisp = 0;
+
+					IMAGEHLP_LINE64 lineInfo;
+					memset(&lineInfo, 0, sizeof(lineInfo));
+					lineInfo.SizeOfStruct = sizeof(IMAGEHLP_LINE64);
+					DWORD lineDisp = 0;
+
+					if(SymFromAddr(hProc, frame.AddrPC.Offset, &symDisp, pSym)){
+						if(SymGetLineFromAddr64(hProc, frame.AddrPC.Offset, &lineDisp, &lineInfo) && lineInfo.FileName){
+							_snprintf(szFrameLine, sizeof(szFrameLine), "%s!%s + 0x%llX (%s:%lu)",
+								pModName, pSym->Name, (unsigned long long)symDisp,
+								lineInfo.FileName, (unsigned long)lineInfo.LineNumber);
+						}else{
+							_snprintf(szFrameLine, sizeof(szFrameLine), "%s!%s + 0x%llX",
+								pModName, pSym->Name, (unsigned long long)symDisp);
+						}
+					}else{
+						_snprintf(szFrameLine, sizeof(szFrameLine), "%s + 0x%llX",
+							pModName, (unsigned long long)(frame.AddrPC.Offset - modBase));
+					}
+				}else{
+					_snprintf(szFrameLine, sizeof(szFrameLine), "%s + 0x%llX",
+						pModName, (unsigned long long)(frame.AddrPC.Offset - modBase));
+				}
+				szFrameLine[sizeof(szFrameLine) - 1] = '\0';
+
+				fprintf(fp, "#%02d 0x%016llX %s\n", f, (unsigned long long)frame.AddrPC.Offset, szFrameLine);
+				fflush(fp);
+				if(f == 0)
+					lstrcpynA(szTopFrame, szFrameLine, sizeof(szTopFrame));
+			}
+		}
+
+		if(bSymInit)
+			SymCleanup(hProc);
+
+		fflush(fp);
+		fclose(fp);
+	}
+
+	HANDLE hDumpFile = CreateFileA(szDmpPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	if(hDumpFile != INVALID_HANDLE_VALUE){
+		MINIDUMP_EXCEPTION_INFORMATION mei;
+		mei.ThreadId = GetCurrentThreadId();
+		mei.ExceptionPointers = pExceptionInfo;
+		mei.ClientPointers = FALSE;
+		MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), hDumpFile,
+			(MINIDUMP_TYPE)(MiniDumpWithDataSegs | MiniDumpWithIndirectlyReferencedMemory),
+			&mei, NULL, NULL);
+		CloseHandle(hDumpFile);
+	}
+
+	if(PSGLOBAL(window))
+		ShowWindow(PSGLOBAL(window), SW_MINIMIZE);
+
+	char szMsg[1024];
+	_snprintf(szMsg, sizeof(szMsg),
+		"reVC crashed (0x%08lX).\n\nTop frame:\n%s\n\nCrash log saved to:\n%s\n\nMinidump saved to:\n%s",
+		pExceptionInfo->ExceptionRecord->ExceptionCode, szTopFrame, szLogPath, szDmpPath);
+	szMsg[sizeof(szMsg) - 1] = '\0';
+	MessageBoxA(NULL, szMsg, "reVC Crash Reporter", MB_OK | MB_ICONERROR | MB_TOPMOST);
+
+	return EXCEPTION_EXECUTE_HANDLER;
+}
+
 /*
  *****************************************************************************
  */
@@ -2017,6 +2285,7 @@ WinMain(HINSTANCE instance,
 	RwV2d pos;
 	RwInt32 argc, i;
 	RwChar **argv;
+	SetUnhandledExceptionFilter(ReVCCrashHandler);
 	SystemParametersInfo(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, nil, SPIF_SENDCHANGE);
 
 #ifndef MASTER
@@ -2111,6 +2380,7 @@ WinMain(HINSTANCE instance,
 
 		return FALSE;
 	}
+	SetUnhandledExceptionFilter(ReVCCrashHandler);
 
 	/* 
 	 * Parse command line parameters (except program name) one at 

@@ -328,6 +328,10 @@ public:
 	bool IsBike(void) { return m_vehType == VEHICLE_TYPE_BIKE; }
 
 	void FlyingControl(eFlightModel flightModel);
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	static float GetAceCombatThrottle(const CVehicle *pVeh);
+	static void ResetAceCombatState(void);
+#endif
 	bool DoBladeCollision(CVector pos, CMatrix &matrix, int16 rotorType, float radius, float damageMult);
 	bool BladeColSectorList(CPtrList &list, CColModel &rotorColModel, CMatrix &matrix, int16 rotorType, float damageMult);
 

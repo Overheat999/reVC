@@ -20,10 +20,17 @@ uint32 projectileInUse;
 CProjectileInfo gaProjectileInfo[NUM_PROJECTILES];
 CProjectile *CProjectileInfo::ms_apProjectile[NUM_PROJECTILES];
 
+#ifdef EXTENDED_AIRSPACE
+#define PROJECTILE_BOUNDARY_MIN_X -EXTENDED_AIRSPACE_LIMIT
+#define PROJECTILE_BOUNDARY_MAX_X  EXTENDED_AIRSPACE_LIMIT
+#define PROJECTILE_BOUNDARY_MIN_Y -EXTENDED_AIRSPACE_LIMIT
+#define PROJECTILE_BOUNDARY_MAX_Y  EXTENDED_AIRSPACE_LIMIT
+#else
 #define PROJECTILE_BOUNDARY_MIN_X -2390.0f
 #define PROJECTILE_BOUNDARY_MAX_X 1590.0f
 #define PROJECTILE_BOUNDARY_MIN_Y -1990.0f
 #define PROJECTILE_BOUNDARY_MAX_Y 1990.0f
+#endif
 
 void
 CProjectileInfo::Initialise()
@@ -310,11 +317,27 @@ CProjectileInfo::Update()
 			if (gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_ROCKET) {
 				CVector pos = ms_apProjectile[i]->GetPosition();
 				CWorld::pIgnoreEntity = ms_apProjectile[i];
+#ifdef AERIAL_TARGETS_EXPANDED
+				bool bWorldHit = ms_apProjectile[i]->bHasCollided
+					|| !CWorld::GetIsLineOfSightClear(gaProjectileInfo[i].m_vecPos, pos, true, true, true, true, false, false);
+				bool bAerialHit = false;
+				if (!bWorldHit) {
+					CVector aerialHitPos = pos;
+					bAerialHit = CHeli::TestRocketCollision(&pos)
+						|| CPlane::TestRocketSegmentCollision(gaProjectileInfo[i].m_vecPos, pos, &aerialHitPos);
+					if (bAerialHit)
+						ms_apProjectile[i]->GetMatrix().GetPosition() = aerialHitPos;
+				}
+				if (bWorldHit || bAerialHit) {
+					RemoveProjectile(&gaProjectileInfo[i], ms_apProjectile[i]);
+				}
+#else
 				if (ms_apProjectile[i]->bHasCollided
 					|| !CWorld::GetIsLineOfSightClear(gaProjectileInfo[i].m_vecPos, pos, true, true, true, true, false, false)
 					|| CHeli::TestRocketCollision(&pos) || CPlane::TestRocketCollision(&pos)) {
 					RemoveProjectile(&gaProjectileInfo[i], ms_apProjectile[i]);
 				}
+#endif
 				CWorld::pIgnoreEntity = nil;
 				ms_apProjectile[i]->m_vecMoveSpeed *= 1.07f;
 

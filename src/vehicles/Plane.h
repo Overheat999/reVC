@@ -66,6 +66,8 @@ public:
 	static void RemoveTemporaryPlanes(void);
 	static void UpdatePlanes(void);
 	static bool TestRocketCollision(CVector *rocketPos);
+	static bool TestRocketSegmentCollision(const CVector &p0, const CVector &p1, CVector *pOutHit);
+	static void TestFighterCollision(CVehicle *pFighter);
 	static void CreateIncomingCesna(void);
 	static void CreateDropOffCesna(void);
 	static const CVector FindDrugPlaneCoordinates(void);

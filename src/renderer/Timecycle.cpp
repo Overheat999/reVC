@@ -493,6 +493,22 @@ CTimeCycle::Update(void)
 	if(TheCamera.m_BlurType == MOTION_BLUR_NONE || TheCamera.m_BlurType == MOTION_BLUR_LIGHT_SCENE)
 		TheCamera.SetMotionBlur(m_fCurrentBlurRed, m_fCurrentBlurGreen, m_fCurrentBlurBlue, 5, MOTION_BLUR_LIGHT_SCENE);
 
+#ifdef EXTENDED_AIRSPACE
+	{
+		float fCamZ = TheCamera.GetPosition().z;
+		if(fCamZ > 50.0f){
+			float fExtraClip = (fCamZ - 50.0f) * 6.0f;
+			float fTargetClip = Clamp(m_fCurrentFarClip + fExtraClip, m_fCurrentFarClip, 22000.0f);
+			float fAltBlend = Clamp((fCamZ - 50.0f) / 1000.0f, 0.0f, 1.0f);
+			m_fCurrentFarClip = Max(m_fCurrentFarClip, fTargetClip);
+			m_fCurrentFogStart = Max(m_fCurrentFogStart, m_fCurrentFarClip * (0.30f + 0.35f * fAltBlend));
+		}else if(Abs(TheCamera.GetPosition().x) > 2000.0f || Abs(TheCamera.GetPosition().y) > 2000.0f){
+			m_fCurrentFarClip = Max(m_fCurrentFarClip, 3500.0f);
+			m_fCurrentFogStart = Max(m_fCurrentFogStart, m_fCurrentFarClip * 0.35f);
+		}
+	}
+#endif
+
 	m_nCurrentFogColourRed = (m_nCurrentSkyTopRed + 2*m_nCurrentSkyBottomRed) / 3;
 	m_nCurrentFogColourGreen = (m_nCurrentSkyTopGreen + 2*m_nCurrentSkyBottomGreen) / 3;
 	m_nCurrentFogColourBlue = (m_nCurrentSkyTopBlue + 2*m_nCurrentSkyBottomBlue) / 3;

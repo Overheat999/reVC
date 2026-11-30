@@ -182,6 +182,13 @@ CWorld::ProcessLineOfSight(const CVector &point1, const CVector &point2, CColPoi
 	xend = GetSectorIndexX(point2.x);
 	yend = GetSectorIndexY(point2.y);
 
+#ifdef EXTENDED_AIRSPACE
+	xstart = Clamp(xstart, 0, NUMSECTORS_X - 1);
+	xend = Clamp(xend, 0, NUMSECTORS_X - 1);
+	ystart = Clamp(ystart, 0, NUMSECTORS_Y - 1);
+	yend = Clamp(yend, 0, NUMSECTORS_Y - 1);
+#endif
+
 #define LOSARGS                                                                                                        \
 	CColLine(point1, point2), point, dist, entity, checkBuildings, checkVehicles, checkPeds, checkObjects,         \
 	    checkDummies, ignoreSeeThrough, ignoreSomeObjects, ignoreShootThrough
@@ -210,6 +217,9 @@ CWorld::ProcessLineOfSight(const CVector &point1, const CVector &point2, CColPoi
 
 			y1 = ystart;
 			y2 = GetSectorIndexY((GetWorldX(xstart + 1) - point1.x) * m + point1.y);
+#ifdef EXTENDED_AIRSPACE
+			y2 = Clamp(y2, 0, NUMSECTORS_Y - 1);
+#endif
 			if(y1 < y2)
 				for(y = y1; y <= y2; y++) ProcessLineOfSightSector(*GetSector(xstart, y), LOSARGS);
 			else
@@ -218,6 +228,9 @@ CWorld::ProcessLineOfSight(const CVector &point1, const CVector &point2, CColPoi
 			for(x = xstart + 1; x < xend; x++) {
 				y1 = y2;
 				y2 = GetSectorIndexY((GetWorldX(x + 1) - point1.x) * m + point1.y);
+#ifdef EXTENDED_AIRSPACE
+				y2 = Clamp(y2, 0, NUMSECTORS_Y - 1);
+#endif
 				if(y1 < y2)
 					for(y = y1; y <= y2; y++) ProcessLineOfSightSector(*GetSector(x, y), LOSARGS);
 				else
@@ -236,6 +249,9 @@ CWorld::ProcessLineOfSight(const CVector &point1, const CVector &point2, CColPoi
 
 			y1 = ystart;
 			y2 = GetSectorIndexY((GetWorldX(xstart) - point1.x) * m + point1.y);
+#ifdef EXTENDED_AIRSPACE
+			y2 = Clamp(y2, 0, NUMSECTORS_Y - 1);
+#endif
 			if(y1 < y2)
 				for(y = y1; y <= y2; y++) ProcessLineOfSightSector(*GetSector(xstart, y), LOSARGS);
 			else
@@ -244,6 +260,9 @@ CWorld::ProcessLineOfSight(const CVector &point1, const CVector &point2, CColPoi
 			for(x = xstart - 1; x > xend; x--) {
 				y1 = y2;
 				y2 = GetSectorIndexY((GetWorldX(x) - point1.x) * m + point1.y);
+#ifdef EXTENDED_AIRSPACE
+				y2 = Clamp(y2, 0, NUMSECTORS_Y - 1);
+#endif
 				if(y1 < y2)
 					for(y = y1; y <= y2; y++) ProcessLineOfSightSector(*GetSector(x, y), LOSARGS);
 				else
@@ -495,6 +514,13 @@ CWorld::GetIsLineOfSightClear(const CVector &point1, const CVector &point2, bool
 	xend = GetSectorIndexX(point2.x);
 	yend = GetSectorIndexY(point2.y);
 
+#ifdef EXTENDED_AIRSPACE
+	xstart = Clamp(xstart, 0, NUMSECTORS_X - 1);
+	xend = Clamp(xend, 0, NUMSECTORS_X - 1);
+	ystart = Clamp(ystart, 0, NUMSECTORS_Y - 1);
+	yend = Clamp(yend, 0, NUMSECTORS_Y - 1);
+#endif
+
 #define LOSARGS                                                                                                        \
 	CColLine(point1, point2), checkBuildings, checkVehicles, checkPeds, checkObjects, checkDummies,                \
 	    ignoreSeeThrough, ignoreSomeObjects
@@ -527,6 +553,9 @@ CWorld::GetIsLineOfSightClear(const CVector &point1, const CVector &point2, bool
 
 			y1 = ystart;
 			y2 = GetSectorIndexY((GetWorldX(xstart + 1) - point1.x) * m + point1.y);
+#ifdef EXTENDED_AIRSPACE
+			y2 = Clamp(y2, 0, NUMSECTORS_Y - 1);
+#endif
 			if(y1 < y2) {
 				for(y = y1; y <= y2; y++)
 					if(!GetIsLineOfSightSectorClear(*GetSector(xstart, y), LOSARGS)) return false;
@@ -538,6 +567,9 @@ CWorld::GetIsLineOfSightClear(const CVector &point1, const CVector &point2, bool
 			for(x = xstart + 1; x < xend; x++) {
 				y1 = y2;
 				y2 = GetSectorIndexY((GetWorldX(x + 1) - point1.x) * m + point1.y);
+#ifdef EXTENDED_AIRSPACE
+				y2 = Clamp(y2, 0, NUMSECTORS_Y - 1);
+#endif
 				if(y1 < y2) {
 					for(y = y1; y <= y2; y++)
 						if(!GetIsLineOfSightSectorClear(*GetSector(x, y), LOSARGS))
@@ -564,6 +596,9 @@ CWorld::GetIsLineOfSightClear(const CVector &point1, const CVector &point2, bool
 
 			y1 = ystart;
 			y2 = GetSectorIndexY((GetWorldX(xstart) - point1.x) * m + point1.y);
+#ifdef EXTENDED_AIRSPACE
+			y2 = Clamp(y2, 0, NUMSECTORS_Y - 1);
+#endif
 			if(y1 < y2) {
 				for(y = y1; y <= y2; y++)
 					if(!GetIsLineOfSightSectorClear(*GetSector(xstart, y), LOSARGS)) return false;
@@ -575,6 +610,9 @@ CWorld::GetIsLineOfSightClear(const CVector &point1, const CVector &point2, bool
 			for(x = xstart - 1; x > xend; x--) {
 				y1 = y2;
 				y2 = GetSectorIndexY((GetWorldX(x) - point1.x) * m + point1.y);
+#ifdef EXTENDED_AIRSPACE
+				y2 = Clamp(y2, 0, NUMSECTORS_Y - 1);
+#endif
 				if(y1 < y2) {
 					for(y = y1; y <= y2; y++)
 						if(!GetIsLineOfSightSectorClear(*GetSector(x, y), LOSARGS))

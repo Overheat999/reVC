@@ -7,6 +7,7 @@
 #include "Vehicle.h"
 #include "Bike.h"
 #include "Automobile.h"
+#include "Boat.h"
 #include "Pools.h"
 #include "HandlingMgr.h"
 #include "CarCtrl.h"
@@ -267,11 +268,330 @@ CVehicle::GetHeightAboveRoad(void)
 	return -1.0f * GetColModel()->boundingBox.min.z;
 }
 
+#ifdef EXTENDED_AIRSPACE
+static void
+ApplyAirspaceSoftBoundary(CVehicle *pVeh)
+{
+	if(pVeh->GetStatus() != STATUS_PLAYER && pVeh->GetStatus() != STATUS_PLAYER_REMOTE)
+		return;
+
+	const float fSoftStart = EXTENDED_AIRSPACE_LIMIT - 800.0f;
+	const float fZoneWidth = 800.0f;
+	float fExcessX = 0.0f;
+	float fExcessY = 0.0f;
+	CVector pos = pVeh->GetPosition();
+
+	if(pos.x > fSoftStart)
+		fExcessX = pos.x - fSoftStart;
+	else if(pos.x < -fSoftStart)
+		fExcessX = pos.x + fSoftStart;
+
+	if(pos.y > fSoftStart)
+		fExcessY = pos.y - fSoftStart;
+	else if(pos.y < -fSoftStart)
+		fExcessY = pos.y + fSoftStart;
+
+	if(fExcessX == 0.0f && fExcessY == 0.0f)
+		return;
+
+	CVector vecInward(-fExcessX, -fExcessY, 0.0f);
+	float fExcess = vecInward.Magnitude();
+	if(fExcess <= 0.001f)
+		return;
+	vecInward *= (1.0f / fExcess);
+
+	float t = Clamp(fExcess / fZoneWidth, 0.0f, 1.5f);
+	float fOutSpeed = -DotProduct(pVeh->m_vecMoveSpeed, vecInward);
+	if(fOutSpeed > 0.0f){
+		float fDamp = Clamp(0.04f * t * CTimer::GetTimeStep(), 0.0f, 0.5f);
+		pVeh->m_vecMoveSpeed += vecInward * (fOutSpeed * fDamp);
+	}
+
+	pVeh->ApplyMoveForce(vecInward * ((0.008f * t + 0.025f * t * t) * pVeh->m_fMass * CTimer::GetTimeStep()));
+
+	CVector vecFwdHoriz(pVeh->GetForward().x, pVeh->GetForward().y, 0.0f);
+	float fFwdLen = vecFwdHoriz.Magnitude();
+	if(fFwdLen > 0.05f){
+		vecFwdHoriz *= (1.0f / fFwdLen);
+		CVector vecCross = CrossProduct(vecFwdHoriz, vecInward);
+		float fHeadingDot = DotProduct(vecFwdHoriz, vecInward);
+		float fTurnAmount = vecCross.z;
+		if(fHeadingDot < 0.0f && Abs(fTurnAmount) < 0.25f)
+			fTurnAmount = (fTurnAmount >= 0.0f) ? 0.25f : -0.25f;
+		pVeh->m_vecTurnSpeed.z += fTurnAmount * (0.012f * t) * CTimer::GetTimeStep();
+	}
+}
+#endif
+
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+static CVehicle *s_pLastAceVeh = NULL;
+static float s_fAceThrottle = 0.35f;
+
+float
+CVehicle::GetAceCombatThrottle(const CVehicle *pVeh)
+{
+	if(!pVeh)
+		return 0.0f;
+	if(pVeh == s_pLastAceVeh)
+		return s_fAceThrottle;
+	if(pVeh->bEngineOn)
+		return 0.45f;
+	return 0.0f;
+}
+
+void
+CVehicle::ResetAceCombatState(void)
+{
+	s_pLastAceVeh = NULL;
+	s_fAceThrottle = 0.35f;
+}
+
+static void
+AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
+{
+	if(pVeh->GetStatus() != STATUS_PLAYER && pVeh->GetStatus() != STATUS_PLAYER_REMOTE)
+		return;
+
+	float dt = CTimer::GetTimeStep();
+	if(dt <= 0.0f)
+		return;
+
+	CPad *pad = CPad::GetPad(0);
+
+	// 1. Expert Controls 3-Axis + Throttle/Airbrake input mapping (Keyboard + XInput)
+	float fThrottleInput = Clamp(pad->GetAccelerate() / 255.0f, 0.0f, 1.0f);
+	float fBrakeInput = Clamp(pad->GetBrake() / 255.0f, 0.0f, 1.0f);
+	float fRollInput = Clamp(pad->GetSteeringLeftRight() / 128.0f, -1.0f, 1.0f);
+
+	float fPitchInput = Clamp(pad->GetSteeringUpDown() / 128.0f, -1.0f, 1.0f);
+#ifdef FREE_CAM
+	if(!CCamera::bFreeCam || !CPad::IsAffectedByController)
+#endif
+	{
+		if(Abs(pad->GetCarGunUpDown()) > 1)
+			fPitchInput = Clamp(-pad->GetCarGunUpDown() / 128.0f, -1.0f, 1.0f);
+	}
+#ifdef INVERT_FLIGHT_PITCH
+	float fPitchCmd = fPitchInput;
+#else
+	float fPitchCmd = -fPitchInput;
+#endif
+
+	float fYawInput = 0.0f;
+	if(pad->GetLookLeft())
+		fYawInput = -1.0f;
+	else if(pad->GetLookRight())
+		fYawInput = 1.0f;
+#ifdef XINPUT
+	if(fYawInput == 0.0f && CPad::IsAffectedByController){
+		if(pad->NewState.LeftShoulder1 && !pad->NewState.RightShoulder1)
+			fYawInput = -1.0f;
+		else if(pad->NewState.RightShoulder1 && !pad->NewState.LeftShoulder1)
+			fYawInput = 1.0f;
+	}
+#endif
+#ifdef FREE_CAM
+	if(fYawInput == 0.0f && (!CCamera::bFreeCam || !CPad::IsAffectedByController))
+#else
+	if(fYawInput == 0.0f)
+#endif
+	{
+		if(Abs(pad->GetCarGunLeftRight()) > 1)
+			fYawInput = Clamp(pad->GetCarGunLeftRight() / 128.0f, -1.0f, 1.0f);
+	}
+
+	// Smooth persistent throttle state (zero struct overhead, save compatible)
+	if(s_pLastAceVeh != pVeh){
+		s_pLastAceVeh = pVeh;
+		s_fAceThrottle = 0.35f;
+	}
+
+	CVector vecFwd = pVeh->GetForward();
+	vecFwd.Normalise();
+	float fForwSpeed = DotProduct(pVeh->m_vecMoveSpeed, vecFwd);
+
+	// 2. Surface (Runway / Water) Takeoff & Landing Transition
+	bool bOnSurface = false;
+	if(pVeh->IsCar()){
+		CAutomobile *pAuto = (CAutomobile*)pVeh;
+		if(pAuto->m_nWheelsOnGround > 0 || pVeh->bIsInWater)
+			bOnSurface = true;
+	}else if(pVeh->IsBoat()){
+		CBoat *pBoat = (CBoat*)pVeh;
+		if(pVeh->bIsInWater || pBoat->bBoatInWater)
+			bOnSurface = true;
+	}
+
+	float fMaxAirSpeed = ACE_MAX_AIRSPEED;
+	if(pVeh->pHandling && pVeh->pHandling->Transmission.fMaxVelocity > 0.0f)
+		fMaxAirSpeed = Max(fMaxAirSpeed, pVeh->pHandling->Transmission.fMaxVelocity * 1.6f);
+	fMaxAirSpeed = Clamp(fMaxAirSpeed, ACE_CRUISE_SPEED * 1.5f, 5.5f);
+	float fThrustAccel = ACE_THRUST_ACCEL * (fMaxAirSpeed / ACE_MAX_AIRSPEED);
+
+	if(bOnSurface){
+		if(fThrottleInput > 0.01f)
+			s_fAceThrottle = Min(1.0f, s_fAceThrottle + 0.04f * fThrottleInput * dt);
+		else if(fBrakeInput > 0.01f)
+			s_fAceThrottle = Max(0.0f, s_fAceThrottle - 0.06f * fBrakeInput * dt);
+		else
+			s_fAceThrottle = Max(0.0f, s_fAceThrottle - 0.03f * dt);
+
+		// Forward jet/propeller taxi & takeoff thrust on runway/water
+		if(fThrottleInput > 0.01f){
+			float fSurfaceThrust = fThrustAccel * fThrottleInput;
+			if(pVeh->IsCar() && pVeh->GetModelIndex() == MI_FIGHTER)
+				fSurfaceThrust *= 0.65f; // Fighter also has wheel drive acceleration
+			if(fForwSpeed < fMaxAirSpeed * 0.65f)
+				pVeh->ApplyMoveForce(vecFwd * (fSurfaceThrust * pVeh->m_fMass * dt));
+		}
+
+		// Water rudder & runway yaw trim
+		float fSurfaceYaw = -fYawInput;
+		if(pVeh->IsBoat() && fSurfaceYaw == 0.0f)
+			fSurfaceYaw = -fRollInput * 0.85f;
+		if(fSurfaceYaw != 0.0f && Abs(fForwSpeed) > 0.02f){
+			CVector vecLocalTurn = Multiply3x3(pVeh->m_vecTurnSpeed, pVeh->GetMatrix());
+			float fTargetYaw = fSurfaceYaw * (ACE_YAW_RATE * 2.0f) * Clamp(Abs(fForwSpeed) / ACE_TAKEOFF_SPEED, 0.35f, 1.0f);
+			vecLocalTurn.z += (fTargetYaw - vecLocalTurn.z) * (1.0f - Pow(ACE_YAW_DAMPING, dt));
+			pVeh->m_vecTurnSpeed = Multiply3x3(pVeh->GetMatrix(), vecLocalTurn);
+		}
+
+		// Rotation & liftoff when pulling up above takeoff speed
+		if(fForwSpeed >= ACE_TAKEOFF_SPEED && fPitchCmd > 0.1f){
+			CVector vecLocalTurn = Multiply3x3(pVeh->m_vecTurnSpeed, pVeh->GetMatrix());
+			vecLocalTurn.x = Max(vecLocalTurn.x, fPitchCmd * ACE_PITCH_RATE * 0.75f);
+			pVeh->m_vecTurnSpeed = Multiply3x3(pVeh->GetMatrix(), vecLocalTurn);
+			pVeh->m_vecMoveSpeed.z = Max(pVeh->m_vecMoveSpeed.z, 0.22f * fPitchCmd);
+		}
+
+		pVeh->GetMatrix().Reorthogonalise();
+#ifdef EXTENDED_AIRSPACE
+		ApplyAirspaceSoftBoundary(pVeh);
+#endif
+		return;
+	}
+
+	// 3. Airborne Throttle Spool, Thrust & Quadratic Aerodynamic Drag
+	if(fThrottleInput > 0.01f)
+		s_fAceThrottle = Min(1.0f, s_fAceThrottle + 0.032f * fThrottleInput * dt);
+	else if(fBrakeInput > 0.01f)
+		s_fAceThrottle = Max(0.0f, s_fAceThrottle - 0.055f * fBrakeInput * dt);
+	else{
+		float fIdleTarget = 0.24f;
+		if(s_fAceThrottle > fIdleTarget)
+			s_fAceThrottle = Max(fIdleTarget, s_fAceThrottle - 0.012f * dt);
+		else
+			s_fAceThrottle = Min(fIdleTarget, s_fAceThrottle + 0.010f * dt);
+	}
+
+	float fSpeed = pVeh->m_vecMoveSpeed.Magnitude();
+	float fThrustForce = fThrustAccel * s_fAceThrottle;
+	float fBaseDrag = (fThrustAccel / SQR(fMaxAirSpeed)) * SQR(fSpeed);
+	float fAirbrakeDrag = (ACE_AIRBRAKE_DRAG * SQR(fSpeed) + 0.006f) * fBrakeInput;
+	float fInducedDrag = ACE_INDUCED_DRAG * Abs(fPitchCmd) * SQR(fSpeed);
+
+	pVeh->m_vecMoveSpeed += vecFwd * (fThrustForce * dt);
+
+	float fCurSpeed = pVeh->m_vecMoveSpeed.Magnitude();
+	if(fCurSpeed > 0.001f){
+		float fTotalDrag = (fBaseDrag + fAirbrakeDrag + fInducedDrag) * dt;
+		float fDecelSpeed = Max(0.0f, fCurSpeed - fTotalDrag);
+		pVeh->m_vecMoveSpeed *= (fDecelSpeed / fCurSpeed);
+	}
+
+	// 4. Dynamic Aerodynamic Lift, Bank Drop (cos(Roll)), Stall & Ceiling
+	fSpeed = pVeh->m_vecMoveSpeed.Magnitude();
+	float fLiftFactor;
+	if(fSpeed >= ACE_CRUISE_SPEED){
+		fLiftFactor = 1.0f;
+	}else if(fSpeed >= ACE_STALL_SPEED){
+		fLiftFactor = 0.65f + 0.35f * ((fSpeed - ACE_STALL_SPEED) / (ACE_CRUISE_SPEED - ACE_STALL_SPEED));
+	}else{
+		float fStallRatio = fSpeed / ACE_STALL_SPEED;
+		fLiftFactor = 0.65f * fStallRatio * fStallRatio;
+	}
+
+#ifdef EXTENDED_AIRSPACE
+	const float fMaxAlt = EXTENDED_AIRSPACE_MAX_ALTITUDE;
+#else
+	const float fMaxAlt = 5000.0f;
+#endif
+	if(pVeh->GetPosition().z > fMaxAlt){
+		float fAltOver = Clamp((pVeh->GetPosition().z - fMaxAlt) / 250.0f, 0.0f, 1.0f);
+		fLiftFactor *= (1.0f - fAltOver);
+		if(pVeh->m_vecMoveSpeed.z > 0.0f)
+			pVeh->m_vecMoveSpeed.z *= Pow(0.92f, dt);
+	}
+
+	// Lift acts along local GetUp(): cancels gravity when level, drops by cos(Roll) in banked turns
+	if(pVeh->GetUp().z > 0.0f)
+		pVeh->m_vecMoveSpeed += pVeh->GetUp() * (GRAVITY * fLiftFactor * dt);
+
+	// 5. Velocity Vector Alignment toward GetForward() (AC04 weighty inertia, no side-slip)
+	float fPostSpeed = pVeh->m_vecMoveSpeed.Magnitude();
+	if(fPostSpeed > 0.05f){
+		CVector vecVelDir = pVeh->m_vecMoveSpeed * (1.0f / fPostSpeed);
+		float fAlignScale = Clamp(fPostSpeed / ACE_CRUISE_SPEED, 0.15f, 1.0f);
+		float fAlignAlpha = 1.0f - Pow(1.0f - ACE_VEL_ALIGN_RATE * fAlignScale, dt);
+		CVector vecAligned = vecVelDir * (1.0f - fAlignAlpha) + vecFwd * fAlignAlpha;
+		float fAlignedLen = vecAligned.Magnitude();
+		if(fAlignedLen > 0.001f)
+			pVeh->m_vecMoveSpeed = vecAligned * (fPostSpeed / fAlignedLen);
+	}
+
+	// 6. Three-Axis Independent Angular Control + Stall Nose-Drop Torque
+	float fControlAuth = Clamp(fPostSpeed / ACE_CRUISE_SPEED, 0.25f, 1.0f);
+	CVector vecLocalTurn = Multiply3x3(pVeh->m_vecTurnSpeed, pVeh->GetMatrix());
+
+	float fTargetPitch = fPitchCmd * ACE_PITCH_RATE * fControlAuth;
+	if(fPitchCmd < 0.0f)
+		fTargetPitch *= 0.78f;
+	float fTargetRoll = fRollInput * ACE_ROLL_RATE * fControlAuth;
+	float fTargetYaw = -fYawInput * ACE_YAW_RATE * fControlAuth;
+
+	float fPitchLerp = 1.0f - Pow(ACE_PITCH_DAMPING, dt);
+	float fRollLerp  = 1.0f - Pow(ACE_ROLL_DAMPING, dt);
+	float fYawLerp   = 1.0f - Pow(ACE_YAW_DAMPING, dt);
+
+	vecLocalTurn.x += (fTargetPitch - vecLocalTurn.x) * fPitchLerp;
+	vecLocalTurn.y += (fTargetRoll  - vecLocalTurn.y) * fRollLerp;
+	vecLocalTurn.z += (fTargetYaw   - vecLocalTurn.z) * fYawLerp;
+
+	pVeh->m_vecTurnSpeed = Multiply3x3(pVeh->GetMatrix(), vecLocalTurn);
+
+	if(fPostSpeed < ACE_STALL_SPEED){
+		float fStallFactor = Clamp((ACE_STALL_SPEED - fPostSpeed) / ACE_STALL_SPEED, 0.0f, 1.0f);
+		CVector vecStallAxis = CrossProduct(vecFwd, CVector(0.0f, 0.0f, -1.0f));
+		pVeh->m_vecTurnSpeed += vecStallAxis * (ACE_STALL_PITCH_TORQUE * fStallFactor * dt);
+	}
+
+	float fTurnMagSq = pVeh->m_vecTurnSpeed.MagnitudeSqr();
+	if(fTurnMagSq > SQR(0.15f))
+		pVeh->m_vecTurnSpeed *= 0.15f / Sqrt(fTurnMagSq);
+
+	pVeh->GetMatrix().Reorthogonalise();
+
+#ifdef EXTENDED_AIRSPACE
+	ApplyAirspaceSoftBoundary(pVeh);
+#endif
+}
+#endif
+
 void
 CVehicle::FlyingControl(eFlightModel flightModel)
 {
 	if(pFlyingHandling == nil)
 		return;
+
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	if(flightModel == FLIGHT_MODEL_DODO ||
+	   flightModel == FLIGHT_MODEL_SEAPLANE ||
+	   flightModel == FLIGHT_MODEL_PLANE_UNUSED ||
+	   flightModel == FLIGHT_MODEL_PLANE){
+		AceCombatFlyingControl(this, flightModel);
+		return;
+	}
+#endif
 
 	switch(flightModel){
 	case FLIGHT_MODEL_DODO:
@@ -304,9 +624,15 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 
 		impulse = (upImpulse*3.5f + 0.5f)*0.05f *
 			magic*m_fMass*CTimer::GetTimeStep();
+#ifdef EXTENDED_AIRSPACE
+		if(GRAVITY*m_fMass*CTimer::GetTimeStep() < impulse &&
+		   GetPosition().z > EXTENDED_AIRSPACE_MAX_ALTITUDE)
+			impulse = 0.9f*GRAVITY*m_fMass*CTimer::GetTimeStep();
+#else
 		if(GRAVITY*m_fMass*CTimer::GetTimeStep() < impulse &&
 		   GetPosition().z > 100.0f)
 			impulse = 0.9f*GRAVITY*m_fMass*CTimer::GetTimeStep();
+#endif
 		CVector com = Multiply3x3(GetMatrix(), m_vecCentreOfMass);
 		ApplyMoveForce(impulse*GetUp());
 		ApplyTurnForce(impulse*GetUp(), 2.0f*GetUp() + com);
@@ -316,12 +642,20 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 
 
 		moveSpeed = m_vecMoveSpeed.MagnitudeSqr();
+#ifdef EXTENDED_AIRSPACE
+		if(moveSpeed > SQR(2.5f))
+			m_vecMoveSpeed *= 2.5f/Sqrt(moveSpeed);
+#else
 		if(moveSpeed > SQR(1.5f))
 			m_vecMoveSpeed *= 1.5f/Sqrt(moveSpeed);
+#endif
 
 		float turnSpeed = m_vecTurnSpeed.MagnitudeSqr();
 		if(turnSpeed > SQR(0.2f))
 			m_vecTurnSpeed *= 0.2f/Sqrt(turnSpeed);
+#ifdef EXTENDED_AIRSPACE
+		ApplyAirspaceSoftBoundary(this);
+#endif
 		break;
 	}
 
@@ -368,6 +702,14 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 			fThrustFallOffBack = -1.0f / pHandling->Transmission.fMaxReverseVelocity;
 		}
 #endif
+#ifdef EXTENDED_AIRSPACE
+		float fMaxAirSpeed = (GetModelIndex() == MI_FIGHTER) ? 3.6f : 2.2f;
+		if (pHandling && pHandling->Transmission.fMaxVelocity > 0.0f)
+			fMaxAirSpeed = Max(fMaxAirSpeed, pHandling->Transmission.fMaxVelocity * 1.5f);
+		fMaxAirSpeed = Min(fMaxAirSpeed, 6.0f);
+		if (IsRealPlane())
+			fThrustFallOff = Min(fThrustFallOff, 0.85f / fMaxAirSpeed);
+#endif
 		float fForwSpeed = DotProduct(GetMoveSpeed(), GetForward());
 		CVector vecTail = GetColModel()->boundingBox.min.y * GetForward();
 		float fPedalState = (CPad::GetPad(0)->GetAccelerate() - CPad::GetPad(0)->GetBrake()) / 255.0f;
@@ -378,8 +720,13 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 			fThrustAccel = Min(fPedalState - fThrustFallOffBack * fForwSpeed, 0.0f) * fThrust;
 		if(flightModel == FLIGHT_MODEL_PLANE_UNUSED)
 			fThrustAccel *= 0.3f;
-		else if(flightModel == FLIGHT_MODEL_PLANE)
+#ifdef EXTENDED_AIRSPACE
+		else if(flightModel == FLIGHT_MODEL_PLANE && GetModelIndex() != MI_FIGHTER)
+			fThrustAccel *= 0.5f;
+#else
+		else if(flightModel == FLIGHT_MODEL_PLANE && GetModelIndex() != MI_FIGHTER)
 			fThrustAccel *= 0.1f;
+#endif
 		ApplyMoveForce(fThrustAccel * GetForward() * m_fMass * CTimer::GetTimeStep());
 
 		// left/right
@@ -391,22 +738,37 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		float fYawAccel = pFlyingHandling->fYawStab * fYaw * Abs(fYaw) + pFlyingHandling->fYaw * fSteerLR * fForwSpeed;
 		ApplyTurnForce(fYawAccel * GetRight() * m_fTurnMass * CTimer::GetTimeStep(), vecTail);
 
-		float fRollAccel;
-		if (flightModel == FLIGHT_MODEL_RCPLANE) {
-			float fDirectionMultiplier = CPad::GetPad(0)->GetLookRight();
-			if (CPad::GetPad(0)->GetLookLeft())
-				fDirectionMultiplier = -1;
-			fRollAccel = (0.5f * fDirectionMultiplier + fSteerLR) * pFlyingHandling->fRoll;
-		}
-		else
-			fRollAccel = fSteerLR * pFlyingHandling->fRoll;
-		ApplyTurnForce(GetRight() * fRollAccel * fForwSpeed * m_fTurnMass * CTimer::GetTimeStep(), GetUp());
+		float fSteerRoll = fSteerLR * pFlyingHandling->fRoll;
+		ApplyTurnForce(GetRight() * fSteerRoll * fForwSpeed * m_fTurnMass * CTimer::GetTimeStep(), GetUp());
 
-		CVector vecFRight = CrossProduct(GetForward(), CVector(0.0f, 0.0f, 1.0f));
-		CVector vecStabilise = (GetUp().z > 0.0f) ? vecFRight : -vecFRight;
-		float fStabiliseDirection = (GetRight().z > 0.0f) ? -1.0f : 1.0f;
-		float fStabiliseSpeed = pFlyingHandling->fRollStab * fStabiliseDirection * (1.0f - DotProduct(GetRight(), vecStabilise)) * (1.0f - Abs(GetForward().z));
-		ApplyTurnForce(fStabiliseSpeed * m_fTurnMass * GetRight(), GetUp()); // no CTimer::GetTimeStep(), is it right?
+		// Q/E (LookLeft/LookRight) barrel roll maneuver
+		float fBarrelRollInput = 0.0f;
+		if (CPad::GetPad(0)->GetLookLeft())
+			fBarrelRollInput = -1.0f;
+		else if (CPad::GetPad(0)->GetLookRight())
+			fBarrelRollInput = 1.0f;
+
+		bool bBarrelRollActive = false;
+		if (fBarrelRollInput != 0.0f) {
+			if (flightModel == FLIGHT_MODEL_RCPLANE) {
+				float fRcRollAccel = 0.5f * fBarrelRollInput * pFlyingHandling->fRoll;
+				ApplyTurnForce(GetRight() * fRcRollAccel * fForwSpeed * m_fTurnMass * CTimer::GetTimeStep(), GetUp());
+				bBarrelRollActive = (fForwSpeed > 0.15f);
+			} else if (fForwSpeed > 0.25f) {
+				float fRollAirSpeed = Clamp(fForwSpeed, 0.85f, 1.5f);
+				float fBarrelRollAccel = 6.0f * fBarrelRollInput * pFlyingHandling->fRoll;
+				ApplyTurnForce(GetRight() * fBarrelRollAccel * fRollAirSpeed * m_fTurnMass * CTimer::GetTimeStep(), GetUp());
+				bBarrelRollActive = true;
+			}
+		}
+
+		if (!bBarrelRollActive) {
+			CVector vecFRight = CrossProduct(GetForward(), CVector(0.0f, 0.0f, 1.0f));
+			CVector vecStabilise = (GetUp().z > 0.0f) ? vecFRight : -vecFRight;
+			float fStabiliseDirection = (GetRight().z > 0.0f) ? -1.0f : 1.0f;
+			float fStabiliseSpeed = pFlyingHandling->fRollStab * fStabiliseDirection * (1.0f - DotProduct(GetRight(), vecStabilise)) * (1.0f - Abs(GetForward().z));
+			ApplyTurnForce(fStabiliseSpeed * m_fTurnMass * GetRight(), GetUp()); // no CTimer::GetTimeStep(), is it right?
+		}
 
 		// up/down
 		float fTail = -DotProduct(GetSpeed(vecTail), GetUp());
@@ -416,16 +778,30 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		float fLift = DotProduct(GetMoveSpeed(), GetUp()) / Max(0.01f, GetMoveSpeed().Magnitude()); //accel*angle
 		float fLiftAccel = (pFlyingHandling->fFormLift - pFlyingHandling->fAttackLift * fLift) * SQR(fForwSpeed);
 		float fLiftImpulse = fLiftAccel * m_fMass * CTimer::GetTimeStep();
+#ifdef EXTENDED_AIRSPACE
+		if (GRAVITY * CTimer::GetTimeStep() * m_fMass < fLiftImpulse &&
+			GetPosition().z > EXTENDED_AIRSPACE_MAX_ALTITUDE)
+			fLiftImpulse = CTimer::GetTimeStep() * 0.9f * GRAVITY * m_fMass;
+		if (fLiftImpulse > GRAVITY * CTimer::GetTimeStep() * m_fMass * 1.45f)
+			fLiftImpulse = GRAVITY * CTimer::GetTimeStep() * m_fMass * 1.45f;
+#else
 		if (GRAVITY * CTimer::GetTimeStep() * m_fMass < fLiftImpulse) {
 			if (flightModel == FLIGHT_MODEL_RCPLANE && GetPosition().z > 50.0f)
 				fLiftImpulse = CTimer::GetTimeStep() * 0.9f*GRAVITY * m_fMass;
 			else if (flightModel == FLIGHT_MODEL_SEAPLANE && GetPosition().z > 80.0f)
 				fLiftImpulse = CTimer::GetTimeStep() * 0.9f*GRAVITY * m_fMass;
+			else if (GetModelIndex() == MI_FIGHTER && GetPosition().z > 250.0f)
+				fLiftImpulse = CTimer::GetTimeStep() * 0.9f * GRAVITY * m_fMass;
 #ifdef BETTER_ALLCARSAREDODO_CHEAT
 			else if(bAllDodosCheat && GetPosition().z > 170.0f)
 				fLiftImpulse = CTimer::GetTimeStep() * 0.9f * GRAVITY * m_fMass;
 #endif
 		}
+		if (GetModelIndex() == MI_FIGHTER && fLiftImpulse > GRAVITY * CTimer::GetTimeStep() * m_fMass * 1.4f)
+			fLiftImpulse = GRAVITY * CTimer::GetTimeStep() * m_fMass * 1.4f;
+#endif
+		if (bBarrelRollActive && GetUp().z < 0.0f)
+			fLiftImpulse = 0.0f;
 		ApplyMoveForce(fLiftImpulse * GetUp());
 
 		CVector vecResistance;
@@ -441,13 +817,19 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		ApplyTurnForce(-GetUp() * fResistance * m_fTurnMass, GetRight() + Multiply3x3(GetMatrix(), m_vecCentreOfMass));
 
 
+#ifndef EXTENDED_AIRSPACE
+		float fMaxAirSpeed = (GetModelIndex() == MI_FIGHTER) ? 2.4f : 1.5f;
+#endif
 		float fMoveSpeed = m_vecMoveSpeed.MagnitudeSqr();
-		if(fMoveSpeed > SQR(1.5f))
-			m_vecMoveSpeed *= 1.5f/Sqrt(fMoveSpeed);
+		if(fMoveSpeed > SQR(fMaxAirSpeed))
+			m_vecMoveSpeed *= fMaxAirSpeed/Sqrt(fMoveSpeed);
 
 		float fTurnSpeed = m_vecTurnSpeed.MagnitudeSqr();
 		if(fTurnSpeed > SQR(0.2f))
 			m_vecTurnSpeed *= 0.2f/Sqrt(fTurnSpeed);
+#ifdef EXTENDED_AIRSPACE
+		ApplyAirspaceSoftBoundary(this);
+#endif
 		break;
 	}
 	case FLIGHT_MODEL_RCHELI:
@@ -458,7 +840,12 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 #else
 		tFlyingHandlingData* flyingHandling = pFlyingHandling;
 #endif
+#ifdef EXTENDED_AIRSPACE
+		float fBaseMoveRes = Min(0.9992f, 1.0f - (1.0f - flyingHandling->fMoveRes) * 0.5f);
+		float rm = Pow(fBaseMoveRes, CTimer::GetTimeStep());
+#else
 		float rm = Pow(flyingHandling->fMoveRes, CTimer::GetTimeStep());
+#endif
 		m_vecMoveSpeed *= rm;
 		if (GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE)
 			return;
@@ -472,10 +859,15 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		}else
 			fThrust = flyingHandling->fThrust * fThrust + 0.95f;
 		fThrust -= flyingHandling->fThrustFallOff * fUpSpeed;
+#ifdef EXTENDED_AIRSPACE
+		if(GetPosition().z > EXTENDED_AIRSPACE_MAX_ALTITUDE)
+			fThrust *= 10.0f/(GetPosition().z - (EXTENDED_AIRSPACE_MAX_ALTITUDE - 10.0f));
+#else
 		if(flightModel == FLIGHT_MODEL_RCHELI && GetPosition().z > 40.0f)
 			fThrust *= 10.0f/(GetPosition().z - 30.0f);
 		else if(GetPosition().z > 80.0f)
 			fThrust *= 10.0f/(GetPosition().z - 70.0f);
+#endif
 		ApplyMoveForce(GRAVITY * GetUp() * fThrust * m_fMass * CTimer::GetTimeStep());
 
 		if (GetUp().z > 0.0f){
@@ -547,6 +939,9 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		vecTurnSpeed.z *= fResistanceMultiplier;
 		m_vecTurnSpeed = Multiply3x3(GetMatrix(), vecTurnSpeed);
 		ApplyTurnForce(-GetRight() * fResistance * m_fTurnMass, GetForward() + Multiply3x3(GetMatrix(), m_vecCentreOfMass));
+#ifdef EXTENDED_AIRSPACE
+		ApplyAirspaceSoftBoundary(this);
+#endif
 		break;
 	}
 	}

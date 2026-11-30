@@ -741,7 +741,17 @@ int32 wheelIds[] = { CAR_WHEEL_LF, CAR_WHEEL_LB, CAR_WHEEL_RF, CAR_WHEEL_RB };
 void
 CVehicleModelInfo::GetWheelPosn(int32 n, CVector &pos)
 {
-	RwMatrix *m = RwFrameGetMatrix(GetFrameFromId(m_clump, wheelIds[n]));
+	RwFrame *f = GetFrameFromId(m_clump, wheelIds[n]);
+	if (f == nil) {
+		// Fallback suspension coordinates for vehicles without wheel dummy frames (e.g. MI_FIGHTER)
+		static const float fallbackX[4] = { -1.4f, -1.4f, 1.4f, 1.4f };
+		static const float fallbackY[4] = {  2.2f, -3.5f, 2.2f, -3.5f };
+		pos.x = fallbackX[n];
+		pos.y = fallbackY[n];
+		pos.z = -1.85f;
+		return;
+	}
+	RwMatrix *m = RwFrameGetMatrix(f);
 	pos.x = RwMatrixGetPos(m)->x;
 	pos.y = RwMatrixGetPos(m)->y;
 	pos.z = RwMatrixGetPos(m)->z;

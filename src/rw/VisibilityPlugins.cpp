@@ -334,27 +334,39 @@ CVisibilityPlugins::RenderFadingAtomic(RpAtomic *atomic, float camdist)
 	uint32 alpha;
 	CSimpleModelInfo *mi;
 
+	if(atomic == nil)
+		return nil;
 	mi = GetAtomicModelInfo(atomic);
+	if(mi == nil){
+		RENDERCALLBACK(atomic);
+		return atomic;
+	}
 	lodatm = mi->GetAtomicFromDistance(camdist - FADE_DISTANCE);
+	if(lodatm == nil)
+		lodatm = atomic;
 	if(mi->m_additive)
 		RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDONE);
 
 	fadefactor = (mi->GetLargestLodDistance() - (camdist - FADE_DISTANCE))/FADE_DISTANCE;
 	if(fadefactor > 1.0f)
 		fadefactor = 1.0f;
-	alpha = mi->m_alpha * fadefactor;
-	if(alpha == 255)
+	if(fadefactor < 0.0f)
+		fadefactor = 0.0f;
+	alpha = (uint32)(mi->m_alpha * fadefactor);
+	if(alpha >= 255)
 		RENDERCALLBACK(atomic);
-	else{
-		RpGeometry *geo = RpAtomicGetGeometry(lodatm);
-		uint32 flags = RpGeometryGetFlags(geo);
-		RpGeometrySetFlags(geo, flags | rpGEOMETRYMODULATEMATERIALCOLOR);
-		RpGeometryForAllMaterials(geo, SetAlphaCB, (void*)alpha);
-		if(geo != RpAtomicGetGeometry(atomic))
-			RpAtomicSetGeometry(atomic, geo, rpATOMICSAMEBOUNDINGSPHERE); // originally 5 (mistake?)
-		RENDERCALLBACK(atomic);
-		RpGeometryForAllMaterials(geo, SetAlphaCB, (void*)255);
-		RpGeometrySetFlags(geo, flags);
+	else if(alpha > 0){
+		RpGeometry *geo = lodatm ? RpAtomicGetGeometry(lodatm) : nil;
+		if(geo){
+			uint32 flags = RpGeometryGetFlags(geo);
+			RpGeometrySetFlags(geo, flags | rpGEOMETRYMODULATEMATERIALCOLOR);
+			RpGeometryForAllMaterials(geo, SetAlphaCB, (void*)(uintptr)alpha);
+			if(geo != RpAtomicGetGeometry(atomic))
+				RpAtomicSetGeometry(atomic, geo, rpATOMICSAMEBOUNDINGSPHERE); // originally 5 (mistake?)
+			RENDERCALLBACK(atomic);
+			RpGeometryForAllMaterials(geo, SetAlphaCB, (void*)255);
+			RpGeometrySetFlags(geo, flags);
+		}
 	}
 
 	if(mi->m_additive)

@@ -23,6 +23,12 @@
 #include "PointLights.h"
 #include "Occlusion.h"
 #include "Renderer.h"
+#include "Timecycle.h"
+#ifdef EXTENDED_AIRSPACE
+#include "PlayerPed.h"
+extern int32 islandLODmainland;
+extern int32 islandLODbeach;
+#endif
 #include "custompipes.h"
 #include "Frontend.h"
 
@@ -422,19 +428,25 @@ CRenderer::RenderOneBuilding(CEntity *ent, float camdist)
 		uint32 alpha;
 
 		lodatm = mi->GetAtomicFromDistance(camdist - FADE_DISTANCE);
+		if(lodatm == nil)
+			lodatm = atomic;
 		fadefactor = (mi->GetLargestLodDistance() - (camdist - FADE_DISTANCE))/FADE_DISTANCE;
 		if(fadefactor > 1.0f)
 			fadefactor = 1.0f;
-		alpha = mi->m_alpha * fadefactor;
+		if(fadefactor < 0.0f)
+			fadefactor = 0.0f;
+		alpha = (uint32)(mi->m_alpha * fadefactor);
 
-		if(alpha == 255)
+		if(alpha >= 255)
 			WorldRender::AtomicFirstPass(atomic, pass);
-		else{
+		else if(alpha > 0){
 			// not quite sure what this is about, do we have to do that?
-			RpGeometry *geo = RpAtomicGetGeometry(lodatm);
-			if(geo != RpAtomicGetGeometry(atomic))
-				RpAtomicSetGeometry(atomic, geo, rpATOMICSAMEBOUNDINGSPHERE);
-			WorldRender::AtomicFullyTransparent(atomic, pass, alpha);
+			RpGeometry *geo = lodatm ? RpAtomicGetGeometry(lodatm) : nil;
+			if(geo){
+				if(geo != RpAtomicGetGeometry(atomic))
+					RpAtomicSetGeometry(atomic, geo, rpATOMICSAMEBOUNDINGSPHERE);
+				WorldRender::AtomicFullyTransparent(atomic, pass, alpha);
+			}
 		}
 	}else
 		WorldRender::AtomicFirstPass(atomic, pass);
@@ -764,6 +776,8 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 		if(ent->m_rwObject == nil)
 			ent->CreateRwObject();
 		assert(ent->m_rwObject);
+		if(ent->m_rwObject == nil)
+			return VIS_INVISIBLE;
 		RpAtomic *rwobj = (RpAtomic*)ent->m_rwObject;
 		// Make sure our atomic uses the right geometry and not
 		// that of an atomic for another draw distance.
@@ -817,6 +831,8 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 	if(ent->m_rwObject == nil)
 		ent->CreateRwObject();
 	assert(ent->m_rwObject);
+	if(ent->m_rwObject == nil)
+		return VIS_INVISIBLE;
 	RpAtomic *rwobj = (RpAtomic*)ent->m_rwObject;
 	if(RpAtomicGetGeometry(a) != RpAtomicGetGeometry(rwobj))
 		RpAtomicSetGeometry(rwobj, RpAtomicGetGeometry(a), rpATOMICSAMEBOUNDINGSPHERE); // originally 5 (mistake?)
@@ -865,7 +881,21 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 	}else if(mi->GetModelType() == MITYPE_VEHICLE)
 		return ent->IsVisible() ? VIS_VISIBLE : VIS_INVISIBLE;
 
+#ifdef EXTENDED_AIRSPACE
+	CVector vecDiff = ms_vecCameraPosition - ent->GetPosition();
+	vecDiff.z *= 0.1f;
+	float dist = vecDiff.Magnitude();
+	bool bIsIslandLOD = (ent->GetModelIndex() == islandLODmainland || ent->GetModelIndex() == islandLODbeach);
+	float evalDist = dist;
+	float fFarClip = CTimeCycle::GetFarClip();
+	if(bIsIslandLOD && dist < fFarClip)
+		evalDist = Min(evalDist, mi->GetLodDistance(0) * 0.9f);
+	else if(mi->GetLodDistance(0) > 600.0f && dist < fFarClip && fFarClip > 2500.0f)
+		evalDist = Min(evalDist, evalDist * (2500.0f / fFarClip));
+#else
 	float dist = (ms_vecCameraPosition-ent->GetPosition()).Magnitude();
+	float evalDist = dist;
+#endif
 	CSimpleModelInfo *nonLOD = mi->GetRelatedModel();
 
 	// Find out whether to draw below near distance.
@@ -887,11 +917,13 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 		}
 	}
 
-	RpAtomic *a = mi->GetFirstAtomicFromDistance(dist);
+	RpAtomic *a = mi->GetFirstAtomicFromDistance(evalDist);
 	if(a){
 		if(ent->m_rwObject == nil)
 			ent->CreateRwObject();
 		assert(ent->m_rwObject);
+		if(ent->m_rwObject == nil)
+			return VIS_INVISIBLE;
 		RpAtomic *rwobj = (RpAtomic*)ent->m_rwObject;
 
 		// Make sure our atomic uses the right geometry and not
@@ -905,7 +937,7 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 		}
 
 		if(mi->m_alpha != 255){
-			CVisibilityPlugins::InsertEntityIntoSortedList(ent, dist);
+			CVisibilityPlugins::InsertEntityIntoSortedList(ent, evalDist);
 			ent->bDistanceFade = true;
 			return VIS_INVISIBLE;
 		}
@@ -925,9 +957,15 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 
 
 	// get faded atomic
+#ifdef EXTENDED_AIRSPACE
+	a = mi->GetFirstAtomicFromDistance(evalDist - FADE_DISTANCE);
+	if(a == nil){
+		if(ent->bStreamBIGBuilding && evalDist-STREAM_DISTANCE < mi->GetLodDistance(0) && request){
+#else
 	a = mi->GetFirstAtomicFromDistance(dist - FADE_DISTANCE);
 	if(a == nil){
 		if(ent->bStreamBIGBuilding && dist-STREAM_DISTANCE < mi->GetLodDistance(0) && request){
+#endif
 			return ent->GetIsOnScreen() ? VIS_STREAMME : VIS_INVISIBLE;
 		}else{
 			ent->DeleteRwObject();
@@ -939,6 +977,8 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 	if(ent->m_rwObject == nil)
 		ent->CreateRwObject();
 	assert(ent->m_rwObject);
+	if(ent->m_rwObject == nil)
+		return VIS_INVISIBLE;
 	RpAtomic *rwobj = (RpAtomic*)ent->m_rwObject;
 	if(RpAtomicGetGeometry(a) != RpAtomicGetGeometry(rwobj))
 		RpAtomicSetGeometry(rwobj, RpAtomicGetGeometry(a), rpATOMICSAMEBOUNDINGSPHERE); // originally 5 (mistake?)
@@ -947,7 +987,7 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 		mi->m_alpha = 255;
 		return VIS_INVISIBLE;
 	}
-	CVisibilityPlugins::InsertEntityIntoSortedList(ent, dist);
+	CVisibilityPlugins::InsertEntityIntoSortedList(ent, evalDist);
 	ent->bDistanceFade = true;
 	return VIS_INVISIBLE;
 }
@@ -1136,14 +1176,54 @@ CRenderer::ScanWorld(void)
 			} else 
 #endif
 			{
+#ifdef EXTENDED_AIRSPACE
+			if(ms_vecCameraPosition.z > 150.0f || CGame::currLevel == LEVEL_GENERIC ||
+			   ms_vecCameraPosition.x < WORLD_MIN_X || ms_vecCameraPosition.x > WORLD_MAX_X ||
+			   ms_vecCameraPosition.y < WORLD_MIN_Y || ms_vecCameraPosition.y > WORLD_MAX_Y){
+				ScanBigBuildingList(CWorld::GetBigBuildingList(LEVEL_BEACH));
+				ScanBigBuildingList(CWorld::GetBigBuildingList(LEVEL_MAINLAND));
+			}else
+#endif
+			{
 #ifdef FIX_BUGS
 			if(CCollision::ms_collisionInMemory != LEVEL_GENERIC)
 #endif
 				ScanBigBuildingList(CWorld::GetBigBuildingList(CGame::currLevel));
 			}
+			}
 			ScanBigBuildingList(CWorld::GetBigBuildingList(LEVEL_GENERIC));
 		}
 	}
+#ifdef EXTENDED_AIRSPACE
+	if(ms_vecCameraPosition.x < WORLD_MIN_X + 200.0f || ms_vecCameraPosition.x > WORLD_MAX_X - 200.0f ||
+	   ms_vecCameraPosition.y < WORLD_MIN_Y + 200.0f || ms_vecCameraPosition.y > WORLD_MAX_Y - 200.0f){
+		CPtrNode *node;
+		CEntity *ent;
+		for(node = CWorld::GetMovingEntityList().first; node; node = node->next){
+			ent = (CEntity*)node->item;
+			if(ent->m_scanCode == CWorld::GetCurrentScanCode())
+				continue;
+			ent->m_scanCode = CWorld::GetCurrentScanCode();
+			ent->bOffscreen = false;
+			if(SetupEntityVisibility(ent) == VIS_VISIBLE)
+				InsertEntityIntoList(ent);
+		}
+		ent = FindPlayerVehicle();
+		if(ent && ent->m_scanCode != CWorld::GetCurrentScanCode()){
+			ent->m_scanCode = CWorld::GetCurrentScanCode();
+			ent->bOffscreen = false;
+			if(SetupEntityVisibility(ent) == VIS_VISIBLE)
+				InsertEntityIntoList(ent);
+		}
+		ent = FindPlayerPed();
+		if(ent && ent->m_scanCode != CWorld::GetCurrentScanCode()){
+			ent->m_scanCode = CWorld::GetCurrentScanCode();
+			ent->bOffscreen = false;
+			if(SetupEntityVisibility(ent) == VIS_VISIBLE)
+				InsertEntityIntoList(ent);
+		}
+	}
+#endif
 }
 
 void
@@ -1667,7 +1747,19 @@ CRenderer::ShouldModelBeStreamed(CEntity *ent, const CVector &campos)
 	if(mi->GetModelType() == MITYPE_TIME)
 		if(!CClock::GetIsTimeInRange(mi->GetTimeOn(), mi->GetTimeOff()))
 			return false;
-	float dist = (ent->GetPosition() - campos).Magnitude();
+	float dist;
+#ifdef EXTENDED_AIRSPACE
+	if(ent->bIsBIGBuilding){
+		CVector vecDiff = ent->GetPosition() - campos;
+		vecDiff.z *= 0.1f;
+		dist = vecDiff.Magnitude();
+		if(ent->GetModelIndex() == islandLODmainland || ent->GetModelIndex() == islandLODbeach)
+			return dist < CTimeCycle::GetFarClip() + STREAM_DISTANCE;
+	}else
+		dist = (ent->GetPosition() - campos).Magnitude();
+#else
+	dist = (ent->GetPosition() - campos).Magnitude();
+#endif
 	if(mi->m_noFade)
 		return dist - STREAM_DISTANCE < mi->GetLargestLodDistance();
 	else

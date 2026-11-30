@@ -622,6 +622,9 @@ CCamera::Process(void)
 		   FindPlayerPed()->m_attachedTo){
 			LODDistMultiplier *= 1.0f + Max((GetPosition().z - 55.0f)/60.0f, 0.0f);
 			float NewNear = DEFAULT_NEAR * (1.0f + Max((GetPosition().z - 55.0f)/60.0f, 0.0f));
+#ifdef EXTENDED_AIRSPACE
+			NewNear = Min(NewNear, 2.5f);
+#endif
 			if(RwCameraGetNearClipPlane(Scene.camera) >= DEFAULT_NEAR)
 				RwCameraSetNearClipPlane(Scene.camera, NewNear);
 		}

@@ -115,7 +115,8 @@ const char VehicleNames[NUMHANDLINGS][14] = {
 	"HUNTER",
 	"RCBARON",
 	"RCGOBLIN",
-	"RCCOPTER"
+	"RCCOPTER",
+	"FIGHTER"
 };
 
 cHandlingDataMgr::cHandlingDataMgr(void)

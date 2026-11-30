@@ -565,6 +565,22 @@ void CRadar::DrawBlips()
 			LimitRadarPoint(in);
 			TransformRadarPointToScreenSpace(out, in);
 			DrawRadarSprite(RADAR_SPRITE_NORTH, out.x, out.y, 255);
+#ifdef EXTENDED_AIRSPACE
+			if (Abs(vec2DRadarOrigin.x) > RADAR_MAX_X || Abs(vec2DRadarOrigin.y) > RADAR_MAX_Y) {
+				// Pin airport & Ocean Beach / city center beacons on radar rim when over far ocean
+				CVector2D airportPos(-1440.0f, -920.0f);
+				TransformRealWorldPointToRadarSpace(in, airportPos);
+				LimitRadarPoint(in);
+				TransformRadarPointToScreenSpace(out, in);
+				ShowRadarTrace(out.x, out.y, 2, 0, 220, 255, 220);
+
+				CVector2D cityPos(215.0f, -1275.0f);
+				TransformRealWorldPointToRadarSpace(in, cityPos);
+				LimitRadarPoint(in);
+				TransformRadarPointToScreenSpace(out, in);
+				ShowRadarTrace(out.x, out.y, 2, 255, 210, 64, 220);
+			}
+#endif
 		}
 
 		for(int blipId = 0; blipId < NUMRADARBLIPS; blipId++) {
@@ -786,12 +802,18 @@ void CRadar::DrawRadarSection(int32 x, int32 y)
 	CVector2D screenPoly[8];
 	int numVertices;
 	RwTexture *texture = nil;
+#ifdef EXTENDED_AIRSPACE
+	bool bOutOfBounds = (x < 0 || x >= RADAR_NUM_TILES || y < 0 || y >= RADAR_NUM_TILES);
+#endif
 
 	GetTextureCorners(x, y, worldPoly);
 	ClipRadarTileCoords(x, y);
 
-	if (!CTheScripts::bPlayerIsInTheStatium &&
-		(!(txd = CTxdStore::GetSlot(gRadarTxdIds[x + RADAR_NUM_TILES * y])->texDict) || !(texture = GetFirstTexture(txd))))
+	if (!CTheScripts::bPlayerIsInTheStatium
+#ifdef EXTENDED_AIRSPACE
+		&& !bOutOfBounds
+#endif
+		&& (!(txd = CTxdStore::GetSlot(gRadarTxdIds[x + RADAR_NUM_TILES * y])->texDict) || !(texture = GetFirstTexture(txd))))
 		return;
 
 	for (i = 0; i < 4; i++)
@@ -813,6 +835,11 @@ void CRadar::DrawRadarSection(int32 x, int32 y)
 	if (CTheScripts::bPlayerIsInTheStatium) {
 		RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
 		CSprite2d::SetVertices(numVertices, (float*)screenPoly, (float*)texCoords, CRGBA(204, 204, 204, 255));
+#ifdef EXTENDED_AIRSPACE
+	} else if (bOutOfBounds) {
+		RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
+		CSprite2d::SetVertices(numVertices, (float*)screenPoly, (float*)texCoords, CRGBA(92, 132, 158, 255));
+#endif
 	} else {
 		RwRenderStateSet(rwRENDERSTATETEXTURERASTER, RwTextureGetRaster(texture));
 		CSprite2d::SetVertices(numVertices, (float*)screenPoly, (float*)texCoords, CRGBA(255, 255, 255, 255));
@@ -1557,7 +1584,14 @@ CRadar::DrawEntityBlip(int32 blipId)
 			TransformRealWorldPointToRadarSpace(in, blipEntity->GetPosition());
 			float dist = LimitRadarPoint(in);
 			TransformRadarPointToScreenSpace(out, in);
+#ifdef EXTENDED_AIRSPACE
+			bool bForceRimLandmark = (Abs(vec2DRadarOrigin.x) > RADAR_MAX_X || Abs(vec2DRadarOrigin.y) > RADAR_MAX_Y) &&
+				(ms_RadarTrace[blipId].m_eRadarSprite == RADAR_SPRITE_SAVE ||
+				 ms_RadarTrace[blipId].m_eRadarSprite == RADAR_SPRITE_PROPERTY);
+			if (!ms_RadarTrace[blipId].m_bShortRange || dist <= 1.0f || FrontEndMenuManager.m_bMenuMapActive || bForceRimLandmark) {
+#else
 			if (!ms_RadarTrace[blipId].m_bShortRange || dist <= 1.0f || FrontEndMenuManager.m_bMenuMapActive) {
+#endif
 				if (ms_RadarTrace[blipId].m_eRadarSprite != RADAR_SPRITE_NONE) {
 					DrawRadarSprite(ms_RadarTrace[blipId].m_eRadarSprite, out.x, out.y, CalculateBlipAlpha(dist));
 				} else {
@@ -1608,7 +1642,14 @@ CRadar::DrawCoordBlip(int32 blipId)
 			TransformRealWorldPointToRadarSpace(in, ms_RadarTrace[blipId].m_vec2DPos);
 			float dist = LimitRadarPoint(in);
 			TransformRadarPointToScreenSpace(out, in);
+#ifdef EXTENDED_AIRSPACE
+			bool bForceRimLandmark = (Abs(vec2DRadarOrigin.x) > RADAR_MAX_X || Abs(vec2DRadarOrigin.y) > RADAR_MAX_Y) &&
+				(ms_RadarTrace[blipId].m_eRadarSprite == RADAR_SPRITE_SAVE ||
+				 ms_RadarTrace[blipId].m_eRadarSprite == RADAR_SPRITE_PROPERTY);
+			if (!ms_RadarTrace[blipId].m_bShortRange || dist <= 1.0f || FrontEndMenuManager.m_bMenuMapActive || bForceRimLandmark) {
+#else
 			if (!ms_RadarTrace[blipId].m_bShortRange || dist <= 1.0f || FrontEndMenuManager.m_bMenuMapActive) {
+#endif
 				if (ms_RadarTrace[blipId].m_eRadarSprite != RADAR_SPRITE_NONE) {
 					DrawRadarSprite(ms_RadarTrace[blipId].m_eRadarSprite, out.x, out.y, CalculateBlipAlpha(dist));
 				} else {

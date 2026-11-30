@@ -220,7 +220,7 @@ CExplosion::AddExplosion(CEntity *explodingEntity, CEntity *culprit, eExplosionT
 
 		if (explosion.m_pVictimEntity != nil && !explosion.m_bIsBoat) {
 			CVehicle *veh = (CVehicle*)explosion.m_pVictimEntity;
-			CVector componentPos;
+			CVector componentPos(0.0f, 0.0f, 0.0f);
 
 			if (veh->IsBike()) {
 				veh->GetComponentWorldPosition(BIKE_FORKS_REAR, componentPos);
@@ -232,6 +232,8 @@ CExplosion::AddExplosion(CEntity *explodingEntity, CEntity *culprit, eExplosionT
 				componentPos /= 2.0f;
 			} else if (veh->IsComponentPresent(CAR_BOOT)) {
 				veh->GetComponentWorldPosition(CAR_BOOT, componentPos);
+			} else if (veh->GetModelIndex() == MI_FIGHTER) {
+				componentPos = veh->GetPosition();
 			}
 			if (componentPos.x != 0.0f) {
 				int rn = (CGeneral::GetRandomNumber() & 1) + 1;

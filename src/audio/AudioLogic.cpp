@@ -1019,7 +1019,7 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 	params.m_pVehicle = veh;
 	params.m_fDistance = GetDistanceSquared(m_sQueueSample.m_vecPos);
 	params.m_pTransmission = veh->pHandling != nil ? &veh->pHandling->Transmission : nil;
-	params.m_nIndex = veh->m_modelIndex - MI_FIRST_VEHICLE;
+	params.m_nIndex = (veh->m_modelIndex == MI_FIGHTER) ? (MI_INFERNUS - MI_FIRST_VEHICLE) : (veh->m_modelIndex - MI_FIRST_VEHICLE);
 	if (veh->GetStatus() == STATUS_SIMPLE)
 		params.m_fVelocityChange = veh->AutoPilot.m_fMaxTrafficSpeed * 0.02f;
 	else
@@ -1049,7 +1049,12 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 				ProcessEngineDamage(params);
 				break;
 			case VEHICLE_APPEARANCE_BOAT:
+				break;
 			case VEHICLE_APPEARANCE_PLANE:
+				if (veh->m_modelIndex == MI_FIGHTER) {
+					ProcessVehicleEngine(params);
+					ProcessEngineDamage(params);
+				}
 				break;
 			default:
 				if (ProcessVehicleRoadNoise(params)) {
@@ -3444,13 +3449,17 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 		}
 		case SOUND_WEAPON_SHOT_FIRED:
 			switch (params.m_pVehicle->m_modelIndex) {
+			case MI_FIGHTER:
 			case MI_HUNTER:
 			case MI_CHOPPER:
 			case MI_SEASPAR:
 			case MI_SPARROW:
 			case MI_MAVERICK:
 			case MI_VCNMAV:
-				if (params.m_pVehicle->m_modelIndex == MI_HUNTER) {
+				if (params.m_pVehicle->m_modelIndex == MI_FIGHTER) {
+					m_sQueueSample.m_nSampleIndex = SFX_ROCKET_LEFT;
+					m_sQueueSample.m_nBankIndex = SFX_BANK_0;
+				} else if (params.m_pVehicle->m_modelIndex == MI_HUNTER) {
 					if (Pads[0].GetHandBrake() == 0) {
 						if (FindVehicleOfPlayer() != params.m_pVehicle) {
 							m_sQueueSample.m_nSampleIndex = SFX_M60_LEFT;
@@ -3472,7 +3481,8 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 				Vol = MAX_VOLUME;
 				if (GunIndex > 58)
 					GunIndex = 53;
-				m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(SFX_M60_LEFT);
+				m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(
+					params.m_pVehicle->m_modelIndex == MI_FIGHTER ? SFX_ROCKET_LEFT : SFX_M60_LEFT);
 				m_sQueueSample.m_nFrequency += RandomDisplacement(m_sQueueSample.m_nFrequency >> 4);
 				m_sQueueSample.m_nPriority = 2;
 				m_sQueueSample.m_fSpeedMultiplier = 0.0f;
@@ -3933,8 +3943,12 @@ cAudioManager::ProcessJumbo(cVehicleParams& params)
 	float position;
 
 	if (params.m_fDistance < SQR(JUMBO_MAX_DIST)) {
-		CalculateDistance(params.m_bDistanceCalculated, params.m_fDistance);
 		plane = (CPlane*)params.m_pVehicle;
+#ifdef AERIAL_TARGETS_EXPANDED
+		if (!plane->bIsVisible)
+			return;
+#endif
+		CalculateDistance(params.m_bDistanceCalculated, params.m_fDistance);
 		DoJumboVolOffset();
 		position = PlanePathPosition[plane->m_nPlaneId];
 		if (position > TakeOffPoint) {

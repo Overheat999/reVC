@@ -3,10 +3,22 @@
 #include "Sprite2d.h"
 #include "TxdStore.h"
 #include "Font.h"
+#include "CjkFont.h"
 #ifdef BUTTON_ICONS
 #include "FileMgr.h"
 #endif
 #include "Timer.h"
+
+#ifdef _WIN32
+CSprite2d CCjkFont::Sprite;
+HDC CCjkFont::Hdc = NULL;
+HFONT CCjkFont::HFont = NULL;
+HFONT CCjkFont::OldFont = NULL;
+TEXTMETRICW CCjkFont::TextMetric;
+CCjkFont::Glyph CCjkFont::Cache[CCjkFont::HASH_SIZE];
+int CCjkFont::NumUsed = 0;
+bool CCjkFont::Initialised = false;
+#endif
 
 void
 AsciiToUnicode(const char *src, wchar *dst)
@@ -356,6 +368,7 @@ CFont::Initialise(void)
 	SetAlphaFade(255.0f);
 	SetDropShadowPosition(0);
 	CTxdStore::PopCurrentTxd();
+	CCjkFont::Initialise();
 
 #if !defined(GAMEPAD_MENU) && defined(BUTTON_ICONS)
 	// loaded in CMenuManager with GAMEPAD_MENU defined
@@ -453,6 +466,7 @@ CFont::ReloadFonts(uint8 set)
 void
 CFont::Shutdown(void)
 {
+	CCjkFont::Shutdown();
 #ifdef BUTTON_ICONS
 	if (ButtonsSlot != -1) {
 		for (int i = 0; i < MAX_BUTTON_ICONS; i++)
@@ -645,6 +659,7 @@ CFont::RenderFontBuffer()
 	CRGBA color;
 	bool bBold = false;
 	bool bFlash = false;
+	bool usingCjkTex = false;
 
 	Sprite[RenderState.style].SetRenderState();
 	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
@@ -692,7 +707,36 @@ CFont::RenderFontBuffer()
 			if (!RenderState.bIsShadow)
 				RenderState.color = color;
 		}
-		wchar c = *pRenderStateBufPointer.pStr;
+		wchar rawChar = *pRenderStateBufPointer.pStr;
+		if (rawChar > 0xFF) {
+#ifdef _WIN32
+			if (RenderState.slant != 0.0f)
+				textPosY = (RenderState.slantRefX - textPosX) * RenderState.slant + RenderState.slantRefY;
+			const CCjkFont::Glyph *g = CCjkFont::GetGlyph(rawChar);
+			if (!usingCjkTex && CCjkFont::Sprite.m_pTexture) {
+				CSprite2d::RenderVertexBuffer();
+				CCjkFont::Sprite.SetRenderState();
+				RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+				usingCjkTex = true;
+			}
+			CCjkFont::PrintChar(textPosX, textPosY, g, RenderState.scaleX, RenderState.scaleY, RenderState.style, RenderState.color);
+			if (bBold) {
+				CCjkFont::PrintChar(textPosX + 1.0f, textPosY, g, RenderState.scaleX, RenderState.scaleY, RenderState.style, RenderState.color);
+				CCjkFont::PrintChar(textPosX + 2.0f, textPosY, g, RenderState.scaleX, RenderState.scaleY, RenderState.style, RenderState.color);
+				textPosX += 2.0f;
+			}
+			textPosX += RenderState.scaleX * CCjkFont::GetAdvanceForGlyph(g, RenderState.style);
+#endif
+			continue;
+		}
+		if (usingCjkTex) {
+			CSprite2d::RenderVertexBuffer();
+			Sprite[RenderState.style].SetRenderState();
+			RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+			usingCjkTex = false;
+		}
+
+		wchar c = rawChar;
 		c -= ' ';
 		if (RenderState.bFontHalfTexture) 
 			c = FindNewCharacter(c); 
@@ -924,16 +968,23 @@ CFont::PrintString(float xstart, float ystart, wchar *s)
 			if(t[0] == '\0' ||
 			   t[0] == ' ' && t[1] == '\0')
 				break;
-			if(!first)
-				numSpaces++;
-			first = false;
-			x += GetStringWidth(s) + GetCharacterSize(*t - ' ');
+			if (*t == ' ') {
+				if(!first)
+					numSpaces++;
+				first = false;
+				x += GetStringWidth(s) + GetCharacterSize(*t - ' ');
 #ifdef MORE_LANGUAGES
-			if (IsJapaneseFont() && IsAnsiCharacter(s))
-				x += 21.0f;
+				if (IsJapaneseFont() && IsAnsiCharacter(s))
+					x += 21.0f;
 #endif
-			lineLength = x;
-			s = t+1;
+				lineLength = x;
+				s = t+1;
+			} else {
+				first = false;
+				x += GetStringWidth(s);
+				lineLength = x;
+				s = t;
+			}
 #if 0 //def MORE_LANGUAGES
 			if (IsJapaneseFont() && !*s) {
 				x += GetStringWidth(s);
@@ -1033,7 +1084,8 @@ CFont::GetNumberLines(float xstart, float ystart, wchar *s)
 			f -= SCREEN_SCALE_X(21.0f * 2.0f);
 #endif
 
-		if(x + GetStringWidth(s) > f){
+		float lineStartX = (Details.centre || Details.rightJustify) ? 0.0f : xstart;
+		if(x + GetStringWidth(s) > f && x > lineStartX){
 #ifdef MORE_LANGUAGES
 			if (IsJapanese())
 			{
@@ -1066,7 +1118,7 @@ CFont::GetNumberLines(float xstart, float ystart, wchar *s)
 #endif
 				n++;
 				s = t;
-			}else{
+			}else if(*t == ' '){
 				x += GetStringWidth(s);
 #ifdef MORE_LANGUAGES
 				if (IsJapanese() && IsAnsiCharacter(s))
@@ -1078,6 +1130,9 @@ CFont::GetNumberLines(float xstart, float ystart, wchar *s)
 				if (IsJapanese() && !*s)
 					n++;
 #endif
+			}else{
+				x += GetStringWidth(s);
+				s = t;
 			}
 		}
 	}
@@ -1115,7 +1170,8 @@ CFont::GetTextRect(CRect *rect, float xstart, float ystart, wchar *s)
 		float xEnd = (Details.centre ? Details.centreSize : Details.wrapX);
 #endif
 		while(*s){
-			if(x + GetStringWidth(s) > xEnd){
+			float lineStartX = (Details.centre || Details.rightJustify) ? 0.0f : xstart;
+			if(x + GetStringWidth(s) > xEnd && x > lineStartX){
 				// reached end of line
 				if(x > maxlength)
 					maxlength = x;
@@ -1135,10 +1191,13 @@ CFont::GetTextRect(CRect *rect, float xstart, float ystart, wchar *s)
 						maxlength = x;
 					numLines++;
 					s = t;
-				}else{
+				}else if(*t == ' '){
 					x += GetStringWidth(s);
 					x += GetCharacterSize(*t - ' ');
 					s = t+1;
+				}else{
+					x += GetStringWidth(s);
+					s = t;
 				}
 			}
 		}
@@ -1335,6 +1394,7 @@ CFont::GetStringWidth(wchar *s, bool spaces)
 	} else
 #endif
 	{
+		bool hasAscii = false;
 		for (wchar c = *s; (c != ' ' || spaces) && c != '\0'; c = *(++s)) {
 			if (c == '~') {
 				s++;
@@ -1362,12 +1422,23 @@ CFont::GetStringWidth(wchar *s, bool spaces)
 					break;
 				}
 #endif
-				while (*s != '~') {
+				while (*s != '~' && *s != '\0') {
 					s++;
 				}
+				if (*s == '\0') break;
+			}
+			else if (!spaces && CCjkFont::IsCjkChar(c)) {
+				if (hasAscii) break;
+				w += (c > 0xFF) ? (CCjkFont::GetAdvance(c, Details.style) * Details.scaleX) : GetCharacterSize(c - ' ');
+				break;
+			}
+			else if (c > 0xFF) {
+				w += CCjkFont::GetAdvance(c, Details.style) * Details.scaleX;
+				hasAscii = true;
 			}
 			else {
 				w += GetCharacterSize(c - ' ');
+				hasAscii = true;
 			}
 		}
 	}
@@ -1418,11 +1489,19 @@ CFont::GetNextSpace(wchar *s)
 	} else
 #endif
 	{
-		for(; *s != ' ' && *s != '\0'; s++)
+		bool hasAscii = false;
+		for(; *s != ' ' && *s != '\0'; s++) {
 			if(*s == '~'){
 				s++;
-				while(*s != '~') s++;
+				while(*s != '~' && *s != '\0') s++;
+				if(*s == '\0') break;
+			} else if (CCjkFont::IsCjkChar(*s)) {
+				if (!hasAscii) s++;
+				break;
+			} else {
+				hasAscii = true;
 			}
+		}
 	}
 	return s;
 }

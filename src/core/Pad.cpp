@@ -1594,6 +1594,17 @@ void CPad::AddToPCCheatString(char c)
 		FannyMagnetCheat();
 	}
 
+	// "APACHE"
+	else if (!_CHEATCMP("EHCAPA")) {
+		KeyBoardCheatString[0] = ' ';
+		VehicleCheat(MI_HUNTER);
+	}
+	// "FIGHTER"
+	else if (!_CHEATCMP("RETHGIF")) {
+		KeyBoardCheatString[0] = ' ';
+		VehicleCheat(MI_FIGHTER);
+	}
+
 #ifdef KANGAROO_CHEAT
 	// "KANGAROO"
 	if (!_CHEATCMP("OORAGNAK"))

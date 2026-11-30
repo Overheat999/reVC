@@ -104,10 +104,19 @@ CPhysical::Add(void)
 	ystart = CWorld::GetSectorIndexY(bounds.top);
 	yend   = CWorld::GetSectorIndexY(bounds.bottom);
 	ymid   = CWorld::GetSectorIndexY((bounds.top + bounds.bottom)/2.0f);
+#ifdef EXTENDED_AIRSPACE
+	xstart = Clamp(xstart, 0, NUMSECTORS_X - 1);
+	xend   = Clamp(xend, 0, NUMSECTORS_X - 1);
+	xmid   = Clamp(xmid, 0, NUMSECTORS_X - 1);
+	ystart = Clamp(ystart, 0, NUMSECTORS_Y - 1);
+	yend   = Clamp(yend, 0, NUMSECTORS_Y - 1);
+	ymid   = Clamp(ymid, 0, NUMSECTORS_Y - 1);
+#else
 	assert(xstart >= 0);
 	assert(xend < NUMSECTORS_X);
 	assert(ystart >= 0);
 	assert(yend < NUMSECTORS_Y);
+#endif
 
 	for(y = ystart; y <= yend; y++)
 		for(x = xstart; x <= xend; x++){
@@ -169,10 +178,19 @@ CPhysical::RemoveAndAdd(void)
 	ystart = CWorld::GetSectorIndexY(bounds.top);
 	yend   = CWorld::GetSectorIndexY(bounds.bottom);
 	ymid   = CWorld::GetSectorIndexY((bounds.top + bounds.bottom)/2.0f);
+#ifdef EXTENDED_AIRSPACE
+	xstart = Clamp(xstart, 0, NUMSECTORS_X - 1);
+	xend   = Clamp(xend, 0, NUMSECTORS_X - 1);
+	xmid   = Clamp(xmid, 0, NUMSECTORS_X - 1);
+	ystart = Clamp(ystart, 0, NUMSECTORS_Y - 1);
+	yend   = Clamp(yend, 0, NUMSECTORS_Y - 1);
+	ymid   = Clamp(ymid, 0, NUMSECTORS_Y - 1);
+#else
 	assert(xstart >= 0);
 	assert(xend < NUMSECTORS_X);
 	assert(ystart >= 0);
 	assert(yend < NUMSECTORS_Y);
+#endif
 
 	// we'll try to recycle nodes from here
 	CEntryInfoNode *next = m_entryInfoList.first;
@@ -421,8 +439,27 @@ CPhysical::ApplyMoveSpeed(void)
 {
 	if(bIsFrozen)
 		m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
-	else
+	else{
 		GetMatrix().Translate(m_vecMoveSpeed * CTimer::GetTimeStep());
+#ifdef EXTENDED_AIRSPACE
+		const float fHardLimit = EXTENDED_AIRSPACE_LIMIT + 500.0f;
+		CVector &pos = GetMatrix().GetPosition();
+		if(pos.x > fHardLimit){
+			pos.x = fHardLimit;
+			if(m_vecMoveSpeed.x > 0.0f) m_vecMoveSpeed.x = 0.0f;
+		}else if(pos.x < -fHardLimit){
+			pos.x = -fHardLimit;
+			if(m_vecMoveSpeed.x < 0.0f) m_vecMoveSpeed.x = 0.0f;
+		}
+		if(pos.y > fHardLimit){
+			pos.y = fHardLimit;
+			if(m_vecMoveSpeed.y > 0.0f) m_vecMoveSpeed.y = 0.0f;
+		}else if(pos.y < -fHardLimit){
+			pos.y = -fHardLimit;
+			if(m_vecMoveSpeed.y < 0.0f) m_vecMoveSpeed.y = 0.0f;
+		}
+#endif
+	}
 }
 
 void

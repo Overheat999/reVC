@@ -17,10 +17,19 @@ int32 CSprite::m_bFlushSpriteBufferSwitchZTest;
 float 
 CSprite::CalcHorizonCoors(void)
 {
+#ifdef EXTENDED_AIRSPACE
+	CVector p = TheCamera.GetPosition() + CVector(TheCamera.CamFrontXNorm, TheCamera.CamFrontYNorm, 0.0f)*EXTENDED_AIRSPACE_WATER_LIMIT;
+	p.z = 0.0f;
+	p = TheCamera.m_viewMatrix * p;
+	if(p.z <= 1.0f)
+		return SCREEN_HEIGHT * 2.0f;
+	return p.y * SCREEN_HEIGHT / p.z;
+#else
 	CVector p = TheCamera.GetPosition() + CVector(TheCamera.CamFrontXNorm, TheCamera.CamFrontYNorm, 0.0f)*3000.0f;
 	p.z = 0.0f;
 	p = TheCamera.m_viewMatrix * p;
 	return p.y * SCREEN_HEIGHT / p.z;
+#endif
 }
 
 bool 
