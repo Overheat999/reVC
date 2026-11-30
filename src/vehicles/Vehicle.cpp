@@ -1149,8 +1149,11 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 
 	if(fPostSpeed < fStallSpeed){
 		float fStallFactor = Clamp((fStallSpeed - fPostSpeed) / Max(fStallSpeed, 0.05f), 0.0f, 1.0f);
-		CVector vecStallAxis = CrossProduct(vecFwd, CVector(0.0f, 0.0f, -1.0f));
-		pVeh->m_vecTurnSpeed += vecStallAxis * (ACE_STALL_PITCH_TORQUE * fStallFactor * dt);
+		// Nose-down stall recovery torque about the aircraft's own right axis.
+		// (CrossProduct(forward, world-down) would be a world-horizontal axis:
+		//  when banked it partially yaws the plane and its magnitude vanishes
+		//  toward vertical climbs where stall recovery is needed most.)
+		pVeh->m_vecTurnSpeed += pVeh->GetRight() * (-ACE_STALL_PITCH_TORQUE * fStallFactor * dt);
 	}
 
 	float fTurnMagSq = pVeh->m_vecTurnSpeed.MagnitudeSqr();
