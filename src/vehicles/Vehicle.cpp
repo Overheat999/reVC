@@ -725,7 +725,7 @@ CVehicle::ReloadAircraftSpecs(void)
 	s_bAircraftSpecsInitialised = true;
 
 	CFileMgr::SetDir("DATA");
-	int fd = CFileMgr::OpenFile("AIRCRAFT.CFG", "r");
+	int fd = CFileMgr::OpenFile("aircraft.cfg", "r");
 	CFileMgr::SetDir("");
 	if(fd <= 0)
 		return false;
