@@ -268,6 +268,15 @@ public:
 	bool8 InitialiseSampleBanks(void);
 
 	uint8 GetMusicVolume() const { return m_nMusicVolume;  }
+#ifdef JET_ENGINE_SFX
+#ifdef AUDIO_OAL
+	void  UpdateJetEngineAudio(float throttle, float cruiseRatio, float abRatio, float speedNorm, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp);
+	void  StopJetEngineAudio(void);
+#else
+	inline void UpdateJetEngineAudio(float, float, float, float, float, float, float, bool, float) {}
+	inline void StopJetEngineAudio(void) {}
+#endif
+#endif
 };
 
 extern cSampleManager SampleManager;

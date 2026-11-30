@@ -591,6 +591,9 @@ bool LoadINISettings()
 #ifdef DRAW_GAME_VERSION_TEXT
 	ReadIniIfExists("General", "DrawVersionText", &gbDrawVersionText);
 #endif
+#ifdef DEV_COORDS_HUD
+	ReadIniIfExists("General", "DrawDevCoords", &gbDrawDevCoords);
+#endif
 #ifdef NO_MOVIES
 	ReadIniIfExists("General", "NoMovies", &gbNoMovies);
 #endif
@@ -699,6 +702,9 @@ void SaveINISettings()
 #endif
 #ifdef DRAW_GAME_VERSION_TEXT
 	StoreIni("General", "DrawVersionText", gbDrawVersionText);
+#endif
+#ifdef DEV_COORDS_HUD
+	StoreIni("General", "DrawDevCoords", gbDrawDevCoords);
 #endif
 #ifdef NO_MOVIES
 	StoreIni("General", "NoMovies", gbNoMovies);
@@ -1141,6 +1147,9 @@ extern bool gbRenderWorld2;
 		
 #ifdef DRAW_GAME_VERSION_TEXT
 		DebugMenuAddVarBool8("Debug", "Version Text", &gbDrawVersionText, nil);
+#endif
+#ifdef DEV_COORDS_HUD
+		DebugMenuAddVarBool8("Debug", "Dev Coords HUD", &gbDrawDevCoords, nil);
 #endif
 		DebugMenuAddVarBool8("Debug", "Show DebugStuffInRelease", &gbDebugStuffInRelease, nil);
 #ifdef TIMEBARS

@@ -1076,6 +1076,10 @@ cSampleManager::Initialise(void)
 	return TRUE;
 }
 
+#ifdef JET_ENGINE_SFX
+static void DestroyJetEngineAudio(bool resetTriedInit);
+#endif
+
 void
 cSampleManager::Terminate(void)
 {
@@ -1109,6 +1113,10 @@ cSampleManager::Terminate(void)
 	}
 	alDeleteSources(MAX_STREAMS*2, ALStreamSources[0]);
 	
+#ifdef JET_ENGINE_SFX
+	StopJetEngineAudio();
+	DestroyJetEngineAudio(true);
+#endif
 	CChannel::DestroyChannels();
 	
 	if ( ALContext )
@@ -2082,5 +2090,302 @@ cSampleManager::SetStreamedFileLoopFlag(bool8 nLoopFlag, uint8 nChannel)
 {
 	nStreamLoopedFlag[nChannel] = nLoopFlag;
 }
+
+#ifdef JET_ENGINE_SFX
+static ALuint s_alJetCruiseBuf = AL_NONE;
+static ALuint s_alJetCruiseSrc = AL_NONE;
+static ALuint s_alJetAbBuf = AL_NONE;
+static ALuint s_alJetAbSrc = AL_NONE;
+static bool8 s_bJetAudioTriedInit = FALSE;
+static bool8 s_bJetAudioReady = FALSE;
+static float s_fJetSmoothCruiseGain = 0.0f;
+static float s_fJetSmoothAbGain = 0.0f;
+static float s_fJetSmoothCruisePitch = 0.72f;
+static float s_fJetSmoothAbPitch = 0.90f;
+
+static bool8
+LoadPcmWavToALBuffer(const char *path, ALuint *outBuf)
+{
+	if (!outBuf)
+		return FALSE;
+	*outBuf = AL_NONE;
+
+	FILE *fp = fcaseopen(path, "rb");
+	if (!fp)
+		return FALSE;
+
+	uint8 riffHdr[12];
+	if (fread(riffHdr, 1, 12, fp) != 12 ||
+	    memcmp(riffHdr, "RIFF", 4) != 0 ||
+	    memcmp(riffHdr + 8, "WAVE", 4) != 0) {
+		fclose(fp);
+		return FALSE;
+	}
+
+	uint16 audioFormat = 0;
+	uint16 numChannels = 0;
+	uint32 sampleRate = 0;
+	uint16 bitsPerSample = 0;
+	bool8 hasFmt = FALSE;
+	bool8 hasData = FALSE;
+	uint8 *pcmData = NULL;
+	uint32 dataSize = 0;
+
+	uint8 chunkHdr[8];
+	while (fread(chunkHdr, 1, 8, fp) == 8) {
+		uint32 chunkSize = (uint32)chunkHdr[4] |
+		                   ((uint32)chunkHdr[5] << 8) |
+		                   ((uint32)chunkHdr[6] << 16) |
+		                   ((uint32)chunkHdr[7] << 24);
+
+		if (memcmp(chunkHdr, "fmt ", 4) == 0 && chunkSize >= 16) {
+			uint8 fmtBuf[16];
+			if (fread(fmtBuf, 1, 16, fp) != 16)
+				break;
+			audioFormat = (uint16)fmtBuf[0] | ((uint16)fmtBuf[1] << 8);
+			numChannels = (uint16)fmtBuf[2] | ((uint16)fmtBuf[3] << 8);
+			sampleRate = (uint32)fmtBuf[4] |
+			             ((uint32)fmtBuf[5] << 8) |
+			             ((uint32)fmtBuf[6] << 16) |
+			             ((uint32)fmtBuf[7] << 24);
+			bitsPerSample = (uint16)fmtBuf[14] | ((uint16)fmtBuf[15] << 8);
+			hasFmt = TRUE;
+			if (chunkSize > 16) {
+				if (chunkSize - 16 > 64u * 1024u * 1024u || fseek(fp, (long)(chunkSize - 16), SEEK_CUR) != 0)
+					break;
+			}
+		} else if (memcmp(chunkHdr, "data", 4) == 0 && chunkSize > 0 && chunkSize <= 64u * 1024u * 1024u) {
+			pcmData = new uint8[chunkSize];
+			if (!pcmData || fread(pcmData, 1, chunkSize, fp) != chunkSize) {
+				delete[] pcmData;
+				pcmData = NULL;
+				break;
+			}
+			dataSize = chunkSize;
+			hasData = TRUE;
+		} else {
+			if (chunkSize > 64u * 1024u * 1024u || fseek(fp, (long)chunkSize, SEEK_CUR) != 0)
+				break;
+		}
+
+		if (chunkSize & 1u) {
+			if (fseek(fp, 1L, SEEK_CUR) != 0)
+				break;
+		}
+
+		if (hasFmt && hasData)
+			break;
+	}
+	fclose(fp);
+
+	if (!hasFmt || !hasData || !pcmData || audioFormat != 1 || bitsPerSample != 16 || sampleRate == 0) {
+		delete[] pcmData;
+		return FALSE;
+	}
+
+	ALenum format = AL_NONE;
+	void *uploadData = pcmData;
+	ALsizei uploadSize = (ALsizei)dataSize;
+	int16 *monoMix = NULL;
+
+	if (numChannels == 1) {
+		format = AL_FORMAT_MONO16;
+	} else if (numChannels == 2 && dataSize >= 4) {
+		uint32 frames = dataSize / 4;
+		monoMix = new int16[frames];
+		if (!monoMix) {
+			delete[] pcmData;
+			return FALSE;
+		}
+		int16 *stereo = (int16 *)pcmData;
+		for (uint32 i = 0; i < frames; i++) {
+			int32 sum = (int32)stereo[i * 2] + (int32)stereo[i * 2 + 1];
+			monoMix[i] = (int16)(sum >> 1);
+		}
+		format = AL_FORMAT_MONO16;
+		uploadData = monoMix;
+		uploadSize = (ALsizei)(frames * sizeof(int16));
+	} else {
+		delete[] pcmData;
+		return FALSE;
+	}
+
+	alGetError();
+	ALuint buf = AL_NONE;
+	alGenBuffers(1, &buf);
+	if (alGetError() != AL_NO_ERROR || buf == AL_NONE) {
+		delete[] monoMix;
+		delete[] pcmData;
+		return FALSE;
+	}
+
+	alBufferData(buf, format, uploadData, uploadSize, (ALsizei)sampleRate);
+	delete[] monoMix;
+	delete[] pcmData;
+
+	if (alGetError() != AL_NO_ERROR) {
+		alDeleteBuffers(1, &buf);
+		return FALSE;
+	}
+
+	*outBuf = buf;
+	return TRUE;
+}
+
+static bool8
+InitJetEngineAudio(void)
+{
+	if (s_bJetAudioTriedInit)
+		return s_bJetAudioReady;
+	s_bJetAudioTriedInit = TRUE;
+
+	if (!_bSampmanInitialised || !ALDevice || !ALContext)
+		return FALSE;
+
+	if (!LoadPcmWavToALBuffer("audio/jet_cruise.wav", &s_alJetCruiseBuf)) {
+		DestroyJetEngineAudio(false);
+		return FALSE;
+	}
+	if (!LoadPcmWavToALBuffer("audio/jet_afterburner.wav", &s_alJetAbBuf)) {
+		DestroyJetEngineAudio(false);
+		return FALSE;
+	}
+
+	alGetError();
+	alGenSources(1, &s_alJetCruiseSrc);
+	alGenSources(1, &s_alJetAbSrc);
+	if (alGetError() != AL_NO_ERROR || s_alJetCruiseSrc == AL_NONE || s_alJetAbSrc == AL_NONE) {
+		DestroyJetEngineAudio(false);
+		return FALSE;
+	}
+
+	ALuint srcs[2] = { s_alJetCruiseSrc, s_alJetAbSrc };
+	ALuint bufs[2] = { s_alJetCruiseBuf, s_alJetAbBuf };
+	for (int32 i = 0; i < 2; i++) {
+		alSourcei(srcs[i], AL_BUFFER, (ALint)bufs[i]);
+		alSourcei(srcs[i], AL_LOOPING, AL_TRUE);
+		alSourcei(srcs[i], AL_SOURCE_RELATIVE, AL_TRUE);
+		alSource3f(srcs[i], AL_POSITION, 0.0f, 0.0f, 0.0f);
+		alSourcef(srcs[i], AL_REFERENCE_DISTANCE, 22.0f);
+		alSourcef(srcs[i], AL_MAX_DISTANCE, 350.0f);
+		alSourcef(srcs[i], AL_ROLLOFF_FACTOR, 1.0f);
+		alSourcef(srcs[i], AL_MAX_GAIN, 1.0f);
+		alSourcef(srcs[i], AL_GAIN, 0.0f);
+		alSourcef(srcs[i], AL_PITCH, 1.0f);
+	}
+
+	s_bJetAudioReady = TRUE;
+	return TRUE;
+}
+
+static void
+DestroyJetEngineAudio(bool resetTriedInit)
+{
+	if (s_alJetCruiseSrc != AL_NONE) {
+		alSourceStop(s_alJetCruiseSrc);
+		alSourcei(s_alJetCruiseSrc, AL_BUFFER, 0);
+		alDeleteSources(1, &s_alJetCruiseSrc);
+		s_alJetCruiseSrc = AL_NONE;
+	}
+	if (s_alJetAbSrc != AL_NONE) {
+		alSourceStop(s_alJetAbSrc);
+		alSourcei(s_alJetAbSrc, AL_BUFFER, 0);
+		alDeleteSources(1, &s_alJetAbSrc);
+		s_alJetAbSrc = AL_NONE;
+	}
+	if (s_alJetCruiseBuf != AL_NONE) {
+		alDeleteBuffers(1, &s_alJetCruiseBuf);
+		s_alJetCruiseBuf = AL_NONE;
+	}
+	if (s_alJetAbBuf != AL_NONE) {
+		alDeleteBuffers(1, &s_alJetAbBuf);
+		s_alJetAbBuf = AL_NONE;
+	}
+	s_bJetAudioReady = FALSE;
+	if (resetTriedInit)
+		s_bJetAudioTriedInit = FALSE;
+	s_fJetSmoothCruiseGain = 0.0f;
+	s_fJetSmoothAbGain = 0.0f;
+}
+
+static void
+ApplyJetSourceParams(ALuint src, float gain, float pitch, float x, float y, float z, bool activePlay)
+{
+	if (src == AL_NONE)
+		return;
+	ALint state = AL_INITIAL;
+	alGetSourcei(src, AL_SOURCE_STATE, &state);
+	if (activePlay && gain > 0.002f) {
+		alSource3f(src, AL_POSITION, x, y, z);
+		alSourcef(src, AL_PITCH, pitch);
+		alSourcef(src, AL_GAIN, gain);
+		if (state != AL_PLAYING)
+			alSourcePlay(src);
+	} else {
+		alSourcef(src, AL_GAIN, 0.0f);
+		if (state == AL_PLAYING)
+			alSourcePause(src);
+	}
+}
+
+void
+cSampleManager::StopJetEngineAudio(void)
+{
+	s_fJetSmoothCruiseGain = 0.0f;
+	s_fJetSmoothAbGain = 0.0f;
+	if (!s_bJetAudioReady)
+		return;
+	ApplyJetSourceParams(s_alJetCruiseSrc, 0.0f, s_fJetSmoothCruisePitch, 0.0f, 0.0f, 0.0f, false);
+	ApplyJetSourceParams(s_alJetAbSrc, 0.0f, s_fJetSmoothAbPitch, 0.0f, 0.0f, 0.0f, false);
+}
+
+void
+cSampleManager::UpdateJetEngineAudio(float throttle, float cruiseRatio, float abRatio, float speedNorm, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp)
+{
+	if (!_bSampmanInitialised || !InitJetEngineAudio())
+		return;
+
+	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
+	if (MusicManager.GetMusicMode() == MUSICMODE_CUTSCENE) {
+		if (MusicManager.GetCurrentTrack() == STREAMED_SOUND_CUTSCENE_FINALE)
+			masterScale = 0.0f;
+		else
+			masterScale *= 0.25f;
+	}
+	masterScale *= Clamp(waterDamp, 0.0f, 1.0f);
+
+	if (masterScale <= 0.001f) {
+		StopJetEngineAudio();
+		return;
+	}
+
+	float tCruise = Clamp(cruiseRatio, 0.0f, 1.0f);
+	float tAbRaw = Clamp(abRatio, 0.0f, 1.0f);
+	float tAb = tAbRaw * tAbRaw * (3.0f - 2.0f * tAbRaw);
+	float tSpd = Clamp(speedNorm, 0.0f, 1.0f);
+	float interiorGain = isInteriorView ? 0.78f : 1.0f;
+
+	float targetCruisePitch = 0.62f + 0.44f * tCruise + 0.14f * tSpd + 0.06f * tAb;
+	float targetAbPitch = 0.86f + 0.18f * tAb + 0.10f * tSpd;
+	float targetCruiseGain = (0.20f + 0.56f * tCruise + 0.06f * tSpd - 0.14f * tAb) * interiorGain * masterScale;
+	if (throttle <= 0.01f && tSpd <= 0.02f)
+		targetCruiseGain *= 0.75f;
+	float targetAbGain = (0.95f * tAb) * (isInteriorView ? 0.85f : 1.0f) * masterScale;
+
+	float dt = Clamp(CTimer::GetTimeStep(), 0.0f, 3.0f);
+	float pitchAlpha = 1.0f - Pow(1.0f - 0.16f, dt);
+	float cruiseGainAlpha = 1.0f - Pow(1.0f - 0.18f, dt);
+	float abBaseAlpha = (targetAbGain > s_fJetSmoothAbGain) ? 0.22f : 0.12f;
+	float abGainAlpha = 1.0f - Pow(1.0f - abBaseAlpha, dt);
+
+	s_fJetSmoothCruisePitch += (targetCruisePitch - s_fJetSmoothCruisePitch) * pitchAlpha;
+	s_fJetSmoothAbPitch += (targetAbPitch - s_fJetSmoothAbPitch) * pitchAlpha;
+	s_fJetSmoothCruiseGain += (targetCruiseGain - s_fJetSmoothCruiseGain) * cruiseGainAlpha;
+	s_fJetSmoothAbGain += (targetAbGain - s_fJetSmoothAbGain) * abGainAlpha;
+
+	ApplyJetSourceParams(s_alJetCruiseSrc, s_fJetSmoothCruiseGain, s_fJetSmoothCruisePitch, camRelX, camRelY, camRelZ, true);
+	ApplyJetSourceParams(s_alJetAbSrc, s_fJetSmoothAbGain, s_fJetSmoothAbPitch, camRelX, camRelY, camRelZ, s_fJetSmoothAbGain > 0.003f);
+}
+#endif
 
 #endif

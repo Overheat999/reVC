@@ -1,0 +1,93 @@
+#ifndef __GTA_AIRUNITMGR_H__
+#define __GTA_AIRUNITMGR_H__
+
+#include "common.h"
+#include "WeaponType.h"
+
+#ifdef AIR_UNIT_MANAGER
+
+class CVehicle;
+class CBoat;
+class CPed;
+
+enum eAirUnitRole
+{
+	AIRUNIT_ROLE_NONE = 0,
+	AIRUNIT_ROLE_AMBIENT_PATROL,
+	AIRUNIT_ROLE_WANTED_HELI,
+	AIRUNIT_ROLE_WANTED_FIGHTER
+};
+
+enum eAirUnitSlotState
+{
+	AIRSLOT_EMPTY = 0,
+	AIRSLOT_REQUESTING,
+	AIRSLOT_ACTIVE,
+	AIRSLOT_WRECKED,
+	AIRSLOT_COOLDOWN
+};
+
+struct CAirUnitProfile
+{
+	eAirUnitRole m_eRole;
+	int32 m_nVehModelId;
+	int32 m_nPilotModelId;
+	int32 m_nPilotPedType;
+	float m_fMaxHealth;
+	float m_fExplosionDamageScale;
+	float m_fCruiseSpeedKmh;
+	float m_fAltOffset;
+	uint32 m_nRespawnMs;
+	const char *m_szHudTag;
+};
+
+struct CAirUnitSlot
+{
+	bool m_bConfigured;
+	CAirUnitProfile m_profile;
+	eAirUnitSlotState m_eState;
+	CVehicle *m_pVehicle;
+	CPed *m_pPilot;
+	float m_fPathDist;
+	int32 m_nCurPathNode;
+	float m_fCurrentBank;
+	float m_fBurnPitchOffset;
+	uint32 m_nWreckTimeMs;
+	uint32 m_nRespawnReadyMs;
+	bool m_bPilotLost;
+};
+
+class CAirUnitMgr
+{
+	static CAirUnitSlot s_aSlots[MAX_AIR_UNITS];
+	static bool s_bInitialised;
+
+	static void ResetSlotRuntime(CAirUnitSlot &slot);
+	static void CleanupSlotEntities(CAirUnitSlot &slot);
+	static void EnsurePatrolPathLoaded(void);
+	static void FreePatrolPath(void);
+	static CVector SamplePatrolPoint(float pathDist, float altOffset, int32 &inOutNodeHint);
+	static float PickSafeRespawnPathDist(float altOffset);
+	static bool SpawnSlotUnit(CAirUnitSlot &slot);
+	static CAirUnitSlot *FindSlotByVehicle(const CVehicle *pVeh);
+
+public:
+	static void Init(void);
+	static void Shutdown(void);
+	static void Update(void);
+
+	static bool ProcessManagedBoatFlight(CBoat *pBoat);
+	static CVehicle *GetRenderableAirUnit(int32 slotIdx);
+
+	static bool IsManagedVehicle(const CVehicle *pVeh);
+	static bool IsLongRangeAirClump(const RpClump *pClump);
+	static bool IsTargetableVehicle(CVehicle *pVeh);
+	static bool TestRocketSegmentCollision(const CVector &p0, const CVector &p1, float proxRadius, CVector *pOutHit);
+	static const char *GetHudTagForVehicle(const CVehicle *pVeh);
+	static float AdjustIncomingDamage(CVehicle *pVeh, eWeaponType weaponType, float damage);
+	static void OnVehicleWrecked(CVehicle *pVeh);
+};
+
+#endif // AIR_UNIT_MANAGER
+
+#endif // __GTA_AIRUNITMGR_H__

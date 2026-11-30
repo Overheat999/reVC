@@ -9,6 +9,9 @@
 #include "Font.h"
 #include "Frontend.h"
 #include "audio_enums.h"
+#ifdef AIRPORT_SAFEHOUSE
+#include "Pickups.h"
+#endif
 
 #include <climits>
 
@@ -1412,8 +1415,14 @@ CStats::ConstructStatLine(int rowIdx)
 	STAT_LINE_1(float, "ST_AUTO", AutoPaintingBudget, 3);
 	STAT_LINE_1(float, "ST_DAMA", PropertyBudget, 3);
 
+#ifdef AIRPORT_SAFEHOUSE
+	bool bAirportHangarOwned = CPickups::IsAirportSafehouseOwned();
+	if (NumPropertyOwned > 0 || bAirportHangarOwned) {
+		STAT_LINE_1(int, "PROPOWN", NumPropertyOwned > 0 ? NumPropertyOwned : 1, 0);
+#else
 	if (NumPropertyOwned > 0) {
 		STAT_LINE_1(int, "PROPOWN", NumPropertyOwned, 0);
+#endif
 		if (PropertyOwned[0]) TEXT_ON_RIGHT(TheText.Get("STPR_1"));
 		if (PropertyOwned[1]) TEXT_ON_RIGHT(TheText.Get("STPR_2"));
 		if (PropertyOwned[2]) TEXT_ON_RIGHT(TheText.Get("STPR_3"));
@@ -1429,6 +1438,9 @@ CStats::ConstructStatLine(int rowIdx)
 		if (PropertyOwned[12]) TEXT_ON_RIGHT(TheText.Get("STPR_13"));
 		if (PropertyOwned[13]) TEXT_ON_RIGHT(TheText.Get("STPR_14"));
 		if (PropertyOwned[14]) TEXT_ON_RIGHT(TheText.Get("STPR_15"));
+#ifdef AIRPORT_SAFEHOUSE
+		if (bAirportHangarOwned) TEXT_ON_RIGHT(TheText.Get("STPR_16"));
+#endif
 	}
 	STAT_LINE_1(int, "CHASE", HighestChaseValue, 0);
 	TEXT_ON_RIGHT(FindChaseString(HighestChaseValue));

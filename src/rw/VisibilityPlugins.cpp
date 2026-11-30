@@ -13,6 +13,9 @@
 #include "World.h"
 #include "custompipes.h"
 #include "MemoryHeap.h"
+#ifdef AIR_UNIT_MANAGER
+#include "AirUnitMgr.h"
+#endif
 
 CLinkList<CVisibilityPlugins::AlphaObjectInfo> CVisibilityPlugins::m_alphaList;
 CLinkList<CVisibilityPlugins::AlphaObjectInfo> CVisibilityPlugins::m_alphaBoatAtomicList;
@@ -385,7 +388,12 @@ CVisibilityPlugins::RenderVehicleHiDetailCB(RpAtomic *atomic)
 	uint32 flags;
 
 	clumpframe = RpClumpGetFrame(RpAtomicGetClump(atomic));
+#ifdef AIR_UNIT_MANAGER
+	float lod0DistSq = CAirUnitMgr::IsLongRangeAirClump(RpAtomicGetClump(atomic)) ? SQR(AIR_UNIT_HI_DETAIL_DIST) : ms_vehicleLod0Dist;
+	if(DistToCameraSq < lod0DistSq){
+#else
 	if(DistToCameraSq < ms_vehicleLod0Dist){
+#endif
 		flags = GetAtomicId(atomic);
 		if(DistToCameraSq > ms_cullCompsDist && (flags & ATOMIC_FLAG_NOCULL) == 0 && PitchToCamera < 0.2f){
 			dot = GetDotProductWithCameraVector(RwFrameGetLTM(RpAtomicGetFrame(atomic)),
@@ -406,7 +414,12 @@ CVisibilityPlugins::RenderVehicleHiDetailAlphaCB(RpAtomic *atomic)
 	uint32 flags;
 
 	clumpframe = RpClumpGetFrame(RpAtomicGetClump(atomic));
+#ifdef AIR_UNIT_MANAGER
+	float lod0DistSq = CAirUnitMgr::IsLongRangeAirClump(RpAtomicGetClump(atomic)) ? SQR(AIR_UNIT_HI_DETAIL_DIST) : ms_vehicleLod0Dist;
+	if(DistToCameraSq < lod0DistSq){
+#else
 	if(DistToCameraSq < ms_vehicleLod0Dist){
+#endif
 		flags = GetAtomicId(atomic);
 		dot = GetDotProductWithCameraVector(RwFrameGetLTM(RpAtomicGetFrame(atomic)),
 			RwFrameGetLTM(clumpframe), flags);
@@ -472,7 +485,12 @@ CVisibilityPlugins::RenderVehicleHiDetailAlphaCB_BigVehicle(RpAtomic *atomic)
 RpAtomic*
 CVisibilityPlugins::RenderVehicleHiDetailCB_Boat(RpAtomic *atomic)
 {
+#ifdef AIR_UNIT_MANAGER
+	float lod0DistSq = CAirUnitMgr::IsLongRangeAirClump(RpAtomicGetClump(atomic)) ? SQR(AIR_UNIT_HI_DETAIL_DIST) : ms_vehicleLod0Dist;
+	if(DistToCameraSq < lod0DistSq)
+#else
 	if(DistToCameraSq < ms_vehicleLod0Dist)
+#endif
 		RENDERCALLBACK(atomic);
 	return atomic;
 }
@@ -480,7 +498,12 @@ CVisibilityPlugins::RenderVehicleHiDetailCB_Boat(RpAtomic *atomic)
 RpAtomic*
 CVisibilityPlugins::RenderVehicleHiDetailAlphaCB_Boat(RpAtomic *atomic)
 {
+#ifdef AIR_UNIT_MANAGER
+	float lod0DistSq = CAirUnitMgr::IsLongRangeAirClump(RpAtomicGetClump(atomic)) ? SQR(AIR_UNIT_HI_DETAIL_DIST) : ms_vehicleLod0Dist;
+	if(DistToCameraSq < lod0DistSq){
+#else
 	if(DistToCameraSq < ms_vehicleLod0Dist){
+#endif
 		if(GetAtomicId(atomic) & ATOMIC_FLAG_DRAWLAST){
 			if(!InsertAtomicIntoBoatSortedList(atomic, DistToCameraSq))
 				RENDERCALLBACK(atomic);
@@ -497,7 +520,12 @@ CVisibilityPlugins::RenderVehicleLoDetailCB_Boat(RpAtomic *atomic)
 	int32 alpha;
 
 	clump = RpAtomicGetClump(atomic);
+#ifdef AIR_UNIT_MANAGER
+	float lod0DistSq = CAirUnitMgr::IsLongRangeAirClump(clump) ? SQR(AIR_UNIT_HI_DETAIL_DIST) : ms_vehicleLod0Dist;
+	if(DistToCameraSq >= lod0DistSq){
+#else
 	if(DistToCameraSq >= ms_vehicleLod0Dist){
+#endif
 		alpha = GetClumpAlpha(clump);
 		if(alpha == 255)
 			RENDERCALLBACK(atomic);
@@ -559,7 +587,12 @@ CVisibilityPlugins::RenderVehicleReallyLowDetailCB(RpAtomic *atomic)
 	int32 alpha;
 
 	clump = RpAtomicGetClump(atomic);
+#ifdef AIR_UNIT_MANAGER
+	float lod0DistSq = CAirUnitMgr::IsLongRangeAirClump(clump) ? SQR(AIR_UNIT_HI_DETAIL_DIST) : ms_vehicleLod0Dist;
+	if(DistToCameraSq >= lod0DistSq){
+#else
 	if(DistToCameraSq >= ms_vehicleLod0Dist){
+#endif
 		alpha = GetClumpAlpha(clump);
 		if(alpha == 255)
 			RENDERCALLBACK(atomic);
@@ -782,7 +815,12 @@ bool
 CVisibilityPlugins::VehicleVisibilityCB(RpClump *clump)
 {
 	RwFrame *frame = RpClumpGetFrame(clump);
+#ifdef AIR_UNIT_MANAGER
+	float maxDistSq = CAirUnitMgr::IsLongRangeAirClump(clump) ? SQR(AIR_UNIT_VIS_DIST) : ms_vehicleLod1Dist;
+	if (maxDistSq < GetDistanceSquaredFromCamera(frame))
+#else
 	if (ms_vehicleLod1Dist < GetDistanceSquaredFromCamera(frame))
+#endif
 		return false;
 	return FrustumSphereCB(clump);
 }

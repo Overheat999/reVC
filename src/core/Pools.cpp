@@ -5,6 +5,9 @@
 #include "Bike.h"
 #include "Boat.h"
 #include "CarCtrl.h"
+#ifdef AIR_UNIT_MANAGER
+#include "AirUnitMgr.h"
+#endif
 #ifdef MISSION_REPLAY
 #include "GenericGameStorage.h"
 #endif
@@ -253,6 +256,10 @@ INITSAVEBUF
 		CVehicle* pVehicle = GetVehiclePool()->GetSlot(i);
 		if (!pVehicle)
 			continue;
+#ifdef AIR_UNIT_MANAGER
+		if (CAirUnitMgr::IsManagedVehicle(pVehicle))
+			continue;
+#endif
 		bool bHasPassenger = false;
 		for (int j = 0; j < ARRAY_SIZE(pVehicle->pPassengers); j++) {
 			if (pVehicle->pPassengers[j])
@@ -292,6 +299,10 @@ INITSAVEBUF
 		CVehicle* pVehicle = GetVehiclePool()->GetSlot(i);
 		if (!pVehicle)
 			continue;
+#ifdef AIR_UNIT_MANAGER
+		if (CAirUnitMgr::IsManagedVehicle(pVehicle))
+			continue;
+#endif
 		bool bHasPassenger = false;
 		for (int j = 0; j < ARRAY_SIZE(pVehicle->pPassengers); j++) {
 			if (pVehicle->pPassengers[j])

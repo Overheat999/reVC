@@ -255,6 +255,41 @@ int32 CTheCarGenerators::CreateCarGenerator(float x, float y, float z, float ang
 	return NumOfCarGenerators - 1;
 }
 
+#ifdef AIRPORT_SAFEHOUSE
+int32 CTheCarGenerators::EnsureCarGenerator(float x, float y, float z, float angle, int32 mi, bool switchOn)
+{
+	int32 foundIdx = -1;
+	for (uint32 i = 0; i < NumOfCarGenerators; i++) {
+		CCarGenerator &gen = CarGeneratorArray[i];
+		if (gen.m_nModelIndex == mi) {
+			float dx = gen.m_vecPos.x - x;
+			float dy = gen.m_vecPos.y - y;
+			if (dx * dx + dy * dy < 4.0f) {
+				foundIdx = (int32)i;
+				break;
+			}
+		}
+	}
+	if (foundIdx == -1) {
+		if (NumOfCarGenerators >= NUM_CARGENS)
+			return -1;
+		foundIdx = CreateCarGenerator(x, y, z, angle, mi, -1, -1, 1, 0, 0, 0, 10000);
+	}
+	if (foundIdx >= 0) {
+		CCarGenerator &gen = CarGeneratorArray[foundIdx];
+		if (switchOn) {
+			if (gen.m_nUsesRemaining == 0) {
+				gen.SwitchOn();
+				GenerateEvenIfPlayerIsCloseCounter = 4;
+			}
+		} else if (gen.m_nUsesRemaining != 0) {
+			gen.SwitchOff();
+		}
+	}
+	return foundIdx;
+}
+#endif
+
 void CTheCarGenerators::Init()
 {
 	GenerateEvenIfPlayerIsCloseCounter = 0;

@@ -375,6 +375,10 @@ public:
 
 	// vehicles
 	void ProcessVehicle(CVehicle *vehicle);
+#ifdef JET_ENGINE_SFX
+	void ResetJetEngineCandidate();
+	void ServiceJetEngineAudio();
+#endif
 	bool8 ProcessCarHeli(cVehicleParams &params);
 	void ProcessRainOnVehicle(cVehicleParams &params);
 	bool8 ProcessReverseGear(cVehicleParams &params);

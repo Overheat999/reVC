@@ -272,6 +272,8 @@ enum Config {
 	#define VALIDATE_SAVE_SIZE
 
 	#define DEBUGMENU
+	// Top-right raw player ped world coordinates (comment out or define MASTER to disable for release)
+	#define DEV_COORDS_HUD
 #endif
 
 #ifdef FINAL
@@ -453,6 +455,10 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #define ACE_STALL_SPEED         0.45f
 #define ACE_CRUISE_SPEED        0.95f
 #define ACE_TAKEOFF_SPEED       0.40f
+#define ACE_FIGHTER_ROTATE_SPEED  0.58f
+#define ACE_FIGHTER_TAKEOFF_SPEED 0.95f
+#define ACE_FIGHTER_GROUND_THRUST 0.0048f
+#define ACE_FIGHTER_GROUND_SPOOL  0.013f
 #define ACE_MAX_AIRSPEED        3.20f
 #define ACE_THRUST_ACCEL        0.024f
 #define ACE_AIRBRAKE_DRAG       0.018f
@@ -488,11 +494,45 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #define FIGHTER_MISSILE_LIFETIME_MS 10000
 #define FIGHTER_MISSILE_RELOAD_MS   4000
 #define FIGHTER_MISSILE_PROX_RADIUS 5.5f
+#define ACE_COMBAT_MISSILE_FCS
+#ifdef ACE_COMBAT_MISSILE_FCS
+#define ACE_FCS_DETECT_RANGE         2500.0f
+#define ACE_FCS_LOCK_MIN_RANGE       80.0f
+#define ACE_FCS_LOCK_MAX_RANGE       1650.0f
+#define ACE_FCS_LOCK_CONE_DEG        16.0f
+#define ACE_FCS_HOLD_CONE_DEG        22.0f
+#define ACE_FCS_LOCK_TIME_MS         2500
+#define ACE_FCS_HOLD_GRACE_MS        250
+#define ACE_MISSILE_MAX_TURN_DEG_S   58.0f
+#define ACE_MISSILE_LEAD_FACTOR      0.85f
+#define ACE_MISSILE_SEEKER_FOV_DEG   52.0f
+#define ACE_MISSILE_MAX_LOS_RATE_DEG 95.0f
+#define ACE_MISSILE_HIGH_G_THRESH    6.5f
+#define ACE_MISSILE_HIGH_G_RANGE     400.0f
+#define ACE_MISSILE_BREAK_GRACE_MS   140
+#define ACE_MISSILE_OVERSHOOT_ARM    120.0f
+#define ACE_MISSILE_OVERSHOOT_DELTA  18.0f
+#endif
 #endif
 #define AERIAL_TARGETS_EXPANDED
 #ifdef AERIAL_TARGETS_EXPANDED
 #define AIRTRAIN_DETAIL_DIST        2500.0f
 #define AIRTRAIN_RESPAWN_MS         60000
+#define AIR_UNIT_MANAGER
+#ifdef AIR_UNIT_MANAGER
+#define MAX_AIR_UNITS               8
+#define AIR_UNIT_VIS_DIST           2500.0f
+#define AIR_UNIT_HI_DETAIL_DIST     350.0f
+#define AIR_UNIT_SMOKE_DIST         1200.0f
+#define AIR_UNIT_SKIMMER_ALT_OFFSET 40.0f
+#define AIR_UNIT_SKIMMER_SPEED_KMH  170.0f
+#define AIR_UNIT_SKIMMER_HEALTH     1000.0f
+#define AIR_UNIT_SKIMMER_EXP_SCALE  0.78f
+#define AIR_UNIT_SKIMMER_BURN_MS    3800.0f
+#define AIR_UNIT_SKIMMER_RESPAWN_MS 120000
+#define AIR_UNIT_WRECK_KEEP_MS      18000
+#define AIR_UNIT_RESPAWN_SAFE_DIST  800.0f
+#endif
 #endif
 #endif
 
@@ -508,6 +548,8 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #define FREE_CAM		// Rotating cam
 
 // Audio
+#define AIRPORT_SAFEHOUSE // Purchasable $100,000 safehouse + save pickup at (-1776, -890, 15)
+#define JET_ENGINE_SFX // Dual-layer cruise + afterburner jet engine audio for MI_FIGHTER
 #define EXTERNAL_3D_SOUND // use external engine to simulate 3d audio spatialization. OpenAL would not work without it (because it works in a 3d space
                           // originally and making it work in 2d only requires more resource). Will not work on PS2
 #define AUDIO_REFLECTIONS // Enable audio reflections. This is enabled in all vanilla versions

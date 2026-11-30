@@ -49,6 +49,77 @@
 #define CHANNEL_PLAYER_VEHICLE_ENGINE m_nActiveSamples
 #endif
 
+#ifdef JET_ENGINE_SFX
+static CVehicle *s_pActiveJetVeh = nil;
+static float s_fActiveJetDistSq = 1e12f;
+static bool s_bActiveJetIsPlayer = false;
+
+static void
+RegisterJetEngineCandidate(CVehicle *veh, bool isPlayer)
+{
+	if (!veh || !veh->bEngineOn || veh->GetStatus() == STATUS_WRECKED)
+		return;
+	float distSq = (veh->GetPosition() - TheCamera.GetPosition()).MagnitudeSqr();
+	const float maxRangeSq = 350.0f * 350.0f;
+	if (!isPlayer && distSq > maxRangeSq)
+		return;
+	if (isPlayer) {
+		s_pActiveJetVeh = veh;
+		s_bActiveJetIsPlayer = true;
+		s_fActiveJetDistSq = distSq;
+	} else if (!s_bActiveJetIsPlayer && distSq < s_fActiveJetDistSq) {
+		s_pActiveJetVeh = veh;
+		s_fActiveJetDistSq = distSq;
+	}
+}
+
+void
+cAudioManager::ResetJetEngineCandidate()
+{
+	s_pActiveJetVeh = nil;
+	s_fActiveJetDistSq = 1e12f;
+	s_bActiveJetIsPlayer = false;
+}
+
+void
+cAudioManager::ServiceJetEngineAudio()
+{
+	if (m_bIsPaused || !s_pActiveJetVeh || s_pActiveJetVeh->GetModelIndex() != MI_FIGHTER ||
+	    !s_pActiveJetVeh->bEngineOn || s_pActiveJetVeh->GetStatus() == STATUS_WRECKED) {
+		SampleManager.StopJetEngineAudio();
+		return;
+	}
+
+	CVehicle *jet = s_pActiveJetVeh;
+	float fThrottle = jet->pDriver ? Clamp(CVehicle::GetAceCombatThrottle(jet), 0.0f, 1.0f) : 0.12f;
+	float fCruiseRatio = Clamp(fThrottle / JET_AB_THROTTLE_THRESH, 0.0f, 1.0f);
+	float fAbRatio = Clamp((fThrottle - JET_AB_THROTTLE_THRESH) / (1.0f - JET_AB_THROTTLE_THRESH), 0.0f, 1.0f);
+	float fSpeed = jet->m_vecMoveSpeed.Magnitude();
+	float fSpeedNorm = Clamp(fSpeed / 1.8f, 0.0f, 1.0f);
+
+	CVector exhaustPos = jet->GetPosition() - jet->GetForward() * 4.5f;
+	CVector camRelPos(0.0f, 0.0f, 0.0f);
+	TranslateEntity(&exhaustPos, &camRelPos);
+
+	float camDistSq = (jet->GetPosition() - TheCamera.GetPosition()).MagnitudeSqr();
+	bool isInterior = (jet == FindVehicleOfPlayer()) && (camDistSq < 20.25f);
+	if (isInterior)
+		camRelPos *= 0.25f;
+
+	float waterDamp = jet->bIsDrowning ? 0.25f : 1.0f;
+	SampleManager.UpdateJetEngineAudio(
+		fThrottle,
+		fCruiseRatio,
+		fAbRatio,
+		fSpeedNorm,
+		camRelPos.x,
+		camRelPos.y,
+		camRelPos.z,
+		isInterior,
+		waterDamp);
+}
+#endif
+
 void
 cAudioManager::PreInitialiseGameSpecificSetup()
 {
@@ -1052,8 +1123,13 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 				break;
 			case VEHICLE_APPEARANCE_PLANE:
 				if (veh->m_modelIndex == MI_FIGHTER) {
+#ifdef JET_ENGINE_SFX
+					RegisterJetEngineCandidate(veh, FindVehicleOfPlayer() == veh);
+					ProcessEngineDamage(params);
+#else
 					ProcessVehicleEngine(params);
 					ProcessEngineDamage(params);
+#endif
 				}
 				break;
 			default:

@@ -8,6 +8,9 @@
 #include "Antennas.h"
 #include "Bridge.h"
 #include "CarCtrl.h"
+#ifdef AIR_UNIT_MANAGER
+#include "AirUnitMgr.h"
+#endif
 #include "CarGen.h"
 #include "CdStream.h"
 #include "Clock.h"
@@ -553,6 +556,9 @@ bool CGame::Initialise(const char* datFile)
 
 	CTrain::InitTrains();
 	CPlane::InitPlanes();
+#ifdef AIR_UNIT_MANAGER
+	CAirUnitMgr::Init();
+#endif
 	CCredits::Init();
 	CRecordDataForChase::Init();
 	CReplay::Init();
@@ -565,6 +571,9 @@ bool CGame::Initialise(const char* datFile)
 		CTheScripts::StartTestScript();
 		CTheScripts::Process();
 		TheCamera.Process();
+#ifdef AIRPORT_SAFEHOUSE
+		CPickups::EnsureAirportSafehouse();
+#endif
 	}
 
 	LoadingScreen("Loading the Game", "Load scene", nil);
@@ -596,6 +605,9 @@ bool CGame::ShutDown(void)
 #endif
 	CReplay::FinishPlayback();
 	CReplay::EmptyReplayBuffer();
+#ifdef AIR_UNIT_MANAGER
+	CAirUnitMgr::Shutdown();
+#endif
 	CPlane::Shutdown();
 	CTrain::Shutdown();
 	CScriptPaths::Shutdown();
@@ -726,6 +738,12 @@ void CGame::ReInitGameObjectVariables(void)
 		TheCamera.Process();
 		CTrain::InitTrains();
 		CPlane::InitPlanes();
+#ifdef AIR_UNIT_MANAGER
+		CAirUnitMgr::Init();
+#endif
+#ifdef AIRPORT_SAFEHOUSE
+		CPickups::EnsureAirportSafehouse();
+#endif
 	}
 	
 	for (int32 i = 0; i < MAX_PADS; i++)
@@ -753,6 +771,9 @@ void CGame::ShutDownForRestart(void)
 	CGarages::SetAllDoorsBackToOriginalHeight();
 	CTheScripts::UndoBuildingSwaps();
 	CTheScripts::UndoEntityInvisibilitySettings();
+#ifdef AIR_UNIT_MANAGER
+	CAirUnitMgr::Shutdown();
+#endif
 	CWorld::ClearForRestart();
 	CGameLogic::ClearShortCut();
 	CTimer::Shutdown();
@@ -811,6 +832,12 @@ void CGame::InitialiseWhenRestarting(void)
 			DMAudio.ResetTimers(CTimer::GetTimeInMilliseconds());
 			CTrain::InitTrains();
 			CPlane::InitPlanes();
+#ifdef AIR_UNIT_MANAGER
+			CAirUnitMgr::Init();
+#endif
+#ifdef AIRPORT_SAFEHOUSE
+			CPickups::EnsureAirportSafehouse();
+#endif
 		}
 		else
 		{
@@ -894,6 +921,9 @@ void CGame::Process(void)
 		CScriptPaths::Update();
 		CTrain::UpdateTrains();
 		CPlane::UpdatePlanes();
+#ifdef AIR_UNIT_MANAGER
+		CAirUnitMgr::Update();
+#endif
 		CHeli::UpdateHelis();
 		CDarkel::Update();
 		CSkidmarks::Update();

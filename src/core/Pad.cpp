@@ -1604,6 +1604,12 @@ void CPad::AddToPCCheatString(char c)
 		KeyBoardCheatString[0] = ' ';
 		VehicleCheat(MI_FIGHTER);
 	}
+	// "SHOWMETHEMONEY"
+	else if (!_CHEATCMP("YENOMEHTEMWOHS")) {
+		KeyBoardCheatString[0] = ' ';
+		CWorld::Players[CWorld::PlayerInFocus].m_nMoney += 100000;
+		CHud::SetHelpMessage(TheText.Get("CHEAT6"), true);
+	}
 
 #ifdef KANGAROO_CHEAT
 	// "KANGAROO"

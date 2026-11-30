@@ -71,6 +71,9 @@ bool FredIsInFirstPersonCam(void);
 #ifdef DRAW_GAME_VERSION_TEXT
 extern bool gbDrawVersionText;
 #endif
+#ifdef DEV_COORDS_HUD
+extern bool gbDrawDevCoords;
+#endif
 
 #ifdef NO_MOVIES
 extern bool gbNoMovies;

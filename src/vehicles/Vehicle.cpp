@@ -34,6 +34,9 @@
 #include "Weather.h"
 #include "Coronas.h"
 #include "SaveBuf.h"
+#ifdef AIR_UNIT_MANAGER
+#include "AirUnitMgr.h"
+#endif
 
 bool CVehicle::bWheelsOnlyCheat;
 bool CVehicle::bAllDodosCheat;
@@ -330,13 +333,13 @@ static float s_fAceThrottle = 0.35f;
 float
 CVehicle::GetAceCombatThrottle(const CVehicle *pVeh)
 {
-	if(!pVeh)
+	if(!pVeh || !pVeh->bEngineOn || pVeh->GetStatus() == STATUS_WRECKED)
 		return 0.0f;
+	if(!pVeh->pDriver)
+		return 0.12f;
 	if(pVeh == s_pLastAceVeh)
 		return s_fAceThrottle;
-	if(pVeh->bEngineOn)
-		return 0.45f;
-	return 0.0f;
+	return 0.45f;
 }
 
 void
@@ -428,9 +431,12 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 	fMaxAirSpeed = Clamp(fMaxAirSpeed, ACE_CRUISE_SPEED * 1.5f, 5.5f);
 	float fThrustAccel = ACE_THRUST_ACCEL * (fMaxAirSpeed / ACE_MAX_AIRSPEED);
 
+	bool bIsFighter = (pVeh->GetModelIndex() == MI_FIGHTER);
+
 	if(bOnSurface){
+		float fGroundSpoolUp = bIsFighter ? ACE_FIGHTER_GROUND_SPOOL : 0.04f;
 		if(fThrottleInput > 0.01f)
-			s_fAceThrottle = Min(1.0f, s_fAceThrottle + 0.04f * fThrottleInput * dt);
+			s_fAceThrottle = Min(1.0f, s_fAceThrottle + fGroundSpoolUp * fThrottleInput * dt);
 		else if(fBrakeInput > 0.01f)
 			s_fAceThrottle = Max(0.0f, s_fAceThrottle - 0.06f * fBrakeInput * dt);
 		else
@@ -438,9 +444,7 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 
 		// Forward jet/propeller taxi & takeoff thrust on runway/water
 		if(fThrottleInput > 0.01f){
-			float fSurfaceThrust = fThrustAccel * fThrottleInput;
-			if(pVeh->IsCar() && pVeh->GetModelIndex() == MI_FIGHTER)
-				fSurfaceThrust *= 0.65f; // Fighter also has wheel drive acceleration
+			float fSurfaceThrust = bIsFighter ? (ACE_FIGHTER_GROUND_THRUST * s_fAceThrottle) : (fThrustAccel * fThrottleInput);
 			if(fForwSpeed < fMaxAirSpeed * 0.65f)
 				pVeh->ApplyMoveForce(vecFwd * (fSurfaceThrust * pVeh->m_fMass * dt));
 		}
@@ -457,7 +461,26 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 		}
 
 		// Rotation & liftoff when pulling up above takeoff speed
-		if(fForwSpeed >= ACE_TAKEOFF_SPEED && fPitchCmd > 0.1f){
+		if(bIsFighter){
+			if(fForwSpeed >= ACE_FIGHTER_ROTATE_SPEED && fPitchCmd > 0.1f && fBrakeInput < 0.1f){
+				// Phase 1 (Rotate): smoothly raise the nose up to takeoff attitude without an instant vertical snap
+				float fPitchCap = Clamp((0.26f - vecFwd.z) / 0.14f, 0.0f, 1.0f);
+				if(fPitchCap > 0.0f){
+					CVector vecLocalTurn = Multiply3x3(pVeh->m_vecTurnSpeed, pVeh->GetMatrix());
+					float fTargetRot = fPitchCmd * ACE_PITCH_RATE * 0.45f * fPitchCap;
+					vecLocalTurn.x += (fTargetRot - vecLocalTurn.x) * (1.0f - Pow(ACE_PITCH_DAMPING, dt));
+					pVeh->m_vecTurnSpeed = Multiply3x3(pVeh->GetMatrix(), vecLocalTurn);
+				}
+
+				// Phase 2 (Liftoff): progressive aerodynamic lift once past liftoff speed with nose-up attitude
+				if(fForwSpeed >= ACE_FIGHTER_TAKEOFF_SPEED && s_fAceThrottle > 0.35f && vecFwd.z > 0.04f){
+					float fOverSpeed = Clamp((fForwSpeed - ACE_FIGHTER_TAKEOFF_SPEED) / 0.35f, 0.0f, 1.0f);
+					float fAttitude = Clamp(vecFwd.z / 0.18f, 0.35f, 1.0f);
+					float fLiftAccel = GRAVITY * (1.18f + 0.55f * fOverSpeed) * fAttitude;
+					pVeh->ApplyMoveForce(pVeh->GetUp() * (fLiftAccel * pVeh->m_fMass * dt));
+				}
+			}
+		}else if(fForwSpeed >= ACE_TAKEOFF_SPEED && fPitchCmd > 0.1f){
 			CVector vecLocalTurn = Multiply3x3(pVeh->m_vecTurnSpeed, pVeh->GetMatrix());
 			vecLocalTurn.x = Max(vecLocalTurn.x, fPitchCmd * ACE_PITCH_RATE * 0.75f);
 			pVeh->m_vecTurnSpeed = Multiply3x3(pVeh->GetMatrix(), vecLocalTurn);
@@ -1637,6 +1660,9 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 	}
 
 	if (m_fHealth > 0.0f) {
+#ifdef AIR_UNIT_MANAGER
+		damage = CAirUnitMgr::AdjustIncomingDamage(this, weaponType, damage);
+#endif
 		if (VehicleCreatedBy == RANDOM_VEHICLE && pDriver &&
 			(GetStatus() == STATUS_SIMPLE || GetStatus() == STATUS_PHYSICS) &&
 			AutoPilot.m_nCarMission == MISSION_CRUISE) {
@@ -1698,6 +1724,16 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 					if (damagedBy)
 						damagedBy->RegisterReference((CEntity**)&pThisCar->m_pSetOnFireEntity);
 				}
+#ifdef AIR_UNIT_MANAGER
+				else if (IsBoat()) {
+					CBoat* pThisBoat = (CBoat*)this;
+					if (pThisBoat->m_pSetOnFireEntity)
+						pThisBoat->m_pSetOnFireEntity->CleanUpOldReference((CEntity**)&pThisBoat->m_pSetOnFireEntity);
+					pThisBoat->m_pSetOnFireEntity = damagedBy;
+					if (damagedBy)
+						damagedBy->RegisterReference((CEntity**)&pThisBoat->m_pSetOnFireEntity);
+				}
+#endif
 			}
 		}
 		else {

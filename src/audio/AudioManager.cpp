@@ -581,6 +581,9 @@ cAudioManager::ServiceSoundEffects()
 #endif
 	ProcessSpecial();
 	ClearRequestedQueue();
+#ifdef JET_ENGINE_SFX
+	ResetJetEngineCandidate();
+#endif
 	InterrogateAudioEntities();
 	m_sPedComments.Process();
 	ServicePoliceRadio();
@@ -591,6 +594,9 @@ cAudioManager::ServiceSoundEffects()
 	AdjustSamplesVolume();
 #endif
 	ProcessActiveQueues();
+#ifdef JET_ENGINE_SFX
+	ServiceJetEngineAudio();
+#endif
 #ifndef AUDIO_MSS
 	SampleManager.Service();
 #endif

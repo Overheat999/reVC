@@ -29,6 +29,9 @@
 #include "Shadows.h"
 #include "Wanted.h"
 #include "SaveBuf.h"
+#ifdef AIR_UNIT_MANAGER
+#include "AirUnitMgr.h"
+#endif
 
 #define INVALID_ORIENTATION (-9999.99f)
 
@@ -205,8 +208,15 @@ CBoat::ProcessControl(void)
 	case STATUS_PHYSICS:
 		m_bIsAnchored = false;
 		m_fOrientation = INVALID_ORIENTATION;
+#ifdef AIR_UNIT_MANAGER
+		if(!CAirUnitMgr::IsManagedVehicle(this)){
+			CCarAI::UpdateCarAI(this);
+			CCarCtrl::SteerAICarWithPhysics(this);
+		}
+#else
 		CCarAI::UpdateCarAI(this);
 		CCarCtrl::SteerAICarWithPhysics(this);
+#endif
 		break;
 	case STATUS_ABANDONED:
 	case STATUS_WRECKED:
@@ -217,7 +227,11 @@ CBoat::ProcessControl(void)
 		bIsHandbrakeOn = false;
 		m_fBrakePedal = 0.5f;
 		m_fGasPedal = 0.0f;
-		if((GetPosition() - FindPlayerCentreOfWorld_NoSniperShift()).Magnitude() > 150.0f){
+		if((GetPosition() - FindPlayerCentreOfWorld_NoSniperShift()).Magnitude() > 150.0f
+#ifdef AIR_UNIT_MANAGER
+		   && !(CAirUnitMgr::IsManagedVehicle(this) && GetPosition().z > 5.0f)
+#endif
+		  ){
 			m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
 			m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 			return;
@@ -263,9 +277,18 @@ CBoat::ProcessControl(void)
 	}
 
 	// Damage particles
+#ifdef AIR_UNIT_MANAGER
+	bool bManagedAir = CAirUnitMgr::IsManagedVehicle(this);
+	float fSmokeDist = bManagedAir ? AIR_UNIT_SMOKE_DIST : 200.0f;
+	float fSmokeHealthThresh = bManagedAir ? 650.0f : 460.0f;
+	if(m_fHealth <= fSmokeHealthThresh && GetStatus() != STATUS_WRECKED &&
+	   Abs(GetPosition().x - TheCamera.GetPosition().x) < fSmokeDist &&
+	   Abs(GetPosition().y - TheCamera.GetPosition().y) < fSmokeDist){
+#else
 	if(m_fHealth <= 460.0f && GetStatus() != STATUS_WRECKED &&
 	   Abs(GetPosition().x - TheCamera.GetPosition().x) < 200.0f &&
 	   Abs(GetPosition().y - TheCamera.GetPosition().y) < 200.0f){
+#endif
 		float speedSq = m_vecMoveSpeed.MagnitudeSqr();
 		CVector smokeDir = 0.8f*m_vecMoveSpeed;
 		CVector smokePos;
@@ -279,6 +302,12 @@ CBoat::ProcessControl(void)
 			smokePos = CVector(2.0f, -1.0f, 0.5f);
 			smokeDir += 0.07f*GetRight();
 			break;
+#ifdef AIR_UNIT_MANAGER
+		case MI_SKIMMER:
+			smokePos = CVector(0.0f, 2.2f, 0.25f);
+			smokeDir = -0.15f * GetForward() + 0.04f * GetUp();
+			break;
+#endif
 		case MI_PREDATOR:
 		default:
 			smokePos = CVector(-1.5f, -0.5f, 1.2f);
@@ -298,17 +327,49 @@ CBoat::ProcessControl(void)
 			smokePos2.y += CGeneral::GetRandomNumberInRange(-2.25f/4.0f, 2.25f/4.0f);
 			smokePos2.z += CGeneral::GetRandomNumberInRange(2.25f/4.0f, 2.25f);
 			CParticle::AddParticle(PARTICLE_ENGINE_SMOKE2, smokePos2, CVector(0.0f, 0.0f, 0.0f));
+#ifdef AIR_UNIT_MANAGER
+			if(bManagedAir)
+				CParticle::AddParticle(PARTICLE_CARFLAME_SMOKE, smokePos2, smokeDir, nil, 1.8f);
+#endif
 
 			m_fDamage += CTimer::GetTimeStepInMilliseconds();
+#ifdef AIR_UNIT_MANAGER
+			float fBurnLimit = bManagedAir ? AIR_UNIT_SKIMMER_BURN_MS : 5000.0f;
+			if(m_fDamage > fBurnLimit)
+#else
 			if(m_fDamage > 5000.0f)
+#endif
 				BlowUpCar(m_pSetOnFireEntity);
 		}
 
-		if(speedSq < 0.25f && (CTimer::GetFrameCounter() + m_randomSeed) & 1)
-			CParticle::AddParticle(PARTICLE_ENGINE_STEAM, smokePos, smokeDir);
-		if(speedSq < 0.25f && m_fHealth <= 390.0f)
-			CParticle::AddParticle(PARTICLE_ENGINE_SMOKE, smokePos, 1.25f*smokeDir);
+#ifdef AIR_UNIT_MANAGER
+		if(bManagedAir){
+			if((CTimer::GetFrameCounter() + m_randomSeed) & 1)
+				CParticle::AddParticle(PARTICLE_ENGINE_STEAM, smokePos, smokeDir);
+			if(m_fHealth <= 450.0f)
+				CParticle::AddParticle(PARTICLE_ENGINE_SMOKE, smokePos, smokeDir);
+		}else
+#endif
+		{
+			if(speedSq < 0.25f && (CTimer::GetFrameCounter() + m_randomSeed) & 1)
+				CParticle::AddParticle(PARTICLE_ENGINE_STEAM, smokePos, smokeDir);
+			if(speedSq < 0.25f && m_fHealth <= 390.0f)
+				CParticle::AddParticle(PARTICLE_ENGINE_SMOKE, smokePos, 1.25f*smokeDir);
+		}
 	}
+#ifdef AIR_UNIT_MANAGER
+	else if(bManagedAir && m_fHealth < 250.0f && GetStatus() != STATUS_WRECKED){
+		// Still tick burn-to-explosion even if beyond smoke particle distance
+		m_fDamage += CTimer::GetTimeStepInMilliseconds();
+		if(m_fDamage > AIR_UNIT_SKIMMER_BURN_MS)
+			BlowUpCar(m_pSetOnFireEntity);
+	}
+
+	if(CAirUnitMgr::ProcessManagedBoatFlight(this)){
+		ProcessDelayedExplosion();
+		return;
+	}
+#endif
 
 	bool bSeparateTurnForce = bHasHitWall;
 	CPhysical::ProcessControl();
@@ -866,6 +927,9 @@ CBoat::BlowUpCar(CEntity *culprit)
 
 	CExplosion::AddExplosion(this, culprit, EXPLOSION_BOAT, GetPosition(), 0);
 	CDarkel::RegisterCarBlownUpByPlayer(this);
+#ifdef AIR_UNIT_MANAGER
+	CAirUnitMgr::OnVehicleWrecked(this);
+#endif
 	if(m_aBoatNodes[BOAT_MOVING] == nil)
 		return;
 
@@ -944,7 +1008,11 @@ CBoat::PreRender(void)
 		m_fMovingRotation += m_fMovingSpeed*CTimer::GetTimeStep();
 		if(m_fMovingRotation > TWOPI) m_fMovingRotation -= TWOPI;
 		int alpha = (1.0f - Min(2.0f*m_fMovingSpeed*8.0f/PI, 1.0f))*255.0f;
-		if(GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE || GetStatus() == STATUS_PLAYER_PLAYBACKFROMBUFFER){
+		if(GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE || GetStatus() == STATUS_PLAYER_PLAYBACKFROMBUFFER
+#ifdef AIR_UNIT_MANAGER
+		   || CAirUnitMgr::IsManagedVehicle(this)
+#endif
+		  ){
 			if(m_aBoatNodes[BOAT_RUDDER]){
 				float sine = Sin(m_fSteerAngle);
 				matrix.Attach(RwFrameGetMatrix(m_aBoatNodes[BOAT_RUDDER]));

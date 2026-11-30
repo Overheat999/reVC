@@ -281,6 +281,31 @@ public:
 class CVehicle;
 class CPed;
 
+#ifdef ACE_COMBAT_MISSILE_FCS
+enum eFighterLockState
+{
+	FIGHTER_LOCK_NONE = 0,
+	FIGHTER_LOCK_TRACKING,
+	FIGHTER_LOCK_ACQUIRING,
+	FIGHTER_LOCK_LOCKED
+};
+
+struct CFighterFCSState
+{
+	CVehicle *m_pOwnerVeh;
+	CVehicle *m_pTarget;
+	eFighterLockState m_eState;
+	float m_fLockProgress;
+	float m_fTargetDist;
+	CVector m_vecTargetPos;
+	CVector m_vecPrevTargetVel;
+	bool m_bHasPrevTargetVel;
+	uint32 m_nHoldGraceStartMs;
+	uint32 m_nLastToneMs;
+	uint32 m_nLastUpdateFrame;
+};
+#endif
+
 struct CFighterMissile
 {
 	bool m_bActive;
@@ -295,6 +320,15 @@ struct CFighterMissile
 	CVehicle *m_pOwnerVeh;
 	CPed *m_pOwnerPed;
 	int32 m_nOwnerModelId;
+#ifdef ACE_COMBAT_MISSILE_FCS
+	CVehicle *m_pTarget;
+	bool m_bHoming;
+	bool m_bHasPrevSeeker;
+	CVector m_vecPrevLosDir;
+	CVector m_vecPrevTargetVel;
+	float m_fMinDistToTarget;
+	uint32 m_nBreakLockMs;
+#endif
 };
 
 class CFighterMissiles
@@ -303,13 +337,27 @@ class CFighterMissiles
 	static CVehicle *s_pLauncherVeh;
 	static bool s_bLauncherLoaded;
 	static uint32 s_nLastFireTimeMs;
+#ifdef ACE_COMBAT_MISSILE_FCS
+	static CFighterFCSState s_fcs;
+#endif
 public:
 	static void Init(void);
 	static void Shutdown(void);
 	static bool SyncLauncher(CVehicle *pVeh, uint32 nowMs, bool *pOutNeedShow);
 	static void MarkLauncherFired(CVehicle *pVeh, uint32 nowMs);
+#ifdef ACE_COMBAT_MISSILE_FCS
+	static bool IsValidAirTarget(CVehicle *pTarget);
+	static void ResetFCS(void);
+	static void UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded);
+	static CVehicle *GetLockedTarget(CVehicle *pFighter);
+	static bool GetFCSHudInfo(CVehicle *pFighter, eFighterLockState *pOutState,
+		CVector *pOutTargetPos, float *pOutDist, float *pOutProgress, const char **pOutTag = nil);
+	static void Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
+		float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed, CVehicle *pTarget = nil);
+#else
 	static void Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
 		float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed);
+#endif
 	static void Update(void);
 	static void Render(void);
 };

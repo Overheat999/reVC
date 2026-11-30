@@ -31,6 +31,9 @@ extern int32 islandLODbeach;
 #endif
 #include "custompipes.h"
 #include "Frontend.h"
+#ifdef AIR_UNIT_MANAGER
+#include "AirUnitMgr.h"
+#endif
 
 bool gbShowPedRoadGroups;
 bool gbShowCarRoadGroups;
@@ -1222,6 +1225,19 @@ CRenderer::ScanWorld(void)
 			if(SetupEntityVisibility(ent) == VIS_VISIBLE)
 				InsertEntityIntoList(ent);
 		}
+	}
+#endif
+#ifdef AIR_UNIT_MANAGER
+	for(int32 au = 0; au < MAX_AIR_UNITS; au++){
+		CVehicle *pAirVeh = CAirUnitMgr::GetRenderableAirUnit(au);
+		if(!pAirVeh || pAirVeh->m_scanCode == CWorld::GetCurrentScanCode())
+			continue;
+		if((pAirVeh->GetPosition() - ms_vecCameraPosition).MagnitudeSqr() > SQR(AIR_UNIT_VIS_DIST))
+			continue;
+		pAirVeh->m_scanCode = CWorld::GetCurrentScanCode();
+		pAirVeh->bOffscreen = false;
+		if(SetupEntityVisibility(pAirVeh) == VIS_VISIBLE)
+			InsertEntityIntoList(pAirVeh);
 	}
 #endif
 }

@@ -857,6 +857,16 @@ CAutomobile::ProcessControl(void)
 
 		if(IsRealHeli() || (IsRealPlane() && GetModelIndex() != MI_FIGHTER))
 			acceleration = 0.0f;
+		else if(GetModelIndex() == MI_FIGHTER){
+			// Fighter only uses wheel drive for gentle reverse and low-speed hangar taxiing;
+			// runway takeoff acceleration is driven progressively by jet thrust.
+			if(m_fGasPedal < 0.0f)
+				acceleration *= 0.40f;
+			else if(fwdSpeed < 0.14f)
+				acceleration *= 0.20f * (1.0f - Max(0.0f, fwdSpeed) / 0.14f);
+			else
+				acceleration = 0.0f;
+		}
 
 		if(bAudioChangingGear && m_fGasPedal > 0.4f && m_fBrakePedal < 0.1f && fwdSpeed > 0.15f &&
 		   this == FindPlayerVehicle() && TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_1STPERSON){
@@ -1424,11 +1434,17 @@ CAutomobile::ProcessControl(void)
 							RwFrameForAllObjects(pWingNode, ShowFighterWingAtomicCB, nil);
 					}
 				}
+#ifdef ACE_COMBAT_MISSILE_FCS
+				CFighterMissiles::UpdateFCS(this, bLoaded);
+#endif
 
 				CPad *pad = CPad::GetPad(0);
 				if(bLoaded && !pad->ArePlayerControlsDisabled() && pad->GetCharJustDown(' ')){
 					bool bLaunched = false;
 					float fFwdSpeed = DotProduct(m_vecMoveSpeed, GetForward());
+#ifdef ACE_COMBAT_MISSILE_FCS
+					CVehicle *pLockedTarget = CFighterMissiles::GetLockedTarget(this);
+#endif
 					for(int32 w = 0; w < 2; w++){
 						RwFrame *pWingNode = m_aCarNodes[w == 0 ? CAR_WING_LR : CAR_WING_RR];
 						if(pWingNode){
@@ -1436,7 +1452,11 @@ CAutomobile::ProcessControl(void)
 							RwFrameForAllObjects(pWingNode, GetCurrentAtomicObjectCB, &pAtom);
 							if(pAtom){
 								CMatrix launchMat(RwFrameGetLTM(pWingNode));
+#ifdef ACE_COMBAT_MISSILE_FCS
+								CFighterMissiles::Spawn(pAtom, launchMat, GetForward(), fFwdSpeed, this, pDriver, pLockedTarget);
+#else
 								CFighterMissiles::Spawn(pAtom, launchMat, GetForward(), fFwdSpeed, this, pDriver);
+#endif
 								RpAtomicSetFlags(pAtom, 0);
 								bLaunched = true;
 							}

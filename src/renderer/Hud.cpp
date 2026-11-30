@@ -29,6 +29,9 @@
 #include "Draw.h"
 #include "ModelIndices.h"
 #include "Vehicle.h"
+#ifdef ACE_COMBAT_MISSILE_FCS
+#include "SpecialFX.h"
+#endif
 #endif
 
 #if defined(FIX_BUGS)
@@ -1183,9 +1186,9 @@ void CHud::Draw()
 
 				char spdNumBuf[16];
 				char altNumBuf[16];
-				wchar wBuf[16];
-				sprintf(spdNumBuf, "%d", nSpeedKmh);
-				sprintf(altNumBuf, "%d", nAltMeters);
+				wchar wBuf[32];
+				snprintf(spdNumBuf, sizeof(spdNumBuf), "%d", nSpeedKmh);
+				snprintf(altNumBuf, sizeof(altNumBuf), "%d", nAltMeters);
 
 				float leftBoxL = boxCentersX[0] - boxW * 0.5f;
 				float leftBoxR = boxCentersX[0] + boxW * 0.5f;
@@ -1232,6 +1235,149 @@ void CHud::Draw()
 				CFont::PrintString(rightBoxR - SCREEN_SCALE_X(3.0f), lblTopY, wBuf);
 				AsciiToUnicode("M", wBuf);
 				CFont::PrintString(rightBoxR - SCREEN_SCALE_X(3.0f), lblBotY, wBuf);
+
+#ifdef ACE_COMBAT_MISSILE_FCS
+				// 3. Minimalist Ace Combat target tracking box, lock-on bracket & off-screen arrow (MI_FIGHTER)
+				if (pFlightVeh->GetModelIndex() == MI_FIGHTER &&
+				    (Mode == CCam::MODE_CAM_ON_A_STRING || Mode == CCam::MODE_1STPERSON) &&
+				    TheCamera.Cams[TheCamera.ActiveCam].DirectionWasLooking == LOOKING_FORWARD) {
+					eFighterLockState lockState = FIGHTER_LOCK_NONE;
+					CVector targetPos(0.0f, 0.0f, 0.0f);
+					float targetDist = 0.0f;
+					float lockProg = 0.0f;
+					const char *targetTag = "AIR";
+					if (CFighterMissiles::GetFCSHudInfo(pFlightVeh, &lockState, &targetPos, &targetDist, &lockProg, &targetTag)) {
+						CRGBA tgtCol = hudCol;
+						if (lockState == FIGHTER_LOCK_LOCKED)
+							tgtCol = CRGBA(255, 55, 45, 240);
+						else if (lockState == FIGHTER_LOCK_ACQUIRING)
+							tgtCol = CRGBA(255, 220, 70, 235);
+
+						RwV3d tScreen;
+						float tw = 0.0f, th = 0.0f;
+						bool bInFront = CSprite::CalcScreenCoors(targetPos, &tScreen, &tw, &th, false);
+						float edgePadX = SCREEN_SCALE_X(24.0f);
+						float edgePadY = SCREEN_SCALE_Y(24.0f);
+						bool bOnScreen = bInFront &&
+							tScreen.x >= edgePadX && tScreen.x <= SCREEN_WIDTH - edgePadX &&
+							tScreen.y >= edgePadY && tScreen.y <= SCREEN_HEIGHT - edgePadY;
+
+						if (bOnScreen) {
+							float tx = tScreen.x;
+							float ty = tScreen.y;
+							float halfX = SCREEN_SCALE_X(13.0f);
+							float halfY = SCREEN_SCALE_Y(13.0f);
+
+							// Main square target box
+							CRect boxLines[4];
+							boxLines[0] = CRect(tx - halfX, ty - halfY, tx + halfX, ty - halfY + tY);
+							boxLines[1] = CRect(tx - halfX, ty + halfY - tY, tx + halfX, ty + halfY);
+							boxLines[2] = CRect(tx - halfX, ty - halfY, tx - halfX + tX, ty + halfY);
+							boxLines[3] = CRect(tx + halfX - tX, ty - halfY, tx + halfX, ty + halfY);
+							for (int32 b = 0; b < 4; b++) {
+								CRect sr(boxLines[b].left + shX, boxLines[b].top + shY, boxLines[b].right + shX, boxLines[b].bottom + shY);
+								CSprite2d::DrawRect(sr, hudShadowCol);
+								CSprite2d::DrawRect(boxLines[b], tgtCol);
+							}
+
+							// Shrinking outer lock-acquiring box (scale 2.2 -> 1.0)
+							if (lockState == FIGHTER_LOCK_ACQUIRING) {
+								float shrinkScale = 2.2f - 1.2f * Clamp(lockProg, 0.0f, 1.0f);
+								float ohX = halfX * shrinkScale;
+								float ohY = halfY * shrinkScale;
+								float corX = SCREEN_SCALE_X(7.0f);
+								float corY = SCREEN_SCALE_Y(7.0f);
+								CRect acqCorners[8];
+								acqCorners[0] = CRect(tx - ohX, ty - ohY, tx - ohX + corX, ty - ohY + tY);
+								acqCorners[1] = CRect(tx - ohX, ty - ohY, tx - ohX + tX, ty - ohY + corY);
+								acqCorners[2] = CRect(tx + ohX - corX, ty - ohY, tx + ohX, ty - ohY + tY);
+								acqCorners[3] = CRect(tx + ohX - tX, ty - ohY, tx + ohX, ty - ohY + corY);
+								acqCorners[4] = CRect(tx - ohX, ty + ohY - tY, tx - ohX + corX, ty + ohY);
+								acqCorners[5] = CRect(tx - ohX, ty + ohY - corY, tx - ohX + tX, ty + ohY);
+								acqCorners[6] = CRect(tx + ohX - corX, ty + ohY - tY, tx + ohX, ty + ohY);
+								acqCorners[7] = CRect(tx + ohX - tX, ty + ohY - corY, tx + ohX, ty + ohY);
+								for (int32 c = 0; c < 8; c++)
+									CSprite2d::DrawRect(acqCorners[c], tgtCol);
+							} else if (lockState == FIGHTER_LOCK_LOCKED) {
+								// Crisp outer lock frame
+								float ohX = halfX + SCREEN_SCALE_X(3.5f);
+								float ohY = halfY + SCREEN_SCALE_Y(3.5f);
+								CRect lockLines[4];
+								lockLines[0] = CRect(tx - ohX, ty - ohY, tx + ohX, ty - ohY + tY);
+								lockLines[1] = CRect(tx - ohX, ty + ohY - tY, tx + ohX, ty + ohY);
+								lockLines[2] = CRect(tx - ohX, ty - ohY, tx - ohX + tX, ty + ohY);
+								lockLines[3] = CRect(tx + ohX - tX, ty - ohY, tx + ohX, ty + ohY);
+								for (int32 b = 0; b < 4; b++)
+									CSprite2d::DrawRect(lockLines[b], tgtCol);
+							}
+
+							// Distance & tag text
+							char distBuf[24];
+							if (lockState == FIGHTER_LOCK_LOCKED)
+								snprintf(distBuf, sizeof(distBuf), "%s %dM", targetTag, Max(0, (int32)(targetDist + 0.5f)));
+							else
+								snprintf(distBuf, sizeof(distBuf), "%dM", Max(0, (int32)(targetDist + 0.5f)));
+							CFont::SetRightJustifyOff();
+							CFont::SetCentreOn();
+							CFont::SetPropOn();
+							CFont::SetColor(tgtCol);
+							CFont::SetScale(SCREEN_SCALE_X(0.32f), SCREEN_SCALE_Y(0.60f));
+							if (lockState == FIGHTER_LOCK_LOCKED) {
+								AsciiToUnicode("LOCK", wBuf);
+								CFont::PrintString(tx, ty - halfY - SCREEN_SCALE_Y(16.0f), wBuf);
+							} else {
+								AsciiToUnicode(targetTag, wBuf);
+								CFont::PrintString(tx, ty - halfY - SCREEN_SCALE_Y(14.0f), wBuf);
+							}
+							AsciiToUnicode(distBuf, wBuf);
+							CFont::PrintString(tx, ty + halfY + SCREEN_SCALE_Y(3.0f), wBuf);
+							CFont::SetCentreOff();
+						} else {
+							// Minimalist off-screen directional edge arrow
+							float cx = SCREEN_WIDTH * 0.5f;
+							float cyScreen = SCREEN_HEIGHT * 0.5f;
+							float dx = 0.0f, dy = 0.0f;
+							if (bInFront) {
+								dx = tScreen.x - cx;
+								dy = tScreen.y - cyScreen;
+							} else {
+								CVector rel = targetPos - TheCamera.GetPosition();
+								dx = DotProduct(rel, TheCamera.GetRight());
+								dy = -DotProduct(rel, TheCamera.GetUp());
+							}
+							float dLen = Sqrt(dx * dx + dy * dy);
+							float ux = (dLen > 0.001f) ? (dx / dLen) : 0.0f;
+							float uy = (dLen > 0.001f) ? (dy / dLen) : 1.0f;
+							float px = -uy;
+							float py = ux;
+
+							float ringRX = SCREEN_WIDTH * 0.40f;
+							float ringRY = SCREEN_HEIGHT * 0.39f;
+							float ax = cx + ux * ringRX;
+							float ay = cyScreen + uy * ringRY;
+
+							float lenFwd = SCREEN_SCALE_X(9.0f);
+							float lenBack = SCREEN_SCALE_X(7.0f);
+							float lenNotch = SCREEN_SCALE_X(3.0f);
+							float halfW = SCREEN_SCALE_X(6.5f);
+
+							float tipX = ax + ux * lenFwd;
+							float tipY = ay + uy * lenFwd;
+							float rX = ax - ux * lenBack + px * halfW;
+							float rY = ay - uy * lenBack + py * halfW;
+							float nX = ax - ux * lenNotch;
+							float nY = ay - uy * lenNotch;
+							float lX = ax - ux * lenBack - px * halfW;
+							float lY = ay - uy * lenBack - py * halfW;
+
+							// CW order in Draw2DPolygon: (x3,y3)=v0 -> (x4,y4)=v1 -> (x2,y2)=v2 -> (x1,y1)=v3
+							CSprite2d::Draw2DPolygon(lX + shX, lY + shY, nX + shX, nY + shY,
+								tipX + shX, tipY + shY, rX + shX, rY + shY, hudShadowCol);
+							CSprite2d::Draw2DPolygon(lX, lY, nX, nY, tipX, tipY, rX, rY, tgtCol);
+						}
+					}
+				}
+#endif
 
 				CFont::SetRightJustifyOff();
 				CFont::SetDropShadowPosition(0);
@@ -1586,6 +1732,39 @@ void CHud::Draw()
 			BigMessageInUse[2] = 0.0f;
 		}
 	}
+
+#ifdef DEV_COORDS_HUD
+	if (CPad::GetPad(0)->GetFJustDown(10)) // F11 toggle
+		gbDrawDevCoords = !gbDrawDevCoords;
+
+	if (gbDrawDevCoords && !CTimer::GetIsUserPaused() && !TheCamera.m_WideScreenOn) {
+		CPlayerPed *pPed = FindPlayerPed();
+		if (pPed) {
+			const CVector &pos = pPed->GetPosition();
+			char coordBuf[64];
+			wchar coordW[64];
+			sprintf(coordBuf, "X:%.2f Y:%.2f Z:%.2f", pos.x, pos.y, pos.z);
+			AsciiToUnicode(coordBuf, coordW);
+
+			CFont::SetJustifyOff();
+			CFont::SetCentreOff();
+			CFont::SetBackgroundOff();
+			CFont::SetBackGroundOnlyTextOff();
+			CFont::SetPropOn();
+			CFont::SetFontStyle(FONT_STANDARD);
+			CFont::SetScale(SCREEN_SCALE_X(0.45f), SCREEN_SCALE_Y(0.62f));
+			CFont::SetRightJustifyOn();
+			CFont::SetRightJustifyWrap(0.0f);
+			CFont::SetWrapx(SCREEN_STRETCH_X(DEFAULT_SCREEN_WIDTH));
+			CFont::SetDropShadowPosition(2);
+			CFont::SetDropColor(CRGBA(0, 0, 0, 255));
+			CFont::SetColor(CRGBA(255, 230, 90, 255));
+			CFont::PrintString(SCREEN_SCALE_FROM_RIGHT(12.0f), SCREEN_SCALE_Y(4.0f), coordW);
+			CFont::SetRightJustifyOff();
+			CFont::SetDropShadowPosition(0);
+		}
+	}
+#endif
 }
 
 void CHud::DrawAfterFade()

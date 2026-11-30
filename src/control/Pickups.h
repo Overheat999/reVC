@@ -84,6 +84,10 @@ public:
 
 	static void Init();
 	static void Update();
+#ifdef AIRPORT_SAFEHOUSE
+	static void EnsureAirportSafehouse();
+	static bool IsAirportSafehouseOwned();
+#endif
 	static void RenderPickUpText();
 	static void DoCollectableEffects(CEntity *ent);
 	static void DoMoneyEffects(CEntity *ent);

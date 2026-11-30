@@ -9,6 +9,7 @@ enum {
 
 class CCarGenerator
 {
+	friend class CTheCarGenerators;
 	int32 m_nModelIndex;
 	CVector m_vecPos;
 	float m_fAngle;
@@ -46,6 +47,9 @@ public:
 
 	static void Process();
 	static int32 CreateCarGenerator(float x, float y, float z, float angle, int32 mi, int16 color1, int16 color2, uint8 force, uint8 alarm, uint8 lock, uint16 min_delay, uint16 max_delay);
+#ifdef AIRPORT_SAFEHOUSE
+	static int32 EnsureCarGenerator(float x, float y, float z, float angle, int32 mi, bool switchOn);
+#endif
 	static void Init();
 	static void SaveAllCarGenerators(uint8 *, uint32 *);
 	static void LoadAllCarGenerators(uint8 *, uint32);

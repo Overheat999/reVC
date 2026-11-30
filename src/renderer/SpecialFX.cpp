@@ -32,6 +32,13 @@
 #include "Explosion.h"
 #include "WaterLevel.h"
 #include "Automobile.h"
+#ifdef ACE_COMBAT_MISSILE_FCS
+#include "Pools.h"
+#include "CutsceneMgr.h"
+#endif
+#ifdef AIR_UNIT_MANAGER
+#include "AirUnitMgr.h"
+#endif
 
 RwIm3DVertex StreakVertices[4];
 RwImVertexIndex StreakIndexList[12];
@@ -1743,6 +1750,9 @@ CFighterMissile CFighterMissiles::aMissiles[MAX_FIGHTER_MISSILES];
 CVehicle *CFighterMissiles::s_pLauncherVeh = nil;
 bool CFighterMissiles::s_bLauncherLoaded = true;
 uint32 CFighterMissiles::s_nLastFireTimeMs = 0;
+#ifdef ACE_COMBAT_MISSILE_FCS
+CFighterFCSState CFighterMissiles::s_fcs;
+#endif
 
 static void
 DestroyFighterMissileSlot(CFighterMissile &m)
@@ -1763,6 +1773,13 @@ DestroyFighterMissileSlot(CFighterMissile &m)
 	m.m_bActive = false;
 	m.m_pOwnerVeh = nil;
 	m.m_pOwnerPed = nil;
+#ifdef ACE_COMBAT_MISSILE_FCS
+	m.m_pTarget = nil;
+	m.m_bHoming = false;
+	m.m_bHasPrevSeeker = false;
+	m.m_fMinDistToTarget = 100000.0f;
+	m.m_nBreakLockMs = 0;
+#endif
 }
 
 void
@@ -1771,12 +1788,22 @@ CFighterMissiles::Init(void)
 	s_pLauncherVeh = nil;
 	s_bLauncherLoaded = true;
 	s_nLastFireTimeMs = 0;
+#ifdef ACE_COMBAT_MISSILE_FCS
+	ResetFCS();
+#endif
 	for(int32 i = 0; i < MAX_FIGHTER_MISSILES; i++){
 		aMissiles[i].m_bActive = false;
 		aMissiles[i].m_pAtomic = nil;
 		aMissiles[i].m_nOwnerModelId = -1;
 		aMissiles[i].m_pOwnerVeh = nil;
 		aMissiles[i].m_pOwnerPed = nil;
+#ifdef ACE_COMBAT_MISSILE_FCS
+		aMissiles[i].m_pTarget = nil;
+		aMissiles[i].m_bHoming = false;
+		aMissiles[i].m_bHasPrevSeeker = false;
+		aMissiles[i].m_fMinDistToTarget = 100000.0f;
+		aMissiles[i].m_nBreakLockMs = 0;
+#endif
 	}
 }
 
@@ -1786,6 +1813,9 @@ CFighterMissiles::Shutdown(void)
 	s_pLauncherVeh = nil;
 	s_bLauncherLoaded = true;
 	s_nLastFireTimeMs = 0;
+#ifdef ACE_COMBAT_MISSILE_FCS
+	ResetFCS();
+#endif
 	for(int32 i = 0; i < MAX_FIGHTER_MISSILES; i++){
 		if(aMissiles[i].m_bActive || aMissiles[i].m_pAtomic)
 			DestroyFighterMissileSlot(aMissiles[i]);
@@ -1818,11 +1848,275 @@ CFighterMissiles::MarkLauncherFired(CVehicle *pVeh, uint32 nowMs)
 	s_pLauncherVeh = pVeh;
 	s_bLauncherLoaded = false;
 	s_nLastFireTimeMs = nowMs;
+#ifdef ACE_COMBAT_MISSILE_FCS
+	if(s_fcs.m_pOwnerVeh == pVeh && s_fcs.m_eState > FIGHTER_LOCK_TRACKING){
+		s_fcs.m_eState = FIGHTER_LOCK_TRACKING;
+		s_fcs.m_fLockProgress = 0.0f;
+		s_fcs.m_nHoldGraceStartMs = 0;
+	}
+#endif
+}
+
+#ifdef ACE_COMBAT_MISSILE_FCS
+bool
+CFighterMissiles::IsValidAirTarget(CVehicle *pTarget)
+{
+	if(!pTarget || !IsVehiclePointerValid(pTarget))
+		return false;
+	if(pTarget->IsPlane() && pTarget->GetModelIndex() == MI_AIRTRAIN){
+		CPlane *pPlane = (CPlane*)pTarget;
+		return (pPlane->bIsVisible && !pPlane->m_bHasBeenHit);
+	}
+#ifdef AIR_UNIT_MANAGER
+	if(CAirUnitMgr::IsTargetableVehicle(pTarget))
+		return true;
+#endif
+	return false;
 }
 
 void
+CFighterMissiles::ResetFCS(void)
+{
+	s_fcs.m_pOwnerVeh = nil;
+	s_fcs.m_pTarget = nil;
+	s_fcs.m_eState = FIGHTER_LOCK_NONE;
+	s_fcs.m_fLockProgress = 0.0f;
+	s_fcs.m_fTargetDist = 0.0f;
+	s_fcs.m_vecTargetPos = CVector(0.0f, 0.0f, 0.0f);
+	s_fcs.m_vecPrevTargetVel = CVector(0.0f, 0.0f, 0.0f);
+	s_fcs.m_bHasPrevTargetVel = false;
+	s_fcs.m_nHoldGraceStartMs = 0;
+	s_fcs.m_nLastToneMs = 0;
+	s_fcs.m_nLastUpdateFrame = 0;
+}
+
+void
+CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded)
+{
+	if(!pFighter || !IsVehiclePointerValid(pFighter) ||
+	   pFighter->GetModelIndex() != MI_FIGHTER || pFighter->GetStatus() != STATUS_PLAYER){
+		ResetFCS();
+		return;
+	}
+
+	if(s_fcs.m_pOwnerVeh != pFighter){
+		ResetFCS();
+		s_fcs.m_pOwnerVeh = pFighter;
+	}
+
+	// Immediately drop target if shot down or hidden
+	if(s_fcs.m_pTarget && !IsValidAirTarget(s_fcs.m_pTarget)){
+		s_fcs.m_pTarget = nil;
+		s_fcs.m_eState = FIGHTER_LOCK_NONE;
+		s_fcs.m_fLockProgress = 0.0f;
+		s_fcs.m_bHasPrevTargetVel = false;
+		s_fcs.m_nHoldGraceStartMs = 0;
+	}
+
+	CVector fighterPos = pFighter->GetPosition();
+	CVector fighterFwd = pFighter->GetForward();
+	float fwdLen = fighterFwd.Magnitude();
+	if(fwdLen > 0.001f)
+		fighterFwd *= (1.0f / fwdLen);
+
+	CVehicle *pBest = nil;
+	float bestScore = 1000000.0f;
+	float bestDist = 0.0f;
+	CVector bestDir(0.0f, 1.0f, 0.0f);
+
+	int32 poolSize = CPools::GetVehiclePool()->GetSize();
+	for(int32 i = 0; i < poolSize; i++){
+		CVehicle *pCand = CPools::GetVehiclePool()->GetSlot(i);
+		if(!IsValidAirTarget(pCand))
+			continue;
+
+		CVector toTarget = pCand->GetPosition() - fighterPos;
+		float distSqr = toTarget.MagnitudeSqr();
+		if(distSqr > SQR(ACE_FCS_DETECT_RANGE) || distSqr < 1.0f)
+			continue;
+
+		float dist = Sqrt(distSqr);
+		CVector dir = toTarget * (1.0f / dist);
+		float dot = DotProduct(fighterFwd, dir);
+		float score = (1.0f - dot) + (dist / ACE_FCS_DETECT_RANGE) * 0.20f;
+		if(pCand == s_fcs.m_pTarget &&
+		   (s_fcs.m_eState == FIGHTER_LOCK_ACQUIRING || s_fcs.m_eState == FIGHTER_LOCK_LOCKED))
+			score -= 0.08f;
+
+		if(score < bestScore){
+			bestScore = score;
+			pBest = pCand;
+			bestDist = dist;
+			bestDir = dir;
+		}
+	}
+
+	if(!pBest){
+		ResetFCS();
+		s_fcs.m_pOwnerVeh = pFighter;
+		return;
+	}
+
+	if(pBest != s_fcs.m_pTarget){
+		s_fcs.m_pTarget = pBest;
+		s_fcs.m_eState = FIGHTER_LOCK_TRACKING;
+		s_fcs.m_fLockProgress = 0.0f;
+		s_fcs.m_bHasPrevTargetVel = false;
+		s_fcs.m_nHoldGraceStartMs = 0;
+	}
+
+	uint32 now = CTimer::GetTimeInMilliseconds();
+	float dtSec = CTimer::GetTimeStepInSeconds();
+	s_fcs.m_vecTargetPos = pBest->GetPosition();
+	s_fcs.m_fTargetDist = bestDist;
+	s_fcs.m_nLastUpdateFrame = CTimer::GetFrameCounter();
+
+	// Estimate target lateral G for high-maneuver break-lock resistance
+	CVector targetVelMps = pBest->m_vecMoveSpeed * 50.0f;
+	float targetLatG = 0.0f;
+	if(s_fcs.m_bHasPrevTargetVel && dtSec > 0.001f){
+		CVector accel = (targetVelMps - s_fcs.m_vecPrevTargetVel) * (1.0f / dtSec);
+		CVector aPerp = accel - bestDir * DotProduct(accel, bestDir);
+		targetLatG = aPerp.Magnitude() / 9.81f;
+	}
+	s_fcs.m_vecPrevTargetVel = targetVelMps;
+	s_fcs.m_bHasPrevTargetVel = true;
+
+	bool bTargetHighG = (bestDist < ACE_MISSILE_HIGH_G_RANGE && targetLatG > ACE_MISSILE_HIGH_G_THRESH);
+	float dot = DotProduct(fighterFwd, bestDir);
+	float cosLock = Cos(DEGTORAD(ACE_FCS_LOCK_CONE_DEG));
+	float cosHold = Cos(DEGTORAD(ACE_FCS_HOLD_CONE_DEG));
+	bool bInRange = (bestDist >= ACE_FCS_LOCK_MIN_RANGE && bestDist <= ACE_FCS_LOCK_MAX_RANGE);
+	bool bInLockCone = (dot >= cosLock);
+	bool bInHoldCone = (dot >= cosHold);
+
+	bool bLosClear = true;
+	if(bWeaponsLoaded && bInRange && (bInLockCone || (s_fcs.m_eState == FIGHTER_LOCK_LOCKED && bInHoldCone))){
+		CWorld::pIgnoreEntity = pFighter;
+		bLosClear = CWorld::GetIsLineOfSightClear(fighterPos + fighterFwd * 8.0f, s_fcs.m_vecTargetPos,
+			true, false, false, false, false, true, false);
+		CWorld::pIgnoreEntity = nil;
+	}
+
+	bool bCanAudio = (!CCutsceneMgr::IsRunning() && !CTimer::GetIsUserPaused());
+	eFighterLockState prevState = s_fcs.m_eState;
+
+	if(!bWeaponsLoaded){
+		s_fcs.m_eState = FIGHTER_LOCK_TRACKING;
+		s_fcs.m_fLockProgress = 0.0f;
+		s_fcs.m_nHoldGraceStartMs = 0;
+	}else if(s_fcs.m_eState == FIGHTER_LOCK_LOCKED){
+		if(bInRange && bInHoldCone && bLosClear && !bTargetHighG){
+			s_fcs.m_nHoldGraceStartMs = 0;
+			s_fcs.m_fLockProgress = 1.0f;
+		}else{
+			if(s_fcs.m_nHoldGraceStartMs == 0)
+				s_fcs.m_nHoldGraceStartMs = now;
+			if(!bInRange || bTargetHighG || now < s_fcs.m_nHoldGraceStartMs ||
+			   (now - s_fcs.m_nHoldGraceStartMs) >= ACE_FCS_HOLD_GRACE_MS){
+				s_fcs.m_eState = FIGHTER_LOCK_TRACKING;
+				s_fcs.m_fLockProgress = 0.0f;
+				s_fcs.m_nHoldGraceStartMs = 0;
+			}
+		}
+	}else{
+		if(bInRange && bInLockCone && bLosClear && !bTargetHighG){
+			s_fcs.m_eState = FIGHTER_LOCK_ACQUIRING;
+			s_fcs.m_fLockProgress += (dtSec * 1000.0f) / (float)ACE_FCS_LOCK_TIME_MS;
+			if(s_fcs.m_fLockProgress >= 1.0f){
+				s_fcs.m_fLockProgress = 1.0f;
+				s_fcs.m_eState = FIGHTER_LOCK_LOCKED;
+				s_fcs.m_nHoldGraceStartMs = 0;
+				if(bCanAudio){
+					DMAudio.PlayFrontEndSound(SOUND_FRONTEND_ENTER_OR_ADJUST, 0);
+					s_fcs.m_nLastToneMs = now;
+				}
+			}
+		}else{
+			s_fcs.m_fLockProgress = Max(0.0f, s_fcs.m_fLockProgress - dtSec * 1.2f);
+			if(s_fcs.m_fLockProgress <= 0.001f){
+				s_fcs.m_fLockProgress = 0.0f;
+				s_fcs.m_eState = FIGHTER_LOCK_TRACKING;
+			}
+		}
+	}
+
+	// Minimalist lock-on audio tones using vanilla frontend SFX
+	if(bCanAudio){
+		if(s_fcs.m_eState == FIGHTER_LOCK_ACQUIRING){
+			uint32 toneInterval = (uint32)(280.0f - 140.0f * Clamp(s_fcs.m_fLockProgress, 0.0f, 1.0f));
+			if(prevState != FIGHTER_LOCK_ACQUIRING || now < s_fcs.m_nLastToneMs || (now - s_fcs.m_nLastToneMs) >= toneInterval){
+				DMAudio.PlayFrontEndSound(SOUND_CLOCK_TICK, 0);
+				s_fcs.m_nLastToneMs = now;
+			}
+		}else if(s_fcs.m_eState == FIGHTER_LOCK_LOCKED && prevState == FIGHTER_LOCK_LOCKED){
+			if(now < s_fcs.m_nLastToneMs || (now - s_fcs.m_nLastToneMs) >= 700){
+				DMAudio.PlayFrontEndSound(SOUND_CLOCK_TICK, 0);
+				s_fcs.m_nLastToneMs = now;
+			}
+		}
+	}
+}
+
+CVehicle *
+CFighterMissiles::GetLockedTarget(CVehicle *pFighter)
+{
+	if(!pFighter || s_fcs.m_pOwnerVeh != pFighter)
+		return nil;
+	if(s_fcs.m_eState != FIGHTER_LOCK_LOCKED)
+		return nil;
+	if(!IsValidAirTarget(s_fcs.m_pTarget))
+		return nil;
+	return s_fcs.m_pTarget;
+}
+
+bool
+CFighterMissiles::GetFCSHudInfo(CVehicle *pFighter, eFighterLockState *pOutState,
+	CVector *pOutTargetPos, float *pOutDist, float *pOutProgress, const char **pOutTag)
+{
+	if(!pFighter || s_fcs.m_pOwnerVeh != pFighter || s_fcs.m_eState == FIGHTER_LOCK_NONE)
+		return false;
+	if(CTimer::GetFrameCounter() > s_fcs.m_nLastUpdateFrame + 2)
+		return false;
+	if(!IsValidAirTarget(s_fcs.m_pTarget)){
+		s_fcs.m_pTarget = nil;
+		s_fcs.m_eState = FIGHTER_LOCK_NONE;
+		s_fcs.m_fLockProgress = 0.0f;
+		return false;
+	}
+
+	CVector livePos = s_fcs.m_pTarget->GetPosition();
+	float liveDist = (livePos - pFighter->GetPosition()).Magnitude();
+	if(pOutState)
+		*pOutState = s_fcs.m_eState;
+	if(pOutTargetPos)
+		*pOutTargetPos = livePos;
+	if(pOutDist)
+		*pOutDist = liveDist;
+	if(pOutProgress)
+		*pOutProgress = s_fcs.m_fLockProgress;
+	if(pOutTag){
+		if(s_fcs.m_pTarget->GetModelIndex() == MI_AIRTRAIN)
+			*pOutTag = "AIR";
+#ifdef AIR_UNIT_MANAGER
+		else
+			*pOutTag = CAirUnitMgr::GetHudTagForVehicle(s_fcs.m_pTarget);
+#else
+		else
+			*pOutTag = "AIR";
+#endif
+	}
+	return true;
+}
+#endif
+
+void
 CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
+#ifdef ACE_COMBAT_MISSILE_FCS
+	float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed, CVehicle *pTarget)
+#else
 	float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed)
+#endif
 {
 	if(!pSrcAtomic || !pOwnerVeh)
 		return;
@@ -1887,6 +2181,21 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 	CBaseModelInfo *mi = CModelInfo::GetModelInfo(m.m_nOwnerModelId);
 	if(mi)
 		mi->AddRef();
+#ifdef ACE_COMBAT_MISSILE_FCS
+	if(pTarget && IsValidAirTarget(pTarget)){
+		m.m_pTarget = pTarget;
+		m.m_bHoming = true;
+		m.m_fMinDistToTarget = (pTarget->GetPosition() - m.m_pos).Magnitude();
+	}else{
+		m.m_pTarget = nil;
+		m.m_bHoming = false;
+		m.m_fMinDistToTarget = 100000.0f;
+	}
+	m.m_bHasPrevSeeker = false;
+	m.m_vecPrevLosDir = m.m_fwd;
+	m.m_vecPrevTargetVel = CVector(0.0f, 0.0f, 0.0f);
+	m.m_nBreakLockMs = 0;
+#endif
 	m.m_bActive = true;
 }
 
@@ -1896,6 +2205,9 @@ CFighterMissiles::Update(void)
 	float dt = CTimer::GetTimeStep();
 	if(dt <= 0.0f)
 		return;
+#ifdef ACE_COMBAT_MISSILE_FCS
+	float dtSec = CTimer::GetTimeStepInSeconds();
+#endif
 
 	uint32 now = CTimer::GetTimeInMilliseconds();
 	for(int32 i = 0; i < MAX_FIGHTER_MISSILES; i++){
@@ -1916,6 +2228,107 @@ CFighterMissiles::Update(void)
 		uint32 elapsed = now - m.m_nLaunchTimeMs;
 		float targetSpeed = Max(FIGHTER_MISSILE_SPEED, m.m_fSpeed);
 		m.m_fSpeed = Min(targetSpeed, m.m_fSpeed + FIGHTER_MISSILE_ACCEL * dt);
+
+#ifdef ACE_COMBAT_MISSILE_FCS
+		// Autonomous post-launch homing & high-maneuver break-lock
+		if(m.m_bHoming){
+			if(!IsValidAirTarget(m.m_pTarget)){
+				m.m_bHoming = false;
+				m.m_pTarget = nil;
+			}else if(elapsed >= FIGHTER_MISSILE_DROP_TIME){
+				CVector targetPos = m.m_pTarget->GetPosition();
+				CVector toTarget = targetPos - m.m_pos;
+				float dist = toTarget.Magnitude();
+				if(dist > 0.5f){
+					CVector losDir = toTarget * (1.0f / dist);
+					float fwdDot = DotProduct(m.m_fwd, losDir);
+
+					// 1. Overshoot / pass-by cutoff (prevents unrealistic 180-deg loop-back)
+					if(dist < m.m_fMinDistToTarget)
+						m.m_fMinDistToTarget = dist;
+					if(m.m_fMinDistToTarget < ACE_MISSILE_OVERSHOOT_ARM &&
+					   (fwdDot < 0.0f || dist > m.m_fMinDistToTarget + ACE_MISSILE_OVERSHOOT_DELTA)){
+						m.m_bHoming = false;
+						m.m_pTarget = nil;
+					}
+
+					// 2. Seeker gimbal FOV limit
+					if(m.m_bHoming && fwdDot < Cos(DEGTORAD(ACE_MISSILE_SEEKER_FOV_DEG))){
+						m.m_bHoming = false;
+						m.m_pTarget = nil;
+					}
+
+					// 3. High LOS angular rate & high-G lateral maneuver break-lock
+					CVector targetVelMps = m.m_bHoming ? (m.m_pTarget->m_vecMoveSpeed * 50.0f) : CVector(0.0f, 0.0f, 0.0f);
+					if(m.m_bHoming && m.m_bHasPrevSeeker && dtSec > 0.001f){
+						float losDot = Clamp(DotProduct(m.m_vecPrevLosDir, losDir), -1.0f, 1.0f);
+						float losRateDeg = RADTODEG(Acos(losDot)) / dtSec;
+						CVector accel = (targetVelMps - m.m_vecPrevTargetVel) * (1.0f / dtSec);
+						CVector aPerp = accel - losDir * DotProduct(accel, losDir);
+						float latG = aPerp.Magnitude() / 9.81f;
+
+						bool bLosOver = (losRateDeg > ACE_MISSILE_MAX_LOS_RATE_DEG);
+						bool bHighG = (dist < ACE_MISSILE_HIGH_G_RANGE && latG > ACE_MISSILE_HIGH_G_THRESH);
+						if(bLosOver || bHighG){
+							m.m_nBreakLockMs += (uint32)(dtSec * 1000.0f + 0.5f);
+							if(m.m_nBreakLockMs >= ACE_MISSILE_BREAK_GRACE_MS){
+								m.m_bHoming = false;
+								m.m_pTarget = nil;
+							}
+						}else{
+							m.m_nBreakLockMs = 0;
+						}
+					}
+
+					if(m.m_bHoming){
+						m.m_vecPrevLosDir = losDir;
+						m.m_vecPrevTargetVel = targetVelMps;
+						m.m_bHasPrevSeeker = true;
+
+						// Lead-pursuit interception with finite turn-rate guidance
+						float missileSpeedMps = m.m_fSpeed * 50.0f;
+						CVector missileVelMps = m.m_fwd * missileSpeedMps;
+						float closingSpeed = DotProduct(missileVelMps - targetVelMps, losDir);
+						float effSpeed = Max(closingSpeed, missileSpeedMps * 0.6f);
+						float tGo = (effSpeed > 1.0f) ? Clamp(dist / effSpeed, 0.0f, 3.0f) : 0.0f;
+						CVector aimPos = targetPos + targetVelMps * (tGo * ACE_MISSILE_LEAD_FACTOR);
+						CVector desiredDir = aimPos - m.m_pos;
+						float desiredLen = desiredDir.Magnitude();
+						if(desiredLen > 0.001f)
+							desiredDir *= (1.0f / desiredLen);
+						else
+							desiredDir = losDir;
+
+						float alignDot = Clamp(DotProduct(m.m_fwd, desiredDir), -1.0f, 1.0f);
+						float angle = Acos(alignDot);
+						if(angle > 0.0005f && dtSec > 0.0f){
+							CVector perp = desiredDir - m.m_fwd * alignDot;
+							float perpLen = perp.Magnitude();
+							if(perpLen > 0.0001f){
+								perp *= (1.0f / perpLen);
+								float maxStep = DEGTORAD(ACE_MISSILE_MAX_TURN_DEG_S) * dtSec;
+								float step = Min(angle, maxStep);
+								m.m_fwd = m.m_fwd * Cos(step) + perp * Sin(step);
+								m.m_fwd.Normalise();
+
+								// Rebuild orthonormal attitude matrix from updated forward vector
+								CVector refUp = m.m_mat.GetUp();
+								if(Abs(DotProduct(m.m_fwd, refUp)) > 0.98f)
+									refUp = (Abs(m.m_fwd.z) < 0.9f) ? CVector(0.0f, 0.0f, 1.0f) : CVector(1.0f, 0.0f, 0.0f);
+								CVector right = CrossProduct(m.m_fwd, refUp);
+								right.Normalise();
+								CVector up = CrossProduct(right, m.m_fwd);
+								up.Normalise();
+								m.m_mat.GetRight() = right;
+								m.m_mat.GetForward() = m.m_fwd;
+								m.m_mat.GetUp() = up;
+							}
+						}
+					}
+				}
+			}
+		}
+#endif
 
 		m.m_prevPos = m.m_pos;
 		m.m_pos += m.m_fwd * (m.m_fSpeed * dt);
@@ -2027,6 +2440,28 @@ CFighterMissiles::Update(void)
 				}
 #endif
 			}
+
+#ifdef AIR_UNIT_MANAGER
+			if(!bHit){
+				CVector airUnitHit = m.m_pos;
+				if(CAirUnitMgr::TestRocketSegmentCollision(m.m_prevPos, m.m_pos, FIGHTER_MISSILE_PROX_RADIUS, &airUnitHit)){
+					hitPos = airUnitHit;
+					bHit = true;
+				}
+			}
+#elif defined(ACE_COMBAT_MISSILE_FCS)
+			if(!bHit && m.m_bHoming && m.m_pTarget && IsValidAirTarget(m.m_pTarget) && !m.m_pTarget->IsPlane()){
+				CVector seg = m.m_pos - m.m_prevPos;
+				float segSqr = seg.MagnitudeSqr();
+				CVector tPos = m.m_pTarget->GetPosition();
+				float proj = (segSqr > 0.0001f) ? Clamp(DotProduct(tPos - m.m_prevPos, seg) / segSqr, 0.0f, 1.0f) : 1.0f;
+				CVector closest = m.m_prevPos + seg * proj;
+				if((tPos - closest).MagnitudeSqr() <= SQR(FIGHTER_MISSILE_PROX_RADIUS)){
+					hitPos = closest;
+					bHit = true;
+				}
+			}
+#endif
 
 			if(bHit){
 				CPed *pShooter = m.m_pOwnerPed ? m.m_pOwnerPed : FindPlayerPed();

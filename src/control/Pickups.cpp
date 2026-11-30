@@ -35,6 +35,13 @@
 #include "Messages.h"
 #include "Streaming.h"
 #include "SaveBuf.h"
+#ifdef AIRPORT_SAFEHOUSE
+#include "CarGen.h"
+#include "Frontend.h"
+#include "Radar.h"
+#include "Stats.h"
+#include "Text.h"
+#endif
 
 #ifdef COMPATIBLE_SAVES
 #define PICKUPS_SAVE_SIZE 0x4440
@@ -53,6 +60,128 @@ int32 CollectPickupBuffer;
 // unused
 bool CPickups::bPickUpcamActivated;
 CVehicle *CPickups::pPlayerVehicle;
+
+#ifdef AIRPORT_SAFEHOUSE
+static const CVector AIRPORT_SAFEHOUSE_POS(-1776.0f, -890.0f, 15.0f);
+static const CVector AIRPORT_HANGAR_JET_POS(-1792.0f, -935.0f, 16.0f);
+static const float AIRPORT_HANGAR_JET_ANGLE = 270.0f; // Facing East (+X) out of ap_hangar1_01 north bay
+static const uint32 AIRPORT_SAFEHOUSE_PRICE = 100000;
+static bool s_bWaitAirportSaveStepOut = false;
+static bool s_bAirportEnsuredThisSession = false;
+
+static void
+EnsureAirportHangarCarGen(bool owned)
+{
+	CTheCarGenerators::EnsureCarGenerator(
+		AIRPORT_HANGAR_JET_POS.x,
+		AIRPORT_HANGAR_JET_POS.y,
+		AIRPORT_HANGAR_JET_POS.z,
+		AIRPORT_HANGAR_JET_ANGLE,
+		MI_FIGHTER,
+		owned);
+}
+
+static void
+EnsurePickupModelLoaded(int32 modelId)
+{
+	if (!CStreaming::HasModelLoaded(modelId)) {
+		CStreaming::RequestModel(modelId, STREAMFLAGS_DONT_REMOVE);
+		CStreaming::LoadAllRequestedModels(false);
+	}
+}
+
+static void
+EnsureAirportSafehouseBlip(const CVector &pos, bool owned)
+{
+	const int32 sprite = owned ? RADAR_SPRITE_SAVE : RADAR_SPRITE_PROPERTY;
+	for (int32 i = 0; i < NUMRADARBLIPS; i++) {
+		sRadarTrace &trace = CRadar::ms_RadarTrace[i];
+		if (!trace.m_bInUse || trace.m_eBlipType != BLIP_COORD)
+			continue;
+		float dx = trace.m_vecPos.x - pos.x;
+		float dy = trace.m_vecPos.y - pos.y;
+		if (dx * dx + dy * dy < 4.0f) {
+			trace.m_eRadarSprite = sprite;
+			trace.m_eBlipDisplay = BLIP_DISPLAY_BLIP_ONLY;
+			trace.m_bShortRange = true;
+			return;
+		}
+	}
+	int32 blipId = CRadar::SetShortRangeCoordBlip(BLIP_COORD, pos, RADAR_TRACE_GREEN, BLIP_DISPLAY_BLIP_ONLY);
+	if (blipId != -1)
+		CRadar::SetBlipSprite(blipId, sprite);
+}
+
+void
+CPickups::EnsureAirportSafehouse()
+{
+	bool found = false;
+	bool owned = false;
+	CVector blipPos = AIRPORT_SAFEHOUSE_POS;
+
+	for (int32 i = 0; i < NUMPICKUPS; i++) {
+		CPickup &p = aPickUps[i];
+		if (p.m_eType == PICKUP_NONE)
+			continue;
+		if (strncmp(p.m_sTextKey, "AIRSAVE", 7) == 0) {
+			found = true;
+			owned = true;
+			p.m_vecPos = AIRPORT_SAFEHOUSE_POS;
+			if (p.m_pObject) {
+				p.m_pObject->SetPosition(AIRPORT_SAFEHOUSE_POS);
+				p.m_pObject->GetMatrix().UpdateRW();
+				p.m_pObject->UpdateRwFrame();
+			}
+			blipPos = p.m_vecPos;
+			break;
+		}
+		if (strncmp(p.m_sTextKey, "AIRSH_", 6) == 0) {
+			found = true;
+			owned = false;
+			p.m_vecPos = AIRPORT_SAFEHOUSE_POS;
+			if (p.m_pObject) {
+				p.m_pObject->SetPosition(AIRPORT_SAFEHOUSE_POS);
+				p.m_pObject->GetMatrix().UpdateRW();
+				p.m_pObject->UpdateRwFrame();
+			}
+			blipPos = p.m_vecPos;
+			break;
+		}
+	}
+
+	EnsurePickupModelLoaded(MI_PICKUP_PROPERTY_FORSALE);
+	EnsurePickupModelLoaded(MI_PICKUP_SAVEGAME);
+
+	if (!found) {
+		GenerateNewOne(AIRPORT_SAFEHOUSE_POS, MI_PICKUP_PROPERTY_FORSALE, PICKUP_PROPERTY_FORSALE, AIRPORT_SAFEHOUSE_PRICE, 0, true, (char *)"AIRSH_T");
+		owned = false;
+		blipPos = AIRPORT_SAFEHOUSE_POS;
+	}
+
+	EnsureAirportSafehouseBlip(blipPos, owned);
+
+	CPlayerPed *pPed = FindPlayerPed();
+	if (pPed) {
+		float dx = pPed->GetPosition().x - blipPos.x;
+		float dy = pPed->GetPosition().y - blipPos.y;
+		s_bWaitAirportSaveStepOut = (dx * dx + dy * dy < 2.2f * 2.2f);
+	} else {
+		s_bWaitAirportSaveStepOut = false;
+	}
+	s_bAirportEnsuredThisSession = true;
+	EnsureAirportHangarCarGen(owned);
+}
+
+bool
+CPickups::IsAirportSafehouseOwned()
+{
+	for (int32 i = 0; i < NUMPICKUPS; i++) {
+		if (aPickUps[i].m_eType != PICKUP_NONE && strncmp(aPickUps[i].m_sTextKey, "AIRSAVE", 7) == 0)
+			return true;
+	}
+	return false;
+}
+#endif
 CVector CPickups::StaticCamCoors;
 uint32 CPickups::StaticCamStartTime;
 
@@ -478,6 +607,21 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 			case PICKUP_ONCE:
 			case PICKUP_ONCE_TIMEOUT:
 			case PICKUP_ONCE_TIMEOUT_SLOW:
+#ifdef AIRPORT_SAFEHOUSE
+				if (m_pObject->GetModelIndex() == MI_PICKUP_SAVEGAME && strncmp(m_sTextKey, "AIRSAVE", 7) == 0) {
+					if (!s_bWaitAirportSaveStepOut && !FrontEndMenuManager.m_bMenuActive && !FrontEndMenuManager.m_bActivateSaveMenu) {
+						if (!CTheScripts::IsPlayerOnAMission()) {
+							s_bWaitAirportSaveStepOut = true;
+							FrontEndMenuManager.m_bActivateSaveMenu = true;
+							FindPlayerPed()->SetMoveSpeed(0.0f, 0.0f, 0.0f);
+							FindPlayerPed()->SetTurnSpeed(0.0f, 0.0f, 0.0f);
+						} else if (!CHud::IsHelpMessageBeingDisplayed()) {
+							CHud::SetHelpMessage(TheText.Get("SAVE1"), false);
+						}
+					}
+					break;
+				}
+#endif
 				if (!CPickups::GivePlayerGoodiesWithPickUpMI(m_pObject->GetModelIndex(), playerId)) {
 					if (!player->DoesPlayerWantNewWeapon(weaponType, false)) {
 						ExtractAmmoFromPickup(player);
@@ -533,9 +677,26 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 				}
 				break;
 			case PICKUP_PROPERTY_FORSALE:
-				ModifyStringLabelForControlSetting(m_sTextKey);
-				CMessages::InsertNumberInString(TheText.Get(m_sTextKey), m_nQuantity,
-					0, 0, 0, 0, 0, gUString);
+#ifdef AIRPORT_SAFEHOUSE
+				if (strncmp(m_sTextKey, "AIRSH_", 6) == 0) {
+					ModifyStringLabelForControlSetting(m_sTextKey);
+					wchar *pPrompt = TheText.Get(m_sTextKey);
+					if (pPrompt && pPrompt[0] != '\0') {
+						CMessages::InsertNumberInString(pPrompt, m_nQuantity,
+							0, 0, 0, 0, 0, gUString);
+					} else {
+						wchar promptSrc[128];
+						AsciiToUnicode("Press the ~h~~k~~PED_ANSWER_PHONE~ ~w~button to purchase Airport Hangar for $~1~", promptSrc);
+						CMessages::InsertNumberInString(promptSrc, m_nQuantity,
+							0, 0, 0, 0, 0, gUString);
+					}
+				} else
+#endif
+				{
+					ModifyStringLabelForControlSetting(m_sTextKey);
+					CMessages::InsertNumberInString(TheText.Get(m_sTextKey), m_nQuantity,
+						0, 0, 0, 0, 0, gUString);
+				}
 				if (!CHud::IsHelpMessageBeingDisplayed())
 					CHud::SetHelpMessage(gUString, false);
 				if (CollectPickupBuffer == 0)
@@ -545,6 +706,37 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 				else {
 					if (CWorld::Players[CWorld::PlayerInFocus].m_nMoney >= m_nQuantity) {
 						CWorld::Players[CWorld::PlayerInFocus].m_nMoney -= m_nQuantity;
+#ifdef AIRPORT_SAFEHOUSE
+						if (strncmp(m_sTextKey, "AIRSH_", 6) == 0) {
+							DMAudio.PlayFrontEndSound(SOUND_PICKUP_BONUS, 0);
+							wchar *pBig = TheText.Get("PROP_A");
+							if (!pBig || pBig[0] == '\0' || strstr(UnicodeToAscii(pBig), "missing") != nil) {
+								static wchar s_propAcqFallback[32];
+								AsciiToUnicode("PROPERTY ACQUIRED!", s_propAcqFallback);
+								pBig = s_propAcqFallback;
+							}
+							CMessages::AddBigMessage(pBig, 5000, 0);
+							CHud::SetHelpMessage(TheText.Get("BUYSAVE"), true);
+							CStats::PropertyBudget += (float)m_nQuantity;
+							CStats::NumPropertyOwned++;
+
+							EnsurePickupModelLoaded(MI_PICKUP_SAVEGAME);
+							GetRidOfObjects();
+							m_eModelIndex = MI_PICKUP_SAVEGAME;
+							m_eType = PICKUP_ONCE;
+							m_nQuantity = 0;
+							strncpy(m_sTextKey, "AIRSAVE", 8);
+							m_bRemoved = false;
+							m_bWasControlMessageShown = false;
+							m_pObject = GiveUsAPickUpObject(&m_pObject, &m_pExtraObject, -1, -1);
+							if (m_pObject)
+								CWorld::Add(m_pObject);
+							s_bWaitAirportSaveStepOut = true;
+							EnsureAirportSafehouseBlip(m_vecPos, true);
+							EnsureAirportHangarCarGen(true);
+							break;
+						}
+#endif
 						CHud::SetHelpMessage(nil, true);
 						result = true;
 						Remove();
@@ -703,6 +895,10 @@ CPickups::Init(void)
 		aPickUpsCollected[i] = 0;
 
 	CollectedPickUpIndex = 0;
+#ifdef AIRPORT_SAFEHOUSE
+	s_bWaitAirportSaveStepOut = false;
+	s_bAirportEnsuredThisSession = false;
+#endif
 }
 
 bool
@@ -945,6 +1141,10 @@ CPickups::Update()
 	if (CReplay::IsPlayingBack())
 		return;
 #endif
+#ifdef AIRPORT_SAFEHOUSE
+	if (!s_bAirportEnsuredThisSession)
+		EnsureAirportSafehouse();
+#endif
 #ifdef CAMERA_PICKUP
 	if ( bPickUpcamActivated ) // taken from PS2
 	{
@@ -994,6 +1194,17 @@ CPickups::Update()
 		if (aPickUps[i].m_eType != PICKUP_NONE && aPickUps[i].Update(FindPlayerPed(), FindPlayerVehicle(), CWorld::PlayerInFocus))
 			AddToCollectedPickupsArray(i);
 	}
+#ifdef AIRPORT_SAFEHOUSE
+	if (s_bWaitAirportSaveStepOut && !FrontEndMenuManager.m_bMenuActive && !FrontEndMenuManager.m_bActivateSaveMenu) {
+		CPlayerPed *pPed = FindPlayerPed();
+		if (pPed) {
+			float dx = pPed->GetPosition().x - AIRPORT_SAFEHOUSE_POS.x;
+			float dy = pPed->GetPosition().y - AIRPORT_SAFEHOUSE_POS.y;
+			if (dx * dx + dy * dy > 2.2f * 2.2f)
+				s_bWaitAirportSaveStepOut = false;
+		}
+	}
+#endif
 }
 
 CPickup*
@@ -1491,6 +1702,10 @@ INITSAVEBUF
 
 	for (uint16 i = 0; i < NUMCOLLECTEDPICKUPS; i++)
 		ReadSaveBuf(&aPickUpsCollected[i], buf);
+
+#ifdef AIRPORT_SAFEHOUSE
+	s_bAirportEnsuredThisSession = false;
+#endif
 
 VALIDATESAVEBUF(size)
 }
