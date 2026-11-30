@@ -258,6 +258,10 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	pVeh->GetMatrix().UpdateRW();
 	pVeh->UpdateRwFrame();
 	CWorld::Add(pVeh);
+	// Register with CCarCtrl vehicle accounting: ~CVehicle calls
+	// UpdateCarCount(this, true) and would decrement NumMissionCars on every
+	// cleanup/hijack, so we must increment once here to keep the ledger balanced.
+	CCarCtrl::UpdateCarCount(pVeh, false);
 
 	CPed *pPilot = CPopulation::AddPed((ePedType)slot.m_profile.m_nPilotPedType, pilotModel, spawnPos, 0);
 	if(!pPilot){
@@ -364,11 +368,14 @@ CAirUnitMgr::Update(void)
 			// If player hijacked this unit, detach from slot and schedule respawn
 			if(pVeh->GetStatus() == STATUS_PLAYER || pVeh == FindPlayerVehicle()){
 				if(pVeh->VehicleCreatedBy == MISSION_VEHICLE){
+					// Move the vehicle between CCarCtrl buckets: it leaves the
+					// mission count now, and its future destructor will decrement
+					// the random count instead (spawn incremented the mission
+					// count once, so the ledger stays balanced).
+					CCarCtrl::UpdateCarCount(pVeh, true);
 					pVeh->VehicleCreatedBy = RANDOM_VEHICLE;
+					CCarCtrl::UpdateCarCount(pVeh, false);
 					pVeh->bIsLocked = false;
-					CCarCtrl::NumRandomCars++;
-					if(CCarCtrl::NumMissionCars > 0)
-						CCarCtrl::NumMissionCars--;
 				}
 				if(slot.m_pPilot && slot.m_pPilot->IsPointerValid() && slot.m_pPilot->CharCreatedBy == MISSION_CHAR)
 					slot.m_pPilot->CharCreatedBy = RANDOM_CHAR;
