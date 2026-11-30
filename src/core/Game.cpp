@@ -556,6 +556,9 @@ bool CGame::Initialise(const char* datFile)
 
 	CTrain::InitTrains();
 	CPlane::InitPlanes();
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	CVehicle::InitAircraftSpecs();
+#endif
 #ifdef AIR_UNIT_MANAGER
 	CAirUnitMgr::Init();
 #endif
@@ -607,6 +610,9 @@ bool CGame::ShutDown(void)
 	CReplay::EmptyReplayBuffer();
 #ifdef AIR_UNIT_MANAGER
 	CAirUnitMgr::Shutdown();
+#endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	CVehicle::ResetAceCombatState();
 #endif
 	CPlane::Shutdown();
 	CTrain::Shutdown();

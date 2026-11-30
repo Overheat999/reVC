@@ -1548,7 +1548,8 @@ CJetExhausts::Init(void)
 
 void
 CJetExhausts::Register(const CVector &pos, const CVector &right, const CVector &fwd, const CVector &up,
-	float radius, float throttle, uint32 seed)
+	float radius, float throttle, uint32 seed,
+	float cruiseFlameLen, float abFlameLen, float abThreshold)
 {
 	if(throttle <= 0.02f)
 		return;
@@ -1572,6 +1573,9 @@ CJetExhausts::Register(const CVector &pos, const CVector &right, const CVector &
 	entry.m_up = up;
 	entry.m_radius = radius;
 	entry.m_throttle = Clamp(throttle, 0.0f, 1.0f);
+	entry.m_cruiseFlameLen = Max(cruiseFlameLen, 0.35f);
+	entry.m_abFlameLen = Max(abFlameLen, entry.m_cruiseFlameLen);
+	entry.m_abThreshold = Clamp(abThreshold, 0.10f, 0.98f);
 	entry.m_seed = seed;
 }
 
@@ -1615,14 +1619,15 @@ CJetExhausts::Render(void)
 		const CJetExhaustEntry &ex = aExhausts[e];
 		CVector thrustDir = -ex.m_fwd;
 
-		float cruiseRatio = Clamp(ex.m_throttle / JET_AB_THROTTLE_THRESH, 0.0f, 1.0f);
-		float abRatio = Clamp((ex.m_throttle - JET_AB_THROTTLE_THRESH) / (1.0f - JET_AB_THROTTLE_THRESH), 0.0f, 1.0f);
+		float abThresh = Clamp(ex.m_abThreshold, 0.10f, 0.98f);
+		float cruiseRatio = Clamp(ex.m_throttle / abThresh, 0.0f, 1.0f);
+		float abRatio = Clamp((ex.m_throttle - abThresh) / (1.0f - abThresh), 0.0f, 1.0f);
 
 		float phase = (float)((timeMs + (ex.m_seed & 0xFF)) & 0x3FF) * 0.032f;
 		float flicker = 1.0f + (0.045f * Sin(phase) + 0.030f * Cos(phase * 2.37f)) * (0.25f + 0.75f * abRatio);
 
-		float flameLen = (0.28f + (JET_CRUISE_FLAME_LEN - 0.28f) * cruiseRatio
-			+ (JET_AB_FLAME_LEN - JET_CRUISE_FLAME_LEN) * abRatio) * flicker;
+		float flameLen = (0.28f + (ex.m_cruiseFlameLen - 0.28f) * cruiseRatio
+			+ (ex.m_abFlameLen - ex.m_cruiseFlameLen) * abRatio) * flicker;
 		float baseR = ex.m_radius * (0.72f + 0.28f * cruiseRatio + 0.16f * abRatio) * (0.97f + 0.03f * flicker);
 
 		RwImVertexIndex *pIdx = NULL;
@@ -1747,12 +1752,53 @@ CJetExhausts::Render(void)
 
 #ifdef FIGHTER_MISSILES
 CFighterMissile CFighterMissiles::aMissiles[MAX_FIGHTER_MISSILES];
-CVehicle *CFighterMissiles::s_pLauncherVeh = nil;
-bool CFighterMissiles::s_bLauncherLoaded = true;
-uint32 CFighterMissiles::s_nLastFireTimeMs = 0;
+CFighterLauncherSlot CFighterMissiles::aLaunchers[MAX_FIGHTER_LAUNCHERS];
 #ifdef ACE_COMBAT_MISSILE_FCS
 CFighterFCSState CFighterMissiles::s_fcs;
 #endif
+
+CFighterLauncherSlot *
+CFighterMissiles::GetOrAllocLauncherSlot(CVehicle *pVeh)
+{
+	if(!pVeh)
+		return nil;
+
+	uint32 curFrame = CTimer::GetFrameCounter();
+	int32 emptyIdx = -1;
+	int32 oldestIdx = 0;
+	uint32 oldestFrame = 0xFFFFFFFF;
+
+	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++){
+		CFighterLauncherSlot &slot = aLaunchers[i];
+		if(slot.m_pVeh && slot.m_pVeh != pVeh){
+			if(!IsVehiclePointerValid(slot.m_pVeh) || slot.m_pVeh->GetStatus() == STATUS_WRECKED){
+				slot.m_pVeh = nil;
+				slot.m_bLoaded = true;
+				slot.m_nLastFireTimeMs = 0;
+				slot.m_nLastAccessFrame = 0;
+			}
+		}
+		if(slot.m_pVeh == pVeh){
+			slot.m_nLastAccessFrame = curFrame;
+			return &slot;
+		}
+		if(slot.m_pVeh == nil){
+			if(emptyIdx < 0)
+				emptyIdx = i;
+		}else if(slot.m_nLastAccessFrame < oldestFrame){
+			oldestFrame = slot.m_nLastAccessFrame;
+			oldestIdx = i;
+		}
+	}
+
+	int32 idx = (emptyIdx >= 0) ? emptyIdx : oldestIdx;
+	CFighterLauncherSlot &out = aLaunchers[idx];
+	out.m_pVeh = pVeh;
+	out.m_bLoaded = true;
+	out.m_nLastFireTimeMs = 0;
+	out.m_nLastAccessFrame = curFrame;
+	return &out;
+}
 
 static void
 DestroyFighterMissileSlot(CFighterMissile &m)
@@ -1785,9 +1831,9 @@ DestroyFighterMissileSlot(CFighterMissile &m)
 void
 CFighterMissiles::Init(void)
 {
-	s_pLauncherVeh = nil;
-	s_bLauncherLoaded = true;
-	s_nLastFireTimeMs = 0;
+	memset(aLaunchers, 0, sizeof(aLaunchers));
+	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++)
+		aLaunchers[i].m_bLoaded = true;
 #ifdef ACE_COMBAT_MISSILE_FCS
 	ResetFCS();
 #endif
@@ -1802,6 +1848,8 @@ CFighterMissiles::Init(void)
 		aMissiles[i].m_bHoming = false;
 		aMissiles[i].m_bHasPrevSeeker = false;
 		aMissiles[i].m_fMinDistToTarget = 100000.0f;
+		aMissiles[i].m_fSeekerFovDeg = ACE_MISSILE_SEEKER_FOV_DEG;
+		aMissiles[i].m_fMaxTurnRateDegS = ACE_MISSILE_MAX_TURN_DEG_S;
 		aMissiles[i].m_nBreakLockMs = 0;
 #endif
 	}
@@ -1810,9 +1858,9 @@ CFighterMissiles::Init(void)
 void
 CFighterMissiles::Shutdown(void)
 {
-	s_pLauncherVeh = nil;
-	s_bLauncherLoaded = true;
-	s_nLastFireTimeMs = 0;
+	memset(aLaunchers, 0, sizeof(aLaunchers));
+	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++)
+		aLaunchers[i].m_bLoaded = true;
 #ifdef ACE_COMBAT_MISSILE_FCS
 	ResetFCS();
 #endif
@@ -1826,28 +1874,53 @@ bool
 CFighterMissiles::SyncLauncher(CVehicle *pVeh, uint32 nowMs, bool *pOutNeedShow)
 {
 	bool needShow = false;
-	if(s_pLauncherVeh != pVeh){
-		s_pLauncherVeh = pVeh;
-		s_bLauncherLoaded = true;
-		s_nLastFireTimeMs = 0;
+	if(!pVeh){
+		if(pOutNeedShow)
+			*pOutNeedShow = false;
+		return false;
+	}
+
+	uint32 reloadMs = FIGHTER_MISSILE_RELOAD_MS;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	const CAircraftSpec *spec = CVehicle::GetAircraftSpec(pVeh);
+	if(spec && spec->nMissileReloadMs > 0)
+		reloadMs = spec->nMissileReloadMs;
+#endif
+
+	bool bNewSlot = true;
+	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++){
+		if(aLaunchers[i].m_pVeh == pVeh){
+			bNewSlot = false;
+			break;
+		}
+	}
+	CFighterLauncherSlot *pSlot = GetOrAllocLauncherSlot(pVeh);
+	if(!pSlot){
+		if(pOutNeedShow)
+			*pOutNeedShow = false;
+		return false;
+	}
+	if(bNewSlot){
 		needShow = true;
-	}else if(!s_bLauncherLoaded){
-		if(nowMs < s_nLastFireTimeMs || (nowMs - s_nLastFireTimeMs) >= FIGHTER_MISSILE_RELOAD_MS){
-			s_bLauncherLoaded = true;
+	}else if(!pSlot->m_bLoaded){
+		if(nowMs < pSlot->m_nLastFireTimeMs || (nowMs - pSlot->m_nLastFireTimeMs) >= reloadMs){
+			pSlot->m_bLoaded = true;
 			needShow = true;
 		}
 	}
 	if(pOutNeedShow)
 		*pOutNeedShow = needShow;
-	return s_bLauncherLoaded;
+	return pSlot->m_bLoaded;
 }
 
 void
 CFighterMissiles::MarkLauncherFired(CVehicle *pVeh, uint32 nowMs)
 {
-	s_pLauncherVeh = pVeh;
-	s_bLauncherLoaded = false;
-	s_nLastFireTimeMs = nowMs;
+	CFighterLauncherSlot *pSlot = GetOrAllocLauncherSlot(pVeh);
+	if(pSlot){
+		pSlot->m_bLoaded = false;
+		pSlot->m_nLastFireTimeMs = nowMs;
+	}
 #ifdef ACE_COMBAT_MISSILE_FCS
 	if(s_fcs.m_pOwnerVeh == pVeh && s_fcs.m_eState > FIGHTER_LOCK_TRACKING){
 		s_fcs.m_eState = FIGHTER_LOCK_TRACKING;
@@ -1893,11 +1966,29 @@ CFighterMissiles::ResetFCS(void)
 void
 CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded)
 {
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	const CAircraftSpec *spec = pFighter ? CVehicle::GetAircraftSpec(pFighter) : nil;
+	bool bFcsCapable = ((spec && spec->bHasMissiles) || (pFighter && pFighter->GetModelIndex() == MI_FIGHTER));
+#else
+	bool bFcsCapable = (pFighter && pFighter->GetModelIndex() == MI_FIGHTER);
+#endif
 	if(!pFighter || !IsVehiclePointerValid(pFighter) ||
-	   pFighter->GetModelIndex() != MI_FIGHTER || pFighter->GetStatus() != STATUS_PLAYER){
+	   !bFcsCapable || pFighter->GetStatus() != STATUS_PLAYER){
 		ResetFCS();
 		return;
 	}
+
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	float fDetectRange = (spec && spec->fDetectRange > 10.0f) ? spec->fDetectRange : ACE_FCS_DETECT_RANGE;
+	float fLockMaxRange = (spec && spec->fLockRange > 10.0f) ? spec->fLockRange : ACE_FCS_LOCK_MAX_RANGE;
+	float fLockConeDeg = (spec && spec->fLockConeDeg > 1.0f) ? spec->fLockConeDeg : ACE_FCS_LOCK_CONE_DEG;
+	float fHoldConeDeg = Max(fLockConeDeg + 8.0f, ACE_FCS_HOLD_CONE_DEG);
+#else
+	float fDetectRange = ACE_FCS_DETECT_RANGE;
+	float fLockMaxRange = ACE_FCS_LOCK_MAX_RANGE;
+	float fLockConeDeg = ACE_FCS_LOCK_CONE_DEG;
+	float fHoldConeDeg = ACE_FCS_HOLD_CONE_DEG;
+#endif
 
 	if(s_fcs.m_pOwnerVeh != pFighter){
 		ResetFCS();
@@ -1932,13 +2023,13 @@ CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded)
 
 		CVector toTarget = pCand->GetPosition() - fighterPos;
 		float distSqr = toTarget.MagnitudeSqr();
-		if(distSqr > SQR(ACE_FCS_DETECT_RANGE) || distSqr < 1.0f)
+		if(distSqr > SQR(fDetectRange) || distSqr < 1.0f)
 			continue;
 
 		float dist = Sqrt(distSqr);
 		CVector dir = toTarget * (1.0f / dist);
 		float dot = DotProduct(fighterFwd, dir);
-		float score = (1.0f - dot) + (dist / ACE_FCS_DETECT_RANGE) * 0.20f;
+		float score = (1.0f - dot) + (dist / fDetectRange) * 0.20f;
 		if(pCand == s_fcs.m_pTarget &&
 		   (s_fcs.m_eState == FIGHTER_LOCK_ACQUIRING || s_fcs.m_eState == FIGHTER_LOCK_LOCKED))
 			score -= 0.08f;
@@ -1984,9 +2075,9 @@ CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded)
 
 	bool bTargetHighG = (bestDist < ACE_MISSILE_HIGH_G_RANGE && targetLatG > ACE_MISSILE_HIGH_G_THRESH);
 	float dot = DotProduct(fighterFwd, bestDir);
-	float cosLock = Cos(DEGTORAD(ACE_FCS_LOCK_CONE_DEG));
-	float cosHold = Cos(DEGTORAD(ACE_FCS_HOLD_CONE_DEG));
-	bool bInRange = (bestDist >= ACE_FCS_LOCK_MIN_RANGE && bestDist <= ACE_FCS_LOCK_MAX_RANGE);
+	float cosLock = Cos(DEGTORAD(fLockConeDeg));
+	float cosHold = Cos(DEGTORAD(fHoldConeDeg));
+	bool bInRange = (bestDist >= ACE_FCS_LOCK_MIN_RANGE && bestDist <= fLockMaxRange);
 	bool bInLockCone = (dot >= cosLock);
 	bool bInHoldCone = (dot >= cosHold);
 
@@ -2118,7 +2209,7 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 	float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed)
 #endif
 {
-	if(!pSrcAtomic || !pOwnerVeh)
+	if(!pOwnerVeh)
 		return;
 
 	int32 slot = -1;
@@ -2139,13 +2230,26 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 		DestroyFighterMissileSlot(aMissiles[slot]);
 	}
 
-	RwFrame *frame = RwFrameCreate();
-	if(!frame)
-		return;
-	RpAtomic *cloned = RpAtomicClone(pSrcAtomic);
-	if(!cloned){
-		RwFrameDestroy(frame);
-		return;
+	RpAtomic *cloned = nil;
+	if(pSrcAtomic){
+		RwFrame *frame = RwFrameCreate();
+		if(frame){
+			cloned = RpAtomicClone(pSrcAtomic);
+			if(!cloned){
+				RwFrameDestroy(frame);
+			}else{
+				CMatrix frameAttach;
+				frameAttach.Attach(RwFrameGetMatrix(frame));
+				frameAttach = worldMat;
+				frameAttach.UpdateRW();
+				frameAttach.Detach();
+				RwFrameUpdateObjects(frame);
+
+				RpAtomicSetFrame(cloned, frame);
+				CVisibilityPlugins::SetAtomicRenderCallback(cloned, nil);
+				RpAtomicSetFlags(cloned, rpATOMICRENDER);
+			}
+		}
 	}
 
 	CFighterMissile &m = aMissiles[slot];
@@ -2159,19 +2263,29 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 	else
 		m.m_fwd = m.m_mat.GetForward();
 
-	CMatrix frameAttach;
-	frameAttach.Attach(RwFrameGetMatrix(frame));
-	frameAttach = m.m_mat;
-	frameAttach.UpdateRW();
-	frameAttach.Detach();
-	RwFrameUpdateObjects(frame);
-
-	RpAtomicSetFrame(cloned, frame);
-	CVisibilityPlugins::SetAtomicRenderCallback(cloned, nil);
-	RpAtomicSetFlags(cloned, rpATOMICRENDER);
-
 	m.m_pAtomic = cloned;
 	m.m_fSpeed = Max(initFwdSpeed, 0.0f) + 0.35f;
+	m.m_fTargetSpeed = FIGHTER_MISSILE_SPEED;
+	m.m_fAccel = FIGHTER_MISSILE_ACCEL;
+#ifdef ACE_COMBAT_MISSILE_FCS
+	m.m_fSeekerFovDeg = ACE_MISSILE_SEEKER_FOV_DEG;
+	m.m_fMaxTurnRateDegS = ACE_MISSILE_MAX_TURN_DEG_S;
+#endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	const CAircraftSpec *spec = CVehicle::GetAircraftSpec(pOwnerVeh);
+	if(spec){
+		if(spec->fMissileSpeed > 0.5f)
+			m.m_fTargetSpeed = spec->fMissileSpeed;
+		if(spec->fMissileAccel > 0.001f)
+			m.m_fAccel = spec->fMissileAccel;
+#ifdef ACE_COMBAT_MISSILE_FCS
+		if(spec->fSeekerFovDeg > 1.0f)
+			m.m_fSeekerFovDeg = spec->fSeekerFovDeg;
+		if(spec->fMissileMaxTurnRate > 1.0f)
+			m.m_fMaxTurnRateDegS = spec->fMissileMaxTurnRate;
+#endif
+	}
+#endif
 	uint32 now = CTimer::GetTimeInMilliseconds();
 	m.m_nLaunchTimeMs = now;
 	m.m_nExpireTimeMs = now + FIGHTER_MISSILE_LIFETIME_MS;
@@ -2226,8 +2340,8 @@ CFighterMissiles::Update(void)
 			m.m_pOwnerPed = nil;
 
 		uint32 elapsed = now - m.m_nLaunchTimeMs;
-		float targetSpeed = Max(FIGHTER_MISSILE_SPEED, m.m_fSpeed);
-		m.m_fSpeed = Min(targetSpeed, m.m_fSpeed + FIGHTER_MISSILE_ACCEL * dt);
+		float targetSpeed = Max(m.m_fTargetSpeed, m.m_fSpeed);
+		m.m_fSpeed = Min(targetSpeed, m.m_fSpeed + m.m_fAccel * dt);
 
 #ifdef ACE_COMBAT_MISSILE_FCS
 		// Autonomous post-launch homing & high-maneuver break-lock
@@ -2253,7 +2367,7 @@ CFighterMissiles::Update(void)
 					}
 
 					// 2. Seeker gimbal FOV limit
-					if(m.m_bHoming && fwdDot < Cos(DEGTORAD(ACE_MISSILE_SEEKER_FOV_DEG))){
+					if(m.m_bHoming && fwdDot < Cos(DEGTORAD(m.m_fSeekerFovDeg))){
 						m.m_bHoming = false;
 						m.m_pTarget = nil;
 					}
@@ -2306,7 +2420,7 @@ CFighterMissiles::Update(void)
 							float perpLen = perp.Magnitude();
 							if(perpLen > 0.0001f){
 								perp *= (1.0f / perpLen);
-								float maxStep = DEGTORAD(ACE_MISSILE_MAX_TURN_DEG_S) * dtSec;
+								float maxStep = DEGTORAD(m.m_fMaxTurnRateDegS) * dtSec;
 								float step = Min(angle, maxStep);
 								m.m_fwd = m.m_fwd * Cos(step) + perp * Sin(step);
 								m.m_fwd.Normalise();

@@ -1948,14 +1948,16 @@ CCam::Process_AceCombatPlane(const CVector &CameraTarget, float TargetOrientatio
 		fZoomScale = 1.25f;
 
 	float fSpeed = pPlane->m_vecMoveSpeed.Magnitude();
-	float fMaxAirSpeed = ACE_MAX_AIRSPEED;
-	if(pPlane->pHandling && pPlane->pHandling->Transmission.fMaxVelocity > 0.0f)
-		fMaxAirSpeed = Max(fMaxAirSpeed, pPlane->pHandling->Transmission.fMaxVelocity * 1.6f);
-	fMaxAirSpeed = Clamp(fMaxAirSpeed, ACE_CRUISE_SPEED * 1.5f, 5.5f);
+	const CAircraftSpec *pSpec = CVehicle::GetAircraftSpec(pPlane);
+	float fCamMaxSpeed = pSpec ? pSpec->fVfxMaxSpeed : ACE_MAX_AIRSPEED;
+	float fStallSpeed = pSpec ? pSpec->fStallSpeed : ACE_STALL_SPEED;
+	float fSpeedPullback = pSpec ? pSpec->fCamSpeedPullback : ACE_CAM_SPEED_PULLBACK;
+	float fRollCoupling = pSpec ? pSpec->fCamRollCoupling : ACE_CAM_ROLL_COUPLING;
+	float fFovMaxAdd = pSpec ? pSpec->fCamFovMaxAdd : ACE_CAM_FOV_MAX_ADD;
 
-	float fSpeedRatio = Clamp((fSpeed - ACE_STALL_SPEED) / Max(0.1f, fMaxAirSpeed - ACE_STALL_SPEED), 0.0f, 1.0f);
+	float fSpeedRatio = Clamp((fSpeed - fStallSpeed) / Max(0.1f, fCamMaxSpeed - fStallSpeed), 0.0f, 1.0f);
 
-	float fFollowDist = (fVehLen * 1.35f + 3.5f) * fZoomScale + fSpeedRatio * ACE_CAM_SPEED_PULLBACK;
+	float fFollowDist = (fVehLen * 1.35f + 3.5f) * fZoomScale + fSpeedRatio * fSpeedPullback;
 	float fHeightOffset = (fVehHeight * 0.95f + 1.2f) * fZoomScale;
 	CA_MAX_DISTANCE = fFollowDist;
 	CA_MIN_DISTANCE = fFollowDist * 0.5f;
@@ -1987,7 +1989,7 @@ CCam::Process_AceCombatPlane(const CVector &CameraTarget, float TargetOrientatio
 	if(fHorizonLeftLen > 0.001f){
 		vecHorizonLeft *= (1.0f / fHorizonLeftLen);
 		float fBankSin = Clamp(DotProduct(vecPlaneUp, vecHorizonLeft), -1.0f, 1.0f);
-		vecTargetUp = vecHorizonUp + vecHorizonLeft * (fBankSin * ACE_CAM_ROLL_COUPLING);
+		vecTargetUp = vecHorizonUp + vecHorizonLeft * (fBankSin * fRollCoupling);
 		vecTargetUp.Normalise();
 	}
 
@@ -2022,10 +2024,10 @@ CCam::Process_AceCombatPlane(const CVector &CameraTarget, float TargetOrientatio
 			s_vecCamUp = vecTargetUp;
 	}
 
-	float fTargetFOV = DefaultFOV + ACE_CAM_FOV_MAX_ADD * fSpeedRatio;
+	float fTargetFOV = DefaultFOV + fFovMaxAdd * fSpeedRatio;
 	float fFovAlpha = 1.0f - Pow(ACE_CAM_FOV_DAMPING, dt);
 	s_fSmoothFOV += (fTargetFOV - s_fSmoothFOV) * fFovAlpha;
-	FOV = Clamp(s_fSmoothFOV, DefaultFOV, DefaultFOV + ACE_CAM_FOV_MAX_ADD);
+	FOV = Clamp(s_fSmoothFOV, DefaultFOV, DefaultFOV + fFovMaxAdd);
 
 	CVector vecPlanePos = CameraTarget;
 	CVector TargetCoors = vecPlanePos + s_vecLookOffset;

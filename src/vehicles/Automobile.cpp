@@ -855,18 +855,40 @@ CAutomobile::ProcessControl(void)
 		float acceleration = pHandling->Transmission.CalculateDriveAcceleration(m_fGasPedal, m_nCurrentGear, m_fChangeGearTime, fwdSpeed, gripCheat);
 		acceleration /= m_fForceMultiplier;
 
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		const CAircraftSpec *pAceSpec = CVehicle::GetAircraftSpec(this);
+		if(IsRealHeli() || (IsRealPlane() && !pAceSpec))
+			acceleration = 0.0f;
+		else if(pAceSpec){
+			// Aircraft only use wheel drive for gentle reverse and low-speed hangar/runway taxiing;
+			// runway takeoff acceleration is driven progressively by engine thrust.
+			float signedFwdSpeed = DotProduct(m_vecMoveSpeed, GetForward());
+			if(m_fGasPedal < 0.0f){
+				if(signedFwdSpeed > -pAceSpec->fMaxReverseSpeed)
+					acceleration *= pAceSpec->fReverseWheelMult;
+				else
+					acceleration = 0.0f;
+			}else if(fwdSpeed < pAceSpec->fTaxiSpeedCutoff)
+				acceleration *= pAceSpec->fTaxiWheelMult * (1.0f - Max(0.0f, fwdSpeed) / Max(pAceSpec->fTaxiSpeedCutoff, 0.01f));
+			else
+				acceleration = 0.0f;
+		}
+#else
 		if(IsRealHeli() || (IsRealPlane() && GetModelIndex() != MI_FIGHTER))
 			acceleration = 0.0f;
 		else if(GetModelIndex() == MI_FIGHTER){
-			// Fighter only uses wheel drive for gentle reverse and low-speed hangar taxiing;
-			// runway takeoff acceleration is driven progressively by jet thrust.
-			if(m_fGasPedal < 0.0f)
-				acceleration *= 0.40f;
-			else if(fwdSpeed < 0.14f)
+			float signedFwdSpeed = DotProduct(m_vecMoveSpeed, GetForward());
+			if(m_fGasPedal < 0.0f){
+				if(signedFwdSpeed > -ACE_FIGHTER_MAX_REVERSE)
+					acceleration *= 0.35f;
+				else
+					acceleration = 0.0f;
+			}else if(fwdSpeed < 0.14f)
 				acceleration *= 0.20f * (1.0f - Max(0.0f, fwdSpeed) / 0.14f);
 			else
 				acceleration = 0.0f;
 		}
+#endif
 
 		if(bAudioChangingGear && m_fGasPedal > 0.4f && m_fBrakePedal < 0.1f && fwdSpeed > 0.15f &&
 		   this == FindPlayerVehicle() && TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_1STPERSON){
@@ -1086,7 +1108,12 @@ CAutomobile::ProcessControl(void)
 
 			float rearBrake = brake;
 			float rearTraction = traction;
-			if(bIsHandbrakeOn){
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+			const CAircraftSpec *pRearAceSpec = CVehicle::GetAircraftSpec(this);
+			if(bIsHandbrakeOn && !(pRearAceSpec && pRearAceSpec->bDisableHandbrake)){
+#else
+			if(bIsHandbrakeOn && GetModelIndex() != MI_FIGHTER){
+#endif
 #ifdef FIX_BUGS
 				// Not sure if this is needed, but brake usually has timestep as a factor
 				rearBrake = 20000.0f * CTimer::GetTimeStepFix();
@@ -1419,17 +1446,20 @@ CAutomobile::ProcessControl(void)
 
 		bool playRotorSound = false;
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-		bool isAcePlane = ((IsRealPlane() && GetModelIndex() != MI_RCBARON) || (bAllDodosCheat && !IsRealHeli()));
+		const CAircraftSpec *pFlySpec = CVehicle::GetAircraftSpec(this);
+		bool isAcePlane = (((IsRealPlane() || pFlySpec != nil) && GetModelIndex() != MI_RCBARON) || (bAllDodosCheat && !IsRealHeli()));
 		if(isAcePlane && (GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE) && CTimer::GetTimeStep() > 0.0f){
 			FlyingControl(FLIGHT_MODEL_PLANE);
 #ifdef FIGHTER_MISSILES
-			if(GetModelIndex() == MI_FIGHTER && GetStatus() == STATUS_PLAYER && GetStatus() != STATUS_WRECKED){
+			if(((pFlySpec && pFlySpec->bHasMissiles) || GetModelIndex() == MI_FIGHTER) && GetStatus() == STATUS_PLAYER && GetStatus() != STATUS_WRECKED){
 				uint32 nowMs = CTimer::GetTimeInMilliseconds();
+				int32 nPylons = pFlySpec ? Clamp((int32)pFlySpec->nPylonCount, 0, 2) : 2;
 				bool bNeedShow = false;
 				bool bLoaded = CFighterMissiles::SyncLauncher(this, nowMs, &bNeedShow);
 				if(bNeedShow){
-					for(int32 w = 0; w < 2; w++){
-						RwFrame *pWingNode = m_aCarNodes[w == 0 ? CAR_WING_LR : CAR_WING_RR];
+					for(int32 w = 0; w < nPylons; w++){
+						int32 nodeIdx = pFlySpec ? (int32)pFlySpec->aPylonNodes[w] : (w == 0 ? CAR_WING_LR : CAR_WING_RR);
+						RwFrame *pWingNode = (nodeIdx >= 0 && nodeIdx < NUM_CAR_NODES) ? m_aCarNodes[nodeIdx] : nil;
 						if(pWingNode)
 							RwFrameForAllObjects(pWingNode, ShowFighterWingAtomicCB, nil);
 					}
@@ -1439,27 +1469,36 @@ CAutomobile::ProcessControl(void)
 #endif
 
 				CPad *pad = CPad::GetPad(0);
-				if(bLoaded && !pad->ArePlayerControlsDisabled() && pad->GetCharJustDown(' ')){
+				if(bLoaded && nPylons > 0 && !pad->ArePlayerControlsDisabled() && pad->GetCharJustDown(' ')){
 					bool bLaunched = false;
 					float fFwdSpeed = DotProduct(m_vecMoveSpeed, GetForward());
 #ifdef ACE_COMBAT_MISSILE_FCS
 					CVehicle *pLockedTarget = CFighterMissiles::GetLockedTarget(this);
 #endif
-					for(int32 w = 0; w < 2; w++){
-						RwFrame *pWingNode = m_aCarNodes[w == 0 ? CAR_WING_LR : CAR_WING_RR];
-						if(pWingNode){
-							RpAtomic *pAtom = nil;
+					for(int32 w = 0; w < nPylons; w++){
+						int32 nodeIdx = pFlySpec ? (int32)pFlySpec->aPylonNodes[w] : (w == 0 ? CAR_WING_LR : CAR_WING_RR);
+						RwFrame *pWingNode = (nodeIdx >= 0 && nodeIdx < NUM_CAR_NODES) ? m_aCarNodes[nodeIdx] : nil;
+						RpAtomic *pAtom = nil;
+						if(pWingNode)
 							RwFrameForAllObjects(pWingNode, GetCurrentAtomicObjectCB, &pAtom);
-							if(pAtom){
-								CMatrix launchMat(RwFrameGetLTM(pWingNode));
+						if(pAtom){
+							CMatrix launchMat(RwFrameGetLTM(pWingNode));
 #ifdef ACE_COMBAT_MISSILE_FCS
-								CFighterMissiles::Spawn(pAtom, launchMat, GetForward(), fFwdSpeed, this, pDriver, pLockedTarget);
+							CFighterMissiles::Spawn(pAtom, launchMat, GetForward(), fFwdSpeed, this, pDriver, pLockedTarget);
 #else
-								CFighterMissiles::Spawn(pAtom, launchMat, GetForward(), fFwdSpeed, this, pDriver);
+							CFighterMissiles::Spawn(pAtom, launchMat, GetForward(), fFwdSpeed, this, pDriver);
 #endif
-								RpAtomicSetFlags(pAtom, 0);
-								bLaunched = true;
-							}
+							RpAtomicSetFlags(pAtom, 0);
+							bLaunched = true;
+						}else if(pFlySpec){
+							CMatrix launchMat = GetMatrix();
+							launchMat.GetPosition() = GetMatrix() * pFlySpec->aPylonOffsets[w];
+#ifdef ACE_COMBAT_MISSILE_FCS
+							CFighterMissiles::Spawn(nil, launchMat, GetForward(), fFwdSpeed, this, pDriver, pLockedTarget);
+#else
+							CFighterMissiles::Spawn(nil, launchMat, GetForward(), fFwdSpeed, this, pDriver);
+#endif
+							bLaunched = true;
 						}
 					}
 					if(bLaunched){
@@ -1470,6 +1509,20 @@ CAutomobile::ProcessControl(void)
 #ifdef AERIAL_TARGETS_EXPANDED
 				CPlane::TestFighterCollision(this);
 #endif
+			}
+			// Optional aircraft autocannon (enabled per aircraft in aircraft.cfg via bHasGun = 1)
+			if(pFlySpec && pFlySpec->bHasGun && GetStatus() == STATUS_PLAYER && GetStatus() != STATUS_WRECKED){
+				CPad *pad = CPad::GetPad(0);
+				uint32 nowMs = CTimer::GetTimeInMilliseconds();
+				if(!pad->ArePlayerControlsDisabled() && pad->GetHandBrake() &&
+				   nowMs > m_nGunFiringTime + pFlySpec->nGunFireIntervalMs){
+					CWeapon gun((eWeaponType)pFlySpec->nGunWeaponType, 5000);
+					CVector source = GetMatrix() * pFlySpec->vecGunOffset + m_vecMoveSpeed * CTimer::GetTimeStep();
+					gun.FireInstantHit(this, &source);
+					CStats::RoundsFiredByPlayer++;
+					DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
+					m_nGunFiringTime = nowMs;
+				}
 			}
 #endif
 		}else{
@@ -2087,6 +2140,52 @@ CAutomobile::PreRender(void)
 	AddDamagedVehicleParticles();
 
 #ifdef JET_EXHAUST_FX
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	const CAircraftSpec *pExhaustSpec = CVehicle::GetAircraftSpec(this);
+	if(pExhaustSpec && pExhaustSpec->bHasJetExhaust && bEngineOn && GetStatus() != STATUS_WRECKED && !bIsDrowning){
+		float fThrottle = CVehicle::GetAceCombatThrottle(this);
+		if(fThrottle > 0.02f){
+			CVector localNozzle = pExhaustSpec->vecExhaustOffset;
+			if(localNozzle == CVector(0.0f, 0.0f, 0.0f))
+				localNozzle = mi->m_positions[CAR_POS_EXHAUST];
+			if(pExhaustSpec->nExhaustNozzles >= 2 && pExhaustSpec->fExhaustSpacingX != 0.0f)
+				localNozzle.x = pExhaustSpec->fExhaustSpacingX;
+
+			int32 nNozzles = Clamp((int32)pExhaustSpec->nExhaustNozzles, 1, 2);
+			float fAbThresh = Clamp(pExhaustSpec->fAbThreshold, 0.10f, 0.98f);
+			float cruiseRatio = Clamp(fThrottle / fAbThresh, 0.0f, 1.0f);
+			float abRatio = Clamp((fThrottle - fAbThresh) / (1.0f - fAbThresh), 0.0f, 1.0f);
+			float flicker = 0.94f + 0.12f * ((CGeneral::GetRandomNumber() & 0xFF) / 255.0f);
+
+			for(int32 nIdx = 0; nIdx < nNozzles; nIdx++){
+				CVector nozzleLocal = localNozzle;
+				if(nIdx == 1)
+					nozzleLocal.x = -nozzleLocal.x;
+
+				CVector nozzleWorld = GetMatrix() * nozzleLocal;
+				CJetExhausts::Register(nozzleWorld, GetRight(), GetForward(), GetUp(),
+					pExhaustSpec->fExhaustRadius, fThrottle, (uint32)(uintptr)this + (uint32)nIdx * 37,
+					pExhaustSpec->fCruiseFlameLen, pExhaustSpec->fAbFlameLen, fAbThresh);
+
+				uint8 corR = 255;
+				uint8 corG = (uint8)(135.0f * cruiseRatio + 65.0f * abRatio);
+				uint8 corB = (uint8)(45.0f * cruiseRatio + 70.0f * abRatio);
+				float corSize = (0.50f + 0.35f * cruiseRatio + 1.35f * abRatio) * flicker;
+				float corDist = 300.0f + 650.0f * abRatio;
+				CCoronas::RegisterCorona((uintptr)this + 60 + nIdx, corR, corG, corB, 255,
+					nozzleWorld, corSize, corDist,
+					CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
+					CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF,
+					CCoronas::STREAK_OFF, 0.0f);
+
+				if(GetStatus() == STATUS_PLAYER && (CTimer::GetFrameCounter() & 1) == 0 && CWeather::Rain == 0.0f){
+					CVector hazePos = nozzleWorld - GetForward() * (0.8f + 1.8f * abRatio);
+					CParticle::AddParticle(PARTICLE_HEATHAZE, hazePos, -GetForward() * (0.25f + 0.4f * abRatio));
+				}
+			}
+		}
+	}
+#else
 	if(GetModelIndex() == MI_FIGHTER && bEngineOn && GetStatus() != STATUS_WRECKED && !bIsDrowning){
 		float fThrottle = CVehicle::GetAceCombatThrottle(this);
 		if(fThrottle > 0.02f){
@@ -2127,11 +2226,16 @@ CAutomobile::PreRender(void)
 		}
 	}
 #endif
+#endif
 
 	// Exhaust smoke
 	if(bEngineOn && !(pHandling->Flags & HANDLING_NO_EXHAUST) && fwdSpeed < 130.0f
 #ifdef JET_EXHAUST_FX
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	   && !(pExhaustSpec && pExhaustSpec->bHasJetExhaust)
+#else
 	   && GetModelIndex() != MI_FIGHTER
+#endif
 #endif
 	){
 		CVector exhaustPos = mi->m_positions[CAR_POS_EXHAUST];
@@ -3259,8 +3363,15 @@ void
 CAutomobile::ProcessControlInputs(uint8 pad)
 {
 	float speed = DotProduct(m_vecMoveSpeed, GetForward());
-
-	if(!CPad::GetPad(pad)->GetExitVehicle() ||
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	const CAircraftSpec *pInputAceSpec = CVehicle::GetAircraftSpec(this);
+	if(pInputAceSpec && pInputAceSpec->bDisableHandbrake)
+		bIsHandbrakeOn = false;
+#else
+	if(GetModelIndex() == MI_FIGHTER)
+		bIsHandbrakeOn = false;
+#endif
+	else if(!CPad::GetPad(pad)->GetExitVehicle() ||
 	   pDriver && pDriver->m_pVehicleAnim && (pDriver->m_pVehicleAnim->animId == ANIM_STD_ROLLOUT_LHS ||
 	                                          pDriver->m_pVehicleAnim->animId == ANIM_STD_ROLLOUT_RHS))
 		bIsHandbrakeOn = !!CPad::GetPad(pad)->GetHandBrake();
@@ -3349,7 +3460,21 @@ CAutomobile::ProcessControlInputs(uint8 pad)
 		fValue = -sq(m_fSteerInput);
 	else
 		fValue = sq(m_fSteerInput);
-	m_fSteerAngle = DEGTORAD(pHandling->fSteeringLock) * fValue;
+	float fSteerLock = pHandling->fSteeringLock;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	if(pInputAceSpec){
+		float fTaperSpan = Max(pInputAceSpec->fSteerTaperEnd - pInputAceSpec->fSteerTaperStart, 0.01f);
+		float fSteerSpeedFrac = Clamp((Abs(speed) - pInputAceSpec->fSteerTaperStart) / fTaperSpan, 0.0f, 1.0f);
+		fSteerLock = pInputAceSpec->fLowSpeedSteerDeg +
+		             (pInputAceSpec->fHighSpeedSteerDeg - pInputAceSpec->fLowSpeedSteerDeg) * fSteerSpeedFrac;
+	}
+#else
+	if(GetModelIndex() == MI_FIGHTER){
+		float fSteerSpeedFrac = Clamp((Abs(speed) - 0.14f) / (0.65f - 0.14f), 0.0f, 1.0f);
+		fSteerLock = pHandling->fSteeringLock + (2.0f - pHandling->fSteeringLock) * fSteerSpeedFrac;
+	}
+#endif
+	m_fSteerAngle = DEGTORAD(fSteerLock) * fValue;
 
 	if(bComedyControls){
 		int rnd = CGeneral::GetRandomNumber() % 10;
@@ -4381,7 +4506,11 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 				GetComponentWorldPosition(CAR_WING_LF, pos);
 				dmgDrawCarCollidingParticles(pos, impulse*damageMultiplier);
 #ifdef FIGHTER_MISSILES
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+				if(!(CVehicle::GetAircraftSpec(this) && CVehicle::GetAircraftSpec(this)->bHasMissiles))
+#else
 				if(GetModelIndex() != MI_FIGHTER)
+#endif
 #endif
 				if(Damage.ApplyDamage(COMPONENT_PANEL_FRONT_LEFT, impulse*impulseMult, pHandling->fCollisionDamageMultiplier))
 					SetPanelDamage(CAR_WING_LF, VEHPANEL_FRONT_LEFT);
@@ -4390,7 +4519,11 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 				GetComponentWorldPosition(CAR_WING_RF, pos);
 				dmgDrawCarCollidingParticles(pos, impulse*damageMultiplier);
 #ifdef FIGHTER_MISSILES
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+				if(!(CVehicle::GetAircraftSpec(this) && CVehicle::GetAircraftSpec(this)->bHasMissiles))
+#else
 				if(GetModelIndex() != MI_FIGHTER)
+#endif
 #endif
 				if(Damage.ApplyDamage(COMPONENT_PANEL_FRONT_RIGHT, impulse*impulseMult, pHandling->fCollisionDamageMultiplier))
 					SetPanelDamage(CAR_WING_RF, VEHPANEL_FRONT_RIGHT);
@@ -4399,7 +4532,11 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 				GetComponentWorldPosition(CAR_WING_LR, pos);
 				dmgDrawCarCollidingParticles(pos, impulse*damageMultiplier);
 #ifdef FIGHTER_MISSILES
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+				if(!(CVehicle::GetAircraftSpec(this) && CVehicle::GetAircraftSpec(this)->bHasMissiles))
+#else
 				if(GetModelIndex() != MI_FIGHTER)
+#endif
 #endif
 				if(Damage.ApplyDamage(COMPONENT_PANEL_REAR_LEFT, impulse*impulseMult, pHandling->fCollisionDamageMultiplier))
 					SetPanelDamage(CAR_WING_LR, VEHPANEL_REAR_LEFT);
@@ -4408,7 +4545,11 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 				GetComponentWorldPosition(CAR_WING_RR, pos);
 				dmgDrawCarCollidingParticles(pos, impulse*damageMultiplier);
 #ifdef FIGHTER_MISSILES
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+				if(!(CVehicle::GetAircraftSpec(this) && CVehicle::GetAircraftSpec(this)->bHasMissiles))
+#else
 				if(GetModelIndex() != MI_FIGHTER)
+#endif
 #endif
 				if(Damage.ApplyDamage(COMPONENT_PANEL_REAR_RIGHT, impulse*impulseMult, pHandling->fCollisionDamageMultiplier))
 					SetPanelDamage(CAR_WING_RR, VEHPANEL_REAR_RIGHT);

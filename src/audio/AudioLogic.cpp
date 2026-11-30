@@ -84,18 +84,31 @@ cAudioManager::ResetJetEngineCandidate()
 void
 cAudioManager::ServiceJetEngineAudio()
 {
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	const CAircraftSpec *pJetSpec = s_pActiveJetVeh ? CVehicle::GetAircraftSpec(s_pActiveJetVeh) : nil;
+	if (m_bIsPaused || !s_pActiveJetVeh || !(pJetSpec && pJetSpec->bHasJetAudio) ||
+	    !s_pActiveJetVeh->bEngineOn || s_pActiveJetVeh->GetStatus() == STATUS_WRECKED) {
+#else
 	if (m_bIsPaused || !s_pActiveJetVeh || s_pActiveJetVeh->GetModelIndex() != MI_FIGHTER ||
 	    !s_pActiveJetVeh->bEngineOn || s_pActiveJetVeh->GetStatus() == STATUS_WRECKED) {
+#endif
 		SampleManager.StopJetEngineAudio();
 		return;
 	}
 
 	CVehicle *jet = s_pActiveJetVeh;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	float fAbThresh = Clamp(pJetSpec->fAbThreshold, 0.10f, 0.98f);
+	float fVfxMaxSpd = Max(pJetSpec->fVfxMaxSpeed, 0.2f);
+#else
+	float fAbThresh = JET_AB_THROTTLE_THRESH;
+	float fVfxMaxSpd = ACE_FIGHTER_VFX_MAX_SPEED;
+#endif
 	float fThrottle = jet->pDriver ? Clamp(CVehicle::GetAceCombatThrottle(jet), 0.0f, 1.0f) : 0.12f;
-	float fCruiseRatio = Clamp(fThrottle / JET_AB_THROTTLE_THRESH, 0.0f, 1.0f);
-	float fAbRatio = Clamp((fThrottle - JET_AB_THROTTLE_THRESH) / (1.0f - JET_AB_THROTTLE_THRESH), 0.0f, 1.0f);
+	float fCruiseRatio = Clamp(fThrottle / fAbThresh, 0.0f, 1.0f);
+	float fAbRatio = Clamp((fThrottle - fAbThresh) / (1.0f - fAbThresh), 0.0f, 1.0f);
 	float fSpeed = jet->m_vecMoveSpeed.Magnitude();
-	float fSpeedNorm = Clamp(fSpeed / 1.8f, 0.0f, 1.0f);
+	float fSpeedNorm = Clamp(fSpeed / fVfxMaxSpd, 0.0f, 1.0f);
 
 	CVector exhaustPos = jet->GetPosition() - jet->GetForward() * 4.5f;
 	CVector camRelPos(0.0f, 0.0f, 0.0f);
@@ -107,6 +120,9 @@ cAudioManager::ServiceJetEngineAudio()
 		camRelPos *= 0.25f;
 
 	float waterDamp = jet->bIsDrowning ? 0.25f : 1.0f;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	SampleManager.SetJetEngineAudioPaths(pJetSpec->szCruiseAudioWav, pJetSpec->szAfterburnerAudioWav);
+#endif
 	SampleManager.UpdateJetEngineAudio(
 		fThrottle,
 		fCruiseRatio,
@@ -1091,6 +1107,10 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 	params.m_fDistance = GetDistanceSquared(m_sQueueSample.m_vecPos);
 	params.m_pTransmission = veh->pHandling != nil ? &veh->pHandling->Transmission : nil;
 	params.m_nIndex = (veh->m_modelIndex == MI_FIGHTER) ? (MI_INFERNUS - MI_FIRST_VEHICLE) : (veh->m_modelIndex - MI_FIRST_VEHICLE);
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	if (CVehicle::GetAircraftSpec(veh) != nil && params.m_nIndex >= (MI_LAST_VEHICLE - MI_FIRST_VEHICLE))
+		params.m_nIndex = MI_INFERNUS - MI_FIRST_VEHICLE;
+#endif
 	if (veh->GetStatus() == STATUS_SIMPLE)
 		params.m_fVelocityChange = veh->AutoPilot.m_fMaxTrafficSpeed * 0.02f;
 	else
@@ -1122,6 +1142,23 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 			case VEHICLE_APPEARANCE_BOAT:
 				break;
 			case VEHICLE_APPEARANCE_PLANE:
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+				{
+					const CAircraftSpec *pPlaneAudioSpec = CVehicle::GetAircraftSpec(veh);
+					if ((pPlaneAudioSpec && pPlaneAudioSpec->bHasJetAudio) || veh->m_modelIndex == MI_FIGHTER) {
+#ifdef JET_ENGINE_SFX
+						RegisterJetEngineCandidate(veh, FindVehicleOfPlayer() == veh);
+						ProcessEngineDamage(params);
+#else
+						ProcessVehicleEngine(params);
+						ProcessEngineDamage(params);
+#endif
+					} else {
+						ProcessVehicleEngine(params);
+						ProcessEngineDamage(params);
+					}
+				}
+#else
 				if (veh->m_modelIndex == MI_FIGHTER) {
 #ifdef JET_ENGINE_SFX
 					RegisterJetEngineCandidate(veh, FindVehicleOfPlayer() == veh);
@@ -1131,8 +1168,21 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 					ProcessEngineDamage(params);
 #endif
 				}
+#endif
 				break;
 			default:
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+#ifdef JET_ENGINE_SFX
+				{
+					const CAircraftSpec *pCarAudioSpec = CVehicle::GetAircraftSpec(veh);
+					if (pCarAudioSpec && pCarAudioSpec->bHasJetAudio) {
+						RegisterJetEngineCandidate(veh, FindVehicleOfPlayer() == veh);
+						ProcessEngineDamage(params);
+						break;
+					}
+				}
+#endif
+#endif
 				if (ProcessVehicleRoadNoise(params)) {
 					ProcessReverseGear(params);
 					if (CWeather::WetRoads > 0.0f)
@@ -3524,6 +3574,29 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 			break;
 		}
 		case SOUND_WEAPON_SHOT_FIRED:
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		{
+			const CAircraftSpec *pShotSpec = CVehicle::GetAircraftSpec(params.m_pVehicle);
+			if (pShotSpec && (pShotSpec->bHasMissiles || pShotSpec->bHasGun)) {
+				bool bGunShot = pShotSpec->bHasGun && (!pShotSpec->bHasMissiles || Pads[0].GetHandBrake() != 0);
+				m_sQueueSample.m_nSampleIndex = bGunShot ? SFX_M60_LEFT : SFX_ROCKET_LEFT;
+				m_sQueueSample.m_nBankIndex = SFX_BANK_0;
+				maxDist = SQR(VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST);
+				m_sQueueSample.m_nCounter = GunIndex++;
+				Vol = MAX_VOLUME;
+				if (GunIndex > 58)
+					GunIndex = 53;
+				m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(m_sQueueSample.m_nSampleIndex);
+				m_sQueueSample.m_nFrequency += RandomDisplacement(m_sQueueSample.m_nFrequency >> 4);
+				m_sQueueSample.m_nPriority = 2;
+				m_sQueueSample.m_fSpeedMultiplier = 0.0f;
+				m_sQueueSample.m_MaxDistance = VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST;
+				SET_SOUND_REFLECTION(TRUE);
+				stereo = TRUE;
+				break;
+			}
+		}
+#endif
 			switch (params.m_pVehicle->m_modelIndex) {
 			case MI_FIGHTER:
 			case MI_HUNTER:

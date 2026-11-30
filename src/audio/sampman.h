@@ -270,9 +270,11 @@ public:
 	uint8 GetMusicVolume() const { return m_nMusicVolume;  }
 #ifdef JET_ENGINE_SFX
 #ifdef AUDIO_OAL
+	void  SetJetEngineAudioPaths(const char *cruiseWav, const char *abWav);
 	void  UpdateJetEngineAudio(float throttle, float cruiseRatio, float abRatio, float speedNorm, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp);
 	void  StopJetEngineAudio(void);
 #else
+	inline void SetJetEngineAudioPaths(const char *, const char *) {}
 	inline void UpdateJetEngineAudio(float, float, float, float, float, float, float, bool, float) {}
 	inline void StopJetEngineAudio(void) {}
 #endif

@@ -103,6 +103,88 @@ enum eLights
 	VEHLIGHT_REAR_RIGHT,
 };
 
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+struct CAircraftSpec
+{
+	char szName[24];          // Profile name in aircraft.cfg (e.g. "FIGHTER", "SKIMMER", "DODO")
+	int16 nModelId;           // Resolved vehicle model index (MI_FIGHTER, MI_SKIMMER, etc.)
+	bool bIsJet;              // True = turbofan/turbojet, False = piston/turboprop
+
+	// --- Surface (Runway / Water) & Landing Gear ---
+	float fGroundSpoolRate;   // Engine throttle spool-up rate on runway/water
+	float fGroundThrust;      // Peak surface jet/propeller thrust acceleration
+	float fRotateSpeed;       // Nose rotation speed V_R (1.0 = 180 km/h)
+	float fTakeoffSpeed;      // Liftoff speed V_LOF
+	float fRotatePitchMult;   // Pitch rate multiplier during Phase 1 rotation
+	float fTaxiSpeedCutoff;   // Wheel drive torque taper cutoff speed
+	float fTaxiWheelMult;     // Wheel drive torque multiplier at low speed
+	float fMaxReverseSpeed;   // Maximum reverse taxi/pushback speed
+	float fReverseWheelMult;  // Wheel torque multiplier in reverse
+	float fLowSpeedSteerDeg;  // Nosewheel max steering angle at low taxi speed (degrees)
+	float fHighSpeedSteerDeg; // Nosewheel max steering angle at high runway speed (degrees)
+	float fSteerTaperStart;   // Forward speed where steering starts tapering down
+	float fSteerTaperEnd;     // Forward speed where steering reaches fHighSpeedSteerDeg
+	float fSurfaceYawMult;    // Aerodynamic rudder/water-rudder yaw multiplier on surface
+	bool bDisableHandbrake;   // True = disable arcade 90-deg handbrake slide on runway
+	bool bTwoStageTakeoff;    // True = realistic 2-stage Rotate -> Wing Lift takeoff
+
+	// --- Airborne Aerodynamics & 6-DOF Flight Control ---
+	float fMaxAirSpeed;       // Level-flight full-power equilibrium top speed
+	float fThrustAccel;       // Full-throttle forward thrust acceleration
+	float fCruiseSpeed;       // Minimum cruise speed for 100% wing lift & full control authority
+	float fStallSpeed;        // Aerodynamic stall onset speed
+	float fRollRate;          // Max roll angular velocity (rad/tick)
+	float fPitchRate;         // Max pitch angular velocity (rad/tick)
+	float fYawRate;           // Max yaw angular velocity (rad/tick)
+	float fRollDamping;       // Roll angular inertia / damping factor (0..1)
+	float fPitchDamping;      // Pitch angular inertia / damping factor (0..1)
+	float fYawDamping;        // Yaw angular inertia / damping factor (0..1)
+	float fVelAlignRate;      // AoA velocity vector alignment rate (G-load turn tightness)
+	float fInducedDrag;       // Speed bleed rate during high-G pitch/turn maneuvers
+	float fClimbPenalty;      // Additional gravity climb deceleration factor
+	float fAirbrakeQuad;      // High-speed aerodynamic airbrake quadratic drag coefficient
+	float fAirbrakeBase;      // Low-speed airbrake base deceleration
+	float fIdleThrottle;      // Minimum airborne engine idle throttle (0..1)
+	float fIdleDecay;         // Airborne throttle spool-down rate when coasting
+	float fMaxAltitude;       // Service ceiling altitude (meters)
+
+	// --- Weapons & Fire Control System (FCS) ---
+	bool bHasMissiles;          // True = HUD radar + guided missile fire control enabled
+	int8 nPylonCount;           // Number of wing pylons (0..2)
+	int8 aPylonNodes[2];        // Car node indices for pylon atomics (e.g. CAR_WING_LR, CAR_WING_RR; -1 = offset)
+	CVector aPylonOffsets[2];   // Local launch offsets when pylon node is absent
+	float fMissileSpeed;        // Cruise speed of fired missiles (game units)
+	float fMissileAccel;        // Missile boost acceleration per tick
+	float fSeekerFovDeg;        // Missile seeker gimbal half-angle FOV (degrees)
+	float fMissileMaxTurnRate;  // Missile max proportional turn rate (deg/s)
+	uint32 nMissileReloadMs;    // Salvo reload cooldown (milliseconds)
+	float fLockRange;           // Max radar missile lock range (meters)
+	float fDetectRange;         // Max radar target detection range (meters)
+	float fLockConeDeg;         // Radar lock-on cone half-angle (degrees)
+	bool bHasGun;               // True = nose/wing autocannon enabled
+	uint32 nGunFireIntervalMs;  // Autocannon fire interval (milliseconds)
+	int32 nGunWeaponType;       // eWeaponType for cannon rounds (e.g. WEAPONTYPE_HELICANNON)
+	CVector vecGunOffset;       // Local cannon muzzle position
+
+	// --- Jet Exhaust VFX, Audio & Chase Camera ---
+	bool bHasJetExhaust;        // True = render afterburner flame cone & heat haze
+	int8 nExhaustNozzles;       // 0 = none, 1 = single nozzle (F-16), 2 = twin nozzles (F-15/Su-27/Bizjet)
+	float fExhaustSpacingX;     // Twin-nozzle X half-spacing from centerline (0 for single)
+	CVector vecExhaustOffset;   // Local offset of nozzle exit (x, y, z)
+	float fExhaustRadius;       // Nozzle outer radius (meters)
+	float fCruiseFlameLen;      // Dry-thrust exhaust core length (meters)
+	float fAbFlameLen;          // Full-afterburner shock-diamond plume length (meters)
+	float fAbThreshold;         // Throttle threshold where afterburner ignites (e.g. 0.78)
+	bool bHasJetAudio;          // True = dual-layer turbine + afterburner roar OpenAL audio
+	char szCruiseAudioWav[64];  // Cruise turbine loop WAV path (relative to game root)
+	char szAfterburnerAudioWav[64]; // Afterburner roar loop WAV path
+	float fVfxMaxSpeed;         // Reference max speed for camera FOV & audio pitch normalization
+	float fCamRollCoupling;     // Chase camera horizon bank follow ratio (0..0.5)
+	float fCamFovMaxAdd;        // Max dynamic FOV expansion at top speed (degrees)
+	float fCamSpeedPullback;    // Max camera distance pullback under acceleration (meters)
+};
+#endif
+
 enum
 {
 	CAR_PIECE_BONNET = 1,
@@ -329,7 +411,13 @@ public:
 
 	void FlyingControl(eFlightModel flightModel);
 #ifdef ACE_COMBAT_FLIGHT_MODEL
+	static void InitAircraftSpecs(void);
+	static bool ReloadAircraftSpecs(void);
+	static const CAircraftSpec *GetAircraftSpec(const CVehicle *pVeh);
+	static const CAircraftSpec *GetAircraftSpecByModel(int32 modelId);
+	static bool IsAirborneAceCombatVehicle(const CVehicle *pVeh);
 	static float GetAceCombatThrottle(const CVehicle *pVeh);
+	static float GetAceCombatAirbrake(const CVehicle *pVeh);
 	static void ResetAceCombatState(void);
 #endif
 	bool DoBladeCollision(CVector pos, CMatrix &matrix, int16 rotorType, float radius, float damageMult);

@@ -2232,6 +2232,9 @@ LoadPcmWavToALBuffer(const char *path, ALuint *outBuf)
 	return TRUE;
 }
 
+static char s_szJetCruiseWav[64] = "audio/jet_cruise.wav";
+static char s_szJetAbWav[64] = "audio/jet_afterburner.wav";
+
 static bool8
 InitJetEngineAudio(void)
 {
@@ -2242,13 +2245,19 @@ InitJetEngineAudio(void)
 	if (!_bSampmanInitialised || !ALDevice || !ALContext)
 		return FALSE;
 
-	if (!LoadPcmWavToALBuffer("audio/jet_cruise.wav", &s_alJetCruiseBuf)) {
-		DestroyJetEngineAudio(false);
-		return FALSE;
+	if (!LoadPcmWavToALBuffer(s_szJetCruiseWav, &s_alJetCruiseBuf)) {
+		if (strcmp(s_szJetCruiseWav, "audio/jet_cruise.wav") == 0 ||
+		    !LoadPcmWavToALBuffer("audio/jet_cruise.wav", &s_alJetCruiseBuf)) {
+			DestroyJetEngineAudio(false);
+			return FALSE;
+		}
 	}
-	if (!LoadPcmWavToALBuffer("audio/jet_afterburner.wav", &s_alJetAbBuf)) {
-		DestroyJetEngineAudio(false);
-		return FALSE;
+	if (!LoadPcmWavToALBuffer(s_szJetAbWav, &s_alJetAbBuf)) {
+		if (strcmp(s_szJetAbWav, "audio/jet_afterburner.wav") == 0 ||
+		    !LoadPcmWavToALBuffer("audio/jet_afterburner.wav", &s_alJetAbBuf)) {
+			DestroyJetEngineAudio(false);
+			return FALSE;
+		}
 	}
 
 	alGetError();
@@ -2337,6 +2346,20 @@ cSampleManager::StopJetEngineAudio(void)
 		return;
 	ApplyJetSourceParams(s_alJetCruiseSrc, 0.0f, s_fJetSmoothCruisePitch, 0.0f, 0.0f, 0.0f, false);
 	ApplyJetSourceParams(s_alJetAbSrc, 0.0f, s_fJetSmoothAbPitch, 0.0f, 0.0f, 0.0f, false);
+}
+
+void
+cSampleManager::SetJetEngineAudioPaths(const char *cruiseWav, const char *abWav)
+{
+	const char *wantCruise = (cruiseWav && cruiseWav[0]) ? cruiseWav : "audio/jet_cruise.wav";
+	const char *wantAb = (abWav && abWav[0]) ? abWav : "audio/jet_afterburner.wav";
+	if (strcmp(s_szJetCruiseWav, wantCruise) != 0 || strcmp(s_szJetAbWav, wantAb) != 0) {
+		DestroyJetEngineAudio(true);
+		memset(s_szJetCruiseWav, 0, sizeof(s_szJetCruiseWav));
+		memset(s_szJetAbWav, 0, sizeof(s_szJetAbWav));
+		strncpy(s_szJetCruiseWav, wantCruise, sizeof(s_szJetCruiseWav) - 1);
+		strncpy(s_szJetAbWav, wantAb, sizeof(s_szJetAbWav) - 1);
+	}
 }
 
 void

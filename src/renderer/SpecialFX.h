@@ -260,6 +260,9 @@ struct CJetExhaustEntry
 	CVector m_up;
 	float m_radius;
 	float m_throttle;
+	float m_cruiseFlameLen;
+	float m_abFlameLen;
+	float m_abThreshold;
 	uint32 m_seed;
 };
 
@@ -270,7 +273,10 @@ class CJetExhausts
 public:
 	static void Init(void);
 	static void Register(const CVector &pos, const CVector &right, const CVector &fwd, const CVector &up,
-		float radius, float throttle, uint32 seed);
+		float radius, float throttle, uint32 seed,
+		float cruiseFlameLen = JET_CRUISE_FLAME_LEN,
+		float abFlameLen = JET_AB_FLAME_LEN,
+		float abThreshold = JET_AB_THROTTLE_THRESH);
 	static void Render(void);
 };
 #endif
@@ -306,6 +312,16 @@ struct CFighterFCSState
 };
 #endif
 
+#define MAX_FIGHTER_LAUNCHERS 8
+
+struct CFighterLauncherSlot
+{
+	CVehicle *m_pVeh;
+	bool m_bLoaded;
+	uint32 m_nLastFireTimeMs;
+	uint32 m_nLastAccessFrame;
+};
+
 struct CFighterMissile
 {
 	bool m_bActive;
@@ -315,6 +331,8 @@ struct CFighterMissile
 	CVector m_prevPos;
 	CVector m_fwd;
 	float m_fSpeed;
+	float m_fTargetSpeed;
+	float m_fAccel;
 	uint32 m_nLaunchTimeMs;
 	uint32 m_nExpireTimeMs;
 	CVehicle *m_pOwnerVeh;
@@ -327,6 +345,8 @@ struct CFighterMissile
 	CVector m_vecPrevLosDir;
 	CVector m_vecPrevTargetVel;
 	float m_fMinDistToTarget;
+	float m_fSeekerFovDeg;
+	float m_fMaxTurnRateDegS;
 	uint32 m_nBreakLockMs;
 #endif
 };
@@ -334,9 +354,8 @@ struct CFighterMissile
 class CFighterMissiles
 {
 	static CFighterMissile aMissiles[MAX_FIGHTER_MISSILES];
-	static CVehicle *s_pLauncherVeh;
-	static bool s_bLauncherLoaded;
-	static uint32 s_nLastFireTimeMs;
+	static CFighterLauncherSlot aLaunchers[MAX_FIGHTER_LAUNCHERS];
+	static CFighterLauncherSlot *GetOrAllocLauncherSlot(CVehicle *pVeh);
 #ifdef ACE_COMBAT_MISSILE_FCS
 	static CFighterFCSState s_fcs;
 #endif

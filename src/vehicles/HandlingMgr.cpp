@@ -426,7 +426,11 @@ cHandlingDataMgr::GetHandlingId(const char *name)
 tFlyingHandlingData*
 cHandlingDataMgr::GetFlyingPointer(uint8 id)
 {
+#ifdef FIGHTER_PLANE
+	if(id >= HANDLING_SEAPLANE && id <= HANDLING_FIGHTER)
+#else
 	if(id >= HANDLING_SEAPLANE && id <= HANDLING_RCCOPTER)
+#endif
 		return &FlyingHandlingData[id-HANDLING_SEAPLANE];
 	return &FlyingHandlingData[0];
 }

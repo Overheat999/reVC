@@ -1092,7 +1092,13 @@ void CHud::Draw()
 #ifdef ACE_COMBAT_FLIGHT_HUD
 		if (FrontEndMenuManager.m_PrefsShowHud && !CCutsceneMgr::IsRunning() && !CTimer::GetIsUserPaused()) {
 			CVehicle *pFlightVeh = FindPlayerVehicle();
-			if (pFlightVeh && pFlightVeh->IsRealPlane() && pFlightVeh->GetModelIndex() != MI_RCBARON) {
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+			const CAircraftSpec *pHudSpec = pFlightVeh ? CVehicle::GetAircraftSpec(pFlightVeh) : nil;
+			bool bShowFlightHud = (pFlightVeh && (pFlightVeh->IsRealPlane() || pHudSpec != nil) && pFlightVeh->GetModelIndex() != MI_RCBARON);
+#else
+			bool bShowFlightHud = (pFlightVeh && pFlightVeh->IsRealPlane() && pFlightVeh->GetModelIndex() != MI_RCBARON);
+#endif
+			if (bShowFlightHud) {
 				const CRGBA hudCol(75, 255, 130, 225);
 				const CRGBA hudBgCol(0, 24, 12, 85);
 				const CRGBA hudShadowCol(0, 10, 4, 160);
@@ -1237,8 +1243,13 @@ void CHud::Draw()
 				CFont::PrintString(rightBoxR - SCREEN_SCALE_X(3.0f), lblBotY, wBuf);
 
 #ifdef ACE_COMBAT_MISSILE_FCS
-				// 3. Minimalist Ace Combat target tracking box, lock-on bracket & off-screen arrow (MI_FIGHTER)
-				if (pFlightVeh->GetModelIndex() == MI_FIGHTER &&
+				// 3. Minimalist Ace Combat target tracking box, lock-on bracket & off-screen arrow
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+				bool bHasFcsHud = ((pHudSpec && pHudSpec->bHasMissiles) || pFlightVeh->GetModelIndex() == MI_FIGHTER);
+#else
+				bool bHasFcsHud = (pFlightVeh->GetModelIndex() == MI_FIGHTER);
+#endif
+				if (bHasFcsHud &&
 				    (Mode == CCam::MODE_CAM_ON_A_STRING || Mode == CCam::MODE_1STPERSON) &&
 				    TheCamera.Cams[TheCamera.ActiveCam].DirectionWasLooking == LOOKING_FORWARD) {
 					eFighterLockState lockState = FIGHTER_LOCK_NONE;

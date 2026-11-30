@@ -602,6 +602,10 @@ CPhysical::ApplyFriction(void)
 void
 CPhysical::ApplyAirResistance(void)
 {
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	if(IsVehicle() && CVehicle::IsAirborneAceCombatVehicle((const CVehicle*)this))
+		return;
+#endif
 	if(m_fAirResistance > 0.1f){
 		float f = Pow(m_fAirResistance, CTimer::GetTimeStep());
 		m_vecMoveSpeed *= f;

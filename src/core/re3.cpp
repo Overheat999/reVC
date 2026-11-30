@@ -952,6 +952,15 @@ switchWeather(void)
 	CWeather::StreamAfterRainTimer = 0;
 }
 
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+static void
+ReloadAircraftSpecsCmd(void)
+{
+	bool ok = CVehicle::ReloadAircraftSpecs();
+	printf("Aircraft specs %s (DATA/AIRCRAFT.CFG)\n", ok ? "reloaded" : "loaded builtin defaults");
+}
+#endif
+
 void
 DebugMenuPopulate(void)
 {
@@ -1173,6 +1182,9 @@ extern bool gbRenderWorld2;
 #ifdef RELOADABLES
 // maybe put it back if we have more to reload 
 //		DebugMenuAddCmd("Reload", "HUD.TXD", CHud::ReloadTXD);
+#endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		DebugMenuAddCmd("Debug", "Reload Aircraft Specs", ReloadAircraftSpecsCmd);
 #endif
 
 #ifdef MAP_ENHANCEMENTS
