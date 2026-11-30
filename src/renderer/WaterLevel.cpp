@@ -704,13 +704,13 @@ CWaterLevel::RemoveIsolatedWater()
 }
 #endif
 
-bool
-CWaterLevel::GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool bDontCheckZ)
+static bool
+GetWaterLevelInternal(float fX, float fY, float fZ, float *pfOutLevel, bool bDontCheckZ, bool bOpenSea)
 {
-#ifdef EXTENDED_AIRSPACE
 	int32 x = (int32)Floor(WATER_TO_SMALL_SECTOR_X(fX + WATER_X_OFFSET));
 	int32 y = (int32)Floor(WATER_TO_SMALL_SECTOR_Y(fY));
 	bool bInGrid = (x >= 0 && x < MAX_SMALL_SECTORS && y >= 0 && y < MAX_SMALL_SECTORS);
+
 	if ( bInGrid )
 	{
 		int8 nBlock = aWaterFineBlockList[x][y];
@@ -723,29 +723,16 @@ CWaterLevel::GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool
 	}
 	else
 	{
-		if ( Abs(fX) > EXTENDED_AIRSPACE_WATER_LIMIT || Abs(fY) > EXTENDED_AIRSPACE_WATER_LIMIT )
+#ifdef EXTENDED_AIRSPACE
+		if ( bOpenSea && Abs(fX) <= EXTENDED_AIRSPACE_WATER_LIMIT && Abs(fY) <= EXTENDED_AIRSPACE_WATER_LIMIT )
+		{
+			ASSERT( pfOutLevel != nil );
+			*pfOutLevel = 0.0f;
+		}
+		else
+#endif
 			return false;
-
-		ASSERT( pfOutLevel != nil );
-		*pfOutLevel = 0.0f;
 	}
-#else
-	int32 x = WATER_TO_SMALL_SECTOR_X(fX + WATER_X_OFFSET);
-	int32 y = WATER_TO_SMALL_SECTOR_Y(fY);
-		
-#ifdef FIX_BUGS
-	if ( x < 0 || x >= MAX_SMALL_SECTORS ) return false;
-	if ( y < 0 || y >= MAX_SMALL_SECTORS ) return false;
-#endif
-
-	int8 nBlock = aWaterFineBlockList[x][y];
-
-	if ( nBlock == NO_WATER )
-		return false;
-
-	ASSERT( pfOutLevel != nil );
-	*pfOutLevel = ms_aWaterZs[nBlock];
-#endif
 
 	float fAngle = (CTimer::GetTimeInMilliseconds() & 4095) * (TWOPI / 4096.0f);
 	
@@ -771,9 +758,20 @@ CWaterLevel::GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool
 }
 
 bool
-CWaterLevel::GetWaterLevelNoWaves(float fX, float fY, float fZ, float *pfOutLevel)
+CWaterLevel::GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool bDontCheckZ)
 {
-#ifdef EXTENDED_AIRSPACE
+	return GetWaterLevelInternal(fX, fY, fZ, pfOutLevel, bDontCheckZ, false);
+}
+
+bool
+CWaterLevel::GetOpenSeaLevel(float fX, float fY, float fZ, float *pfOutLevel, bool bDontCheckZ)
+{
+	return GetWaterLevelInternal(fX, fY, fZ, pfOutLevel, bDontCheckZ, true);
+}
+
+static bool
+GetWaterLevelNoWavesInternal(float fX, float fY, float fZ, float *pfOutLevel, bool bOpenSea)
+{
 	int32 x = (int32)Floor(WATER_TO_SMALL_SECTOR_X(fX + WATER_X_OFFSET));
 	int32 y = (int32)Floor(WATER_TO_SMALL_SECTOR_Y(fY));
 	if ( x >= 0 && x < MAX_SMALL_SECTORS && y >= 0 && y < MAX_SMALL_SECTORS )
@@ -788,31 +786,27 @@ CWaterLevel::GetWaterLevelNoWaves(float fX, float fY, float fZ, float *pfOutLeve
 
 		return true;
 	}
-	if ( Abs(fX) > EXTENDED_AIRSPACE_WATER_LIMIT || Abs(fY) > EXTENDED_AIRSPACE_WATER_LIMIT )
-		return false;
-
-	ASSERT( pfOutLevel != nil );
-	*pfOutLevel = 0.0f;
-	return true;
-#else
-	int32 x = WATER_TO_SMALL_SECTOR_X(fX + WATER_X_OFFSET);
-	int32 y = WATER_TO_SMALL_SECTOR_Y(fY);
-		
-#ifdef FIX_BUGS
-	if ( x < 0 || x >= MAX_SMALL_SECTORS ) return false;
-	if ( y < 0 || y >= MAX_SMALL_SECTORS ) return false;
+#ifdef EXTENDED_AIRSPACE
+	if ( bOpenSea && Abs(fX) <= EXTENDED_AIRSPACE_WATER_LIMIT && Abs(fY) <= EXTENDED_AIRSPACE_WATER_LIMIT )
+	{
+		ASSERT( pfOutLevel != nil );
+		*pfOutLevel = 0.0f;
+		return true;
+	}
 #endif
-	
-	int8 nBlock = aWaterFineBlockList[x][y];
-		
-	if ( nBlock == NO_WATER )
-		return false;
-	
-	ASSERT( pfOutLevel != nil );
-	*pfOutLevel = ms_aWaterZs[nBlock];
+	return false;
+}
 
-	return true;
-#endif
+bool
+CWaterLevel::GetWaterLevelNoWaves(float fX, float fY, float fZ, float *pfOutLevel)
+{
+	return GetWaterLevelNoWavesInternal(fX, fY, fZ, pfOutLevel, false);
+}
+
+bool
+CWaterLevel::GetOpenSeaLevelNoWaves(float fX, float fY, float fZ, float *pfOutLevel)
+{
+	return GetWaterLevelNoWavesInternal(fX, fY, fZ, pfOutLevel, true);
 }
 
 float

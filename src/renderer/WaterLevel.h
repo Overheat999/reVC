@@ -131,6 +131,12 @@ public:
 	static bool    GetWaterLevel(float fX, float fY, float fZ, float *pfOutLevel, bool bDontCheckZ);
 	static bool    GetWaterLevel(CVector coors, float *pfOutLevel, bool bDontCheckZ) { return GetWaterLevel(coors.x, coors.y, coors.z, pfOutLevel, bDontCheckZ); }
 	static bool    GetWaterLevelNoWaves(float fX, float fY, float fZ, float *pfOutLevel);
+	// Open-sea variants: treat out-of-grid positions (within EXTENDED_AIRSPACE_WATER_LIMIT)
+	// as sea level 0.0f for watercraft; the generic queries above keep the vanilla
+	// "outside the water grid = no water" contract.
+	static bool    GetOpenSeaLevel(float fX, float fY, float fZ, float *pfOutLevel, bool bDontCheckZ);
+	static bool    GetOpenSeaLevel(CVector coors, float *pfOutLevel, bool bDontCheckZ) { return GetOpenSeaLevel(coors.x, coors.y, coors.z, pfOutLevel, bDontCheckZ); }
+	static bool    GetOpenSeaLevelNoWaves(float fX, float fY, float fZ, float *pfOutLevel);
 	static float   GetWaterWavesOnly(short x, short y);	// unused
 	static CVector GetWaterNormal(float fX, float fY);
 

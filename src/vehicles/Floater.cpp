@@ -45,7 +45,7 @@ cBuoyancy::ProcessBuoyancy(CPhysical *phys, float buoyancy, CVector *point, CVec
 {
 	m_numSteps = 2.0f;
 
-	if(!CWaterLevel::GetWaterLevel(phys->GetPosition(), &m_waterlevel, phys->bTouchingWater))
+	if(!CWaterLevel::GetOpenSeaLevel(phys->GetPosition(), &m_waterlevel, phys->bTouchingWater))
 		return false;
 	m_matrix = phys->GetMatrix();
 
@@ -62,7 +62,7 @@ cBuoyancy::ProcessBuoyancyBoat(CVehicle *veh, float buoyancy, CVector *point, CV
 {
 	m_numSteps = 2.0f;
 
-	if(!CWaterLevel::GetWaterLevel(veh->GetPosition(), &m_waterlevel, veh->bTouchingWater))
+	if(!CWaterLevel::GetOpenSeaLevel(veh->GetPosition(), &m_waterlevel, veh->bTouchingWater))
 		return false;
 	m_matrix = veh->GetMatrix();
 	PreCalcSetup(veh, buoyancy);
@@ -280,7 +280,7 @@ cBuoyancy::FindWaterLevel(const CVector &zpos, CVector *waterLevel, tWaterLevel 
 	// m_position is the global position of our floater
 	// zpos is the global z coordinate of our floater
 	CVector xWaterLevel = Multiply3x3(m_matrix, *waterLevel);
-	CWaterLevel::GetWaterLevel(xWaterLevel.x + m_position.x, xWaterLevel.y + m_position.y, m_position.z,
+	CWaterLevel::GetOpenSeaLevel(xWaterLevel.x + m_position.x, xWaterLevel.y + m_position.y, m_position.z,
 		&waterLevel->z, true);
 	waterLevel->z -= xWaterLevel.z + zpos.z;	// make local
 	if(waterLevel->z > m_dimMax.z){
@@ -298,7 +298,7 @@ cBuoyancy::FindWaterLevelNorm(const CVector &zpos, CVector *waterLevel, tWaterLe
 {
 	*waterPosition = FLOATER_IN_WATER;
 	CVector xWaterLevel = Multiply3x3(m_matrix, *waterLevel);
-	CWaterLevel::GetWaterLevel(xWaterLevel.x + m_position.x, xWaterLevel.y + m_position.y, m_position.z,
+	CWaterLevel::GetOpenSeaLevel(xWaterLevel.x + m_position.x, xWaterLevel.y + m_position.y, m_position.z,
 		&waterLevel->z, true);
 	waterLevel->z -= xWaterLevel.z + zpos.z;	// make local
 	if(waterLevel->z >= m_dimMin.z)
