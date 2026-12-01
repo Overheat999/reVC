@@ -77,7 +77,7 @@ EnsureAirportHangarCarGen(bool owned)
 		AIRPORT_HANGAR_JET_POS.y,
 		AIRPORT_HANGAR_JET_POS.z,
 		AIRPORT_HANGAR_JET_ANGLE,
-		MI_FIGHTER,
+		MI_F18,
 		owned);
 }
 

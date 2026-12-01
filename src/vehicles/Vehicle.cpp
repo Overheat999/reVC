@@ -39,6 +39,9 @@
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
+#ifdef FIGHTER_MISSILES
+#include "SpecialFX.h"
+#endif
 
 bool CVehicle::bWheelsOnlyCheat;
 bool CVehicle::bAllDodosCheat;
@@ -218,6 +221,9 @@ CVehicle::~CVehicle()
 		CCarCtrl::NumFiretrucksOnDuty--;
 		bIsFireTruckOnDuty = false;
 	}
+#ifdef FIGHTER_MISSILES
+	CFighterMissiles::ClearLauncher(this);
+#endif
 }
 
 void
@@ -404,6 +410,7 @@ PopulateBuiltinAircraftSpecs(void)
 
 		// Weapons & Fire Control System (FCS) - builtin F-16 baseline matching DATA/AIRCRAFT.CFG
 		s.bHasMissiles       = true;
+		s.bIndependentMissiles = true;
 		s.nPylonCount        = 2;
 		s.aPylonNodes[0]     = CAR_WING_LR;
 		s.aPylonNodes[1]     = CAR_WING_RR;
@@ -547,6 +554,55 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fYawRate           = 0.0040f;
 		s.fVfxMaxSpeed       = 1.28f;
 	}
+
+	// 4. F18 (MI_F18) - F/A-18 Hornet Twin-Engine Carrier Multirole Fighter
+	{
+		CAircraftSpec &s = s_aAircraftSpecs[s_nNumAircraftSpecs];
+		s = s_aAircraftSpecs[0]; // Start from FIGHTER (F-16) benchmark
+		s_nNumAircraftSpecs++;
+		strncpy(s.szName, "F18", sizeof(s.szName) - 1);
+#ifdef FIGHTER_PLANE
+		s.nModelId           = MI_F18;
+#else
+		s.nModelId           = -1;
+#endif
+		// Carrier takeoff & low-speed envelope
+		s.fGroundThrust      = 0.0054f;
+		s.fRotateSpeed       = 0.52f;   // ~94 km/h
+		s.fTakeoffSpeed      = 0.86f;   // ~155 km/h
+		s.fLowSpeedSteerDeg  = 36.0f;
+
+		// High-AoA pointing, lower top speed & slightly higher induced bleed than F-16
+		s.fMaxAirSpeed       = 2.28f;   // ~410 km/h
+		s.fThrustAccel       = 0.0208f;
+		s.fCruiseSpeed       = 0.86f;   // ~155 km/h
+		s.fStallSpeed        = 0.55f;   // ~99 km/h
+		s.fRollRate          = 0.031f;  // ~89 deg/s
+		s.fPitchRate         = 0.0180f; // ~51.6 deg/s
+		s.fYawRate           = 0.0048f; // ~13.8 deg/s
+		s.fRollDamping       = 0.84f;
+		s.fPitchDamping      = 0.81f;
+		s.fYawDamping        = 0.85f;
+		s.fVelAlignRate      = 0.045f;
+		s.fInducedDrag       = 0.0092f;
+		s.fClimbPenalty      = 0.0130f;
+		s.fAirbrakeQuad      = 0.0041f;
+
+		// Outer underwing missile pylons (CAR_WING_LR / CAR_WING_RR)
+		s.bIndependentMissiles = true;
+		s.aPylonOffsets[0]   = CVector(-4.18f, -3.00f, -0.98f);
+		s.aPylonOffsets[1]   = CVector( 4.09f, -3.08f, -0.98f);
+
+		// Twin side-by-side afterburner nozzles
+		s.nExhaustNozzles    = 2;
+		s.fExhaustSpacingX   = 0.530f;
+		s.vecExhaustOffset   = CVector(-0.085f, -8.18f, -0.71f);
+		s.fExhaustRadius     = 0.23f;
+		s.fCruiseFlameLen    = 0.58f;
+		s.fAbFlameLen        = 3.20f;
+		s.fVfxMaxSpeed       = 2.30f;
+		s.fCamSpeedPullback  = 2.35f;
+	}
 }
 
 static char *
@@ -568,6 +624,8 @@ ResolveAircraftModelIdByName(const char *name)
 #ifdef FIGHTER_PLANE
 	if(CGeneral::faststricmp(name, "FIGHTER") == 0)
 		return MI_FIGHTER;
+	if(CGeneral::faststricmp(name, "F18") == 0)
+		return MI_F18;
 #endif
 	if(CGeneral::faststricmp(name, "SKIMMER") == 0)
 		return MI_SKIMMER;
@@ -670,6 +728,7 @@ ApplyAircraftSpecKeyValue(CAircraftSpec *s, const char *key, const char *val)
 	else if(CGeneral::faststricmp(key, "fIdleDecay") == 0) s->fIdleDecay = fVal;
 	else if(CGeneral::faststricmp(key, "fMaxAltitude") == 0) s->fMaxAltitude = fVal;
 	else if(CGeneral::faststricmp(key, "bHasMissiles") == 0) s->bHasMissiles = bVal;
+	else if(CGeneral::faststricmp(key, "bIndependentMissiles") == 0) s->bIndependentMissiles = bVal;
 	else if(CGeneral::faststricmp(key, "nPylonCount") == 0) s->nPylonCount = (int8)Clamp(atoi(val), 0, 2);
 	else if(CGeneral::faststricmp(key, "nPylonNode0") == 0) s->aPylonNodes[0] = (int8)atoi(val);
 	else if(CGeneral::faststricmp(key, "nPylonNode1") == 0) s->aPylonNodes[1] = (int8)atoi(val);

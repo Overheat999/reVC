@@ -1242,12 +1242,55 @@ void CHud::Draw()
 				AsciiToUnicode("M", wBuf);
 				CFont::PrintString(rightBoxR - SCREEN_SCALE_X(3.0f), lblBotY, wBuf);
 
+#ifdef FIGHTER_MISSILES
+				{
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+					int32 nHudPylons = pHudSpec ? Clamp((int32)pHudSpec->nPylonCount, 0, MAX_FIGHTER_PYLONS) : 2;
+					bool bHudMissiles = ((pHudSpec && pHudSpec->bHasMissiles) ||
+					                     pFlightVeh->GetModelIndex() == MI_FIGHTER || pFlightVeh->GetModelIndex() == MI_F18);
+#else
+					int32 nHudPylons = 2;
+					bool bHudMissiles = (pFlightVeh->GetModelIndex() == MI_FIGHTER || pFlightVeh->GetModelIndex() == MI_F18);
+#endif
+					if (bHudMissiles && nHudPylons > 0) {
+						bool pylonReady[MAX_FIGHTER_PYLONS] = { false, false };
+						float pylonProg[MAX_FIGHTER_PYLONS] = { 0.0f, 0.0f };
+						CFighterMissiles::GetLauncherHudStatus(pFlightVeh, nHudPylons, pylonReady, pylonProg);
+
+						float mslLblY = lblBotY + SCREEN_SCALE_Y(14.0f);
+						CFont::SetRightJustifyOff();
+						AsciiToUnicode("MSL", wBuf);
+						CFont::PrintString(leftBoxL + SCREEN_SCALE_X(3.0f), mslLblY, wBuf);
+
+						float barStartX = leftBoxL + SCREEN_SCALE_X(28.0f);
+						float barW = SCREEN_SCALE_X(20.0f);
+						float barGap = SCREEN_SCALE_X(5.0f);
+						float barH = SCREEN_SCALE_Y(6.0f);
+						float barTop = mslLblY + SCREEN_SCALE_Y(3.0f);
+						for (int32 w = 0; w < nHudPylons; w++) {
+							float bx0 = barStartX + w * (barW + barGap);
+							float bx1 = bx0 + barW;
+							CRect bgRect(bx0, barTop, bx1, barTop + barH);
+							CSprite2d::DrawRect(CRect(bx0 + shX, barTop + shY, bx1 + shX, barTop + barH + shY), hudShadowCol);
+							CSprite2d::DrawRect(bgRect, hudBgCol);
+
+							float fillFrac = pylonReady[w] ? 1.0f : Clamp(pylonProg[w], 0.0f, 1.0f);
+							if (fillFrac > 0.01f) {
+								CRGBA fillCol = pylonReady[w] ? hudCol : CRGBA(255, 200, 70, 175);
+								CSprite2d::DrawRect(CRect(bx0, barTop, bx0 + barW * fillFrac, barTop + barH), fillCol);
+							}
+						}
+					}
+				}
+#endif
+
 #ifdef ACE_COMBAT_MISSILE_FCS
 				// 3. Minimalist Ace Combat target tracking box, lock-on bracket & off-screen arrow
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-				bool bHasFcsHud = ((pHudSpec && pHudSpec->bHasMissiles) || pFlightVeh->GetModelIndex() == MI_FIGHTER);
+				bool bHasFcsHud = ((pHudSpec && pHudSpec->bHasMissiles) ||
+				                   pFlightVeh->GetModelIndex() == MI_FIGHTER || pFlightVeh->GetModelIndex() == MI_F18);
 #else
-				bool bHasFcsHud = (pFlightVeh->GetModelIndex() == MI_FIGHTER);
+				bool bHasFcsHud = (pFlightVeh->GetModelIndex() == MI_FIGHTER || pFlightVeh->GetModelIndex() == MI_F18);
 #endif
 				if (bHasFcsHud &&
 				    (Mode == CCam::MODE_CAM_ON_A_STRING || Mode == CCam::MODE_1STPERSON) &&

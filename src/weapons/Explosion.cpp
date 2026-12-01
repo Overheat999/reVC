@@ -224,6 +224,12 @@ CExplosion::AddExplosion(CEntity *explodingEntity, CEntity *culprit, eExplosionT
 
 			if (veh->IsBike()) {
 				veh->GetComponentWorldPosition(BIKE_FORKS_REAR, componentPos);
+			} else if (veh->GetModelIndex() == MI_FIGHTER || veh->GetModelIndex() == MI_F18
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+			           || CVehicle::GetAircraftSpec(veh) != nil
+#endif
+			          ) {
+				componentPos = veh->GetPosition();
 			} else if (veh->IsComponentPresent(CAR_BUMP_REAR) && veh->IsComponentPresent(CAR_WHEEL_LB)) { //mb it's another enum
 				CVector tmpVec;
 				veh->GetComponentWorldPosition(CAR_BUMP_REAR, componentPos);
@@ -232,8 +238,6 @@ CExplosion::AddExplosion(CEntity *explodingEntity, CEntity *culprit, eExplosionT
 				componentPos /= 2.0f;
 			} else if (veh->IsComponentPresent(CAR_BOOT)) {
 				veh->GetComponentWorldPosition(CAR_BOOT, componentPos);
-			} else if (veh->GetModelIndex() == MI_FIGHTER) {
-				componentPos = veh->GetPosition();
 			}
 			if (componentPos.x != 0.0f) {
 				int rn = (CGeneral::GetRandomNumber() & 1) + 1;

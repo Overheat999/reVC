@@ -7513,7 +7513,12 @@ CPed::SeekCar(void)
 	// Arrived to the car
 	if (Seek()) {
 		if (!foundBetterPosToSeek) {
-			if (1.6f + GetPosition().z > dest.z && GetPosition().z - 0.5f < dest.z) {
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+			float maxEntryZDelta = CVehicle::GetAircraftSpec(vehToSeek) ? 2.4f : 1.6f;
+#else
+			float maxEntryZDelta = (vehToSeek->GetModelIndex() == MI_FIGHTER || vehToSeek->GetModelIndex() == MI_F18) ? 2.4f : 1.6f;
+#endif
+			if (maxEntryZDelta + GetPosition().z > dest.z && GetPosition().z - 0.5f < dest.z) {
 #ifdef GTA_TRAIN
 				if (vehToSeek->IsTrain()) {
 					SetEnterTrain(vehToSeek, m_vehDoor);

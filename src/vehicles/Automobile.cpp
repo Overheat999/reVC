@@ -1451,18 +1451,20 @@ CAutomobile::ProcessControl(void)
 		if(isAcePlane && (GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE) && CTimer::GetTimeStep() > 0.0f){
 			FlyingControl(FLIGHT_MODEL_PLANE);
 #ifdef FIGHTER_MISSILES
-			if(((pFlySpec && pFlySpec->bHasMissiles) || GetModelIndex() == MI_FIGHTER) && GetStatus() == STATUS_PLAYER && GetStatus() != STATUS_WRECKED){
+			if(((pFlySpec && pFlySpec->bHasMissiles) || GetModelIndex() == MI_FIGHTER || GetModelIndex() == MI_F18) &&
+			   GetStatus() == STATUS_PLAYER){
 				uint32 nowMs = CTimer::GetTimeInMilliseconds();
-				int32 nPylons = pFlySpec ? Clamp((int32)pFlySpec->nPylonCount, 0, 2) : 2;
-				bool bNeedShow = false;
-				bool bLoaded = CFighterMissiles::SyncLauncher(this, nowMs, &bNeedShow);
-				if(bNeedShow){
-					for(int32 w = 0; w < nPylons; w++){
-						int32 nodeIdx = pFlySpec ? (int32)pFlySpec->aPylonNodes[w] : (w == 0 ? CAR_WING_LR : CAR_WING_RR);
-						RwFrame *pWingNode = (nodeIdx >= 0 && nodeIdx < NUM_CAR_NODES) ? m_aCarNodes[nodeIdx] : nil;
-						if(pWingNode)
-							RwFrameForAllObjects(pWingNode, ShowFighterWingAtomicCB, nil);
-					}
+				int32 nPylons = pFlySpec ? Clamp((int32)pFlySpec->nPylonCount, 0, MAX_FIGHTER_PYLONS) : 2;
+				uint32 needShowMask = 0;
+				uint32 readyMask = 0;
+				bool bLoaded = CFighterMissiles::SyncLauncher(this, nowMs, nPylons, &needShowMask, &readyMask);
+				for(int32 w = 0; w < nPylons; w++){
+					if(!(needShowMask & (1u << w)))
+						continue;
+					int32 nodeIdx = pFlySpec ? (int32)pFlySpec->aPylonNodes[w] : (w == 0 ? CAR_WING_LR : CAR_WING_RR);
+					RwFrame *pWingNode = (nodeIdx >= 0 && nodeIdx < NUM_CAR_NODES) ? m_aCarNodes[nodeIdx] : nil;
+					if(pWingNode)
+						RwFrameForAllObjects(pWingNode, ShowFighterWingAtomicCB, nil);
 				}
 #ifdef ACE_COMBAT_MISSILE_FCS
 				CFighterMissiles::UpdateFCS(this, bLoaded);
@@ -1475,7 +1477,7 @@ CAutomobile::ProcessControl(void)
 #ifdef ACE_COMBAT_MISSILE_FCS
 					CVehicle *pLockedTarget = CFighterMissiles::GetLockedTarget(this);
 #endif
-					for(int32 w = 0; w < nPylons; w++){
+					auto firePylon = [&](int32 w) -> bool {
 						int32 nodeIdx = pFlySpec ? (int32)pFlySpec->aPylonNodes[w] : (w == 0 ? CAR_WING_LR : CAR_WING_RR);
 						RwFrame *pWingNode = (nodeIdx >= 0 && nodeIdx < NUM_CAR_NODES) ? m_aCarNodes[nodeIdx] : nil;
 						RpAtomic *pAtom = nil;
@@ -1489,8 +1491,9 @@ CAutomobile::ProcessControl(void)
 							CFighterMissiles::Spawn(pAtom, launchMat, GetForward(), fFwdSpeed, this, pDriver);
 #endif
 							RpAtomicSetFlags(pAtom, 0);
-							bLaunched = true;
-						}else if(pFlySpec){
+							return true;
+						}
+						if(pFlySpec){
 							CMatrix launchMat = GetMatrix();
 							launchMat.GetPosition() = GetMatrix() * pFlySpec->aPylonOffsets[w];
 #ifdef ACE_COMBAT_MISSILE_FCS
@@ -1498,20 +1501,35 @@ CAutomobile::ProcessControl(void)
 #else
 							CFighterMissiles::Spawn(nil, launchMat, GetForward(), fFwdSpeed, this, pDriver);
 #endif
+							return true;
+						}
+						return false;
+					};
+
+					bool bIndependent = pFlySpec ? pFlySpec->bIndependentMissiles : true;
+					if(bIndependent){
+						int32 w = CFighterMissiles::GetNextReadyPylon(this, nPylons);
+						if(w >= 0 && firePylon(w)){
+							CFighterMissiles::MarkPylonFired(this, w, nowMs, nPylons);
 							bLaunched = true;
 						}
+					}else{
+						for(int32 w = 0; w < nPylons; w++){
+							if((readyMask & (1u << w)) && firePylon(w)){
+								CFighterMissiles::MarkPylonFired(this, w, nowMs, nPylons);
+								bLaunched = true;
+							}
+						}
 					}
-					if(bLaunched){
+					if(bLaunched)
 						DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
-						CFighterMissiles::MarkLauncherFired(this, nowMs);
-					}
 				}
 #ifdef AERIAL_TARGETS_EXPANDED
 				CPlane::TestFighterCollision(this);
 #endif
 			}
 			// Optional aircraft autocannon (enabled per aircraft in aircraft.cfg via bHasGun = 1)
-			if(pFlySpec && pFlySpec->bHasGun && GetStatus() == STATUS_PLAYER && GetStatus() != STATUS_WRECKED){
+			if(pFlySpec && pFlySpec->bHasGun && GetStatus() == STATUS_PLAYER){
 				CPad *pad = CPad::GetPad(0);
 				uint32 nowMs = CTimer::GetTimeInMilliseconds();
 				if(!pad->ArePlayerControlsDisabled() && pad->GetHandBrake() &&
@@ -2148,19 +2166,20 @@ CAutomobile::PreRender(void)
 			CVector localNozzle = pExhaustSpec->vecExhaustOffset;
 			if(localNozzle == CVector(0.0f, 0.0f, 0.0f))
 				localNozzle = mi->m_positions[CAR_POS_EXHAUST];
-			if(pExhaustSpec->nExhaustNozzles >= 2 && pExhaustSpec->fExhaustSpacingX != 0.0f)
-				localNozzle.x = pExhaustSpec->fExhaustSpacingX;
+			float nozzleCenterX = localNozzle.x;
+			float nozzleHalfSpan = (pExhaustSpec->nExhaustNozzles >= 2) ? Abs(pExhaustSpec->fExhaustSpacingX) : 0.0f;
 
 			int32 nNozzles = Clamp((int32)pExhaustSpec->nExhaustNozzles, 1, 2);
 			float fAbThresh = Clamp(pExhaustSpec->fAbThreshold, 0.10f, 0.98f);
 			float cruiseRatio = Clamp(fThrottle / fAbThresh, 0.0f, 1.0f);
 			float abRatio = Clamp((fThrottle - fAbThresh) / (1.0f - fAbThresh), 0.0f, 1.0f);
 			float flicker = 0.94f + 0.12f * ((CGeneral::GetRandomNumber() & 0xFF) / 255.0f);
+			float corScale = Clamp(pExhaustSpec->fExhaustRadius / 0.38f, 0.45f, 1.35f);
 
 			for(int32 nIdx = 0; nIdx < nNozzles; nIdx++){
 				CVector nozzleLocal = localNozzle;
-				if(nIdx == 1)
-					nozzleLocal.x = -nozzleLocal.x;
+				if(nNozzles >= 2)
+					nozzleLocal.x = nozzleCenterX + (nIdx == 0 ? nozzleHalfSpan : -nozzleHalfSpan);
 
 				CVector nozzleWorld = GetMatrix() * nozzleLocal;
 				CJetExhausts::Register(nozzleWorld, GetRight(), GetForward(), GetUp(),
@@ -2170,7 +2189,7 @@ CAutomobile::PreRender(void)
 				uint8 corR = 255;
 				uint8 corG = (uint8)(135.0f * cruiseRatio + 65.0f * abRatio);
 				uint8 corB = (uint8)(45.0f * cruiseRatio + 70.0f * abRatio);
-				float corSize = (0.50f + 0.35f * cruiseRatio + 1.35f * abRatio) * flicker;
+				float corSize = (0.50f + 0.35f * cruiseRatio + 1.35f * abRatio) * flicker * corScale;
 				float corDist = 300.0f + 650.0f * abRatio;
 				CCoronas::RegisterCorona((uintptr)this + 60 + nIdx, corR, corG, corB, 255,
 					nozzleWorld, corSize, corDist,
@@ -2186,7 +2205,7 @@ CAutomobile::PreRender(void)
 		}
 	}
 #else
-	if(GetModelIndex() == MI_FIGHTER && bEngineOn && GetStatus() != STATUS_WRECKED && !bIsDrowning){
+	if((GetModelIndex() == MI_FIGHTER || GetModelIndex() == MI_F18) && bEngineOn && GetStatus() != STATUS_WRECKED && !bIsDrowning){
 		float fThrottle = 0.45f;
 		if(fThrottle > 0.02f){
 			CVector localNozzle = mi->m_positions[CAR_POS_EXHAUST];
@@ -2228,7 +2247,7 @@ CAutomobile::PreRender(void)
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	   && !(pExhaustSpec && pExhaustSpec->bHasJetExhaust)
 #else
-	   && GetModelIndex() != MI_FIGHTER
+	   && GetModelIndex() != MI_FIGHTER && GetModelIndex() != MI_F18
 #endif
 #endif
 	){
@@ -2464,7 +2483,15 @@ CAutomobile::PreRender(void)
 		break;
 	}
 
-	if(GetModelIndex() != MI_RCBANDIT && GetModelIndex() != MI_DODO &&
+	bool bSkipJetCarLights = (GetModelIndex() == MI_FIGHTER || GetModelIndex() == MI_F18);
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	if(!bSkipJetCarLights){
+		const CAircraftSpec *pLightSpec = CVehicle::GetAircraftSpec(this);
+		if(pLightSpec && pLightSpec->bIsJet)
+			bSkipJetCarLights = true;
+	}
+#endif
+	if(!bSkipJetCarLights && GetModelIndex() != MI_RCBANDIT && GetModelIndex() != MI_DODO &&
 	   GetModelIndex() != MI_RHINO && GetModelIndex() != MI_RCBARON &&
 	   GetVehicleAppearance() != VEHICLE_APPEARANCE_HELI) {
 	// Process lights
@@ -2779,8 +2806,14 @@ CAutomobile::PreRender(void)
 
 	if (IsRealHeli())
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_HELI);
-	else if (GetModelIndex() == MI_FIGHTER)
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	else if (GetModelIndex() == MI_FIGHTER || GetModelIndex() == MI_F18 ||
+	         (CVehicle::GetAircraftSpec(this) && CVehicle::GetAircraftSpec(this)->bIsJet))
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);
+#else
+	else if (GetModelIndex() == MI_FIGHTER || GetModelIndex() == MI_F18)
+		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);
+#endif
 	else if ( GetModelIndex() == MI_RCBARON)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_RCPLANE);
 	else
@@ -5146,7 +5179,15 @@ CAutomobile::BlowUpCar(CEntity *culprit)
 			if(atomic)
 				RpAtomicSetFlags(atomic, 0);
 		}
-		if(GetModelIndex() == MI_FIGHTER){
+#ifdef FIGHTER_MISSILES
+		CFighterMissiles::ClearLauncher(this);
+#endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		const CAircraftSpec *pBlowSpec = CVehicle::GetAircraftSpec(this);
+		if(GetModelIndex() == MI_FIGHTER || GetModelIndex() == MI_F18 || (pBlowSpec && pBlowSpec->bIsJet)){
+#else
+		if(GetModelIndex() == MI_FIGHTER || GetModelIndex() == MI_F18){
+#endif
 			static const int32 fighterDebris[] = {
 				CAR_WINDSCREEN, CAR_WING_LF, CAR_WING_RF, CAR_WING_LR, CAR_WING_RR
 			};

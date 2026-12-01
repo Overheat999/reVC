@@ -150,6 +150,7 @@ struct CAircraftSpec
 
 	// --- Weapons & Fire Control System (FCS) ---
 	bool bHasMissiles;          // True = HUD radar + guided missile fire control enabled
+	bool bIndependentMissiles;  // True = fire one ready pylon per trigger with independent reload timers
 	int8 nPylonCount;           // Number of wing pylons (0..2)
 	int8 aPylonNodes[2];        // Car node indices for pylon atomics (e.g. CAR_WING_LR, CAR_WING_RR; -1 = offset)
 	CVector aPylonOffsets[2];   // Local launch offsets when pylon node is absent

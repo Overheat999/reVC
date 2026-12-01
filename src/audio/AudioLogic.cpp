@@ -89,7 +89,8 @@ cAudioManager::ServiceJetEngineAudio()
 	if (m_bIsPaused || !s_pActiveJetVeh || !(pJetSpec && pJetSpec->bHasJetAudio) ||
 	    !s_pActiveJetVeh->bEngineOn || s_pActiveJetVeh->GetStatus() == STATUS_WRECKED) {
 #else
-	if (m_bIsPaused || !s_pActiveJetVeh || s_pActiveJetVeh->GetModelIndex() != MI_FIGHTER ||
+	if (m_bIsPaused || !s_pActiveJetVeh ||
+	    (s_pActiveJetVeh->GetModelIndex() != MI_FIGHTER && s_pActiveJetVeh->GetModelIndex() != MI_F18) ||
 	    !s_pActiveJetVeh->bEngineOn || s_pActiveJetVeh->GetStatus() == STATUS_WRECKED) {
 #endif
 		SampleManager.StopJetEngineAudio();
@@ -1106,7 +1107,8 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 	params.m_pVehicle = veh;
 	params.m_fDistance = GetDistanceSquared(m_sQueueSample.m_vecPos);
 	params.m_pTransmission = veh->pHandling != nil ? &veh->pHandling->Transmission : nil;
-	params.m_nIndex = (veh->m_modelIndex == MI_FIGHTER) ? (MI_INFERNUS - MI_FIRST_VEHICLE) : (veh->m_modelIndex - MI_FIRST_VEHICLE);
+	params.m_nIndex = (veh->m_modelIndex == MI_FIGHTER || veh->m_modelIndex == MI_F18)
+		? (MI_INFERNUS - MI_FIRST_VEHICLE) : (veh->m_modelIndex - MI_FIRST_VEHICLE);
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	if (CVehicle::GetAircraftSpec(veh) != nil && params.m_nIndex >= (MI_LAST_VEHICLE - MI_FIRST_VEHICLE))
 		params.m_nIndex = MI_INFERNUS - MI_FIRST_VEHICLE;
@@ -1145,7 +1147,8 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 				{
 					const CAircraftSpec *pPlaneAudioSpec = CVehicle::GetAircraftSpec(veh);
-					if ((pPlaneAudioSpec && pPlaneAudioSpec->bHasJetAudio) || veh->m_modelIndex == MI_FIGHTER) {
+					if ((pPlaneAudioSpec && pPlaneAudioSpec->bHasJetAudio) ||
+					    veh->m_modelIndex == MI_FIGHTER || veh->m_modelIndex == MI_F18) {
 #ifdef JET_ENGINE_SFX
 						RegisterJetEngineCandidate(veh, FindVehicleOfPlayer() == veh);
 						ProcessEngineDamage(params);
@@ -1159,7 +1162,7 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 					}
 				}
 #else
-				if (veh->m_modelIndex == MI_FIGHTER) {
+				if (veh->m_modelIndex == MI_FIGHTER || veh->m_modelIndex == MI_F18) {
 #ifdef JET_ENGINE_SFX
 					RegisterJetEngineCandidate(veh, FindVehicleOfPlayer() == veh);
 					ProcessEngineDamage(params);
@@ -3599,13 +3602,14 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 #endif
 			switch (params.m_pVehicle->m_modelIndex) {
 			case MI_FIGHTER:
+			case MI_F18:
 			case MI_HUNTER:
 			case MI_CHOPPER:
 			case MI_SEASPAR:
 			case MI_SPARROW:
 			case MI_MAVERICK:
 			case MI_VCNMAV:
-				if (params.m_pVehicle->m_modelIndex == MI_FIGHTER) {
+				if (params.m_pVehicle->m_modelIndex == MI_FIGHTER || params.m_pVehicle->m_modelIndex == MI_F18) {
 					m_sQueueSample.m_nSampleIndex = SFX_ROCKET_LEFT;
 					m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 				} else if (params.m_pVehicle->m_modelIndex == MI_HUNTER) {
@@ -3631,7 +3635,7 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 				if (GunIndex > 58)
 					GunIndex = 53;
 				m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(
-					params.m_pVehicle->m_modelIndex == MI_FIGHTER ? SFX_ROCKET_LEFT : SFX_M60_LEFT);
+					(params.m_pVehicle->m_modelIndex == MI_FIGHTER || params.m_pVehicle->m_modelIndex == MI_F18) ? SFX_ROCKET_LEFT : SFX_M60_LEFT);
 				m_sQueueSample.m_nFrequency += RandomDisplacement(m_sQueueSample.m_nFrequency >> 4);
 				m_sQueueSample.m_nPriority = 2;
 				m_sQueueSample.m_fSpeedMultiplier = 0.0f;

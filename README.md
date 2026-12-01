@@ -2,6 +2,10 @@
 
 ## Intro
 
+This fork (`Overheat999/reVC`, based on [mrxenginner/reVC](https://github.com/mrxenginner/reVC/tree/miami/)) adds an **Ace Combat-style jet flight model**, **F-16 Fighting Falcon & F/A-18 Hornet**, **missile lock-on FCS**, **ambient air traffic/targets**, **extended airspace**, **airport hangar safehouse**, and **Simplified Chinese UI/HUD** on top of GTA: Vice City's reversed source code (`reVC`).
+
+<details><summary>Upstream reVC Intro</summary>
+
 In this repository you'll find the fully reversed source code for GTA VC ([miami](https://github.com/mrxenginner/reVC/tree/miami/) branch).
 
 It has been tested and works on Windows, Android, Linux, MacOS and FreeBSD, on x86, amd64, arm and arm64.\
@@ -10,6 +14,40 @@ or the reimplementation [librw](https://github.com/aap/librw) (D3D9, OpenGL 2.1 
 Audio is done with MSS (using dlls from original GTA) or OpenAL.
 
 We cannot build for PS2 or Xbox yet. If you're interested in doing so, get in touch with us.
+
+</details>
+
+## Fork Features (`feat/fighter-fcs-airunits-hangar`)
+
+### Aircraft & 6-DOF Flight Model (`ACE_COMBAT_FLIGHT_MODEL`)
+- **Playable Fighters**:
+  - **F-16 Fighting Falcon** (`MI_FIGHTER = 248`): Single-engine multirole benchmark, single afterburner plume, dual underwing missiles.
+  - **F/A-18 Hornet** (`MI_F18 = 249`): Twin-engine carrier fighter with dual centered afterburner plumes + Mach shock diamonds, car-scaled landing gear wheels, independent left/right pylon missile launch/reload, high-alpha nose pointing, and no car headlights/brake lights.
+  - **Skimmer & Dodo** (`SKIMMER`, `DODO`): Tuned under the unified `CAircraftSpec` physics framework alongside jets.
+- **Runway & Flight Physics**: Two-stage takeoff (nose rotation $V_R$ -> aerodynamic liftoff $V_{LOF}$), low-speed taxi/pushback wheel drive, progressive speed-tapered nosewheel steering, smooth stall nose-down pitch torque, high-G induced speed bleed, climb energy penalty, and chase-camera horizon/FOV/pullback coupling.
+- **Data-Driven `aircraft.cfg` + Hot Reload**: All per-aircraft parameters live in [`gamefiles/data/aircraft.cfg`](gamefiles/data/aircraft.cfg) (supports `inherit = FIGHTER` and live reload via Debug Menu -> **Debug** -> **Reload Aircraft Specs**).
+
+### Weapons, FCS & HUD (`FIGHTER_MISSILES` / `ACE_COMBAT_MISSILE_FCS` / `ACE_COMBAT_FLIGHT_HUD`)
+- **Independent Pylon Missiles**: Alternating left/right wing pylon firing (`Space` / char `' '`), per-pylon 4s cooldown sync, preserved lock when the second pylon is still loaded, and proportional navigation lead guidance with seeker FOV / G-limit / overshoot checks.
+- **Autocannon**: Per-aircraft gun option (`bHasGun = 1` in `aircraft.cfg`) triggered via the Handbrake input.
+- **Ace Combat HUD**: Dynamic boresight reticle (800 m nose projection), `SPD (KM/H)` / `ALT (M)` brackets, per-pylon `MSL` readiness bars, target tracking box, shrinking lock-acquiring brackets, and off-screen directional arrow.
+
+### World, Audio & Safehouse
+- **Extended Airspace & Open Sea** (`EXTENDED_AIRSPACE`): Expands flyable map radius to 20 km (water up to 25 km, ceiling 5,000 m) with dedicated open-sea water rendering.
+- **Ambient Air Units** (`AIR_UNIT_MANAGER` & `EXPLODING_AIRTRAIN`): Up to 8 targetable ambient aircraft (`SKIMMER` patrols + `AIRTRAIN` jumbo jets) with damage smoke, bail-out/ditch cleanup, and explosion respawn.
+- **Dual-Layer Jet Engine Audio** (`JET_ENGINE_SFX`): Blends [`jet_cruise.wav`](gamefiles/audio/jet_cruise.wav) and [`jet_afterburner.wav`](gamefiles/audio/jet_afterburner.wav) by throttle/speed with interior cockpit damping.
+- **Escobar Hangar Safehouse & Freeroam** (`AIRPORT_SAFEHOUSE`): Purchasable $100,000 airport hangar save pickup near `(-1776, -890, 15)` spawning the `MI_F18` fighter, plus [`freeroam_miami.scm`](gamefiles/data/freeroam_miami.scm) and Simplified Chinese font/GXT support (`utils/gxt/`).
+
+### Key Controls & Testing
+- **Accelerate / Brake / Reverse**: `W` / `S` (or default vehicle accelerate/brake)
+- **Roll / Pitch / Rudder Yaw**: Steering Left/Right + Pitch Up/Down (`Up`/`Down` arrows or numpad turret/pitch keys; inverted flight pitch enabled via `INVERT_FLIGHT_PITCH`)
+- **Fire Missile**: `Space` (`GetCharJustDown(' ')`)
+- **Debug Spawn**: `Ctrl+M` -> **Spawn** -> `Spawn F-16 Fighter` / `Spawn F/A-18 Hornet`
+
+### Required Runtime Assets (Not Tracked in Git)
+Original GTA Vice City game files are not committed to this repository. When deploying to a game directory (e.g. `bin/win-amd64-librw_d3d9-oal/Release/`):
+1. Copy updated files from `gamefiles/` (`data/aircraft.cfg`, `data/freeroam_miami.scm`, `audio/*.wav`, `TEXT/*.gxt`, `models/fonts_r.txd`).
+2. Ensure `data/default.ide` registers both `fighter` (`248`) and `f18` (`249`, GameName `F18`), and `models/gta3.img` + `gta3.dir` + `models/coll/vehicles.col` include `fighter.dff/.txd`, `f18.dff/.txd`, and F-18 collision data.
 
 ## Installation
 

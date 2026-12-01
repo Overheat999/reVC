@@ -1770,6 +1770,18 @@ CFighterLauncherSlot CFighterMissiles::aLaunchers[MAX_FIGHTER_LAUNCHERS];
 CFighterFCSState CFighterMissiles::s_fcs;
 #endif
 
+static void
+ResetLauncherSlot(CFighterLauncherSlot &slot, CVehicle *pVeh, uint32 curFrame)
+{
+	slot.m_pVeh = pVeh;
+	for(int32 w = 0; w < MAX_FIGHTER_PYLONS; w++){
+		slot.m_bPylonLoaded[w] = true;
+		slot.m_nLastFireTimeMs[w] = 0;
+	}
+	slot.m_nNextPylon = 0;
+	slot.m_nLastAccessFrame = curFrame;
+}
+
 CFighterLauncherSlot *
 CFighterMissiles::GetOrAllocLauncherSlot(CVehicle *pVeh)
 {
@@ -1785,10 +1797,7 @@ CFighterMissiles::GetOrAllocLauncherSlot(CVehicle *pVeh)
 		CFighterLauncherSlot &slot = aLaunchers[i];
 		if(slot.m_pVeh && slot.m_pVeh != pVeh){
 			if(!IsVehiclePointerValid(slot.m_pVeh) || slot.m_pVeh->GetStatus() == STATUS_WRECKED){
-				slot.m_pVeh = nil;
-				slot.m_bLoaded = true;
-				slot.m_nLastFireTimeMs = 0;
-				slot.m_nLastAccessFrame = 0;
+				ResetLauncherSlot(slot, nil, 0);
 			}
 		}
 		if(slot.m_pVeh == pVeh){
@@ -1806,10 +1815,7 @@ CFighterMissiles::GetOrAllocLauncherSlot(CVehicle *pVeh)
 
 	int32 idx = (emptyIdx >= 0) ? emptyIdx : oldestIdx;
 	CFighterLauncherSlot &out = aLaunchers[idx];
-	out.m_pVeh = pVeh;
-	out.m_bLoaded = true;
-	out.m_nLastFireTimeMs = 0;
-	out.m_nLastAccessFrame = curFrame;
+	ResetLauncherSlot(out, pVeh, curFrame);
 	return &out;
 }
 
@@ -1846,7 +1852,7 @@ CFighterMissiles::Init(void)
 {
 	memset(aLaunchers, 0, sizeof(aLaunchers));
 	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++)
-		aLaunchers[i].m_bLoaded = true;
+		ResetLauncherSlot(aLaunchers[i], nil, 0);
 #ifdef ACE_COMBAT_MISSILE_FCS
 	ResetFCS();
 #endif
@@ -1873,7 +1879,7 @@ CFighterMissiles::Shutdown(void)
 {
 	memset(aLaunchers, 0, sizeof(aLaunchers));
 	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++)
-		aLaunchers[i].m_bLoaded = true;
+		ResetLauncherSlot(aLaunchers[i], nil, 0);
 #ifdef ACE_COMBAT_MISSILE_FCS
 	ResetFCS();
 #endif
@@ -1883,22 +1889,45 @@ CFighterMissiles::Shutdown(void)
 	}
 }
 
-bool
-CFighterMissiles::SyncLauncher(CVehicle *pVeh, uint32 nowMs, bool *pOutNeedShow)
+static uint32
+GetAircraftReloadMs(CVehicle *pVeh)
 {
-	bool needShow = false;
-	if(!pVeh){
-		if(pOutNeedShow)
-			*pOutNeedShow = false;
-		return false;
-	}
-
 	uint32 reloadMs = 4000;
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-	const CAircraftSpec *spec = CVehicle::GetAircraftSpec(pVeh);
+	const CAircraftSpec *spec = pVeh ? CVehicle::GetAircraftSpec(pVeh) : nil;
 	if(spec && spec->nMissileReloadMs > 0)
 		reloadMs = spec->nMissileReloadMs;
 #endif
+	return reloadMs;
+}
+
+void
+CFighterMissiles::ClearLauncher(CVehicle *pVeh)
+{
+	if(!pVeh)
+		return;
+	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++){
+		if(aLaunchers[i].m_pVeh == pVeh)
+			ResetLauncherSlot(aLaunchers[i], nil, 0);
+	}
+#ifdef ACE_COMBAT_MISSILE_FCS
+	if(s_fcs.m_pOwnerVeh == pVeh)
+		ResetFCS();
+#endif
+}
+
+bool
+CFighterMissiles::SyncLauncher(CVehicle *pVeh, uint32 nowMs, int32 nPylons, uint32 *pOutNeedShowMask, uint32 *pOutReadyMask)
+{
+	if(pOutNeedShowMask)
+		*pOutNeedShowMask = 0;
+	if(pOutReadyMask)
+		*pOutReadyMask = 0;
+	if(!pVeh || nPylons <= 0)
+		return false;
+
+	nPylons = Clamp(nPylons, 1, MAX_FIGHTER_PYLONS);
+	uint32 reloadMs = GetAircraftReloadMs(pVeh);
 
 	bool bNewSlot = true;
 	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++){
@@ -1908,39 +1937,112 @@ CFighterMissiles::SyncLauncher(CVehicle *pVeh, uint32 nowMs, bool *pOutNeedShow)
 		}
 	}
 	CFighterLauncherSlot *pSlot = GetOrAllocLauncherSlot(pVeh);
-	if(!pSlot){
-		if(pOutNeedShow)
-			*pOutNeedShow = false;
+	if(!pSlot)
 		return false;
-	}
-	if(bNewSlot){
-		needShow = true;
-	}else if(!pSlot->m_bLoaded){
-		if(nowMs < pSlot->m_nLastFireTimeMs || (nowMs - pSlot->m_nLastFireTimeMs) >= reloadMs){
-			pSlot->m_bLoaded = true;
-			needShow = true;
+
+	uint32 needShowMask = 0;
+	uint32 readyMask = 0;
+	for(int32 w = 0; w < nPylons; w++){
+		if(bNewSlot){
+			pSlot->m_bPylonLoaded[w] = true;
+			needShowMask |= (1u << w);
+		}else if(!pSlot->m_bPylonLoaded[w]){
+			if(nowMs < pSlot->m_nLastFireTimeMs[w] || (nowMs - pSlot->m_nLastFireTimeMs[w]) >= reloadMs){
+				pSlot->m_bPylonLoaded[w] = true;
+				needShowMask |= (1u << w);
+			}
 		}
+		if(pSlot->m_bPylonLoaded[w])
+			readyMask |= (1u << w);
 	}
-	if(pOutNeedShow)
-		*pOutNeedShow = needShow;
-	return pSlot->m_bLoaded;
+
+	if(pOutNeedShowMask)
+		*pOutNeedShowMask = needShowMask;
+	if(pOutReadyMask)
+		*pOutReadyMask = readyMask;
+	return (readyMask != 0);
+}
+
+int32
+CFighterMissiles::GetNextReadyPylon(CVehicle *pVeh, int32 nPylons)
+{
+	if(!pVeh || nPylons <= 0)
+		return -1;
+	nPylons = Clamp(nPylons, 1, MAX_FIGHTER_PYLONS);
+	CFighterLauncherSlot *pSlot = GetOrAllocLauncherSlot(pVeh);
+	if(!pSlot)
+		return -1;
+
+	int32 start = (int32)pSlot->m_nNextPylon % nPylons;
+	for(int32 step = 0; step < nPylons; step++){
+		int32 w = (start + step) % nPylons;
+		if(pSlot->m_bPylonLoaded[w])
+			return w;
+	}
+	return -1;
 }
 
 void
-CFighterMissiles::MarkLauncherFired(CVehicle *pVeh, uint32 nowMs)
+CFighterMissiles::MarkPylonFired(CVehicle *pVeh, int32 pylonIdx, uint32 nowMs, int32 nPylons)
 {
+	nPylons = Clamp(nPylons, 1, MAX_FIGHTER_PYLONS);
 	CFighterLauncherSlot *pSlot = GetOrAllocLauncherSlot(pVeh);
-	if(pSlot){
-		pSlot->m_bLoaded = false;
-		pSlot->m_nLastFireTimeMs = nowMs;
+	bool bAnyRemaining = false;
+	if(pSlot && pylonIdx >= 0 && pylonIdx < nPylons){
+		pSlot->m_bPylonLoaded[pylonIdx] = false;
+		pSlot->m_nLastFireTimeMs[pylonIdx] = nowMs;
+		pSlot->m_nNextPylon = (uint8)((pylonIdx + 1) % nPylons);
+		for(int32 w = 0; w < nPylons; w++){
+			if(pSlot->m_bPylonLoaded[w]){
+				bAnyRemaining = true;
+				break;
+			}
+		}
 	}
 #ifdef ACE_COMBAT_MISSILE_FCS
-	if(s_fcs.m_pOwnerVeh == pVeh && s_fcs.m_eState > FIGHTER_LOCK_TRACKING){
+	// Preserve active lock when another ready missile remains for immediate follow-up shot;
+	// only clear lock back to tracking once all pylons are empty.
+	if(!bAnyRemaining && s_fcs.m_pOwnerVeh == pVeh && s_fcs.m_eState > FIGHTER_LOCK_TRACKING){
 		s_fcs.m_eState = FIGHTER_LOCK_TRACKING;
 		s_fcs.m_fLockProgress = 0.0f;
 		s_fcs.m_nHoldGraceStartMs = 0;
 	}
 #endif
+}
+
+void
+CFighterMissiles::GetLauncherHudStatus(CVehicle *pVeh, int32 nPylons, bool *pOutReady, float *pOutProgress)
+{
+	nPylons = Clamp(nPylons, 0, MAX_FIGHTER_PYLONS);
+	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+	uint32 reloadMs = GetAircraftReloadMs(pVeh);
+
+	CFighterLauncherSlot *pSlot = nil;
+	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++){
+		if(aLaunchers[i].m_pVeh == pVeh){
+			pSlot = &aLaunchers[i];
+			break;
+		}
+	}
+
+	for(int32 w = 0; w < MAX_FIGHTER_PYLONS; w++){
+		bool ready = (w < nPylons);
+		float prog = ready ? 1.0f : 0.0f;
+		if(w < nPylons && pSlot){
+			ready = pSlot->m_bPylonLoaded[w];
+			if(ready){
+				prog = 1.0f;
+			}else if(nowMs >= pSlot->m_nLastFireTimeMs[w]){
+				prog = Clamp((float)(nowMs - pSlot->m_nLastFireTimeMs[w]) / (float)reloadMs, 0.0f, 1.0f);
+			}else{
+				prog = 0.0f;
+			}
+		}
+		if(pOutReady)
+			pOutReady[w] = ready;
+		if(pOutProgress)
+			pOutProgress[w] = prog;
+	}
 }
 
 #ifdef ACE_COMBAT_MISSILE_FCS
@@ -1981,9 +2083,10 @@ CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded)
 {
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	const CAircraftSpec *spec = pFighter ? CVehicle::GetAircraftSpec(pFighter) : nil;
-	bool bFcsCapable = ((spec && spec->bHasMissiles) || (pFighter && pFighter->GetModelIndex() == MI_FIGHTER));
+	bool bFcsCapable = ((spec && spec->bHasMissiles) ||
+	                    (pFighter && (pFighter->GetModelIndex() == MI_FIGHTER || pFighter->GetModelIndex() == MI_F18)));
 #else
-	bool bFcsCapable = (pFighter && pFighter->GetModelIndex() == MI_FIGHTER);
+	bool bFcsCapable = (pFighter && (pFighter->GetModelIndex() == MI_FIGHTER || pFighter->GetModelIndex() == MI_F18));
 #endif
 	if(!pFighter || !IsVehiclePointerValid(pFighter) ||
 	   !bFcsCapable || pFighter->GetStatus() != STATUS_PLAYER){

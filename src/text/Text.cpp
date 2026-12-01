@@ -132,6 +132,27 @@ CText::Get(const char *key)
 #else
 		outstr = mission_keyArray.Search(key, &result);
 #endif
+	if (!result && key && strcmp(key, "F18") == 0) {
+		// Match loaded GXT language (e.g. Chinese patch vs English) without non-ASCII source comments.
+		bool bUseChinese = false;
+		uint8 bFoundFighter = 0;
+#if defined (FIX_BUGS) || defined(FIX_BUGS_64)
+		wchar *fighterStr = keyArray.Search("FIGHTER", data.chars, &bFoundFighter);
+#else
+		wchar *fighterStr = keyArray.Search("FIGHTER", &bFoundFighter);
+#endif
+		if (bFoundFighter && fighterStr) {
+			for (int32 i = 0; fighterStr[i] != 0; i++) {
+				if (fighterStr[i] >= 0x4E00) {
+					bUseChinese = true;
+					break;
+				}
+			}
+		}
+		static wchar s_f18NameZh[] = { 'F', '-', '1', '8', ' ', 0x5927, 0x9EC4, 0x8702, 0 }; // "F-18 Hornet" (Chinese UTF-16)
+		static wchar s_f18NameEn[] = { 'F', '-', '1', '8', ' ', 'H', 'o', 'r', 'n', 'e', 't', 0 };
+		return bUseChinese ? s_f18NameZh : s_f18NameEn;
+	}
 	return outstr;
 }
 

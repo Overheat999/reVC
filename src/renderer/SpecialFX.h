@@ -313,12 +313,14 @@ struct CFighterFCSState
 #endif
 
 #define MAX_FIGHTER_LAUNCHERS 8
+#define MAX_FIGHTER_PYLONS 2
 
 struct CFighterLauncherSlot
 {
 	CVehicle *m_pVeh;
-	bool m_bLoaded;
-	uint32 m_nLastFireTimeMs;
+	bool m_bPylonLoaded[MAX_FIGHTER_PYLONS];
+	uint32 m_nLastFireTimeMs[MAX_FIGHTER_PYLONS];
+	uint8 m_nNextPylon;
 	uint32 m_nLastAccessFrame;
 };
 
@@ -362,8 +364,11 @@ class CFighterMissiles
 public:
 	static void Init(void);
 	static void Shutdown(void);
-	static bool SyncLauncher(CVehicle *pVeh, uint32 nowMs, bool *pOutNeedShow);
-	static void MarkLauncherFired(CVehicle *pVeh, uint32 nowMs);
+	static void ClearLauncher(CVehicle *pVeh);
+	static bool SyncLauncher(CVehicle *pVeh, uint32 nowMs, int32 nPylons, uint32 *pOutNeedShowMask, uint32 *pOutReadyMask = nil);
+	static int32 GetNextReadyPylon(CVehicle *pVeh, int32 nPylons);
+	static void MarkPylonFired(CVehicle *pVeh, int32 pylonIdx, uint32 nowMs, int32 nPylons);
+	static void GetLauncherHudStatus(CVehicle *pVeh, int32 nPylons, bool *pOutReady, float *pOutProgress);
 #ifdef ACE_COMBAT_MISSILE_FCS
 	static bool IsValidAirTarget(CVehicle *pTarget);
 	static void ResetFCS(void);
