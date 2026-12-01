@@ -436,6 +436,10 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 // Vehicles
 #define EXPLODING_AIRTRAIN	// can blow up jumbo jet with rocket launcher
 #define CPLANE_ROTORS		// make the rotors of the NPC police heli rotate
+// Fighter model binding: MI_FIGHTER (id 248) is the vehicle model index and
+// HANDLING_FIGHTER is the last flying handling entry. Keeps GetFlyingPointer
+// returning the fighter's own slot instead of falling back to SEAPLANE data.
+#define FIGHTER_PLANE
 #define EXTENDED_AIRSPACE
 #ifdef EXTENDED_AIRSPACE
 #define EXTENDED_AIRSPACE_LIMIT 20000.0f
