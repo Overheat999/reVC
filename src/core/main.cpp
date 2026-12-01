@@ -98,7 +98,7 @@ bool gbShowTimebars;
 bool gbDrawVersionText; // Our addition, we think it was always enabled on !MASTER builds
 #endif
 #ifdef DEV_COORDS_HUD
-bool gbDrawDevCoords = true;
+bool gbDrawDevCoords = false;
 #endif
 #ifdef NO_MOVIES
 bool gbNoMovies;

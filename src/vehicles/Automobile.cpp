@@ -879,7 +879,7 @@ CAutomobile::ProcessControl(void)
 		else if(GetModelIndex() == MI_FIGHTER){
 			float signedFwdSpeed = DotProduct(m_vecMoveSpeed, GetForward());
 			if(m_fGasPedal < 0.0f){
-				if(signedFwdSpeed > -ACE_FIGHTER_MAX_REVERSE)
+				if(signedFwdSpeed > -0.068f)
 					acceleration *= 0.35f;
 				else
 					acceleration = 0.0f;
@@ -2187,41 +2187,35 @@ CAutomobile::PreRender(void)
 	}
 #else
 	if(GetModelIndex() == MI_FIGHTER && bEngineOn && GetStatus() != STATUS_WRECKED && !bIsDrowning){
-		float fThrottle = CVehicle::GetAceCombatThrottle(this);
+		float fThrottle = 0.45f;
 		if(fThrottle > 0.02f){
 			CVector localNozzle = mi->m_positions[CAR_POS_EXHAUST];
 			if(localNozzle == CVector(0.0f, 0.0f, 0.0f))
-				localNozzle = CVector(JET_EXHAUST_POS_X, JET_EXHAUST_POS_Y, JET_EXHAUST_POS_Z);
+				localNozzle = CVector(-0.02f, -10.55f, -0.44f);
 
-			int32 nNozzles = JET_EXHAUST_DUAL ? 2 : 1;
-			float cruiseRatio = Clamp(fThrottle / JET_AB_THROTTLE_THRESH, 0.0f, 1.0f);
-			float abRatio = Clamp((fThrottle - JET_AB_THROTTLE_THRESH) / (1.0f - JET_AB_THROTTLE_THRESH), 0.0f, 1.0f);
+			const float abThresh = 0.65f;
+			float cruiseRatio = Clamp(fThrottle / abThresh, 0.0f, 1.0f);
+			float abRatio = Clamp((fThrottle - abThresh) / (1.0f - abThresh), 0.0f, 1.0f);
 			float flicker = 0.94f + 0.12f * ((CGeneral::GetRandomNumber() & 0xFF) / 255.0f);
 
-			for(int32 nIdx = 0; nIdx < nNozzles; nIdx++){
-				CVector nozzleLocal = localNozzle;
-				if(nIdx == 1)
-					nozzleLocal.x = -nozzleLocal.x;
+			CVector nozzleWorld = GetMatrix() * localNozzle;
+			CJetExhausts::Register(nozzleWorld, GetRight(), GetForward(), GetUp(),
+				0.38f, fThrottle, (uint32)(uintptr)this, 0.95f, 5.40f, abThresh);
 
-				CVector nozzleWorld = GetMatrix() * nozzleLocal;
-				CJetExhausts::Register(nozzleWorld, GetRight(), GetForward(), GetUp(),
-					JET_EXHAUST_RADIUS, fThrottle, (uint32)(uintptr)this + (uint32)nIdx * 37);
+			uint8 corR = 255;
+			uint8 corG = (uint8)(135.0f * cruiseRatio + 65.0f * abRatio);
+			uint8 corB = (uint8)(45.0f * cruiseRatio + 70.0f * abRatio);
+			float corSize = (0.50f + 0.35f * cruiseRatio + 1.35f * abRatio) * flicker;
+			float corDist = 300.0f + 650.0f * abRatio;
+			CCoronas::RegisterCorona((uintptr)this + 60, corR, corG, corB, 255,
+				nozzleWorld, corSize, corDist,
+				CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
+				CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF,
+				CCoronas::STREAK_OFF, 0.0f);
 
-				uint8 corR = 255;
-				uint8 corG = (uint8)(135.0f * cruiseRatio + 65.0f * abRatio);
-				uint8 corB = (uint8)(45.0f * cruiseRatio + 70.0f * abRatio);
-				float corSize = (0.50f + 0.35f * cruiseRatio + 1.35f * abRatio) * flicker;
-				float corDist = 300.0f + 650.0f * abRatio;
-				CCoronas::RegisterCorona((uintptr)this + 60 + nIdx, corR, corG, corB, 255,
-					nozzleWorld, corSize, corDist,
-					CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
-					CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF,
-					CCoronas::STREAK_OFF, 0.0f);
-
-				if(GetStatus() == STATUS_PLAYER && (CTimer::GetFrameCounter() & 1) == 0 && CWeather::Rain == 0.0f){
-					CVector hazePos = nozzleWorld - GetForward() * (0.8f + 1.8f * abRatio);
-					CParticle::AddParticle(PARTICLE_HEATHAZE, hazePos, -GetForward() * (0.25f + 0.4f * abRatio));
-				}
+			if(GetStatus() == STATUS_PLAYER && (CTimer::GetFrameCounter() & 1) == 0 && CWeather::Rain == 0.0f){
+				CVector hazePos = nozzleWorld - GetForward() * (0.8f + 1.8f * abRatio);
+				CParticle::AddParticle(PARTICLE_HEATHAZE, hazePos, -GetForward() * (0.25f + 0.4f * abRatio));
 			}
 		}
 	}

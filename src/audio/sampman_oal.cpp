@@ -2325,7 +2325,7 @@ ApplyJetSourceParams(ALuint src, float gain, float pitch, float x, float y, floa
 	ALint state = AL_INITIAL;
 	alGetSourcei(src, AL_SOURCE_STATE, &state);
 	if (activePlay && gain > 0.002f) {
-		alSource3f(src, AL_POSITION, x, y, z);
+		alSource3f(src, AL_POSITION, -x, y, z);
 		alSourcef(src, AL_PITCH, pitch);
 		alSourcef(src, AL_GAIN, gain);
 		if (state != AL_PLAYING)

@@ -101,8 +101,8 @@ cAudioManager::ServiceJetEngineAudio()
 	float fAbThresh = Clamp(pJetSpec->fAbThreshold, 0.10f, 0.98f);
 	float fVfxMaxSpd = Max(pJetSpec->fVfxMaxSpeed, 0.2f);
 #else
-	float fAbThresh = JET_AB_THROTTLE_THRESH;
-	float fVfxMaxSpd = ACE_FIGHTER_VFX_MAX_SPEED;
+	float fAbThresh = 0.65f;
+	float fVfxMaxSpd = 2.45f;
 #endif
 	float fThrottle = jet->pDriver ? Clamp(CVehicle::GetAceCombatThrottle(jet), 0.0f, 1.0f) : 0.12f;
 	float fCruiseRatio = Clamp(fThrottle / fAbThresh, 0.0f, 1.0f);

@@ -274,9 +274,9 @@ public:
 	static void Init(void);
 	static void Register(const CVector &pos, const CVector &right, const CVector &fwd, const CVector &up,
 		float radius, float throttle, uint32 seed,
-		float cruiseFlameLen = JET_CRUISE_FLAME_LEN,
-		float abFlameLen = JET_AB_FLAME_LEN,
-		float abThreshold = JET_AB_THROTTLE_THRESH);
+		float cruiseFlameLen = 0.95f,
+		float abFlameLen = 5.40f,
+		float abThreshold = 0.65f);
 	static void Render(void);
 };
 #endif

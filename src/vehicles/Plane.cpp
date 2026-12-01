@@ -1197,6 +1197,7 @@ CPlane::TestFighterCollision(CVehicle *pFighter)
 		if(!planeCol)
 			continue;
 
+		CColPoint aColPts[MAX_COLLISION_POINTS];
 		CColPoint aLinePts[16];
 		float aLineDists[16];
 		for(int32 l = 0; l < 16; l++)
@@ -1205,17 +1206,17 @@ CPlane::TestFighterCollision(CVehicle *pFighter)
 		int32 numPts = CCollision::ProcessColModels(
 			pFighter->GetMatrix(), *pFighter->GetColModel(),
 			plane->GetMatrix(), *planeCol,
-			CWorld::m_aTempColPts, aLinePts, aLineDists);
+			aColPts, aLinePts, aLineDists);
 
 		CVector avgNormal(0.0f, 0.0f, 0.0f);
 		CVector avgPoint(0.0f, 0.0f, 0.0f);
 		float maxDepth = 0.0f;
 		int32 hitCount = 0;
 		for(int32 p = 0; p < numPts; p++){
-			avgNormal += CWorld::m_aTempColPts[p].normal;
-			avgPoint += CWorld::m_aTempColPts[p].point;
-			if(CWorld::m_aTempColPts[p].depth > maxDepth)
-				maxDepth = CWorld::m_aTempColPts[p].depth;
+			avgNormal += aColPts[p].normal;
+			avgPoint += aColPts[p].point;
+			if(aColPts[p].depth > maxDepth)
+				maxDepth = aColPts[p].depth;
 			hitCount++;
 		}
 		int32 numLines = Min((int32)pFighter->GetColModel()->numLines, 16);
@@ -1242,14 +1243,22 @@ CPlane::TestFighterCollision(CVehicle *pFighter)
 			float impactVn = DotProduct(relVel, avgNormal);
 			if(impactVn < 0.0f)
 				pFighter->m_vecMoveSpeed -= avgNormal * (impactVn * 1.45f);
-			pFighter->InflictDamage(plane, WEAPONTYPE_RAMMEDBYCAR, 140.0f, avgPoint);
+
+			static CVehicle *s_pLastFighterHitVeh = nil;
+			static uint32 s_nLastFighterHitMs = 0;
+			uint32 nowMs = CTimer::GetTimeInMilliseconds();
+			if(s_pLastFighterHitVeh != pFighter || (uint32)(nowMs - s_nLastFighterHitMs) >= 300){
+				pFighter->InflictDamage(plane, WEAPONTYPE_RAMMEDBYCAR, 140.0f, avgPoint);
+				s_pLastFighterHitVeh = pFighter;
+				s_nLastFighterHitMs = nowMs;
+			}
 
 			for(int32 sp = 0; sp < 10; sp++){
 				CParticle::AddParticle(PARTICLE_SPARK, avgPoint,
 					avgNormal * 0.4f + CVector(CGeneral::GetRandomNumberInRange(-0.3f, 0.3f), CGeneral::GetRandomNumberInRange(-0.3f, 0.3f), CGeneral::GetRandomNumberInRange(-0.2f, 0.4f)));
 			}
 
-			if(relVel.Magnitude() > 0.9f){
+			if((-impactVn > 0.25f) || (maxDepth > 0.6f)){
 				plane->m_nFrameWhenHit = CTimer::GetFrameCounter();
 				plane->m_bHasBeenHit = true;
 				if(plane->m_nPlaneId >= 0 && plane->m_nPlaneId < 3){

@@ -133,9 +133,9 @@ struct CAircraftSpec
 	float fThrustAccel;       // Full-throttle forward thrust acceleration
 	float fCruiseSpeed;       // Minimum cruise speed for 100% wing lift & full control authority
 	float fStallSpeed;        // Aerodynamic stall onset speed
-	float fRollRate;          // Max roll angular velocity (rad/tick)
-	float fPitchRate;         // Max pitch angular velocity (rad/tick)
-	float fYawRate;           // Max yaw angular velocity (rad/tick)
+	float fRollRate;          // Max roll rate (rad / 50Hz-tick; ApplyTurnSpeed integrates * dt -> 0.035 ~= 100 deg/s)
+	float fPitchRate;         // Max pitch rate (rad / 50Hz-tick)
+	float fYawRate;           // Max yaw rate (rad / 50Hz-tick)
 	float fRollDamping;       // Roll angular inertia / damping factor (0..1)
 	float fPitchDamping;      // Pitch angular inertia / damping factor (0..1)
 	float fYawDamping;        // Yaw angular inertia / damping factor (0..1)

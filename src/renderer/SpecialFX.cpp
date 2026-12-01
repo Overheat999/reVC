@@ -396,7 +396,7 @@ CMotionBlurStreaks::Render(void)
 				RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
 				RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)TRUE);
 				RwRenderStateSet(rwRENDERSTATEFOGCOLOR,
-					(void*)RWRGBALONG(CTimeCycle::GetFogRed(), CTimeCycle::GetFogGreen(), CTimeCycle::GetFogBlue(), 255));
+					(void*)(uintptr)RWRGBALONG(CTimeCycle::GetFogRed(), CTimeCycle::GetFogGreen(), CTimeCycle::GetFogBlue(), 255));
 				RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
 				RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
 				RwRenderStateSet(rwRENDERSTATETEXTURERASTER, (void*)FALSE);
@@ -1603,9 +1603,19 @@ CJetExhausts::Render(void)
 		sin6[s] = Sin(ang);
 	}
 
+	void *prevFogEnable = nil;
+	void *prevFogColor = nil;
+	void *prevTexRaster = nil;
+	RwRenderStateGet(rwRENDERSTATEFOGENABLE, &prevFogEnable);
+	RwRenderStateGet(rwRENDERSTATEFOGCOLOR, &prevFogColor);
+	RwRenderStateGet(rwRENDERSTATETEXTURERASTER, &prevTexRaster);
+
 	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
 	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)TRUE);
 	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)TRUE);
+	// Additive blending requires black fog color so distant plumes attenuate naturally without a grey halo
+	RwRenderStateSet(rwRENDERSTATEFOGCOLOR, (void*)(uintptr)RWRGBALONG(0, 0, 0, 255));
 	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
 	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDONE);
 	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
@@ -1745,6 +1755,9 @@ CJetExhausts::Render(void)
 	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
 	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)FALSE);
 	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, prevTexRaster);
+	RwRenderStateSet(rwRENDERSTATEFOGCOLOR, prevFogColor);
+	RwRenderStateSet(rwRENDERSTATEFOGENABLE, prevFogEnable);
 
 	NumExhausts = 0;
 }
@@ -1848,8 +1861,8 @@ CFighterMissiles::Init(void)
 		aMissiles[i].m_bHoming = false;
 		aMissiles[i].m_bHasPrevSeeker = false;
 		aMissiles[i].m_fMinDistToTarget = 100000.0f;
-		aMissiles[i].m_fSeekerFovDeg = ACE_MISSILE_SEEKER_FOV_DEG;
-		aMissiles[i].m_fMaxTurnRateDegS = ACE_MISSILE_MAX_TURN_DEG_S;
+		aMissiles[i].m_fSeekerFovDeg = 52.0f;
+		aMissiles[i].m_fMaxTurnRateDegS = 58.0f;
 		aMissiles[i].m_nBreakLockMs = 0;
 #endif
 	}
@@ -1880,7 +1893,7 @@ CFighterMissiles::SyncLauncher(CVehicle *pVeh, uint32 nowMs, bool *pOutNeedShow)
 		return false;
 	}
 
-	uint32 reloadMs = FIGHTER_MISSILE_RELOAD_MS;
+	uint32 reloadMs = 4000;
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	const CAircraftSpec *spec = CVehicle::GetAircraftSpec(pVeh);
 	if(spec && spec->nMissileReloadMs > 0)
@@ -1979,14 +1992,14 @@ CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded)
 	}
 
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-	float fDetectRange = (spec && spec->fDetectRange > 10.0f) ? spec->fDetectRange : ACE_FCS_DETECT_RANGE;
-	float fLockMaxRange = (spec && spec->fLockRange > 10.0f) ? spec->fLockRange : ACE_FCS_LOCK_MAX_RANGE;
-	float fLockConeDeg = (spec && spec->fLockConeDeg > 1.0f) ? spec->fLockConeDeg : ACE_FCS_LOCK_CONE_DEG;
+	float fDetectRange = (spec && spec->fDetectRange > 10.0f) ? spec->fDetectRange : 2500.0f;
+	float fLockMaxRange = (spec && spec->fLockRange > 10.0f) ? spec->fLockRange : 1650.0f;
+	float fLockConeDeg = (spec && spec->fLockConeDeg > 1.0f) ? spec->fLockConeDeg : 19.0f;
 	float fHoldConeDeg = Max(fLockConeDeg + 8.0f, ACE_FCS_HOLD_CONE_DEG);
 #else
-	float fDetectRange = ACE_FCS_DETECT_RANGE;
-	float fLockMaxRange = ACE_FCS_LOCK_MAX_RANGE;
-	float fLockConeDeg = ACE_FCS_LOCK_CONE_DEG;
+	float fDetectRange = 2500.0f;
+	float fLockMaxRange = 1650.0f;
+	float fLockConeDeg = 19.0f;
 	float fHoldConeDeg = ACE_FCS_HOLD_CONE_DEG;
 #endif
 
@@ -2265,11 +2278,11 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 
 	m.m_pAtomic = cloned;
 	m.m_fSpeed = Max(initFwdSpeed, 0.0f) + 0.35f;
-	m.m_fTargetSpeed = FIGHTER_MISSILE_SPEED;
-	m.m_fAccel = FIGHTER_MISSILE_ACCEL;
+	m.m_fTargetSpeed = 5.50f;
+	m.m_fAccel = 0.32f;
 #ifdef ACE_COMBAT_MISSILE_FCS
-	m.m_fSeekerFovDeg = ACE_MISSILE_SEEKER_FOV_DEG;
-	m.m_fMaxTurnRateDegS = ACE_MISSILE_MAX_TURN_DEG_S;
+	m.m_fSeekerFovDeg = 52.0f;
+	m.m_fMaxTurnRateDegS = 58.0f;
 #endif
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	const CAircraftSpec *spec = CVehicle::GetAircraftSpec(pOwnerVeh);
@@ -2590,9 +2603,16 @@ void
 CFighterMissiles::Render(void)
 {
 	bool bAny = false;
+	void *prevFogEnable = nil;
+	void *prevFogColor = nil;
 	for(int32 i = 0; i < MAX_FIGHTER_MISSILES; i++){
 		if(aMissiles[i].m_bActive && aMissiles[i].m_pAtomic){
 			if(!bAny){
+				RwRenderStateGet(rwRENDERSTATEFOGENABLE, &prevFogEnable);
+				RwRenderStateGet(rwRENDERSTATEFOGCOLOR, &prevFogColor);
+				RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)TRUE);
+				RwRenderStateSet(rwRENDERSTATEFOGCOLOR,
+					(void*)(uintptr)RWRGBALONG(CTimeCycle::GetFogRed(), CTimeCycle::GetFogGreen(), CTimeCycle::GetFogBlue(), 255));
 				ActivateDirectional();
 				SetAmbientColours();
 				bAny = true;
@@ -2600,7 +2620,10 @@ CFighterMissiles::Render(void)
 			RpAtomicRender(aMissiles[i].m_pAtomic);
 		}
 	}
-	if(bAny)
+	if(bAny){
 		ReSetAmbientAndDirectionalColours();
+		RwRenderStateSet(rwRENDERSTATEFOGCOLOR, prevFogColor);
+		RwRenderStateSet(rwRENDERSTATEFOGENABLE, prevFogEnable);
+	}
 }
 #endif

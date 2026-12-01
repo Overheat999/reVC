@@ -1949,11 +1949,11 @@ CCam::Process_AceCombatPlane(const CVector &CameraTarget, float TargetOrientatio
 
 	float fSpeed = pPlane->m_vecMoveSpeed.Magnitude();
 	const CAircraftSpec *pSpec = CVehicle::GetAircraftSpec(pPlane);
-	float fCamMaxSpeed = pSpec ? pSpec->fVfxMaxSpeed : ACE_MAX_AIRSPEED;
-	float fStallSpeed = pSpec ? pSpec->fStallSpeed : ACE_STALL_SPEED;
-	float fSpeedPullback = pSpec ? pSpec->fCamSpeedPullback : ACE_CAM_SPEED_PULLBACK;
-	float fRollCoupling = pSpec ? pSpec->fCamRollCoupling : ACE_CAM_ROLL_COUPLING;
-	float fFovMaxAdd = pSpec ? pSpec->fCamFovMaxAdd : ACE_CAM_FOV_MAX_ADD;
+	float fCamMaxSpeed = pSpec ? pSpec->fVfxMaxSpeed : 2.45f;
+	float fStallSpeed = pSpec ? pSpec->fStallSpeed : 0.65f;
+	float fSpeedPullback = pSpec ? pSpec->fCamSpeedPullback : 2.20f;
+	float fRollCoupling = pSpec ? pSpec->fCamRollCoupling : 0.18f;
+	float fFovMaxAdd = pSpec ? pSpec->fCamFovMaxAdd : 18.0f;
 
 	float fSpeedRatio = Clamp((fSpeed - fStallSpeed) / Max(0.1f, fCamMaxSpeed - fStallSpeed), 0.0f, 1.0f);
 

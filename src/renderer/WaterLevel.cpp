@@ -713,13 +713,13 @@ GetWaterLevelInternal(float fX, float fY, float fZ, float *pfOutLevel, bool bDon
 
 	if ( bInGrid )
 	{
-		int8 nBlock = aWaterFineBlockList[x][y];
+		int8 nBlock = CWaterLevel::aWaterFineBlockList[x][y];
 
 		if ( nBlock == NO_WATER )
 			return false;
 
 		ASSERT( pfOutLevel != nil );
-		*pfOutLevel = ms_aWaterZs[nBlock];
+		*pfOutLevel = CWaterLevel::ms_aWaterZs[nBlock];
 	}
 	else
 	{
@@ -776,13 +776,13 @@ GetWaterLevelNoWavesInternal(float fX, float fY, float fZ, float *pfOutLevel, bo
 	int32 y = (int32)Floor(WATER_TO_SMALL_SECTOR_Y(fY));
 	if ( x >= 0 && x < MAX_SMALL_SECTORS && y >= 0 && y < MAX_SMALL_SECTORS )
 	{
-		int8 nBlock = aWaterFineBlockList[x][y];
+		int8 nBlock = CWaterLevel::aWaterFineBlockList[x][y];
 
 		if ( nBlock == NO_WATER )
 			return false;
 
 		ASSERT( pfOutLevel != nil );
-		*pfOutLevel = ms_aWaterZs[nBlock];
+		*pfOutLevel = CWaterLevel::ms_aWaterZs[nBlock];
 
 		return true;
 	}

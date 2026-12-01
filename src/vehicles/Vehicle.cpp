@@ -389,55 +389,55 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fStallSpeed        = 0.65f;   // ~117 km/h
 		s.fRollRate          = 0.035f;  // ~100 deg/s
 		s.fPitchRate         = 0.017f;  // ~49 deg/s
-		s.fYawRate           = 0.0032f; // ~9.2 deg/s
+		s.fYawRate           = 0.0042f; // ~12.0 deg/s
 		s.fRollDamping       = 0.82f;
 		s.fPitchDamping      = 0.80f;
 		s.fYawDamping        = 0.86f;
 		s.fVelAlignRate      = 0.048f;
 		s.fInducedDrag       = 0.0080f;
-		s.fClimbPenalty      = 0.0075f; // ~243 km/h vertical climb equilibrium
+		s.fClimbPenalty      = 0.0120f; // ~131 km/h 90-deg climb, ~260 km/h 45-deg climb
 		s.fAirbrakeQuad      = 0.0036f; // 435 -> 180 km/h in ~1.78s
 		s.fAirbrakeBase      = 0.0010f;
-		s.fIdleThrottle      = 0.38f;   // ~165 km/h idle cruise
+		s.fIdleThrottle      = 0.16f;   // ~174 km/h level idle cruise (v_max * sqrt(0.16))
 		s.fIdleDecay         = 0.0060f;
 		s.fMaxAltitude       = 5000.0f;
 
-		// Weapons & Fire Control System (FCS) - exact parity with config.h F-16 baseline
+		// Weapons & Fire Control System (FCS) - builtin F-16 baseline matching DATA/AIRCRAFT.CFG
 		s.bHasMissiles       = true;
 		s.nPylonCount        = 2;
 		s.aPylonNodes[0]     = CAR_WING_LR;
 		s.aPylonNodes[1]     = CAR_WING_RR;
 		s.aPylonOffsets[0]   = CVector(-3.1f, -0.5f, -0.25f);
 		s.aPylonOffsets[1]   = CVector( 3.1f, -0.5f, -0.25f);
-		s.fMissileSpeed      = FIGHTER_MISSILE_SPEED;     // 5.50f (275 m/s)
-		s.fMissileAccel      = FIGHTER_MISSILE_ACCEL;     // 0.32f
-		s.fSeekerFovDeg      = ACE_MISSILE_SEEKER_FOV_DEG;// 52.0f
-		s.fMissileMaxTurnRate= ACE_MISSILE_MAX_TURN_DEG_S;// 58.0f
-		s.nMissileReloadMs   = FIGHTER_MISSILE_RELOAD_MS; // 4000 ms
-		s.fLockRange         = ACE_FCS_LOCK_MAX_RANGE;    // 1650.0f
-		s.fDetectRange       = ACE_FCS_DETECT_RANGE;      // 2500.0f
-		s.fLockConeDeg       = ACE_FCS_LOCK_CONE_DEG;     // 16.0f
+		s.fMissileSpeed      = 5.50f;   // 275 m/s
+		s.fMissileAccel      = 0.32f;
+		s.fSeekerFovDeg      = 52.0f;
+		s.fMissileMaxTurnRate= 58.0f;
+		s.nMissileReloadMs   = 4000;    // 4000 ms
+		s.fLockRange         = 1650.0f;
+		s.fDetectRange       = 2500.0f;
+		s.fLockConeDeg       = 19.0f;
 		s.bHasGun            = false;
 		s.nGunFireIntervalMs = 60;
 		s.nGunWeaponType     = WEAPONTYPE_HELICANNON;
 		s.vecGunOffset       = CVector(0.0f, 3.8f, -0.2f);
 
-		// Jet Exhaust VFX, Audio & Chase Camera - exact parity with config.h F-16 baseline
+		// Jet Exhaust VFX, Audio & Chase Camera - builtin F-16 baseline matching DATA/AIRCRAFT.CFG
 		s.bHasJetExhaust     = true;
-		s.nExhaustNozzles    = JET_EXHAUST_DUAL ? 2 : 1;
+		s.nExhaustNozzles    = 1;
 		s.fExhaustSpacingX   = 0.0f;
-		s.vecExhaustOffset   = CVector(JET_EXHAUST_POS_X, JET_EXHAUST_POS_Y, JET_EXHAUST_POS_Z);
-		s.fExhaustRadius     = JET_EXHAUST_RADIUS;        // 0.38f
-		s.fCruiseFlameLen    = JET_CRUISE_FLAME_LEN;      // 0.95f
-		s.fAbFlameLen        = JET_AB_FLAME_LEN;          // 5.40f
-		s.fAbThreshold       = JET_AB_THROTTLE_THRESH;    // 0.65f
+		s.vecExhaustOffset   = CVector(-0.02f, -10.55f, -0.44f);
+		s.fExhaustRadius     = 0.38f;
+		s.fCruiseFlameLen    = 0.95f;
+		s.fAbFlameLen        = 5.40f;
+		s.fAbThreshold       = 0.65f;
 		s.bHasJetAudio       = true;
 		strncpy(s.szCruiseAudioWav, "audio/jet_cruise.wav", sizeof(s.szCruiseAudioWav) - 1);
 		strncpy(s.szAfterburnerAudioWav, "audio/jet_afterburner.wav", sizeof(s.szAfterburnerAudioWav) - 1);
-		s.fVfxMaxSpeed       = ACE_FIGHTER_VFX_MAX_SPEED; // 2.45f
-		s.fCamRollCoupling   = ACE_CAM_ROLL_COUPLING;     // 0.18f
-		s.fCamFovMaxAdd      = ACE_CAM_FOV_MAX_ADD;       // 18.0f
-		s.fCamSpeedPullback  = ACE_CAM_SPEED_PULLBACK;    // 2.20f
+		s.fVfxMaxSpeed       = 2.45f;
+		s.fCamRollCoupling   = 0.18f;
+		s.fCamFovMaxAdd      = 18.0f;
+		s.fCamSpeedPullback  = 2.20f;
 	}
 
 	// 2. SKIMMER (MI_SKIMMER) - Single-Engine Piston Utility Floatplane (benchmarked vs F-16)
@@ -481,7 +481,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fClimbPenalty      = 0.0068f; // Cannot sustain vertical climb like F-16
 		s.fAirbrakeQuad      = 0.0042f;
 		s.fAirbrakeBase      = 0.0012f;
-		s.fIdleThrottle      = 0.42f;   // ~100 km/h stable idle bush cruise
+		s.fIdleThrottle      = 0.18f;   // ~101 km/h level idle cruise (v_max * sqrt(0.18))
 		s.fIdleDecay         = 0.0075f;
 		s.fMaxAltitude       = 1800.0f; // Unpressurized piston service ceiling
 
@@ -885,7 +885,7 @@ CVehicle::GetAceCombatThrottle(const CVehicle *pVeh)
 	if(pSlot)
 		return pSlot->fThrottle;
 	const CAircraftSpec *spec = GetAircraftSpec(pVeh);
-	return spec ? spec->fIdleThrottle : 0.38f;
+	return spec ? spec->fIdleThrottle : 0.16f;
 }
 
 float
@@ -1128,6 +1128,9 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 	}
 
 	// 6. Three-Axis Independent Angular Control + Stall Nose-Drop Torque
+	// Note: CTimer::GetTimeStep() uses a 50Hz virtual tick timebase (dt = dt_sec * 50), and
+	// CPhysical::ApplyTurnSpeed() integrates m_vecTurnSpeed * dt, so target angular rates
+	// in rad/(50Hz-tick) match exact deg/s (= rate * 50 * RAD_TO_DEG) at any framerate.
 	float fControlAuth = Clamp(fPostSpeed / fCruiseSpeed, 0.25f, 1.0f);
 	CVector vecLocalTurn = Multiply3x3(pVeh->m_vecTurnSpeed, pVeh->GetMatrix());
 
