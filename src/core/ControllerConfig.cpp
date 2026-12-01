@@ -843,6 +843,7 @@ void CControllerConfigManager::AffectControllerStateOn_ButtonDown_Driving(int32 
 	{
 		if (isDodo == true)
 		{
+#ifdef INVERT_FLIGHT_PITCH
 			if (state.LeftStickY == 128 || m_aSimCheckers[SIM_Y1][type]) // BUG: should be SIM_Y2. SIM_Y1 it's DPAD
 			{
 				state.LeftStickY = 0;
@@ -850,6 +851,15 @@ void CControllerConfigManager::AffectControllerStateOn_ButtonDown_Driving(int32 
 			}
 			else
 				state.LeftStickY = -128;
+#else
+			if (state.LeftStickY == -128 || m_aSimCheckers[SIM_Y1][type]) // BUG: should be SIM_Y2. SIM_Y1 it's DPAD
+			{
+				state.LeftStickY = 0;
+				m_aSimCheckers[SIM_Y2][type] = true;
+			}
+			else
+				state.LeftStickY = 128;
+#endif
 		}
 
 		else if (state.RightStickY == -128 || m_aSimCheckers[SIM_Y2][type])
@@ -867,6 +877,7 @@ void CControllerConfigManager::AffectControllerStateOn_ButtonDown_Driving(int32 
 	{
 		if (isDodo == true)
 		{
+#ifdef INVERT_FLIGHT_PITCH
 			if (state.LeftStickY == -128 || m_aSimCheckers[SIM_Y1][type]) // BUG: should be SIM_Y2. SIM_Y1 it's DPAD
 			{
 				state.LeftStickY = 0;
@@ -874,6 +885,15 @@ void CControllerConfigManager::AffectControllerStateOn_ButtonDown_Driving(int32 
 			}
 			else
 				state.LeftStickY = 128;
+#else
+			if (state.LeftStickY == 128 || m_aSimCheckers[SIM_Y1][type]) // BUG: should be SIM_Y2. SIM_Y1 it's DPAD
+			{
+				state.LeftStickY = 0;
+				m_aSimCheckers[SIM_Y2][type] = true;
+			}
+			else
+				state.LeftStickY = -128;
+#endif
 		}
 
 		else if (state.RightStickY == 128 || m_aSimCheckers[SIM_Y2][type])

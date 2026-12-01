@@ -1301,6 +1301,37 @@ void CHud::Draw()
 					float lockProg = 0.0f;
 					const char *targetTag = "AIR";
 					if (CFighterMissiles::GetFCSHudInfo(pFlightVeh, &lockState, &targetPos, &targetDist, &lockProg, &targetTag)) {
+						float edgePadX = SCREEN_SCALE_X(24.0f);
+						float edgePadY = SCREEN_SCALE_Y(24.0f);
+						float halfX = SCREEN_SCALE_X(13.0f);
+						float halfY = SCREEN_SCALE_Y(13.0f);
+
+						auto drawTargetBox = [&](float bx, float by, CRGBA col) {
+							CRect boxLines[4];
+							boxLines[0] = CRect(bx - halfX, by - halfY, bx + halfX, by - halfY + tY);
+							boxLines[1] = CRect(bx - halfX, by + halfY - tY, bx + halfX, by + halfY);
+							boxLines[2] = CRect(bx - halfX, by - halfY, bx - halfX + tX, by + halfY);
+							boxLines[3] = CRect(bx + halfX - tX, by - halfY, bx + halfX, by + halfY);
+							for (int32 b = 0; b < 4; b++) {
+								CRect sr(boxLines[b].left + shX, boxLines[b].top + shY, boxLines[b].right + shX, boxLines[b].bottom + shY);
+								CSprite2d::DrawRect(sr, hudShadowCol);
+								CSprite2d::DrawRect(boxLines[b], col);
+							}
+						};
+
+						// Secondary radar-detected targets: plain green box only (no text or off-screen arrow)
+						CVector secTargets[16];
+						int32 nSecTargets = CFighterMissiles::GetSecondaryRadarTargets(pFlightVeh, secTargets, 16);
+						for (int32 s = 0; s < nSecTargets; s++) {
+							RwV3d sScreen;
+							float sw = 0.0f, sh = 0.0f;
+							if (CSprite::CalcScreenCoors(secTargets[s], &sScreen, &sw, &sh, false) &&
+							    sScreen.x >= edgePadX && sScreen.x <= SCREEN_WIDTH - edgePadX &&
+							    sScreen.y >= edgePadY && sScreen.y <= SCREEN_HEIGHT - edgePadY) {
+								drawTargetBox(sScreen.x, sScreen.y, hudCol);
+							}
+						}
+
 						CRGBA tgtCol = hudCol;
 						if (lockState == FIGHTER_LOCK_LOCKED)
 							tgtCol = CRGBA(255, 55, 45, 240);
@@ -1310,8 +1341,6 @@ void CHud::Draw()
 						RwV3d tScreen;
 						float tw = 0.0f, th = 0.0f;
 						bool bInFront = CSprite::CalcScreenCoors(targetPos, &tScreen, &tw, &th, false);
-						float edgePadX = SCREEN_SCALE_X(24.0f);
-						float edgePadY = SCREEN_SCALE_Y(24.0f);
 						bool bOnScreen = bInFront &&
 							tScreen.x >= edgePadX && tScreen.x <= SCREEN_WIDTH - edgePadX &&
 							tScreen.y >= edgePadY && tScreen.y <= SCREEN_HEIGHT - edgePadY;
@@ -1319,20 +1348,9 @@ void CHud::Draw()
 						if (bOnScreen) {
 							float tx = tScreen.x;
 							float ty = tScreen.y;
-							float halfX = SCREEN_SCALE_X(13.0f);
-							float halfY = SCREEN_SCALE_Y(13.0f);
 
 							// Main square target box
-							CRect boxLines[4];
-							boxLines[0] = CRect(tx - halfX, ty - halfY, tx + halfX, ty - halfY + tY);
-							boxLines[1] = CRect(tx - halfX, ty + halfY - tY, tx + halfX, ty + halfY);
-							boxLines[2] = CRect(tx - halfX, ty - halfY, tx - halfX + tX, ty + halfY);
-							boxLines[3] = CRect(tx + halfX - tX, ty - halfY, tx + halfX, ty + halfY);
-							for (int32 b = 0; b < 4; b++) {
-								CRect sr(boxLines[b].left + shX, boxLines[b].top + shY, boxLines[b].right + shX, boxLines[b].bottom + shY);
-								CSprite2d::DrawRect(sr, hudShadowCol);
-								CSprite2d::DrawRect(boxLines[b], tgtCol);
-							}
+							drawTargetBox(tx, ty, tgtCol);
 
 							// Shrinking outer lock-acquiring box (scale 2.2 -> 1.0)
 							if (lockState == FIGHTER_LOCK_ACQUIRING) {

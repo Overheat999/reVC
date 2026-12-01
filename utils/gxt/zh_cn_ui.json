@@ -741,6 +741,11 @@
     "NOSTUC": "尚未完成任何疯狂特技",
     "ITBEG": "一切的开始...",
     "NO_PCCD": "请插入 GTA: Vice City 光盘，或按 ESC 取消",
-    "FIGHTER": "F-16 战斗机"
+    "FIGHTER": "F-16 战斗机",
+    "AIRSH_C": "按 ~h~~k~~PED_ANSWER_PHONE~ ~w~键花费 $~1~ 购买机场机库",
+    "AIRSH_L": "按 ~h~~k~~PED_ANSWER_PHONE~ ~w~键花费 $~1~ 购买机场机库",
+    "AIRSH_T": "按 ~h~~k~~PED_ANSWER_PHONE~ ~w~键花费 $~1~ 购买机场机库",
+    "PROP_A": "产业已购得！",
+    "BUYSAVE": "~g~未进行任务时，你现在可以在此处存档。"
   }
 }

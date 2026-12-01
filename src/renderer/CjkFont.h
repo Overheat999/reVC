@@ -131,7 +131,7 @@ public:
 		}
 	}
 
-	static const Glyph *GetGlyph(wchar ch, bool *wasReset = nil)
+	static const Glyph *GetGlyph(wchar ch, bool flushIfMissing = false, bool *wasReset = nil)
 	{
 		if (wasReset)
 			*wasReset = false;
@@ -148,8 +148,11 @@ public:
 			idx = (idx + 1) & (HASH_SIZE - 1);
 		}
 
-		if (NumUsed >= MAX_GLYPHS) {
+		// Flush pending quads that reference the atlas before writing or resetting it
+		if (flushIfMissing)
 			CSprite2d::RenderVertexBuffer();
+
+		if (NumUsed >= MAX_GLYPHS) {
 			ResetAtlas();
 			if (wasReset)
 				*wasReset = true;

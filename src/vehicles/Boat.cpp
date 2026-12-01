@@ -1037,30 +1037,53 @@ CBoat::PreRender(void)
 				matrix.UpdateRW();
 			}
 			// FIX: Planes can also be controlled with GetCarGunUpDown
+			bool bManagedAi = false;
+#ifdef AIR_UNIT_MANAGER
+			bManagedAi = CAirUnitMgr::IsManagedVehicle(this) &&
+			             GetStatus() != STATUS_PLAYER &&
+			             GetStatus() != STATUS_PLAYER_REMOTE &&
+			             GetStatus() != STATUS_PLAYER_PLAYBACKFROMBUFFER;
+#endif
+			float elevAngle = 0.0f;
+			if(bManagedAi){
+				elevAngle = Clamp(GetForward().z * 0.6f, -0.45f, 0.45f);
+			}else{
 #ifdef FIX_BUGS
-			static float steeringUpDown = 0.0f;
+				static float steeringUpDown = 0.0f;
+				float pitchInput = -CPad::GetPad(0)->GetSteeringUpDown()/128.0f;
 #ifdef FREE_CAM
-			if(!CCamera::bFreeCam || (CCamera::bFreeCam && !CPad::IsAffectedByController))
+				if(!CCamera::bFreeCam || (CCamera::bFreeCam && !CPad::IsAffectedByController))
 #endif
-			steeringUpDown += ((Abs(CPad::GetPad(0)->GetCarGunUpDown()) > 1.0f ? (CPad::GetPad(0)->GetCarGunUpDown()/128.0f) : (-CPad::GetPad(0)->GetSteeringUpDown()/128.0f)) - steeringUpDown) * Min(1.f, CTimer::GetTimeStep()/5.f);
-#ifdef FREE_CAM
-			else
-				steeringUpDown = -CPad::GetPad(0)->GetSteeringUpDown()/128.0f;
-#endif
+				{
+					if(Abs(CPad::GetPad(0)->GetCarGunUpDown()) > 1.0f){
+#ifdef INVERT_FLIGHT_PITCH
+						pitchInput = CPad::GetPad(0)->GetCarGunUpDown()/128.0f;
 #else
-			float steeringUpDown = -CPad::GetPad(0)->GetSteeringUpDown()/128.0f;
+						pitchInput = -CPad::GetPad(0)->GetCarGunUpDown()/128.0f;
 #endif
+					}
+					steeringUpDown += (pitchInput - steeringUpDown) * Min(1.f, CTimer::GetTimeStep()/5.f);
+				}
+#ifdef FREE_CAM
+				else
+					steeringUpDown = -CPad::GetPad(0)->GetSteeringUpDown()/128.0f;
+#endif
+				elevAngle = steeringUpDown;
+#else
+				elevAngle = -CPad::GetPad(0)->GetSteeringUpDown()/128.0f;
+#endif
+			}
 			if(m_aBoatNodes[BOAT_REARFLAP_LEFT]){
 				matrix.Attach(RwFrameGetMatrix(m_aBoatNodes[BOAT_REARFLAP_LEFT]));
 				pos = matrix.GetPosition();
-				matrix.SetRotateX(steeringUpDown);
+				matrix.SetRotateX(elevAngle);
 				matrix.Translate(pos);
 				matrix.UpdateRW();
 			}
 			if(m_aBoatNodes[BOAT_REARFLAP_RIGHT]){
 				matrix.Attach(RwFrameGetMatrix(m_aBoatNodes[BOAT_REARFLAP_RIGHT]));
 				pos = matrix.GetPosition();
-				matrix.SetRotateX(steeringUpDown);
+				matrix.SetRotateX(elevAngle);
 				matrix.Translate(pos);
 				matrix.UpdateRW();
 			}

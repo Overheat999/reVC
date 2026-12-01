@@ -1466,11 +1466,15 @@ CAutomobile::ProcessControl(void)
 					if(pWingNode)
 						RwFrameForAllObjects(pWingNode, ShowFighterWingAtomicCB, nil);
 				}
+				CPad *pad = CPad::GetPad(0);
 #ifdef ACE_COMBAT_MISSILE_FCS
+				if(!pad->ArePlayerControlsDisabled() &&
+				   (pad->GetTabJustDown() || pad->GetRightShockJustDown())){
+					CFighterMissiles::CycleTarget(this);
+				}
 				CFighterMissiles::UpdateFCS(this, bLoaded);
 #endif
 
-				CPad *pad = CPad::GetPad(0);
 				if(bLoaded && nPylons > 0 && !pad->ArePlayerControlsDisabled() && pad->GetCharJustDown(' ')){
 					bool bLaunched = false;
 					float fFwdSpeed = DotProduct(m_vecMoveSpeed, GetForward());
@@ -1522,7 +1526,7 @@ CAutomobile::ProcessControl(void)
 						}
 					}
 					if(bLaunched)
-						DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
+						DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 1.0f);
 				}
 #ifdef AERIAL_TARGETS_EXPANDED
 				CPlane::TestFighterCollision(this);
@@ -1538,7 +1542,7 @@ CAutomobile::ProcessControl(void)
 					CVector source = GetMatrix() * pFlySpec->vecGunOffset + m_vecMoveSpeed * CTimer::GetTimeStep();
 					gun.FireInstantHit(this, &source);
 					CStats::RoundsFiredByPlayer++;
-					DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
+					DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 2.0f);
 					m_nGunFiringTime = nowMs;
 				}
 			}

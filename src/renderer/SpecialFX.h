@@ -306,6 +306,9 @@ struct CFighterFCSState
 	CVector m_vecTargetPos;
 	CVector m_vecPrevTargetVel;
 	bool m_bHasPrevTargetVel;
+	bool m_bManualTarget;
+	float m_fSmoothLatG;
+	uint32 m_nHighGMs;
 	uint32 m_nHoldGraceStartMs;
 	uint32 m_nLastToneMs;
 	uint32 m_nLastUpdateFrame;
@@ -346,6 +349,7 @@ struct CFighterMissile
 	bool m_bHasPrevSeeker;
 	CVector m_vecPrevLosDir;
 	CVector m_vecPrevTargetVel;
+	float m_fSmoothLatG;
 	float m_fMinDistToTarget;
 	float m_fSeekerFovDeg;
 	float m_fMaxTurnRateDegS;
@@ -373,9 +377,11 @@ public:
 	static bool IsValidAirTarget(CVehicle *pTarget);
 	static void ResetFCS(void);
 	static void UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded);
+	static bool CycleTarget(CVehicle *pFighter);
 	static CVehicle *GetLockedTarget(CVehicle *pFighter);
 	static bool GetFCSHudInfo(CVehicle *pFighter, eFighterLockState *pOutState,
 		CVector *pOutTargetPos, float *pOutDist, float *pOutProgress, const char **pOutTag = nil);
+	static int32 GetSecondaryRadarTargets(CVehicle *pFighter, CVector *pOutPositions, int32 maxOut);
 	static void Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
 		float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed, CVehicle *pTarget = nil);
 #else

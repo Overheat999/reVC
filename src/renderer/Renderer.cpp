@@ -1197,34 +1197,46 @@ CRenderer::ScanWorld(void)
 			ScanBigBuildingList(CWorld::GetBigBuildingList(LEVEL_GENERIC));
 		}
 	}
+#if defined(EXTENDED_AIRSPACE) || defined(AIR_UNIT_MANAGER)
+	auto scanExtendedEntity = [&](CEntity *ent) {
+		if(!ent || ent->m_scanCode == CWorld::GetCurrentScanCode())
+			return;
+		ent->m_scanCode = CWorld::GetCurrentScanCode();
+		ent->bOffscreen = false;
+		switch(SetupEntityVisibility(ent)){
+		case VIS_VISIBLE:
+			InsertEntityIntoList(ent);
+			break;
+		case VIS_INVISIBLE:
+			if(!IsGlass(ent->GetModelIndex()))
+				break;
+			// fall through
+		case VIS_OFFSCREEN: {
+			ent->bOffscreen = true;
+			float dx = ms_vecCameraPosition.x - ent->GetPosition().x;
+			float dy = ms_vecCameraPosition.y - ent->GetPosition().y;
+			if(dx > -30.0f && dx < 30.0f &&
+			   dy > -30.0f && dy < 30.0f &&
+			   ms_nNoOfInVisibleEntities < NUMINVISIBLEENTITIES - 1)
+				ms_aInVisibleEntityPtrs[ms_nNoOfInVisibleEntities++] = ent;
+			break;
+		}
+		case VIS_STREAMME:
+			if(!CStreaming::ms_disableStreaming &&
+			   (!m_loadingPriority || CStreaming::ms_numModelsRequested < 10))
+				CStreaming::RequestModel(ent->GetModelIndex(), 0);
+			break;
+		}
+	};
+#endif
 #ifdef EXTENDED_AIRSPACE
 	if(ms_vecCameraPosition.x < WORLD_MIN_X + 200.0f || ms_vecCameraPosition.x > WORLD_MAX_X - 200.0f ||
 	   ms_vecCameraPosition.y < WORLD_MIN_Y + 200.0f || ms_vecCameraPosition.y > WORLD_MAX_Y - 200.0f){
 		CPtrNode *node;
-		CEntity *ent;
-		for(node = CWorld::GetMovingEntityList().first; node; node = node->next){
-			ent = (CEntity*)node->item;
-			if(ent->m_scanCode == CWorld::GetCurrentScanCode())
-				continue;
-			ent->m_scanCode = CWorld::GetCurrentScanCode();
-			ent->bOffscreen = false;
-			if(SetupEntityVisibility(ent) == VIS_VISIBLE)
-				InsertEntityIntoList(ent);
-		}
-		ent = FindPlayerVehicle();
-		if(ent && ent->m_scanCode != CWorld::GetCurrentScanCode()){
-			ent->m_scanCode = CWorld::GetCurrentScanCode();
-			ent->bOffscreen = false;
-			if(SetupEntityVisibility(ent) == VIS_VISIBLE)
-				InsertEntityIntoList(ent);
-		}
-		ent = FindPlayerPed();
-		if(ent && ent->m_scanCode != CWorld::GetCurrentScanCode()){
-			ent->m_scanCode = CWorld::GetCurrentScanCode();
-			ent->bOffscreen = false;
-			if(SetupEntityVisibility(ent) == VIS_VISIBLE)
-				InsertEntityIntoList(ent);
-		}
+		for(node = CWorld::GetMovingEntityList().first; node; node = node->next)
+			scanExtendedEntity((CEntity*)node->item);
+		scanExtendedEntity(FindPlayerVehicle());
+		scanExtendedEntity(FindPlayerPed());
 	}
 #endif
 #ifdef AIR_UNIT_MANAGER
@@ -1234,10 +1246,7 @@ CRenderer::ScanWorld(void)
 			continue;
 		if((pAirVeh->GetPosition() - ms_vecCameraPosition).MagnitudeSqr() > SQR(AIR_UNIT_VIS_DIST))
 			continue;
-		pAirVeh->m_scanCode = CWorld::GetCurrentScanCode();
-		pAirVeh->bOffscreen = false;
-		if(SetupEntityVisibility(pAirVeh) == VIS_VISIBLE)
-			InsertEntityIntoList(pAirVeh);
+		scanExtendedEntity(pAirVeh);
 	}
 #endif
 }

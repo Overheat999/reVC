@@ -692,6 +692,13 @@ CFont::RenderFontBuffer()
 			pRenderStateBufPointer.pStr = ParseToken(pRenderStateBufPointer.pStr, color, bFlash, bBold);
 #ifdef BUTTON_ICONS
 			if(PS2Symbol != BUTTON_NONE) {
+				if (usingCjkTex) {
+					CSprite2d::RenderVertexBuffer();
+					Sprite[RenderState.style].SetRenderState();
+					RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+					usingCjkTex = false;
+				}
+				CSprite2d::RenderVertexBuffer();
 				DrawButton(textPosX, textPosY);
 				textPosX += RenderState.scaleY * 17.0f;
 				PS2Symbol = BUTTON_NONE;
@@ -712,12 +719,16 @@ CFont::RenderFontBuffer()
 #ifdef _WIN32
 			if (RenderState.slant != 0.0f)
 				textPosY = (RenderState.slantRefX - textPosX) * RenderState.slant + RenderState.slantRefY;
-			const CCjkFont::Glyph *g = CCjkFont::GetGlyph(rawChar);
+			bool wasReset = false;
+			const CCjkFont::Glyph *g = CCjkFont::GetGlyph(rawChar, usingCjkTex, &wasReset);
 			if (!usingCjkTex && CCjkFont::Sprite.m_pTexture) {
 				CSprite2d::RenderVertexBuffer();
 				CCjkFont::Sprite.SetRenderState();
 				RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
 				usingCjkTex = true;
+			} else if (wasReset && CCjkFont::Sprite.m_pTexture) {
+				CCjkFont::Sprite.SetRenderState();
+				RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
 			}
 			CCjkFont::PrintChar(textPosX, textPosY, g, RenderState.scaleX, RenderState.scaleY, RenderState.style, RenderState.color);
 			if (bBold) {

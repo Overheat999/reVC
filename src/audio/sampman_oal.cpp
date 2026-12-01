@@ -2154,7 +2154,7 @@ LoadPcmWavToALBuffer(const char *path, ALuint *outBuf)
 				if (chunkSize - 16 > 64u * 1024u * 1024u || fseek(fp, (long)(chunkSize - 16), SEEK_CUR) != 0)
 					break;
 			}
-		} else if (memcmp(chunkHdr, "data", 4) == 0 && chunkSize > 0 && chunkSize <= 64u * 1024u * 1024u) {
+		} else if (memcmp(chunkHdr, "data", 4) == 0 && !hasData && chunkSize > 0 && chunkSize <= 64u * 1024u * 1024u) {
 			pcmData = new uint8[chunkSize];
 			if (!pcmData || fread(pcmData, 1, chunkSize, fp) != chunkSize) {
 				delete[] pcmData;

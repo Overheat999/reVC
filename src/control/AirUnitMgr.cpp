@@ -58,12 +58,28 @@ ConfigureDefaultSlots(CAirUnitSlot *aSlots)
 	aSlots[0].m_profile.m_szHudTag = "SKM";
 }
 
+static void
+FreePatrolPath(void);
+
+template<typename T>
+static inline void
+SetAirUnitEntityRef(T *&slotPtr, T *newPtr)
+{
+	if(slotPtr == newPtr)
+		return;
+	if(slotPtr)
+		slotPtr->CleanUpOldReference((CEntity**)&slotPtr);
+	slotPtr = newPtr;
+	if(slotPtr)
+		slotPtr->RegisterReference((CEntity**)&slotPtr);
+}
+
 void
 CAirUnitMgr::ResetSlotRuntime(CAirUnitSlot &slot)
 {
 	slot.m_eState = slot.m_bConfigured ? AIRSLOT_REQUESTING : AIRSLOT_EMPTY;
-	slot.m_pVehicle = nil;
-	slot.m_pPilot = nil;
+	SetAirUnitEntityRef(slot.m_pVehicle, (CVehicle*)nil);
+	SetAirUnitEntityRef(slot.m_pPilot, (CPed*)nil);
 	slot.m_fPathDist = 0.0f;
 	slot.m_nCurPathNode = 0;
 	slot.m_fCurrentBank = 0.0f;
@@ -78,11 +94,10 @@ CAirUnitMgr::CleanupSlotEntities(CAirUnitSlot &slot)
 {
 	CVehicle *pVeh = slot.m_pVehicle;
 	CPed *pPilot = slot.m_pPilot;
-	slot.m_pVehicle = nil;
-	slot.m_pPilot = nil;
-
 	bool bVehValid = (pVeh != nil && IsVehiclePointerValid(pVeh));
 	bool bPilotValid = (pPilot != nil && pPilot->IsPointerValid());
+	SetAirUnitEntityRef(slot.m_pVehicle, (CVehicle*)nil);
+	SetAirUnitEntityRef(slot.m_pPilot, (CPed*)nil);
 
 	if(bPilotValid){
 		if(bVehValid && pVeh->pDriver == pPilot)
@@ -197,14 +212,14 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	if(vehModel < 0 || pilotModel < 0)
 		return false;
 
-	if(!CStreaming::HasModelLoaded(vehModel)){
+	bool bVehLoaded = CStreaming::HasModelLoaded(vehModel);
+	bool bPilotLoaded = CStreaming::HasModelLoaded(pilotModel);
+	if(!bVehLoaded)
 		CStreaming::RequestModel(vehModel, 0);
-		return false;
-	}
-	if(!CStreaming::HasModelLoaded(pilotModel)){
+	if(!bPilotLoaded)
 		CStreaming::RequestModel(pilotModel, 0);
+	if(!bVehLoaded || !bPilotLoaded)
 		return false;
-	}
 
 	float startPathDist = PickSafeRespawnPathDist(slot.m_profile.m_fAltOffset);
 	int32 nodeHint = 0;
@@ -288,8 +303,8 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 		pPilot->bIsInSafePosition = true;
 	}
 
-	slot.m_pVehicle = pVeh;
-	slot.m_pPilot = pPilot;
+	SetAirUnitEntityRef(slot.m_pVehicle, pVeh);
+	SetAirUnitEntityRef(slot.m_pPilot, pPilot);
 	slot.m_fPathDist = startPathDist;
 	slot.m_nCurPathNode = nodeHint;
 	slot.m_fCurrentBank = 0.0f;
@@ -357,7 +372,7 @@ CAirUnitMgr::Update(void)
 
 		case AIRSLOT_ACTIVE: {
 			if(!slot.m_pVehicle || !IsVehiclePointerValid(slot.m_pVehicle)){
-				slot.m_pVehicle = nil;
+				SetAirUnitEntityRef(slot.m_pVehicle, (CVehicle*)nil);
 				CleanupSlotEntities(slot);
 				slot.m_eState = AIRSLOT_COOLDOWN;
 				slot.m_nRespawnReadyMs = now + slot.m_profile.m_nRespawnMs;
@@ -379,8 +394,8 @@ CAirUnitMgr::Update(void)
 				}
 				if(slot.m_pPilot && slot.m_pPilot->IsPointerValid() && slot.m_pPilot->CharCreatedBy == MISSION_CHAR)
 					slot.m_pPilot->CharCreatedBy = RANDOM_CHAR;
-				slot.m_pVehicle = nil;
-				slot.m_pPilot = nil;
+				SetAirUnitEntityRef(slot.m_pVehicle, (CVehicle*)nil);
+				SetAirUnitEntityRef(slot.m_pPilot, (CPed*)nil);
 				slot.m_eState = AIRSLOT_COOLDOWN;
 				slot.m_nRespawnReadyMs = now + slot.m_profile.m_nRespawnMs;
 				break;

@@ -681,7 +681,7 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 				if (strncmp(m_sTextKey, "AIRSH_", 6) == 0) {
 					ModifyStringLabelForControlSetting(m_sTextKey);
 					wchar *pPrompt = TheText.Get(m_sTextKey);
-					if (pPrompt && pPrompt[0] != '\0') {
+					if (pPrompt && pPrompt[0] != '\0' && strstr(UnicodeToAscii(pPrompt), "missing") == nil) {
 						CMessages::InsertNumberInString(pPrompt, m_nQuantity,
 							0, 0, 0, 0, 0, gUString);
 					} else {

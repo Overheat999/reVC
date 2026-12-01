@@ -43,6 +43,10 @@
 #include "SpecialFX.h"
 #endif
 
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+static void ClearAceRuntimeSlot(CVehicle *pVeh);
+#endif
+
 bool CVehicle::bWheelsOnlyCheat;
 bool CVehicle::bAllDodosCheat;
 bool CVehicle::bCheat3;
@@ -224,6 +228,9 @@ CVehicle::~CVehicle()
 #ifdef FIGHTER_MISSILES
 	CFighterMissiles::ClearLauncher(this);
 #endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	ClearAceRuntimeSlot(this);
+#endif
 }
 
 void
@@ -342,7 +349,7 @@ enum {
 
 struct CAceRuntimeSlot
 {
-	const CVehicle *pVeh;
+	CVehicle *pVeh;
 	float fThrottle;
 	float fAirbrakeDeploy;
 	uint32 nLastAccessFrame;
@@ -841,12 +848,13 @@ CVehicle::GetAircraftSpecByModel(int32 modelId)
 	if(modelId == -1 || modelId < MI_DODO)
 		return nil;
 
-	for(int32 i = 0; i < s_nNumAircraftSpecs; i++){
+	// Iterate in reverse so custom aircraft.cfg sections override built-in fallback specs
+	for(int32 i = s_nNumAircraftSpecs - 1; i >= 0; i--){
 		if(s_aAircraftSpecs[i].nModelId == modelId)
 			return &s_aAircraftSpecs[i];
 	}
 	// Resolve any custom aircraft sections whose model names were loaded after CModelInfo init
-	for(int32 i = 0; i < s_nNumAircraftSpecs; i++){
+	for(int32 i = s_nNumAircraftSpecs - 1; i >= 0; i--){
 		if(s_aAircraftSpecs[i].nModelId < 0){
 			s_aAircraftSpecs[i].nModelId = ResolveAircraftModelIdByName(s_aAircraftSpecs[i].szName);
 			if(s_aAircraftSpecs[i].nModelId == modelId)
@@ -886,8 +894,47 @@ CVehicle::IsAirborneAceCombatVehicle(const CVehicle *pVeh)
 	return false;
 }
 
+static void
+SetAceSlotVehicle(CAceRuntimeSlot &slot, CVehicle *pNewVeh)
+{
+	if(slot.pVeh == pNewVeh)
+		return;
+	if(slot.pVeh && IsVehiclePointerValid(slot.pVeh))
+		slot.pVeh->CleanUpOldReference((CEntity**)&slot.pVeh);
+	slot.pVeh = pNewVeh;
+	if(slot.pVeh)
+		slot.pVeh->RegisterReference((CEntity**)&slot.pVeh);
+}
+
+static void
+ClearAceRuntimeSlot(CVehicle *pVeh)
+{
+	if(!pVeh)
+		return;
+	for(int32 i = 0; i < MAX_ACE_RUNTIME_SLOTS; i++){
+		if(s_aAceRuntimeSlots[i].pVeh == pVeh){
+			SetAceSlotVehicle(s_aAceRuntimeSlots[i], nil);
+			s_aAceRuntimeSlots[i].fThrottle = 0.0f;
+			s_aAceRuntimeSlots[i].fAirbrakeDeploy = 0.0f;
+			s_aAceRuntimeSlots[i].nLastAccessFrame = 0;
+		}
+	}
+}
+
+static const CAceRuntimeSlot *
+FindAceRuntimeSlot(const CVehicle *pVeh)
+{
+	if(!pVeh)
+		return nil;
+	for(int32 i = 0; i < MAX_ACE_RUNTIME_SLOTS; i++){
+		if(s_aAceRuntimeSlots[i].pVeh == pVeh)
+			return &s_aAceRuntimeSlots[i];
+	}
+	return nil;
+}
+
 static CAceRuntimeSlot *
-GetOrAllocAceRuntimeSlot(const CVehicle *pVeh, bool bCreate, float fDefaultThrottle)
+GetOrAllocAceRuntimeSlot(CVehicle *pVeh, float fDefaultThrottle)
 {
 	if(!pVeh)
 		return nil;
@@ -900,9 +947,9 @@ GetOrAllocAceRuntimeSlot(const CVehicle *pVeh, bool bCreate, float fDefaultThrot
 	for(int32 i = 0; i < MAX_ACE_RUNTIME_SLOTS; i++){
 		// Reclaim slots whose CVehicle pointer is no longer valid or wrecked
 		if(s_aAceRuntimeSlots[i].pVeh != nil && s_aAceRuntimeSlots[i].pVeh != pVeh){
-			CVehicle *pSlotVeh = (CVehicle*)s_aAceRuntimeSlots[i].pVeh;
+			CVehicle *pSlotVeh = s_aAceRuntimeSlots[i].pVeh;
 			if(!IsVehiclePointerValid(pSlotVeh) || pSlotVeh->GetStatus() == STATUS_WRECKED){
-				s_aAceRuntimeSlots[i].pVeh = nil;
+				SetAceSlotVehicle(s_aAceRuntimeSlots[i], nil);
 				s_aAceRuntimeSlots[i].fThrottle = 0.0f;
 				s_aAceRuntimeSlots[i].fAirbrakeDeploy = 0.0f;
 				s_aAceRuntimeSlots[i].nLastAccessFrame = 0;
@@ -922,11 +969,8 @@ GetOrAllocAceRuntimeSlot(const CVehicle *pVeh, bool bCreate, float fDefaultThrot
 		}
 	}
 
-	if(!bCreate)
-		return nil;
-
 	int32 targetIdx = (emptyIdx >= 0) ? emptyIdx : oldestIdx;
-	s_aAceRuntimeSlots[targetIdx].pVeh = pVeh;
+	SetAceSlotVehicle(s_aAceRuntimeSlots[targetIdx], pVeh);
 	s_aAceRuntimeSlots[targetIdx].fThrottle = fDefaultThrottle;
 	s_aAceRuntimeSlots[targetIdx].fAirbrakeDeploy = 0.0f;
 	s_aAceRuntimeSlots[targetIdx].nLastAccessFrame = curFrame;
@@ -940,7 +984,7 @@ CVehicle::GetAceCombatThrottle(const CVehicle *pVeh)
 		return 0.0f;
 	if(!pVeh->pDriver)
 		return 0.12f;
-	CAceRuntimeSlot *pSlot = GetOrAllocAceRuntimeSlot(pVeh, false, 0.35f);
+	const CAceRuntimeSlot *pSlot = FindAceRuntimeSlot(pVeh);
 	if(pSlot)
 		return pSlot->fThrottle;
 	const CAircraftSpec *spec = GetAircraftSpec(pVeh);
@@ -952,13 +996,15 @@ CVehicle::GetAceCombatAirbrake(const CVehicle *pVeh)
 {
 	if(!pVeh || pVeh->GetStatus() == STATUS_WRECKED)
 		return 0.0f;
-	CAceRuntimeSlot *pSlot = GetOrAllocAceRuntimeSlot(pVeh, false, 0.0f);
+	const CAceRuntimeSlot *pSlot = FindAceRuntimeSlot(pVeh);
 	return pSlot ? pSlot->fAirbrakeDeploy : 0.0f;
 }
 
 void
 CVehicle::ResetAceCombatState(void)
 {
+	for(int32 i = 0; i < MAX_ACE_RUNTIME_SLOTS; i++)
+		SetAceSlotVehicle(s_aAceRuntimeSlots[i], nil);
 	memset(s_aAceRuntimeSlots, 0, sizeof(s_aAceRuntimeSlots));
 }
 
@@ -1025,7 +1071,7 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 	}
 
 	// Per-vehicle persistent flight state (16-slot external table, zero CVehicle struct overhead)
-	CAceRuntimeSlot *pSlot = GetOrAllocAceRuntimeSlot(pVeh, true, spec->fIdleThrottle);
+	CAceRuntimeSlot *pSlot = GetOrAllocAceRuntimeSlot(pVeh, spec->fIdleThrottle);
 	float &fAceThrottle = pSlot->fThrottle;
 	float &fAirbrakeDeploy = pSlot->fAirbrakeDeploy;
 	fAirbrakeDeploy += (fBrakeInput - fAirbrakeDeploy) * (1.0f - Pow(0.75f, dt));

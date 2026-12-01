@@ -3581,7 +3581,14 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 		{
 			const CAircraftSpec *pShotSpec = CVehicle::GetAircraftSpec(params.m_pVehicle);
 			if (pShotSpec && (pShotSpec->bHasMissiles || pShotSpec->bHasGun)) {
-				bool bGunShot = pShotSpec->bHasGun && (!pShotSpec->bHasMissiles || Pads[0].GetHandBrake() != 0);
+				float shotTag = m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i];
+				bool bGunShot;
+				if (shotTag > 1.5f)
+					bGunShot = true;
+				else if (shotTag > 0.5f)
+					bGunShot = false;
+				else
+					bGunShot = pShotSpec->bHasGun && (!pShotSpec->bHasMissiles || Pads[0].GetHandBrake() != 0);
 				m_sQueueSample.m_nSampleIndex = bGunShot ? SFX_M60_LEFT : SFX_ROCKET_LEFT;
 				m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 				maxDist = SQR(VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST);

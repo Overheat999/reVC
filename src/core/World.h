@@ -75,7 +75,7 @@ public:
 	static void Add(CEntity *entity);
 
 #ifdef EXTENDED_AIRSPACE
-	static CSector *GetSector(int x, int y) { if (x < 0 || y < 0 || x > NUMSECTORS_X - 1 || y > NUMSECTORS_Y - 1) return &ms_aSectors[0][0]; return &ms_aSectors[y][x]; }
+	static CSector *GetSector(int x, int y) { return &ms_aSectors[Clamp(y, 0, NUMSECTORS_Y - 1)][Clamp(x, 0, NUMSECTORS_X - 1)]; }
 #else
 	static CSector *GetSector(int x, int y) { if (x > NUMSECTORS_X - 1 || y > NUMSECTORS_Y - 1) return &ms_aSectors[0][0]; return &ms_aSectors[y][x]; }
 #endif
