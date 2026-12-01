@@ -2161,6 +2161,7 @@ ClearFcsTargetState(CFighterFCSState &fcs)
 	fcs.m_fSmoothLatG = 0.0f;
 	fcs.m_nHighGMs = 0;
 	fcs.m_bManualTarget = false;
+	fcs.m_nLastCycleMs = 0;
 	fcs.m_nHoldGraceStartMs = 0;
 }
 
@@ -2295,11 +2296,17 @@ CFighterMissiles::CycleTarget(CVehicle *pFighter)
 		}
 	}
 
+	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+	bool bRapidCycling = s_fcs.m_bManualTarget &&
+		(nowMs >= s_fcs.m_nLastCycleMs) &&
+		(nowMs - s_fcs.m_nLastCycleMs < 2000);
+	s_fcs.m_nLastCycleMs = nowMs;
+
 	int32 nextIdx = 0;
 	if(curIdx < 0){
 		nextIdx = 0;
-	}else if(curIdx > 0 && cands[curIdx].dot < 0.35f && cands[0].dot > 0.65f){
-		// Prioritize new threat directly ahead if currently holding an off-axis target
+	}else if(!bRapidCycling && curIdx > 0 && cands[curIdx].dot < 0.35f && cands[0].dot > 0.65f){
+		// Prioritize new threat directly ahead on fresh or post-maneuver lock switch
 		nextIdx = 0;
 	}else{
 		nextIdx = (curIdx + 1) % nCands;
@@ -2774,12 +2781,13 @@ CFighterMissiles::Update(void)
 								m.m_nBreakLockMs = 0;
 							}
 						}
+						if(m.m_bHoming){
+							m.m_vecPrevLosDir = losDir;
+							m.m_bHasPrevSeeker = true;
+						}
 					}
 
 					if(m.m_bHoming){
-						m.m_vecPrevLosDir = losDir;
-						m.m_bHasPrevSeeker = true;
-
 						// Lead-pursuit interception with finite turn-rate guidance
 						float missileSpeedMps = m.m_fSpeed * 50.0f;
 						CVector missileVelMps = m.m_fwd * missileSpeedMps;

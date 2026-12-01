@@ -58,9 +58,6 @@ ConfigureDefaultSlots(CAirUnitSlot *aSlots)
 	aSlots[0].m_profile.m_szHudTag = "SKM";
 }
 
-static void
-FreePatrolPath(void);
-
 template<typename T>
 static inline void
 SetAirUnitEntityRef(T *&slotPtr, T *newPtr)

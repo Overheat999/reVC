@@ -309,6 +309,7 @@ struct CFighterFCSState
 	bool m_bManualTarget;
 	float m_fSmoothLatG;
 	uint32 m_nHighGMs;
+	uint32 m_nLastCycleMs;
 	uint32 m_nHoldGraceStartMs;
 	uint32 m_nLastToneMs;
 	uint32 m_nLastUpdateFrame;
