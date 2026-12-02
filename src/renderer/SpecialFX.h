@@ -355,11 +355,16 @@ struct CFighterMissile
 	float m_fSeekerFovDeg;
 	float m_fMaxTurnRateDegS;
 	uint32 m_nBreakLockMs;
+	bool m_bDecoyed;
+	CVector m_vecDecoyPos;
+	uint32 m_nNextFlareCheckMs;
+	bool m_bAllowPlayerTarget;
 #endif
 };
 
 class CFighterMissiles
 {
+	friend class CFighterRWR;
 	static CFighterMissile aMissiles[MAX_FIGHTER_MISSILES];
 	static CFighterLauncherSlot aLaunchers[MAX_FIGHTER_LAUNCHERS];
 	static CFighterLauncherSlot *GetOrAllocLauncherSlot(CVehicle *pVeh);
@@ -375,7 +380,8 @@ public:
 	static void MarkPylonFired(CVehicle *pVeh, int32 pylonIdx, uint32 nowMs, int32 nPylons);
 	static void GetLauncherHudStatus(CVehicle *pVeh, int32 nPylons, bool *pOutReady, float *pOutProgress);
 #ifdef ACE_COMBAT_MISSILE_FCS
-	static bool IsValidAirTarget(CVehicle *pTarget);
+	static bool IsValidAirTarget(CVehicle *pTarget, bool bAllowPlayer = false);
+	static bool IsTargetThreatenedByPlayer(const CVehicle *pTargetVeh);
 	static void ResetFCS(void);
 	static void UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded);
 	static bool CycleTarget(CVehicle *pFighter);
@@ -384,13 +390,84 @@ public:
 		CVector *pOutTargetPos, float *pOutDist, float *pOutProgress, const char **pOutTag = nil);
 	static int32 GetSecondaryRadarTargets(CVehicle *pFighter, CVector *pOutPositions, int32 maxOut);
 	static void Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
-		float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed, CVehicle *pTarget = nil);
+		float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed, CVehicle *pTarget = nil,
+		float overrideMissileSpeed = 0.0f, float overrideTurnRateDegS = 0.0f, float overrideSeekerFovDeg = 0.0f);
 #else
 	static void Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
 		float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed);
 #endif
 	static void Update(void);
 	static void Render(void);
+};
+
+#define MAX_ACTIVE_FLARES    64
+#define FLARE_TRAIL_PTS      8
+
+struct CFighterFlarePellet
+{
+	bool      m_bActive;
+	CVehicle *m_pOwnerVeh;
+	CVector   m_pos;
+	CVector   m_prevPos;
+	CVector   m_vel;
+	CVector   m_trail[FLARE_TRAIL_PTS];
+	int32     m_nTrailCount;
+	uint32    m_nSpawnMs;
+	uint32    m_nLifeMs;
+	uint32    m_nLastTrailMs;
+	float     m_fPhaseSeed;
+};
+
+struct CFighterFlareDispenser
+{
+	CVehicle *m_pVeh;
+	int32     m_nSalvosLeft;
+	bool      m_bReloading;
+	uint32    m_nReloadStartMs;
+	uint32    m_nLastTriggerMs;
+	int32     m_nBurstPairsRemaining;
+	uint32    m_nNextPairMs;
+};
+
+class CFighterFlares
+{
+	static CFighterFlarePellet    aPellets[MAX_ACTIVE_FLARES];
+	static CFighterFlareDispenser s_playerDisp;
+	static void EmitFlarePair(CVehicle *pVeh, bool bPlayAudio);
+public:
+	static void Init(void);
+	static void Shutdown(void);
+	static void Update(void);
+	static void Render(void);
+
+	static bool TryTriggerPlayerSalvo(CVehicle *pVeh, int32 maxSalvos, uint32 reloadMs, uint32 cooldownMs);
+	static void SpawnAiBurst(CVehicle *pAiVeh);
+	static void GetHudStatus(CVehicle *pVeh, int32 maxSalvos, uint32 reloadMs,
+		int32 *pOutSalvos, bool *pOutReloading, float *pOutReloadProg);
+	static bool TrySeduceMissile(CVehicle *pTargetVeh, const CVector &mslPos, const CVector &mslFwd,
+		float seekerFovDeg, float targetAfterburner01, float targetLatG, CVector *pOutDecoyPos);
+	static void UpdateTrackedDecoy(CVector &inOutDecoyPos);
+	static bool TestMissileSegmentNearFlare(const CVector &p0, const CVector &p1, const CVector &decoyPos, float fuseRadius);
+};
+
+enum eFighterRwrLevel
+{
+	FIGHTER_RWR_NONE = 0,
+	FIGHTER_RWR_LOCKED = 1,
+	FIGHTER_RWR_MISSILE = 2
+};
+
+class CFighterRWR
+{
+public:
+	static void Init(void);
+	static void Reset(void);
+	static void NotifyEnemyRadarLock(CVehicle *pAttacker, float lockProgress01);
+	static void Update(void);
+	static eFighterRwrLevel GetHudThreat(CVehicle *pPlayerVeh, CVector *pOutThreatPos,
+		float *pOutDist, float *pOutUrgency01, int32 *pOutIncomingCount = nil);
+	static void ConsumeAudioTriggers(int32 *pOutLevel, float *pOutUrgency01,
+		bool *pOutVoiceLock, bool *pOutVoiceMissile);
 };
 #endif
 

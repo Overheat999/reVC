@@ -110,6 +110,7 @@ struct CAircraftSpec
 	int16 nModelId;           // Resolved vehicle model index (MI_FIGHTER, MI_SKIMMER, etc.)
 	bool bIsJet;              // True = turbofan/turbojet, False = piston/turboprop
 	bool bInstantEntry;       // True = warp directly in/out of cockpit without enter/exit animation
+	float fExplosionDamageScale; // Incoming explosion/rocket damage multiplier (1.0 = normal, 0.20 = ~4 rockets to catch fire)
 
 	// --- Surface (Runway / Water) & Landing Gear ---
 	float fGroundSpoolRate;   // Engine throttle spool-up rate on runway/water
@@ -173,6 +174,16 @@ struct CAircraftSpec
 	CVector vecGunOffset;       // Local cannon muzzle position
 	char szGunLoopAudioWav[64]; // Looping rotary cannon WAV path
 	char szGunEndAudioWav[64];  // Trigger-release barrel spin-down WAV path
+	bool bHasRwr;               // True = RWR threat tone/voice & HUD warnings enabled
+	bool bHasFlares;            // True = AN/ALE-47 IR flare countermeasures enabled
+	int32 nFlareSalvos;         // Salvo charges before reload (default 6)
+	uint32 nFlareReloadMs;      // Reload time when empty (default 12000 ms)
+	uint32 nFlareCooldownMs;    // Min cooldown between salvos (default 2200 ms)
+	char szRwrLockWav[64];      // RWR STT lock loop WAV
+	char szRwrMissileWav[64];   // RWR missile launch loop WAV
+	char szRwrVoiceLockWav[64]; // Bitchin' Betty radar lock callout WAV
+	char szRwrVoiceMissileWav[64]; // Bitchin' Betty missile launch callout WAV
+	char szFlareAudioWav[64];   // Flare cartridge dispense WAV
 
 	// --- Jet Exhaust VFX, Audio & Chase Camera ---
 	bool bHasJetExhaust;        // True = render afterburner flame cone & heat haze
@@ -423,11 +434,14 @@ public:
 	static bool ReloadAircraftSpecs(void);
 	static const CAircraftSpec *GetAircraftSpec(const CVehicle *pVeh);
 	static const CAircraftSpec *GetAircraftSpecByModel(int32 modelId);
+	static bool IsFixedWingAircraft(const CVehicle *pVeh);
 	static bool IsAirborneAceCombatVehicle(const CVehicle *pVeh);
 	static float GetAceCombatThrottle(const CVehicle *pVeh);
+	static void SetAceCombatThrottle(CVehicle *pVeh, float throttle, float airbrake = 0.0f);
 	static float GetAceCombatAirbrake(const CVehicle *pVeh);
 	static void ResetAceCombatState(void);
 	void ProcessPlayerAircraftGun(const CAircraftSpec *pSpec);
+	void ProcessPlayerAircraftFlares(const CAircraftSpec *pSpec);
 #endif
 	bool DoBladeCollision(CVector pos, CMatrix &matrix, int16 rotorType, float radius, float damageMult);
 	bool BladeColSectorList(CPtrList &list, CColModel &rotorColModel, CMatrix &matrix, int16 rotorType, float damageMult);

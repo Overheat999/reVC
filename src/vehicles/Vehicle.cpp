@@ -378,10 +378,11 @@ PopulateBuiltinAircraftSpecs(void)
 #endif
 		s.bIsJet             = true;
 		s.bInstantEntry      = true;
+		s.fExplosionDamageScale = 0.20f; // 4 full-hit missiles (~1100*0.20*4=880 -> 120 HP) to catch fire
 
 		// Surface & Landing Gear (F-16 exact tuned benchmark)
 		s.fGroundSpoolRate   = 0.013f;
-		s.fGroundThrust      = 0.0048f;
+		s.fGroundThrust      = 0.0058f; // ~1.48 G runway thrust
 		s.fRotateSpeed       = 0.58f;   // ~104 km/h V_R
 		s.fTakeoffSpeed      = 0.95f;   // ~171 km/h V_LOF
 		s.fRotatePitchMult   = 0.85f;
@@ -399,7 +400,7 @@ PopulateBuiltinAircraftSpecs(void)
 
 		// Airborne Aerodynamics & 6-DOF Flight Control (decoupled from CPhysical::ApplyAirResistance)
 		s.fMaxAirSpeed       = 2.42f;   // ~435.6 km/h level full-AB top speed
-		s.fThrustAccel       = 0.0220f; // 180 -> 410 km/h in ~2.55s
+		s.fThrustAccel       = 0.0115f; // ~2.93 G full-AB thrust (171->410 km/h in ~4-5s)
 		s.fCruiseSpeed       = 0.95f;   // ~171 km/h
 		s.fStallSpeed        = 0.65f;   // ~117 km/h
 		s.fRollRate          = 0.035f;  // ~100 deg/s
@@ -409,10 +410,10 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fPitchDamping      = 0.80f;
 		s.fYawDamping        = 0.86f;
 		s.fVelAlignRate      = 0.048f;
-		s.fInducedDrag       = 0.0080f;
-		s.fClimbPenalty      = 0.0120f; // ~131 km/h 90-deg climb, ~260 km/h 45-deg climb
-		s.fAirbrakeQuad      = 0.0036f; // 435 -> 180 km/h in ~1.78s
-		s.fAirbrakeBase      = 0.0010f;
+		s.fInducedDrag       = 0.0058f;
+		s.fClimbPenalty      = 0.0023f; // ~141 km/h 90-deg climb, ~264 km/h 45-deg climb
+		s.fAirbrakeQuad      = 0.0032f;
+		s.fAirbrakeBase      = 0.0009f;
 		s.fIdleThrottle      = 0.16f;   // ~174 km/h level idle cruise (v_max * sqrt(0.16))
 		s.fIdleDecay         = 0.0060f;
 		s.fMaxAltitude       = 5000.0f;
@@ -437,12 +438,22 @@ PopulateBuiltinAircraftSpecs(void)
 		s.nGunFireIntervalMs = 30;
 		s.nGunWeaponType     = WEAPONTYPE_HELICANNON;
 		s.fGunRange          = 300.0f;
-		s.fGunDamage         = 25.0f;
+		s.fGunDamage         = 135.0f;
 		s.nGunMaxAmmo        = 500;
 		s.nGunReloadMs       = 15000;
 		s.vecGunOffset       = CVector(-0.68f, -0.62f, -0.22f);
 		strncpy(s.szGunLoopAudioWav, "audio/jet_vulcan_loop.wav", sizeof(s.szGunLoopAudioWav) - 1);
 		strncpy(s.szGunEndAudioWav, "audio/jet_vulcan_end.wav", sizeof(s.szGunEndAudioWav) - 1);
+		s.bHasRwr            = true;
+		s.bHasFlares         = true;
+		s.nFlareSalvos       = 4;
+		s.nFlareReloadMs     = 45000;
+		s.nFlareCooldownMs   = 2200;
+		strncpy(s.szRwrLockWav, "audio/rwr_lock_loop.wav", sizeof(s.szRwrLockWav) - 1);
+		strncpy(s.szRwrMissileWav, "audio/rwr_missile_loop.wav", sizeof(s.szRwrMissileWav) - 1);
+		strncpy(s.szRwrVoiceLockWav, "audio/rwr_voice_lock.wav", sizeof(s.szRwrVoiceLockWav) - 1);
+		strncpy(s.szRwrVoiceMissileWav, "audio/rwr_voice_missile.wav", sizeof(s.szRwrVoiceMissileWav) - 1);
+		strncpy(s.szFlareAudioWav, "audio/jet_flare_dispense.wav", sizeof(s.szFlareAudioWav) - 1);
 
 		// Jet Exhaust VFX, Audio & Chase Camera - builtin F-16 baseline matching DATA/AIRCRAFT.CFG
 		s.bHasJetExhaust     = true;
@@ -469,44 +480,45 @@ PopulateBuiltinAircraftSpecs(void)
 		s.nModelId           = MI_SKIMMER;
 		s.bIsJet             = false;
 		s.bInstantEntry      = false;
+		s.fExplosionDamageScale = 1.0f;
 
 		// Surface (Water Float Step & Rudder)
-		s.fGroundSpoolRate   = 0.026f;
-		s.fGroundThrust      = 0.0165f; // Overcomes Seaplane water drag cleanly for takeoff
-		s.fRotateSpeed       = 0.34f;   // ~61 km/h step unstick
-		s.fTakeoffSpeed      = 0.44f;   // ~79 km/h water liftoff
-		s.fRotatePitchMult   = 1.15f;
-		s.fTaxiSpeedCutoff   = 0.30f;
+		s.fGroundSpoolRate   = 0.0060f;
+		s.fGroundThrust      = 0.0075f; // Measured floatplane water accel (~0.25-1.0G net vs aquaplaning)
+		s.fRotateSpeed       = 0.28f;   // ~50 km/h step unstick
+		s.fTakeoffSpeed      = 0.36f;   // ~65 km/h water liftoff
+		s.fRotatePitchMult   = 1.12f;
+		s.fTaxiSpeedCutoff   = 0.28f;
 		s.fTaxiWheelMult     = 0.40f;
-		s.fMaxReverseSpeed   = 0.050f;
+		s.fMaxReverseSpeed   = 0.045f;
 		s.fReverseWheelMult  = 0.30f;
 		s.fLowSpeedSteerDeg  = 28.0f;
 		s.fHighSpeedSteerDeg = 5.0f;
 		s.fSteerTaperStart   = 0.10f;
-		s.fSteerTaperEnd     = 0.42f;
+		s.fSteerTaperEnd     = 0.36f;
 		s.fSurfaceYawMult    = 2.6f;    // Dual water rudders
 		s.bDisableHandbrake  = false;
 		s.bTwoStageTakeoff   = true;
 
 		// Airborne Aerodynamics & 6-DOF Flight Control
-		s.fMaxAirSpeed       = 1.32f;   // ~238 km/h (~54.5% of F-16)
-		s.fThrustAccel       = 0.0110f; // Half of F-16 acceleration
-		s.fCruiseSpeed       = 0.54f;   // ~97 km/h full wing lift
-		s.fStallSpeed        = 0.33f;   // ~59 km/h high-lift bush wing stall
-		s.fRollRate          = 0.020f;  // ~57 deg/s docile high-aspect wing roll
-		s.fPitchRate         = 0.0115f; // ~33 deg/s smooth elevator pitch
-		s.fYawRate           = 0.0042f; // ~12 deg/s strong propwash rudder authority
-		s.fRollDamping       = 0.82f;
-		s.fPitchDamping      = 0.80f;
-		s.fYawDamping        = 0.82f;
-		s.fVelAlignRate      = 0.065f;  // Straight wing tracks AoA cleanly
-		s.fInducedDrag       = 0.0055f;
-		s.fClimbPenalty      = 0.0068f; // Cannot sustain vertical climb like F-16
-		s.fAirbrakeQuad      = 0.0042f;
-		s.fAirbrakeBase      = 0.0012f;
-		s.fIdleThrottle      = 0.18f;   // ~101 km/h level idle cruise (v_max * sqrt(0.18))
+		s.fMaxAirSpeed       = 1.05f;   // ~189 km/h (~43% of F-16, realistic floatplane drag)
+		s.fThrustAccel       = 0.0036f; // ~0.92 G piston prop thrust
+		s.fCruiseSpeed       = 0.48f;   // ~86 km/h full wing lift
+		s.fStallSpeed        = 0.30f;   // ~54 km/h high-lift bush wing stall
+		s.fRollRate          = 0.018f;  // ~52 deg/s docile high-aspect wing roll
+		s.fPitchRate         = 0.0105f; // ~30 deg/s smooth elevator pitch
+		s.fYawRate           = 0.0040f; // ~11.5 deg/s propwash rudder authority
+		s.fRollDamping       = 0.84f;
+		s.fPitchDamping      = 0.82f;
+		s.fYawDamping        = 0.84f;
+		s.fVelAlignRate      = 0.062f;  // Straight wing tracks AoA cleanly
+		s.fInducedDrag       = 0.0060f;
+		s.fClimbPenalty      = 0.0042f; // Cannot sustain steep vertical climb
+		s.fAirbrakeQuad      = 0.0048f;
+		s.fAirbrakeBase      = 0.0014f;
+		s.fIdleThrottle      = 0.13f;   // ~68 km/h level idle approach (v_max * sqrt(0.13))
 		s.fIdleDecay         = 0.0075f;
-		s.fMaxAltitude       = 1800.0f; // Unpressurized piston service ceiling
+		s.fMaxAltitude       = 1600.0f; // Unpressurized piston service ceiling
 
 		// Weapons & FCS (unarmed utility aircraft)
 		s.bHasMissiles       = false;
@@ -531,6 +543,16 @@ PopulateBuiltinAircraftSpecs(void)
 		s.vecGunOffset       = CVector(0.0f, 1.5f, 0.0f);
 		s.szGunLoopAudioWav[0] = '\0';
 		s.szGunEndAudioWav[0] = '\0';
+		s.bHasRwr            = false;
+		s.bHasFlares         = false;
+		s.nFlareSalvos       = 0;
+		s.nFlareReloadMs     = 45000;
+		s.nFlareCooldownMs   = 2200;
+		s.szRwrLockWav[0]    = '\0';
+		s.szRwrMissileWav[0] = '\0';
+		s.szRwrVoiceLockWav[0] = '\0';
+		s.szRwrVoiceMissileWav[0] = '\0';
+		s.szFlareAudioWav[0] = '\0';
 
 		// VFX, Audio & Chase Camera
 		s.bHasJetExhaust     = false;
@@ -544,10 +566,10 @@ PopulateBuiltinAircraftSpecs(void)
 		s.bHasJetAudio       = false;
 		s.szCruiseAudioWav[0] = '\0';
 		s.szAfterburnerAudioWav[0] = '\0';
-		s.fVfxMaxSpeed       = 1.32f;
+		s.fVfxMaxSpeed       = 1.05f;
 		s.fCamRollCoupling   = 0.09f;
-		s.fCamFovMaxAdd      = 9.0f;
-		s.fCamSpeedPullback  = 1.3f;
+		s.fCamFovMaxAdd      = 8.0f;
+		s.fCamSpeedPullback  = 1.15f;
 	}
 
 	// 3. DODO (MI_DODO) - Light Land-Based Piston Trainer (Cessna 152/172 class)
@@ -557,9 +579,10 @@ PopulateBuiltinAircraftSpecs(void)
 		s_nNumAircraftSpecs++;
 		strncpy(s.szName, "DODO", sizeof(s.szName) - 1);
 		s.nModelId           = MI_DODO;
-		s.fGroundThrust      = 0.0070f;
-		s.fRotateSpeed       = 0.35f;   // ~63 km/h
-		s.fTakeoffSpeed      = 0.46f;   // ~83 km/h
+		s.fGroundSpoolRate   = 0.018f;
+		s.fGroundThrust      = 0.0050f;
+		s.fRotateSpeed       = 0.34f;   // ~61 km/h
+		s.fTakeoffSpeed      = 0.44f;   // ~79 km/h
 		s.fRotatePitchMult   = 0.90f;
 		s.fLowSpeedSteerDeg  = 30.0f;
 		s.fHighSpeedSteerDeg = 3.5f;
@@ -568,13 +591,16 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fSurfaceYawMult    = 2.0f;
 		s.bDisableHandbrake  = true;
 		s.bTwoStageTakeoff   = true;
-		s.fMaxAirSpeed       = 1.28f;   // ~230 km/h
+		s.fMaxAirSpeed       = 1.12f;   // ~202 km/h
+		s.fThrustAccel       = 0.0046f; // ~1.17 G light trainer thrust
 		s.fCruiseSpeed       = 0.50f;   // ~90 km/h
-		s.fStallSpeed        = 0.31f;   // ~56 km/h
-		s.fRollRate          = 0.022f;  // ~63 deg/s
-		s.fPitchRate         = 0.0120f; // ~34 deg/s
+		s.fStallSpeed        = 0.30f;   // ~54 km/h
+		s.fRollRate          = 0.020f;  // ~57 deg/s
+		s.fPitchRate         = 0.0115f; // ~33 deg/s
 		s.fYawRate           = 0.0040f;
-		s.fVfxMaxSpeed       = 1.28f;
+		s.fClimbPenalty      = 0.0048f;
+		s.fIdleThrottle      = 0.12f;   // ~70 km/h level idle approach
+		s.fVfxMaxSpeed       = 1.12f;
 	}
 
 	// 4. F18 (MI_F18) - F/A-18 Hornet Twin-Engine Carrier Multirole Fighter
@@ -589,14 +615,14 @@ PopulateBuiltinAircraftSpecs(void)
 		s.nModelId           = -1;
 #endif
 		// Carrier takeoff & low-speed envelope
-		s.fGroundThrust      = 0.0054f;
+		s.fGroundThrust      = 0.0062f; // ~1.58 G carrier deck thrust
 		s.fRotateSpeed       = 0.52f;   // ~94 km/h
 		s.fTakeoffSpeed      = 0.86f;   // ~155 km/h
 		s.fLowSpeedSteerDeg  = 36.0f;
 
 		// High-AoA pointing, lower top speed & slightly higher induced bleed than F-16
 		s.fMaxAirSpeed       = 2.28f;   // ~410 km/h
-		s.fThrustAccel       = 0.0208f;
+		s.fThrustAccel       = 0.0105f; // ~2.68 G twin-engine full-AB thrust
 		s.fCruiseSpeed       = 0.86f;   // ~155 km/h
 		s.fStallSpeed        = 0.55f;   // ~99 km/h
 		s.fRollRate          = 0.031f;  // ~89 deg/s
@@ -606,9 +632,9 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fPitchDamping      = 0.81f;
 		s.fYawDamping        = 0.85f;
 		s.fVelAlignRate      = 0.045f;
-		s.fInducedDrag       = 0.0092f;
-		s.fClimbPenalty      = 0.0130f;
-		s.fAirbrakeQuad      = 0.0041f;
+		s.fInducedDrag       = 0.0068f;
+		s.fClimbPenalty      = 0.0020f; // ~90 km/h 90-deg climb, ~230 km/h 45-deg climb
+		s.fAirbrakeQuad      = 0.0036f;
 
 		// Outer underwing missile pylons & upper-nose Vulcan cannon (CAR_WING_LR / CAR_WING_RR)
 		s.bIndependentMissiles = true;
@@ -717,6 +743,7 @@ ApplyAircraftSpecKeyValue(CAircraftSpec *s, const char *key, const char *val)
 
 	if(CGeneral::faststricmp(key, "bIsJet") == 0) s->bIsJet = bVal;
 	else if(CGeneral::faststricmp(key, "bInstantEntry") == 0) s->bInstantEntry = bVal;
+	else if(CGeneral::faststricmp(key, "fExplosionDamageScale") == 0) s->fExplosionDamageScale = Clamp(fVal, 0.0f, 10.0f);
 	else if(CGeneral::faststricmp(key, "fGroundSpoolRate") == 0) s->fGroundSpoolRate = fVal;
 	else if(CGeneral::faststricmp(key, "fGroundThrust") == 0) s->fGroundThrust = fVal;
 	else if(CGeneral::faststricmp(key, "fRotateSpeed") == 0) s->fRotateSpeed = fVal;
@@ -787,6 +814,31 @@ ApplyAircraftSpecKeyValue(CAircraftSpec *s, const char *key, const char *val)
 	else if(CGeneral::faststricmp(key, "szGunEndAudioWav") == 0){
 		memset(s->szGunEndAudioWav, 0, sizeof(s->szGunEndAudioWav));
 		strncpy(s->szGunEndAudioWav, val, sizeof(s->szGunEndAudioWav) - 1);
+	}
+	else if(CGeneral::faststricmp(key, "bHasRwr") == 0) s->bHasRwr = bVal;
+	else if(CGeneral::faststricmp(key, "bHasFlares") == 0) s->bHasFlares = bVal;
+	else if(CGeneral::faststricmp(key, "nFlareSalvos") == 0) s->nFlareSalvos = Max(1, atoi(val));
+	else if(CGeneral::faststricmp(key, "nFlareReloadMs") == 0) s->nFlareReloadMs = (uint32)Max(1000, atoi(val));
+	else if(CGeneral::faststricmp(key, "nFlareCooldownMs") == 0 || CGeneral::faststricmp(key, "fFlareCooldownMs") == 0) s->nFlareCooldownMs = (uint32)Max(400, atoi(val));
+	else if(CGeneral::faststricmp(key, "szRwrLockWav") == 0){
+		memset(s->szRwrLockWav, 0, sizeof(s->szRwrLockWav));
+		strncpy(s->szRwrLockWav, val, sizeof(s->szRwrLockWav) - 1);
+	}
+	else if(CGeneral::faststricmp(key, "szRwrMissileWav") == 0){
+		memset(s->szRwrMissileWav, 0, sizeof(s->szRwrMissileWav));
+		strncpy(s->szRwrMissileWav, val, sizeof(s->szRwrMissileWav) - 1);
+	}
+	else if(CGeneral::faststricmp(key, "szRwrVoiceLockWav") == 0){
+		memset(s->szRwrVoiceLockWav, 0, sizeof(s->szRwrVoiceLockWav));
+		strncpy(s->szRwrVoiceLockWav, val, sizeof(s->szRwrVoiceLockWav) - 1);
+	}
+	else if(CGeneral::faststricmp(key, "szRwrVoiceMissileWav") == 0){
+		memset(s->szRwrVoiceMissileWav, 0, sizeof(s->szRwrVoiceMissileWav));
+		strncpy(s->szRwrVoiceMissileWav, val, sizeof(s->szRwrVoiceMissileWav) - 1);
+	}
+	else if(CGeneral::faststricmp(key, "szFlareAudioWav") == 0){
+		memset(s->szFlareAudioWav, 0, sizeof(s->szFlareAudioWav));
+		strncpy(s->szFlareAudioWav, val, sizeof(s->szFlareAudioWav) - 1);
 	}
 	else if(CGeneral::faststricmp(key, "bHasJetExhaust") == 0) s->bHasJetExhaust = bVal;
 	else if(CGeneral::faststricmp(key, "nExhaustNozzles") == 0) s->nExhaustNozzles = (int8)Clamp(atoi(val), 0, 2);
@@ -902,6 +954,26 @@ CVehicle::GetAircraftSpec(const CVehicle *pVeh)
 }
 
 bool
+CVehicle::IsFixedWingAircraft(const CVehicle *pVeh)
+{
+	if(!pVeh || pVeh->GetStatus() == STATUS_WRECKED || pVeh->bIsDrowning)
+		return false;
+	int16 mi = pVeh->GetModelIndex();
+	if(mi == MI_RCBARON)
+		return false;
+	if(pVeh->m_vehType == VEHICLE_TYPE_HELI ||
+	   (pVeh->m_vehType == VEHICLE_TYPE_CAR && ((CAutomobile*)pVeh)->IsRealHeli()))
+		return false;
+#ifdef FIGHTER_PLANE
+	if(mi == MI_FIGHTER || mi == MI_F18)
+		return true;
+#endif
+	if(mi == MI_SKIMMER || mi == MI_DODO || ((CVehicle*)pVeh)->IsRealPlane())
+		return true;
+	return GetAircraftSpec(pVeh) != nil;
+}
+
+bool
 CVehicle::IsAirborneAceCombatVehicle(const CVehicle *pVeh)
 {
 	if(!pVeh)
@@ -965,6 +1037,24 @@ CVehicle::ProcessPlayerAircraftGun(const CAircraftSpec *pSpec)
 		m_nGunFiringTime += fireIntervalMs;
 		roundsThisStep++;
 	}
+}
+
+void
+CVehicle::ProcessPlayerAircraftFlares(const CAircraftSpec *pSpec)
+{
+#ifdef FIGHTER_MISSILES
+	if(!pSpec || !pSpec->bHasFlares || (GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE))
+		return;
+	CPad *pad = CPad::GetPad(0);
+	if(!pad->ArePlayerControlsDisabled() &&
+	   (pad->GetCharJustDown('X') ||
+	    pad->GetMouseX1JustDown() || pad->GetLeftShockJustDown())){
+		CFighterFlares::TryTriggerPlayerSalvo(this,
+			(pSpec->nFlareSalvos > 0) ? pSpec->nFlareSalvos : 4,
+			(pSpec->nFlareReloadMs > 0) ? pSpec->nFlareReloadMs : 45000,
+			(pSpec->nFlareCooldownMs > 0) ? pSpec->nFlareCooldownMs : 2200);
+	}
+#endif
 }
 
 static void
@@ -1062,6 +1152,18 @@ CVehicle::GetAceCombatThrottle(const CVehicle *pVeh)
 		return pSlot->fThrottle;
 	const CAircraftSpec *spec = GetAircraftSpec(pVeh);
 	return spec ? spec->fIdleThrottle : 0.16f;
+}
+
+void
+CVehicle::SetAceCombatThrottle(CVehicle *pVeh, float throttle, float airbrake)
+{
+	if(!pVeh)
+		return;
+	CAceRuntimeSlot *pSlot = GetOrAllocAceRuntimeSlot(pVeh, Clamp(throttle, 0.0f, 1.0f));
+	if(pSlot){
+		pSlot->fThrottle = Clamp(throttle, 0.0f, 1.0f);
+		pSlot->fAirbrakeDeploy = Clamp(airbrake, 0.0f, 1.0f);
+	}
 }
 
 float
@@ -2409,8 +2511,19 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 	}
 
 	if (m_fHealth > 0.0f) {
+		bool bAirUnitAdjusted = false;
 #ifdef AIR_UNIT_MANAGER
-		damage = CAirUnitMgr::AdjustIncomingDamage(this, weaponType, damage);
+		if (CAirUnitMgr::IsManagedVehicle(this)) {
+			damage = CAirUnitMgr::AdjustIncomingDamage(this, weaponType, damage);
+			bAirUnitAdjusted = true;
+		}
+#endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		if (!bAirUnitAdjusted && (weaponType == WEAPONTYPE_EXPLOSION || weaponType == WEAPONTYPE_ROCKET)) {
+			const CAircraftSpec *pDmgSpec = GetAircraftSpec(this);
+			if (pDmgSpec)
+				damage *= pDmgSpec->fExplosionDamageScale;
+		}
 #endif
 		if (VehicleCreatedBy == RANDOM_VEHICLE && pDriver &&
 			(GetStatus() == STATUS_SIMPLE || GetStatus() == STATUS_PHYSICS) &&

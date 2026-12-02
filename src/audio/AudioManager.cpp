@@ -596,6 +596,7 @@ cAudioManager::ServiceSoundEffects()
 	ProcessActiveQueues();
 #ifdef JET_ENGINE_SFX
 	ServiceJetEngineAudio();
+	ServiceJetRwrAudio();
 #endif
 #ifndef AUDIO_MSS
 	SampleManager.Service();

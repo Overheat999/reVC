@@ -1287,7 +1287,9 @@ void CHud::Draw()
 #endif
 
 #ifdef ACE_COMBAT_FLIGHT_MODEL
+				bool bDrewGun = false;
 				if (pHudSpec && pHudSpec->bHasGun) {
+					bDrewGun = true;
 					int32 gunAmmo = 0;
 					bool bGunReloading = false;
 					float gunReloadProg = 1.0f;
@@ -1325,6 +1327,48 @@ void CHud::Draw()
 					}
 					CFont::SetColor(hudCol);
 				}
+
+#ifdef FIGHTER_MISSILES
+				if (pHudSpec && pHudSpec->bHasFlares) {
+					int32 flrSalvos = 0;
+					bool bFlrReloading = false;
+					float flrProg = 1.0f;
+					int32 maxSalvos = (pHudSpec->nFlareSalvos > 0) ? pHudSpec->nFlareSalvos : 4;
+					uint32 flrReloadMs = (pHudSpec->nFlareReloadMs > 0) ? pHudSpec->nFlareReloadMs : 45000;
+					CFighterFlares::GetHudStatus(pFlightVeh, maxSalvos, flrReloadMs, &flrSalvos, &bFlrReloading, &flrProg);
+
+					float flrOffsetRows = 14.0f + (bDrewMissiles ? 12.0f : 0.0f) + (bDrewGun ? 12.0f : 0.0f);
+					float flrLblY = lblBotY + SCREEN_SCALE_Y(flrOffsetRows);
+					CFont::SetRightJustifyOff();
+					CFont::SetPropOn();
+					CFont::SetScale(SCREEN_SCALE_X(0.35f), SCREEN_SCALE_Y(0.66f));
+					CFont::SetColor(bFlrReloading ? CRGBA(255, 200, 70, 225) : hudCol);
+					AsciiToUnicode("FLR", wBuf);
+					CFont::PrintString(leftBoxL + SCREEN_SCALE_X(3.0f), flrLblY, wBuf);
+
+					if (bFlrReloading) {
+						float barX0 = leftBoxL + SCREEN_SCALE_X(28.0f);
+						float barFullW = SCREEN_SCALE_X(45.0f);
+						float barH = SCREEN_SCALE_Y(6.0f);
+						float barTop = flrLblY + SCREEN_SCALE_Y(3.0f);
+						CSprite2d::DrawRect(CRect(barX0 + shX, barTop + shY, barX0 + barFullW + shX, barTop + barH + shY), hudShadowCol);
+						CSprite2d::DrawRect(CRect(barX0, barTop, barX0 + barFullW, barTop + barH), hudBgCol);
+						if (flrProg > 0.01f)
+							CSprite2d::DrawRect(CRect(barX0, barTop, barX0 + barFullW * flrProg, barTop + barH), CRGBA(255, 200, 70, 185));
+					} else {
+						char flrBuf[16];
+						snprintf(flrBuf, sizeof(flrBuf), "%d", flrSalvos);
+						CFont::SetPropOff();
+						CFont::SetRightJustifyOn();
+						CFont::SetColor(flrSalvos <= 1 ? CRGBA(255, 200, 70, 230) : hudCol);
+						AsciiToUnicode(flrBuf, wBuf);
+						CFont::PrintString(leftBoxR - SCREEN_SCALE_X(3.0f), flrLblY, wBuf);
+						CFont::SetRightJustifyOff();
+						CFont::SetPropOn();
+					}
+					CFont::SetColor(hudCol);
+				}
+#endif
 #endif
 
 #ifdef ACE_COMBAT_MISSILE_FCS
@@ -1489,6 +1533,78 @@ void CHud::Draw()
 							CSprite2d::Draw2DPolygon(lX + shX, lY + shY, nX + shX, nY + shY,
 								tipX + shX, tipY + shY, rX + shX, rY + shY, hudShadowCol);
 							CSprite2d::Draw2DPolygon(lX, lY, nX, nY, tipX, tipY, rX, rY, tgtCol);
+						}
+					}
+				}
+#endif
+
+#ifdef FIGHTER_MISSILES
+				if (pHudSpec && pHudSpec->bHasRwr) {
+					CVector rwrPos(0.0f, 0.0f, 0.0f);
+					float rwrDist = 0.0f, rwrUrgency = 0.0f;
+					int32 incomingCount = 0;
+					eFighterRwrLevel rwrLv = CFighterRWR::GetHudThreat(pFlightVeh, &rwrPos, &rwrDist, &rwrUrgency, &incomingCount);
+					if (rwrLv != FIGHTER_RWR_NONE) {
+						uint32 nowMs = CTimer::GetTimeInMilliseconds();
+						uint32 blinkPeriod = (rwrLv == FIGHTER_RWR_MISSILE) ? (uint32)(150.0f - 75.0f * rwrUrgency) : 280u;
+						bool bBlinkOn = ((nowMs / Max(60u, blinkPeriod)) & 1) == 0;
+
+						CRGBA alertCol = (rwrLv == FIGHTER_RWR_MISSILE)
+							? (bBlinkOn ? CRGBA(255, 42, 36, 245) : CRGBA(255, 225, 210, 210))
+							: (bBlinkOn ? CRGBA(255, 195, 45, 235) : CRGBA(255, 195, 45, 125));
+
+						float cx = SCREEN_WIDTH * 0.5f;
+						float bannerY = SCREEN_SCALE_Y(64.0f);
+						float bw = SCREEN_SCALE_X(122.0f), bh = SCREEN_SCALE_Y(18.0f);
+						float borderY = SCREEN_SCALE_Y(1.5f);
+						CSprite2d::DrawRect(CRect(cx - bw, bannerY, cx + bw, bannerY + bh), CRGBA(20, 8, 8, 135));
+						CSprite2d::DrawRect(CRect(cx - bw, bannerY, cx + bw, bannerY + borderY), alertCol);
+						CSprite2d::DrawRect(CRect(cx - bw, bannerY + bh - borderY, cx + bw, bannerY + bh), alertCol);
+
+						char alertTxt[64];
+						wchar rwrWBuf[64];
+						if (rwrLv == FIGHTER_RWR_MISSILE) {
+							if (pHudSpec && pHudSpec->bHasFlares)
+								snprintf(alertTxt, sizeof(alertTxt), "MISSILE ALERT  %dM  [X] FLR", Max(0, (int32)(rwrDist + 0.5f)));
+							else
+								snprintf(alertTxt, sizeof(alertTxt), "MISSILE ALERT  %dM  EVADE!", Max(0, (int32)(rwrDist + 0.5f)));
+						} else {
+							snprintf(alertTxt, sizeof(alertTxt), "WARNING  RADAR LOCK");
+						}
+
+						CFont::SetRightJustifyOff();
+						CFont::SetCentreOn();
+						CFont::SetPropOn();
+						CFont::SetScale(SCREEN_SCALE_X(0.36f), SCREEN_SCALE_Y(0.68f));
+						CFont::SetColor(alertCol);
+						AsciiToUnicode(alertTxt, rwrWBuf);
+						CFont::PrintString(cx, bannerY + SCREEN_SCALE_Y(2.5f), rwrWBuf);
+						CFont::SetCentreOff();
+
+						RwV3d mScreen;
+						float mw = 0.0f, mh = 0.0f;
+						bool bFront = CSprite::CalcScreenCoors(rwrPos, &mScreen, &mw, &mh, false);
+						if (rwrLv == FIGHTER_RWR_MISSILE && bFront &&
+						    mScreen.x > SCREEN_SCALE_X(28.0f) && mScreen.x < SCREEN_WIDTH - SCREEN_SCALE_X(28.0f) &&
+						    mScreen.y > SCREEN_SCALE_Y(28.0f) && mScreen.y < SCREEN_HEIGHT - SCREEN_SCALE_Y(28.0f)) {
+							float dR = SCREEN_SCALE_X(9.0f);
+							CSprite2d::Draw2DPolygon(mScreen.x, mScreen.y - dR, mScreen.x + dR, mScreen.y,
+								mScreen.x - dR, mScreen.y, mScreen.x, mScreen.y + dR, CRGBA(255, 40, 35, bBlinkOn ? 220 : 95));
+						} else {
+							CVector rel = rwrPos - TheCamera.GetPosition();
+							float dx = DotProduct(rel, TheCamera.GetRight());
+							float dy = -DotProduct(rel, TheCamera.GetUp());
+							float dLen = Max(0.001f, Sqrt(dx * dx + dy * dy));
+							float ux = dx / dLen, uy = dy / dLen;
+							float px = -uy, py = ux;
+							float ax = cx + ux * (SCREEN_WIDTH * 0.24f);
+							float ay = (SCREEN_HEIGHT * 0.5f) + uy * (SCREEN_HEIGHT * 0.24f);
+							float tip = SCREEN_SCALE_X(12.0f), back = SCREEN_SCALE_X(8.0f), hw = SCREEN_SCALE_X(8.5f);
+							CSprite2d::Draw2DPolygon(
+								ax - ux * back - px * hw, ay - uy * back - py * hw,
+								ax - ux * SCREEN_SCALE_X(3.0f), ay - uy * SCREEN_SCALE_X(3.0f),
+								ax + ux * tip, ay + uy * tip,
+								ax - ux * back + px * hw, ay - uy * back + py * hw, alertCol);
 						}
 					}
 				}

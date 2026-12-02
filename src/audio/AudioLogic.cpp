@@ -152,6 +152,26 @@ cAudioManager::ServiceJetEngineAudio()
 		isInterior,
 		waterDamp);
 }
+
+void
+cAudioManager::ServiceJetRwrAudio()
+{
+#if defined(JET_ENGINE_SFX) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_FLIGHT_MODEL)
+	CVehicle *pPlayerVeh = FindVehicleOfPlayer();
+	const CAircraftSpec *pSpec = pPlayerVeh ? CVehicle::GetAircraftSpec(pPlayerVeh) : nil;
+	if (m_bIsPaused || !pPlayerVeh || !pSpec || !pSpec->bHasRwr || !CVehicle::IsFixedWingAircraft(pPlayerVeh)) {
+		SampleManager.StopJetRwrAudio();
+		return;
+	}
+	SampleManager.SetJetRwrAudioPaths(pSpec->szRwrLockWav, pSpec->szRwrMissileWav,
+		pSpec->szRwrVoiceLockWav, pSpec->szRwrVoiceMissileWav, pSpec->szFlareAudioWav);
+	int32 rwrLv = 0;
+	float urg01 = 0.0f;
+	bool bVoiceLock = false, bVoiceMsl = false;
+	CFighterRWR::ConsumeAudioTriggers(&rwrLv, &urg01, &bVoiceLock, &bVoiceMsl);
+	SampleManager.UpdateJetRwrAudio(rwrLv, urg01, bVoiceLock, bVoiceMsl);
+#endif
+}
 #endif
 
 void

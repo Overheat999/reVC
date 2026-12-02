@@ -46,6 +46,7 @@
 #include "AudioManager.h"
 #include "MusicManager.h"
 #include "Frontend.h"
+#include "General.h"
 #include "Timer.h"
 #ifdef AUDIO_OAL_USE_OPUS
 #include <opusfile.h>
@@ -1079,6 +1080,7 @@ cSampleManager::Initialise(void)
 #ifdef JET_ENGINE_SFX
 static void DestroyJetEngineAudio(bool resetTriedInit);
 static void DestroyJetCannonAudio(bool resetTriedInit);
+static void DestroyJetRwrAudio(bool resetTriedInit);
 #endif
 
 void
@@ -1119,6 +1121,8 @@ cSampleManager::Terminate(void)
 	DestroyJetEngineAudio(true);
 	StopJetCannonAudio(false);
 	DestroyJetCannonAudio(true);
+	StopJetRwrAudio();
+	DestroyJetRwrAudio(true);
 #endif
 	CChannel::DestroyChannels();
 	
@@ -2569,6 +2573,229 @@ cSampleManager::UpdateJetCannonAudio(bool isFiring, float speedNorm, float camRe
 	s_bVulcanTailInterior = isInteriorView ? TRUE : FALSE;
 	s_fVulcanTailWaterDamp = clampedWater;
 	s_bVulcanWasFiring = TRUE;
+}
+
+static ALuint s_alRwrLockBuf      = AL_NONE;
+static ALuint s_alRwrMissileBuf   = AL_NONE;
+static ALuint s_alVoiceLockBuf    = AL_NONE;
+static ALuint s_alVoiceMissileBuf = AL_NONE;
+static ALuint s_alFlareDispBuf    = AL_NONE;
+
+static ALuint s_alRwrToneSrc      = AL_NONE;
+static ALuint s_alRwrVoiceSrc     = AL_NONE;
+static ALuint s_alFlareDispSrc    = AL_NONE;
+static bool8  s_bRwrAudioTried    = FALSE;
+static bool8  s_bRwrAudioReady    = FALSE;
+static int32  s_nCurRwrToneMode   = 0; // 0 = off, 1 = lock loop, 2 = missile loop
+
+static char s_szRwrLockWav[64]         = "audio/rwr_lock_loop.wav";
+static char s_szRwrMissileWav[64]      = "audio/rwr_missile_loop.wav";
+static char s_szRwrVoiceLockWav[64]    = "audio/rwr_voice_lock.wav";
+static char s_szRwrVoiceMissileWav[64] = "audio/rwr_voice_missile.wav";
+static char s_szFlareAudioWav[64]      = "audio/jet_flare_dispense.wav";
+
+static void
+ReleaseJetRwrSource(ALuint &src)
+{
+	if (src != AL_NONE) {
+		alSourceStop(src);
+		alSourcei(src, AL_BUFFER, 0);
+		alDeleteSources(1, &src);
+		src = AL_NONE;
+	}
+}
+
+static void
+DestroyJetRwrAudio(bool resetTriedInit)
+{
+	ReleaseJetRwrSource(s_alRwrToneSrc);
+	ReleaseJetRwrSource(s_alRwrVoiceSrc);
+	ReleaseJetRwrSource(s_alFlareDispSrc);
+	ALuint *bufs[5] = { &s_alRwrLockBuf, &s_alRwrMissileBuf, &s_alVoiceLockBuf, &s_alVoiceMissileBuf, &s_alFlareDispBuf };
+	for (int32 i = 0; i < 5; i++) {
+		if (*bufs[i] != AL_NONE) {
+			alDeleteBuffers(1, bufs[i]);
+			*bufs[i] = AL_NONE;
+		}
+	}
+	s_bRwrAudioReady  = FALSE;
+	s_nCurRwrToneMode = 0;
+	if (resetTriedInit)
+		s_bRwrAudioTried = FALSE;
+}
+
+static bool8
+InitJetRwrAudio(void)
+{
+	if (s_bRwrAudioTried)
+		return s_bRwrAudioReady;
+	s_bRwrAudioTried = TRUE;
+
+	if (!_bSampmanInitialised || !ALDevice || !ALContext)
+		return FALSE;
+
+	LoadPcmWavToALBuffer(s_szRwrLockWav,         &s_alRwrLockBuf);
+	LoadPcmWavToALBuffer(s_szRwrMissileWav,      &s_alRwrMissileBuf);
+	LoadPcmWavToALBuffer(s_szRwrVoiceLockWav,    &s_alVoiceLockBuf);
+	LoadPcmWavToALBuffer(s_szRwrVoiceMissileWav, &s_alVoiceMissileBuf);
+	LoadPcmWavToALBuffer(s_szFlareAudioWav,      &s_alFlareDispBuf);
+
+	alGetError();
+	alGenSources(1, &s_alRwrToneSrc);
+	alGenSources(1, &s_alRwrVoiceSrc);
+	alGenSources(1, &s_alFlareDispSrc);
+	if (alGetError() != AL_NO_ERROR || s_alRwrToneSrc == AL_NONE || s_alRwrVoiceSrc == AL_NONE) {
+		DestroyJetRwrAudio(false);
+		return FALSE;
+	}
+
+	// Head-relative 2D cockpit headset sources (zero 3D attenuation)
+	ALuint headSrcs[3] = { s_alRwrToneSrc, s_alRwrVoiceSrc, s_alFlareDispSrc };
+	for (int32 i = 0; i < 3; i++) {
+		if (headSrcs[i] == AL_NONE)
+			continue;
+		alSourcei(headSrcs[i], AL_SOURCE_RELATIVE, AL_TRUE);
+		alSource3f(headSrcs[i], AL_POSITION, 0.0f, 0.0f, 0.0f);
+		alSourcef(headSrcs[i], AL_ROLLOFF_FACTOR, 0.0f);
+		alSourcef(headSrcs[i], AL_MAX_GAIN, 1.0f);
+		alSourcef(headSrcs[i], AL_GAIN, 0.0f);
+		alSourcef(headSrcs[i], AL_PITCH, 1.0f);
+	}
+	if (s_alFlareDispSrc != AL_NONE && s_alFlareDispBuf != AL_NONE) {
+		alSourcei(s_alFlareDispSrc, AL_BUFFER, (ALint)s_alFlareDispBuf);
+		alSourcei(s_alFlareDispSrc, AL_LOOPING, AL_FALSE);
+	}
+
+	s_bRwrAudioReady = TRUE;
+	return TRUE;
+}
+
+void
+cSampleManager::SetJetRwrAudioPaths(const char *lockWav, const char *missileWav,
+                                    const char *voiceLockWav, const char *voiceMissileWav, const char *flareWav)
+{
+	const char *wantLock     = (lockWav && lockWav[0]) ? lockWav : "audio/rwr_lock_loop.wav";
+	const char *wantMissile  = (missileWav && missileWav[0]) ? missileWav : "audio/rwr_missile_loop.wav";
+	const char *wantVLock    = (voiceLockWav && voiceLockWav[0]) ? voiceLockWav : "audio/rwr_voice_lock.wav";
+	const char *wantVMissile = (voiceMissileWav && voiceMissileWav[0]) ? voiceMissileWav : "audio/rwr_voice_missile.wav";
+	const char *wantFlare    = (flareWav && flareWav[0]) ? flareWav : "audio/jet_flare_dispense.wav";
+
+	if (strcmp(s_szRwrLockWav, wantLock) != 0 ||
+	    strcmp(s_szRwrMissileWav, wantMissile) != 0 ||
+	    strcmp(s_szRwrVoiceLockWav, wantVLock) != 0 ||
+	    strcmp(s_szRwrVoiceMissileWav, wantVMissile) != 0 ||
+	    strcmp(s_szFlareAudioWav, wantFlare) != 0) {
+		DestroyJetRwrAudio(true);
+		memset(s_szRwrLockWav, 0, sizeof(s_szRwrLockWav));
+		memset(s_szRwrMissileWav, 0, sizeof(s_szRwrMissileWav));
+		memset(s_szRwrVoiceLockWav, 0, sizeof(s_szRwrVoiceLockWav));
+		memset(s_szRwrVoiceMissileWav, 0, sizeof(s_szRwrVoiceMissileWav));
+		memset(s_szFlareAudioWav, 0, sizeof(s_szFlareAudioWav));
+		strncpy(s_szRwrLockWav, wantLock, sizeof(s_szRwrLockWav) - 1);
+		strncpy(s_szRwrMissileWav, wantMissile, sizeof(s_szRwrMissileWav) - 1);
+		strncpy(s_szRwrVoiceLockWav, wantVLock, sizeof(s_szRwrVoiceLockWav) - 1);
+		strncpy(s_szRwrVoiceMissileWav, wantVMissile, sizeof(s_szRwrVoiceMissileWav) - 1);
+		strncpy(s_szFlareAudioWav, wantFlare, sizeof(s_szFlareAudioWav) - 1);
+	}
+}
+
+void
+cSampleManager::StopJetRwrAudio(void)
+{
+	if (!s_bRwrAudioReady)
+		return;
+	if (s_alRwrToneSrc != AL_NONE)
+		alSourceStop(s_alRwrToneSrc);
+	if (s_alRwrVoiceSrc != AL_NONE)
+		alSourceStop(s_alRwrVoiceSrc);
+	s_nCurRwrToneMode = 0;
+}
+
+void
+cSampleManager::PlayJetFlareDispenseAudio(void)
+{
+	if (!_bSampmanInitialised || !InitJetRwrAudio())
+		return;
+	if (s_alFlareDispSrc == AL_NONE || s_alFlareDispBuf == AL_NONE)
+		return;
+	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
+	if (masterScale <= 0.005f)
+		return;
+	alSourceStop(s_alFlareDispSrc);
+	alSourcef(s_alFlareDispSrc, AL_GAIN, 0.90f * masterScale);
+	alSourcef(s_alFlareDispSrc, AL_PITCH, CGeneral::GetRandomNumberInRange(0.96f, 1.04f));
+	alSourcePlay(s_alFlareDispSrc);
+}
+
+void
+cSampleManager::UpdateJetRwrAudio(int32 threatLevel, float missileUrgency01, bool triggerLockVoice, bool triggerMissileVoice)
+{
+	if (threatLevel <= 0 && !triggerLockVoice && !triggerMissileVoice && s_nCurRwrToneMode == 0)
+		return;
+	if (!_bSampmanInitialised || !InitJetRwrAudio())
+		return;
+
+	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
+	if (masterScale <= 0.002f || threatLevel <= 0) {
+		if (s_alRwrToneSrc != AL_NONE && s_nCurRwrToneMode != 0)
+			alSourceStop(s_alRwrToneSrc);
+		s_nCurRwrToneMode = 0;
+		if (masterScale <= 0.002f)
+			return;
+	}
+
+	ALint voiceState = AL_STOPPED;
+	if (s_alRwrVoiceSrc != AL_NONE)
+		alGetSourcei(s_alRwrVoiceSrc, AL_SOURCE_STATE, &voiceState);
+
+	if (triggerMissileVoice && s_alVoiceMissileBuf != AL_NONE && s_alRwrVoiceSrc != AL_NONE) {
+		alSourceStop(s_alRwrVoiceSrc);
+		alSourcei(s_alRwrVoiceSrc, AL_BUFFER, (ALint)s_alVoiceMissileBuf);
+		alSourcei(s_alRwrVoiceSrc, AL_LOOPING, AL_FALSE);
+		alSourcef(s_alRwrVoiceSrc, AL_GAIN, 0.96f * masterScale);
+		alSourcef(s_alRwrVoiceSrc, AL_PITCH, 1.0f);
+		alSourcePlay(s_alRwrVoiceSrc);
+		voiceState = AL_PLAYING;
+	} else if (triggerLockVoice && voiceState != AL_PLAYING && s_alVoiceLockBuf != AL_NONE && s_alRwrVoiceSrc != AL_NONE) {
+		alSourceStop(s_alRwrVoiceSrc);
+		alSourcei(s_alRwrVoiceSrc, AL_BUFFER, (ALint)s_alVoiceLockBuf);
+		alSourcei(s_alRwrVoiceSrc, AL_LOOPING, AL_FALSE);
+		alSourcef(s_alRwrVoiceSrc, AL_GAIN, 0.92f * masterScale);
+		alSourcef(s_alRwrVoiceSrc, AL_PITCH, 1.0f);
+		alSourcePlay(s_alRwrVoiceSrc);
+		voiceState = AL_PLAYING;
+	}
+
+	float toneDuck = (voiceState == AL_PLAYING) ? 0.65f : 1.0f;
+
+	if (threatLevel == 2 && s_alRwrMissileBuf != AL_NONE) {
+		if (s_nCurRwrToneMode != 2) {
+			alSourceStop(s_alRwrToneSrc);
+			alSourcei(s_alRwrToneSrc, AL_BUFFER, (ALint)s_alRwrMissileBuf);
+			alSourcei(s_alRwrToneSrc, AL_LOOPING, AL_TRUE);
+			s_nCurRwrToneMode = 2;
+		}
+		float urg = Clamp(missileUrgency01, 0.0f, 1.0f);
+		alSourcef(s_alRwrToneSrc, AL_PITCH, 1.00f + 0.28f * urg);
+		alSourcef(s_alRwrToneSrc, AL_GAIN, (0.68f + 0.16f * urg) * toneDuck * masterScale);
+		ALint st = AL_INITIAL;
+		alGetSourcei(s_alRwrToneSrc, AL_SOURCE_STATE, &st);
+		if (st != AL_PLAYING)
+			alSourcePlay(s_alRwrToneSrc);
+	} else if (threatLevel == 1 && s_alRwrLockBuf != AL_NONE) {
+		if (s_nCurRwrToneMode != 1) {
+			alSourceStop(s_alRwrToneSrc);
+			alSourcei(s_alRwrToneSrc, AL_BUFFER, (ALint)s_alRwrLockBuf);
+			alSourcei(s_alRwrToneSrc, AL_LOOPING, AL_TRUE);
+			s_nCurRwrToneMode = 1;
+		}
+		alSourcef(s_alRwrToneSrc, AL_PITCH, 1.0f);
+		alSourcef(s_alRwrToneSrc, AL_GAIN, 0.56f * toneDuck * masterScale);
+		ALint st = AL_INITIAL;
+		alGetSourcei(s_alRwrToneSrc, AL_SOURCE_STATE, &st);
+		if (st != AL_PLAYING)
+			alSourcePlay(s_alRwrToneSrc);
+	}
 }
 #endif
 

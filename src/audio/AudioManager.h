@@ -378,6 +378,7 @@ public:
 #ifdef JET_ENGINE_SFX
 	void ResetJetEngineCandidate();
 	void ServiceJetEngineAudio();
+	void ServiceJetRwrAudio();
 #endif
 	bool8 ProcessCarHeli(cVehicleParams &params);
 	void ProcessRainOnVehicle(cVehicleParams &params);

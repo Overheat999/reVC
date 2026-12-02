@@ -8,8 +8,25 @@
 
 class CEntity;
 class CVehicle;
+class CAutomobile;
 class CBoat;
 class CPed;
+
+enum eFighterAiDifficulty
+{
+	AI_DIFF_NORMAL = 0, // Default for 6-star interceptors: fun & fair for regular players
+	AI_DIFF_HARD   = 1, // Challenging dogfight maneuvering & occasional defensive flares
+	AI_DIFF_ACE    = 2  // Ace-level lead pursuit, high-G break turns, frequent flares & agile missiles
+};
+
+enum eFighterAiTactic
+{
+	AI_TAC_INTERCEPT = 0,
+	AI_TAC_ATTACK,
+	AI_TAC_EXTEND,
+	AI_TAC_EVADE,
+	AI_TAC_DISENGAGE
+};
 
 enum eAirUnitRole
 {
@@ -31,6 +48,7 @@ enum eAirUnitSlotState
 struct CAirUnitProfile
 {
 	eAirUnitRole m_eRole;
+	eFighterAiDifficulty m_eAiDifficulty;
 	int32 m_nVehModelId;
 	int32 m_nPilotModelId;
 	int32 m_nPilotPedType;
@@ -56,6 +74,15 @@ struct CAirUnitSlot
 	uint32 m_nWreckTimeMs;
 	uint32 m_nRespawnReadyMs;
 	bool m_bPilotLost;
+	int32 m_nWingIndex;
+	eFighterAiTactic m_eTactic;
+	uint32 m_nTacticEndMs;
+	float m_fLockOnPlayerSec;
+	uint32 m_nLastMissileFireMs;
+	uint32 m_nLastFlareMs;
+	int32 m_nAiFlarePairsLeft;
+	uint32 m_nNextAiFlareMs;
+	int8 m_nEvadeSign;
 };
 
 class CAirUnitMgr
@@ -78,12 +105,15 @@ public:
 	static void Update(void);
 
 	static bool ProcessManagedBoatFlight(CBoat *pBoat);
+	static bool ProcessManagedFighterFlight(CAutomobile *pJet);
+	static void SetWantedDogfightEnabled(bool bEnabled);
+	static bool IsWantedDogfightEnabled(void);
 	static CVehicle *GetRenderableAirUnit(int32 slotIdx);
 
 	static bool IsManagedVehicle(const CVehicle *pVeh);
 	static bool IsLongRangeAirClump(const RpClump *pClump);
 	static bool IsTargetableVehicle(CVehicle *pVeh);
-	static bool TestRocketSegmentCollision(const CVector &p0, const CVector &p1, float proxRadius, CVector *pOutHit);
+	static bool TestRocketSegmentCollision(const CVector &p0, const CVector &p1, float proxRadius, CVector *pOutHit, const CEntity *pIgnore = nil);
 	static CVehicle *FindClosestGunSegmentHit(const CVector &p0, const CVector &p1, float grazeRadius, const CEntity *pShooter, CVector *pOutHit);
 	static void ApplyGunSegmentHit(CVehicle *pVeh, CEntity *pShooter, float damage, const CVector &hitPos);
 	static bool TestGunSegmentCollision(const CVector &p0, const CVector &p1, float grazeRadius, CEntity *pShooter, float damage, CVector *pOutHit);

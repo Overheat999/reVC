@@ -138,7 +138,7 @@ CPlane::CPlane(int32 id, uint8 CreatedBy)
 #endif
 	bIsVisible = true;
 	m_bHasBeenHit = false;
-	m_fHealth = (id == MI_AIRTRAIN) ? 1000.0f : 150.0f;
+	m_fHealth = (id == MI_AIRTRAIN) ? 5000.0f : 150.0f;
 	m_bIsDrugRunCesna = false;
 	m_bIsDropOffCesna = false;
 	m_bTempPlane = false;
@@ -214,7 +214,7 @@ CPlane::ProcessControl(void)
 			if(bCooldownDone &&
 			   (GetPosition() - TheCamera.GetPosition()).MagnitudeSqr2D() > SQR(1200.0f)){
 				m_bHasBeenHit = false;
-				m_fHealth = 1000.0f;
+				m_fHealth = 5000.0f;
 				bRenderScorched = false;
 				bIsVisible = true;
 				bUsesCollision = true;

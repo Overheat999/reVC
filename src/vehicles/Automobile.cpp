@@ -54,6 +54,9 @@
 #ifdef AERIAL_TARGETS_EXPANDED
 #include "Plane.h"
 #endif
+#ifdef AIR_UNIT_MANAGER
+#include "AirUnitMgr.h"
+#endif
 
 bool bAllCarCheat;
 
@@ -501,9 +504,17 @@ CAutomobile::ProcessControl(void)
 		return;
 
 	case STATUS_PHYSICS:
+#ifdef AIR_UNIT_MANAGER
+		if(!CAirUnitMgr::IsManagedVehicle(this)){
+			CCarAI::UpdateCarAI(this);
+			CCarCtrl::SteerAICarWithPhysics(this);
+			PlayHornIfNecessary();
+		}
+#else
 		CCarAI::UpdateCarAI(this);
 		CCarCtrl::SteerAICarWithPhysics(this);
 		PlayHornIfNecessary();
+#endif
 
 		if(bIsBeingCarJacked){
 			m_fGasPedal = 0.0f;
@@ -700,6 +711,24 @@ CAutomobile::ProcessControl(void)
 		}
 		break;
 	}
+
+#ifdef AIR_UNIT_MANAGER
+	if(CAirUnitMgr::ProcessManagedFighterFlight(this)){
+		if(m_fHealth < 250.0f && GetStatus() != STATUS_WRECKED){
+			CVector firePos = GetPosition();
+			CParticle::AddParticle(PARTICLE_CARFLAME, firePos,
+				CVector(0.0f, 0.0f, CGeneral::GetRandomNumberInRange(0.01125f, 0.09f)), nil, 0.63f);
+			CParticle::AddParticle(PARTICLE_CARFLAME_SMOKE, firePos, CVector(0.0f, 0.0f, 0.0f));
+			m_fFireBlowUpTimer += CTimer::GetTimeStepInMilliseconds();
+			if(m_fFireBlowUpTimer > 5000.0f)
+				BlowUpCar(m_pSetOnFireEntity);
+		}else{
+			m_fFireBlowUpTimer = 0.0f;
+		}
+		ProcessDelayedExplosion();
+		return;
+	}
+#endif
 
 	if(GetStatus() == STATUS_PHYSICS || GetStatus() == STATUS_SIMPLE)
 		if(AutoPilot.m_nCarMission == MISSION_HELI_FLYTOCOORS ||
@@ -1533,8 +1562,9 @@ CAutomobile::ProcessControl(void)
 #endif
 			}
 #endif
-			// Optional aircraft autocannon (enabled per aircraft in aircraft.cfg via bHasGun = 1)
+			// Optional aircraft autocannon & flare countermeasures (enabled per aircraft in aircraft.cfg)
 			ProcessPlayerAircraftGun(pFlySpec);
+			ProcessPlayerAircraftFlares(pFlySpec);
 		}else{
 #endif
 		bool isPlane = GetModelIndex() == MI_DODO || bAllDodosCheat;
@@ -5232,6 +5262,9 @@ CAutomobile::BlowUpCar(CEntity *culprit)
 		CExplosion::AddExplosion(this, culprit, EXPLOSION_CAR_QUICK, GetPosition(), 0);
 	else
 		CExplosion::AddExplosion(this, culprit, EXPLOSION_CAR, GetPosition(), 0);
+#ifdef AIR_UNIT_MANAGER
+	CAirUnitMgr::OnVehicleWrecked(this);
+#endif
 }
 
 bool

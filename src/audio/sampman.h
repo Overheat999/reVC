@@ -276,6 +276,10 @@ public:
 	void  SetJetCannonAudioPaths(const char *loopWav, const char *endWav);
 	void  UpdateJetCannonAudio(bool isFiring, float speedNorm, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp);
 	void  StopJetCannonAudio(bool playSpinDown);
+	void  SetJetRwrAudioPaths(const char *lockWav, const char *missileWav, const char *voiceLockWav, const char *voiceMissileWav, const char *flareWav);
+	void  UpdateJetRwrAudio(int32 threatLevel, float missileUrgency01, bool triggerLockVoice, bool triggerMissileVoice);
+	void  PlayJetFlareDispenseAudio(void);
+	void  StopJetRwrAudio(void);
 #else
 	inline void SetJetEngineAudioPaths(const char *, const char *) {}
 	inline void UpdateJetEngineAudio(float, float, float, float, float, float, float, bool, float) {}
@@ -283,6 +287,10 @@ public:
 	inline void SetJetCannonAudioPaths(const char *, const char *) {}
 	inline void UpdateJetCannonAudio(bool, float, float, float, float, bool, float) {}
 	inline void StopJetCannonAudio(bool) {}
+	inline void SetJetRwrAudioPaths(const char *, const char *, const char *, const char *, const char *) {}
+	inline void UpdateJetRwrAudio(int32, float, bool, bool) {}
+	inline void PlayJetFlareDispenseAudio(void) {}
+	inline void StopJetRwrAudio(void) {}
 #endif
 #endif
 };
