@@ -22,6 +22,7 @@
 #include "Weather.h"
 #include "Glass.h"
 #include "WaterCannon.h"
+#include "DistantCars.h"
 #include "SpecialFX.h"
 #include "Shadows.h"
 #include "Skidmarks.h"
@@ -81,7 +82,7 @@
 
 GlobalScene Scene;
 
-uint8 work_buff[55000];
+uint8 work_buff[131072];
 char gString[256];
 char gString2[512];
 wchar gUString[256];
@@ -1344,6 +1345,9 @@ if(gbRenderFadingInEntities)
 	// CWeather::AddSnow
 	CWaterCannons::Render();
 	CAntennas::Render();
+#ifdef EXTENDED_RENDER_DISTANCE
+	CDistantCars::Render();
+#endif
 	CSpecialFX::Render();
 	CRopes::Render();
 	CCoronas::Render();
@@ -1412,6 +1416,9 @@ RenderEffects(void)
 	PUSH_RENDERGROUP("RenderEffects");
 	CGlass::Render();
 	CWaterCannons::Render();
+#ifdef EXTENDED_RENDER_DISTANCE
+	CDistantCars::Render();
+#endif
 	CSpecialFX::Render();
 	CRopes::Render();
 	CShadows::RenderStaticShadows();

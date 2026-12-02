@@ -536,7 +536,11 @@ CMenuManager::CMenuManager()
 	DMAudio.SetEffectsMasterVolume(m_PrefsSfxVolume);
 
 #ifdef NO_ISLAND_LOADING
+#ifdef EXTENDED_RENDER_DISTANCE
+	m_PrefsIslandLoading = ISLAND_LOADING_HIGH;
+#else
 	m_PrefsIslandLoading = ISLAND_LOADING_LOW;
+#endif
 #endif
 
 #ifdef GAMEPAD_MENU

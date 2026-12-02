@@ -394,4 +394,47 @@ public:
 };
 #endif
 
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+#define MAX_VULCAN_TRACERS 64
+
+struct CFighterVulcanTracer
+{
+	bool    m_bActive;
+	bool    m_bJustSpawned;
+	CVector m_origin;
+	CVector m_dir;
+	CVector m_driftVel;
+	float   m_dist;
+	float   m_maxDist;
+	float   m_speed;
+	uint8   m_warmTint;
+};
+
+struct CFighterGunState
+{
+	CVehicle *m_pVeh;
+	int32     m_nAmmo;
+	bool      m_bReloading;
+	uint32    m_nReloadStartMs;
+	bool      m_bFiringNow;
+};
+
+class CFighterVulcanTracers
+{
+	static CFighterVulcanTracer aTracers[MAX_VULCAN_TRACERS];
+	static CFighterGunState     s_gunState;
+public:
+	static void Init(void);
+	static void Shutdown(void);
+	static void Spawn(const CVector &startPos, const CVector &endPos, const CVector &inheritVel);
+	static void Update(void);
+	static void Render(void);
+
+	static bool SyncAndConsumeRound(CVehicle *pVeh, int32 maxAmmo, uint32 reloadMs, bool wantConsume);
+	static void SetFiringActive(CVehicle *pVeh, bool active);
+	static bool IsFiringActive(const CVehicle *pVeh);
+	static void GetGunHudStatus(CVehicle *pVeh, int32 maxAmmo, uint32 reloadMs, int32 *pOutAmmo, bool *pOutReloading, float *pOutReloadProg);
+};
+#endif
+
 #endif // __GTA_SPECIALFX_H__

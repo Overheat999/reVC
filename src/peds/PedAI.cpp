@@ -3985,6 +3985,17 @@ CPed::SetEnterCar_AllClear(CVehicle *car, uint32 doorNode, uint32 doorFlag)
 		PedAnimAlignCB(0, this);
 		car->AutoPilot.m_nCruiseSpeed = 0;
 
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	} else if (CVehicle::GetAircraftSpec(car) && CVehicle::GetAircraftSpec(car)->bInstantEntry) {
+		RemoveWeaponWhenEnteringVehicle();
+		bIsInTheAir = false;
+		RpAnimBlendClumpSetBlendDeltas(GetClump(), ASSOC_PARTIAL, -1000.0f);
+		CWorld::Remove(this);
+		SetPosition(car->GetPosition());
+		CWorld::Add(this);
+		PedSetInCarCB(nil, this);
+		bVehExitWillBeInstant = true;
+#endif
 	} else {
 		if (m_vehDoor == CAR_DOOR_LF || m_vehDoor == CAR_DOOR_LR)
 			m_pVehicleAnim = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, zDiff > 4.4f ? ANIM_STD_CAR_ALIGNHI_DOOR_RHS : ANIM_STD_CAR_ALIGN_DOOR_RHS, 4.0f);
@@ -4377,6 +4388,24 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 			PositionPedOutOfCollision();
 			teleportNeeded = true;
 		}
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		if (!teleportNeeded && CVehicle::GetAircraftSpec(veh) && CVehicle::GetAircraftSpec(veh)->bInstantEntry) {
+			m_vehDoor = optedDoorNode;
+			if (veh->GetUp().z <= -0.8f) {
+				PositionPedOutOfCollision();
+			} else {
+				CVector exitPos = GetPositionToOpenCarDoor(veh, optedDoorNode);
+				CColPoint foundCol;
+				CEntity *foundEnt = nil;
+				if (CWorld::ProcessVerticalLine(exitPos, exitPos.z - 4.0f, foundCol, foundEnt, true, false, false, true, false, false, nil))
+					exitPos.z = FEET_OFFSET + foundCol.point.z;
+				CWorld::Remove(this);
+				SetPosition(exitPos);
+				CWorld::Add(this);
+			}
+			teleportNeeded = true;
+		}
+#endif
 
 		if (m_nPedState == PED_FLEE_POS) {
 			m_nLastPedState = PED_FLEE_POS;

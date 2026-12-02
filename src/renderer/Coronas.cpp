@@ -851,20 +851,22 @@ CEntity::ProcessLightsForEntity(void)
 			}
 
 			// Corona
-			if(lightOn)
+			if(lightOn || lightFlickering){
+				float lightDist = effect->light.dist;
+#ifdef EXTENDED_RENDER_DISTANCE
+				if(lightDist >= 60.0f || (effect->light.flags & LIGHTFLAG_LONG_DIST))
+					lightDist *= Clamp(TheCamera.LODDistMultiplier, 1.0f, 3.0f);
+#endif
 				CCoronas::RegisterCorona((uintptr)this + i,
-					effect->col.r, effect->col.g, effect->col.b, 255,
-					pos, effect->light.size, effect->light.dist,
+					lightOn ? effect->col.r : 0,
+					lightOn ? effect->col.g : 0,
+					lightOn ? effect->col.b : 0,
+					255,
+					pos, effect->light.size, lightDist,
 					effect->light.corona, effect->light.flareType, effect->light.roadReflection,
 					effect->light.flags&LIGHTFLAG_LOSCHECK, CCoronas::STREAK_OFF, 0.0f,
 					!!(effect->light.flags&LIGHTFLAG_LONG_DIST));
-			else if(lightFlickering)
-				CCoronas::RegisterCorona((uintptr)this + i,
-					0, 0, 0, 255,
-					pos, effect->light.size, effect->light.dist,
-					effect->light.corona, effect->light.flareType, effect->light.roadReflection,
-					effect->light.flags&LIGHTFLAG_LOSCHECK, CCoronas::STREAK_OFF, 0.0f,
-					!!(effect->light.flags&LIGHTFLAG_LONG_DIST));
+			}
 
 			// Pointlight
 			bool alreadyProcessedFog;

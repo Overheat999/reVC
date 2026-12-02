@@ -1284,6 +1284,45 @@ void CHud::Draw()
 				}
 #endif
 
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+				if (pHudSpec && pHudSpec->bHasGun) {
+					int32 gunAmmo = 0;
+					bool bGunReloading = false;
+					float gunReloadProg = 1.0f;
+					int32 maxAmmo = (pHudSpec->nGunMaxAmmo > 0) ? pHudSpec->nGunMaxAmmo : 500;
+					uint32 reloadMs = (pHudSpec->nGunReloadMs > 0) ? pHudSpec->nGunReloadMs : 15000;
+					CFighterVulcanTracers::GetGunHudStatus(pFlightVeh, maxAmmo, reloadMs, &gunAmmo, &bGunReloading, &gunReloadProg);
+
+					float gunLblY = lblBotY + SCREEN_SCALE_Y(26.0f);
+					CFont::SetRightJustifyOff();
+					CFont::SetPropOn();
+					CFont::SetScale(SCREEN_SCALE_X(0.35f), SCREEN_SCALE_Y(0.66f));
+					CFont::SetColor(bGunReloading ? CRGBA(255, 200, 70, 225) : hudCol);
+					AsciiToUnicode("GUN", wBuf);
+					CFont::PrintString(leftBoxL + SCREEN_SCALE_X(3.0f), gunLblY, wBuf);
+
+					if (bGunReloading) {
+						float barX0 = leftBoxL + SCREEN_SCALE_X(28.0f);
+						float barFullW = SCREEN_SCALE_X(45.0f);
+						float barH = SCREEN_SCALE_Y(6.0f);
+						float barTop = gunLblY + SCREEN_SCALE_Y(3.0f);
+						CSprite2d::DrawRect(CRect(barX0 + shX, barTop + shY, barX0 + barFullW + shX, barTop + barH + shY), hudShadowCol);
+						CSprite2d::DrawRect(CRect(barX0, barTop, barX0 + barFullW, barTop + barH), hudBgCol);
+						if (gunReloadProg > 0.01f)
+							CSprite2d::DrawRect(CRect(barX0, barTop, barX0 + barFullW * gunReloadProg, barTop + barH), CRGBA(255, 200, 70, 185));
+					} else {
+						char gunBuf[16];
+						snprintf(gunBuf, sizeof(gunBuf), "%d", gunAmmo);
+						CFont::SetPropOff();
+						CFont::SetRightJustifyOn();
+						CFont::SetColor(gunAmmo <= 80 ? CRGBA(255, 200, 70, 230) : hudCol);
+						AsciiToUnicode(gunBuf, wBuf);
+						CFont::PrintString(leftBoxR - SCREEN_SCALE_X(3.0f), gunLblY, wBuf);
+						CFont::SetRightJustifyOff();
+					}
+				}
+#endif
+
 #ifdef ACE_COMBAT_MISSILE_FCS
 				// 3. Minimalist Ace Combat target tracking box, lock-on bracket & off-screen arrow
 #ifdef ACE_COMBAT_FLIGHT_MODEL

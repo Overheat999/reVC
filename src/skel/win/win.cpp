@@ -751,13 +751,22 @@ psInitialize(void)
 		return FALSE;
 	}
 	
-	MEMORYSTATUS memstats;
-	GlobalMemoryStatus(&memstats);
-	
-	_dwMemTotalPhys	   = memstats.dwTotalPhys;
-	_dwMemAvailPhys	   = memstats.dwAvailPhys;
-	_dwMemTotalVirtual = memstats.dwTotalVirtual;
-	_dwMemAvailVirtual = memstats.dwAvailVirtual;
+	MEMORYSTATUSEX memstatsEx;
+	memstatsEx.dwLength = sizeof(memstatsEx);
+	if (GlobalMemoryStatusEx(&memstatsEx)) {
+		_dwMemTotalPhys    = (SIZE_T)memstatsEx.ullTotalPhys;
+		_dwMemAvailPhys    = (size_t)memstatsEx.ullAvailPhys;
+		_dwMemTotalVirtual = (SIZE_T)memstatsEx.ullTotalVirtual;
+		_dwMemAvailVirtual = (SIZE_T)memstatsEx.ullAvailVirtual;
+	} else {
+		MEMORYSTATUS memstats;
+		GlobalMemoryStatus(&memstats);
+
+		_dwMemTotalPhys    = memstats.dwTotalPhys;
+		_dwMemAvailPhys    = memstats.dwAvailPhys;
+		_dwMemTotalVirtual = memstats.dwTotalVirtual;
+		_dwMemAvailVirtual = memstats.dwAvailVirtual;
+	}
 	
 	_GetVideoMemInfo(&_dwMemTotalVideo, &_dwMemAvailVideo);
 #ifdef FIX_BUGS

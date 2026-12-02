@@ -34,6 +34,7 @@
 #include "Train.h"
 #include "Transmission.h"
 #include "Vehicle.h"
+#include "SpecialFX.h"
 #include "WaterCannon.h"
 #include "Weather.h"
 #include "ZoneCull.h"
@@ -94,6 +95,7 @@ cAudioManager::ServiceJetEngineAudio()
 	    !s_pActiveJetVeh->bEngineOn || s_pActiveJetVeh->GetStatus() == STATUS_WRECKED) {
 #endif
 		SampleManager.StopJetEngineAudio();
+		SampleManager.StopJetCannonAudio(false);
 		return;
 	}
 
@@ -123,6 +125,16 @@ cAudioManager::ServiceJetEngineAudio()
 	float waterDamp = jet->bIsDrowning ? 0.25f : 1.0f;
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	SampleManager.SetJetEngineAudioPaths(pJetSpec->szCruiseAudioWav, pJetSpec->szAfterburnerAudioWav);
+	SampleManager.SetJetCannonAudioPaths(pJetSpec->szGunLoopAudioWav, pJetSpec->szGunEndAudioWav);
+	bool isFiringGun = (jet == FindVehicleOfPlayer()) && CFighterVulcanTracers::IsFiringActive(jet);
+	SampleManager.UpdateJetCannonAudio(
+		isFiringGun,
+		fSpeedNorm,
+		camRelPos.x,
+		camRelPos.y,
+		camRelPos.z,
+		isInterior,
+		waterDamp);
 #endif
 	SampleManager.UpdateJetEngineAudio(
 		fThrottle,
@@ -3588,7 +3600,7 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 				else if (shotTag > 0.5f)
 					bGunShot = false;
 				else
-					bGunShot = pShotSpec->bHasGun && (!pShotSpec->bHasMissiles || Pads[0].GetHandBrake() != 0);
+					bGunShot = pShotSpec->bHasGun && !pShotSpec->bHasMissiles;
 				m_sQueueSample.m_nSampleIndex = bGunShot ? SFX_M60_LEFT : SFX_ROCKET_LEFT;
 				m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 				maxDist = SQR(VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST);

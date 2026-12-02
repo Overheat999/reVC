@@ -1767,10 +1767,17 @@ CPathFind::TestCoorsCloseness(CVector target, uint8 type, CVector start)
 		DoPathSearch(type, start, -1, target, nil, &DummyResult2, 0, nil, &dist, 50.0f, -1);
 #ifdef FIX_BUGS
 	// dist has GenerationDistMultiplier as a factor, so our reference dist should have it too
+#ifdef EXTENDED_RENDER_DISTANCE
+	if(type == PATH_CAR)
+		return dist < 360.0f*Min(TheCamera.GenerationDistMultiplier, 1.25f);
+	else
+		return dist < 180.0f*Min(TheCamera.GenerationDistMultiplier, 1.15f);
+#else
 	if(type == PATH_CAR)
 		return dist < 150.0f*TheCamera.GenerationDistMultiplier;
 	else
 		return dist < 100.0f*TheCamera.GenerationDistMultiplier;
+#endif
 #else
 	if(type == PATH_CAR)
 		return dist < 150.0f;

@@ -15,6 +15,7 @@
 #include "Object.h"
 #include "Pad.h"
 #include "Particle.h"
+#include "Plane.h"
 #include "Ped.h"
 #include "PointLights.h"
 #include "Pools.h"
@@ -26,6 +27,7 @@
 #include "TempColModels.h"
 #include "Timer.h"
 #include "Automobile.h"
+#include "AirUnitMgr.h"
 #include "Boat.h"
 #include "WaterLevel.h"
 #include "WeaponInfo.h"
@@ -1017,6 +1019,75 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 	else
 	{
 		uint32 model = shooter->GetModelIndex();
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		const CAircraftSpec *pAceGunSpec = shooter->IsVehicle() ? CVehicle::GetAircraftSpec((CVehicle*)shooter) : nil;
+		if (pAceGunSpec && pAceGunSpec->bHasGun)
+		{
+			CVehicle *pJet = (CVehicle*)shooter;
+			float fEffRange = (pAceGunSpec->fGunRange > 1.0f) ? pAceGunSpec->fGunRange : 300.0f;
+			float fRoundDmg = (pAceGunSpec->fGunDamage > 0.5f) ? pAceGunSpec->fGunDamage : 25.0f;
+
+			// Pure 3D nose-axis boresight ray + tight ~0.32 deg rotary dispersion (no auto-aim)
+			float spreadR = (CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f) + CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f)) * 0.5f;
+			float spreadU = (CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f) + CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f)) * 0.5f;
+			CVector shotDir = pJet->GetForward() + pJet->GetRight() * spreadR + pJet->GetUp() * spreadU;
+			shotDir.Normalise();
+
+			target = *fireSource + shotDir * fEffRange;
+
+			CWorld::bIncludeBikers = true;
+			CWorld::bIncludeCarTyres = true;
+			CWorld::pIgnoreEntity = shooter;
+			bool bWorldHit = ProcessLineOfSight(*fireSource, target, point, victim, m_eWeaponType, shooter, true, true, true, true, true, true, false);
+			CWorld::pIgnoreEntity = nil;
+			CWorld::bIncludeBikers = false;
+			CWorld::bIncludeCarTyres = false;
+
+			CVector finalEnd = bWorldHit ? point.point : target;
+
+			CVector planeHitPos;
+			if (CPlane::TestGunSegmentCollision(*fireSource, finalEnd, fRoundDmg, &planeHitPos)) {
+				finalEnd = planeHitPos;
+				victim = nil;
+			}
+			CVector heliHitPos;
+			if (CHeli::TestBulletCollision(fireSource, &finalEnd, &heliHitPos, (int32)fRoundDmg)) {
+				for (int32 s = 0; s < 12; s++)
+					CParticle::AddParticle(PARTICLE_SPARK, heliHitPos, CVector(0.0f, 0.0f, 0.0f));
+				finalEnd = heliHitPos;
+				victim = nil;
+			}
+#ifdef AIR_UNIT_MANAGER
+			if (!victim) {
+				CVector airUnitHitPos;
+				if (CAirUnitMgr::TestGunSegmentCollision(*fireSource, finalEnd, 2.2f, shooter, fRoundDmg, &airUnitHitPos))
+					finalEnd = airUnitHitPos;
+			}
+#endif
+			if (!victim) {
+				float waterZ = 0.0f;
+				if (fireSource->z > 0.2f && finalEnd.z <= 0.5f &&
+				    CWaterLevel::GetOpenSeaLevelNoWaves(finalEnd.x, finalEnd.y, finalEnd.z, &waterZ) &&
+				    fireSource->z > waterZ && finalEnd.z <= waterZ) {
+					float tWater = Clamp((fireSource->z - waterZ) / Max(fireSource->z - finalEnd.z, 0.01f), 0.0f, 1.0f);
+					finalEnd = *fireSource + (finalEnd - *fireSource) * tWater;
+					CParticle::AddParticle(PARTICLE_BOAT_SPLASH, finalEnd, CVector(0.0f, 0.0f, 0.18f), nil, 0.65f);
+					for (int32 w = 0; w < 4; w++)
+						CParticle::AddParticle(PARTICLE_WATER_SPARK, finalEnd, CVector(0.0f, 0.0f, 0.12f));
+				}
+			}
+			target = finalEnd;
+
+			if (victim && victim->IsVehicle() && fRoundDmg > (float)info->m_nDamage)
+				((CVehicle*)victim)->InflictDamage(shooter, m_eWeaponType, fRoundDmg - (float)info->m_nDamage);
+
+			CCoronas::RegisterCorona((uint32)(uintptr)shooter + 95, 255, 205, 110, 235,
+				*fireSource + shotDir * 0.22f, 0.52f, 250.0f, CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
+				CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
+			CFighterVulcanTracers::Spawn(*fireSource, finalEnd, pJet->m_vecMoveSpeed);
+		}
+		else
+#endif
 		if (model == MI_HUNTER || model == MI_SEASPAR || model == MI_SPARROW)
 		{
 			float inaccuracyMult = 0.6f;
@@ -1379,7 +1450,10 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 		CGlass::WasGlassHitByBullet(victim, point->point);
 
 		CVector traceTarget = point->point;
-		CBulletTraces::AddTrace(source, &traceTarget, m_eWeaponType, shooter);
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		if (!(shooter && shooter->IsVehicle() && CVehicle::GetAircraftSpec((CVehicle*)shooter)))
+#endif
+			CBulletTraces::AddTrace(source, &traceTarget, m_eWeaponType, shooter);
 
 		if (victim->IsPed() && shooter->IsVehicle() && ((CVehicle*)shooter)->pDriver)
 			shooter = ((CVehicle*)shooter)->pDriver;
@@ -1643,6 +1717,9 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 		}
 	}
 	else
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	if (!(shooter && shooter->IsVehicle() && CVehicle::GetAircraftSpec((CVehicle*)shooter)))
+#endif
 		CBulletTraces::AddTrace(source, target, m_eWeaponType, shooter);
 
 	if ( shooter == FindPlayerPed() )

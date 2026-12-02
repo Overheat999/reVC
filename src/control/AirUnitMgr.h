@@ -6,6 +6,7 @@
 
 #ifdef AIR_UNIT_MANAGER
 
+class CEntity;
 class CVehicle;
 class CBoat;
 class CPed;
@@ -83,6 +84,7 @@ public:
 	static bool IsLongRangeAirClump(const RpClump *pClump);
 	static bool IsTargetableVehicle(CVehicle *pVeh);
 	static bool TestRocketSegmentCollision(const CVector &p0, const CVector &p1, float proxRadius, CVector *pOutHit);
+	static bool TestGunSegmentCollision(const CVector &p0, const CVector &p1, float grazeRadius, CEntity *pShooter, float damage, CVector *pOutHit);
 	static const char *GetHudTagForVehicle(const CVehicle *pVeh);
 	static float AdjustIncomingDamage(CVehicle *pVeh, eWeaponType weaponType, float damage);
 	static void OnVehicleWrecked(CVehicle *pVeh);

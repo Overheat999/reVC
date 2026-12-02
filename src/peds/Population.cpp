@@ -29,9 +29,17 @@
 #include "Clock.h"
 #include "WaterLevel.h"
 
+#ifdef EXTENDED_RENDER_DISTANCE
+#define MIN_CREATION_DIST		105.0f
+#define CREATION_RANGE			25.0f
+#define OFFSCREEN_CREATION_MULT	0.5f
+#define PED_GEN_DIST_MULT		(Min(TheCamera.GenerationDistMultiplier, 1.15f))
+#else
 #define MIN_CREATION_DIST		40.0f // not for start of the game (look at the GeneratePedsAtStartOfGame)
 #define CREATION_RANGE			10.0f // added over the MIN_CREATION_DIST.
 #define OFFSCREEN_CREATION_MULT	0.5f
+#define PED_GEN_DIST_MULT		(TheCamera.GenerationDistMultiplier)
+#endif
 #define PED_REMOVE_DIST			(MIN_CREATION_DIST + CREATION_RANGE + 1.0f)
 #define PED_REMOVE_DIST_SPECIAL	(MIN_CREATION_DIST + CREATION_RANGE + 15.0f) // for peds with bCullExtraFarAway flag
 
@@ -375,10 +383,18 @@ CPopulation::Update(bool addPeds)
 			ms_nTotalPeds = ms_nNumDummy + ms_nNumEmergency + ms_nNumCop
 				+ ms_nTotalGangPeds + ms_nNumCivFemale + ms_nNumCivMale;
 			ms_nTotalPeds -= ms_nTotalCarPassengerPeds;
-			if (!CCutsceneMgr::IsRunning() && addPeds) {
+			bool bSkipHighAltitudeSpawn = false;
+#ifdef EXTENDED_RENDER_DISTANCE
+			CVehicle *pPlayerVeh = FindPlayerVehicle();
+			if (pPlayerVeh && pPlayerVeh->GetPosition().z > 150.0f &&
+			    (pPlayerVeh->IsPlane() || pPlayerVeh->IsHeli() ||
+			     (pPlayerVeh->pHandling && (pPlayerVeh->pHandling->Flags & (HANDLING_IS_PLANE | HANDLING_IS_HELI)))))
+				bSkipHighAltitudeSpawn = true;
+#endif
+			if (!CCutsceneMgr::IsRunning() && addPeds && !bSkipHighAltitudeSpawn) {
 				float pcdm = PedCreationDistMultiplier();
-				AddToPopulation(pcdm * (MIN_CREATION_DIST * TheCamera.GenerationDistMultiplier),
-					pcdm * ((MIN_CREATION_DIST + CREATION_RANGE) * TheCamera.GenerationDistMultiplier),
+				AddToPopulation(pcdm * (MIN_CREATION_DIST * PED_GEN_DIST_MULT),
+					pcdm * ((MIN_CREATION_DIST + CREATION_RANGE) * PED_GEN_DIST_MULT),
 					pcdm * (MIN_CREATION_DIST + CREATION_RANGE) * OFFSCREEN_CREATION_MULT - CREATION_RANGE,
 					pcdm * (MIN_CREATION_DIST + CREATION_RANGE) * OFFSCREEN_CREATION_MULT);
 			}
@@ -1103,8 +1119,8 @@ CPopulation::ManagePopulation(void)
 			else if (ped->bDeadPedInFrontOfCar && ped->m_vehicleInAccident)
 				dist = 0.0f;
 
-			if (PedCreationDistMultiplier() * (PED_REMOVE_DIST_SPECIAL * TheCamera.GenerationDistMultiplier) < dist ||
-				(!ped->bCullExtraFarAway && PedCreationDistMultiplier() * PED_REMOVE_DIST * TheCamera.GenerationDistMultiplier < dist)) {
+			if (PedCreationDistMultiplier() * (PED_REMOVE_DIST_SPECIAL * PED_GEN_DIST_MULT) < dist ||
+				(!ped->bCullExtraFarAway && PedCreationDistMultiplier() * PED_REMOVE_DIST * PED_GEN_DIST_MULT < dist)) {
 				pedIsFarAway = true;
 			}
 #ifndef EXTENDED_OFFSCREEN_DESPAWN_RANGE

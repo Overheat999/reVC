@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "SpecialFX.h"
+#include "DistantCars.h"
 #include "RenderBuffer.h"
 #include "Timer.h"
 #include "Sprite.h"
@@ -111,6 +112,12 @@ CSpecialFX::Init(void)
 #ifdef FIGHTER_MISSILES
 	CFighterMissiles::Init();
 #endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	CFighterVulcanTracers::Init();
+#endif
+#ifdef EXTENDED_RENDER_DISTANCE
+	CDistantCars::Init();
+#endif
 	CSpecialFX::bSnapShotActive = false;
 	CSpecialFX::bVideoCam = false;
 	CSpecialFX::SnapShotFrames = 0;
@@ -175,6 +182,9 @@ CSpecialFX::Update(void)
 #ifdef FIGHTER_MISSILES
 	CFighterMissiles::Update();
 #endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	CFighterVulcanTracers::Update();
+#endif
 }
 
 void
@@ -183,6 +193,12 @@ CSpecialFX::Shutdown(void)
 	C3dMarkers::Shutdown();
 #ifdef FIGHTER_MISSILES
 	CFighterMissiles::Shutdown();
+#endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	CFighterVulcanTracers::Shutdown();
+#endif
+#ifdef EXTENDED_RENDER_DISTANCE
+	CDistantCars::Shutdown();
 #endif
 	if (gpSmokeTrailTexture) {
 		RwTextureDestroy(gpSmokeTrailTexture);
@@ -205,6 +221,9 @@ CSpecialFX::Render(void)
 	C3dMarkers::Render();
 #ifdef FIGHTER_MISSILES
 	CFighterMissiles::Render();
+#endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	CFighterVulcanTracers::Render();
 #endif
 #ifdef JET_EXHAUST_FX
 	CJetExhausts::Render();
@@ -3004,5 +3023,288 @@ CFighterMissiles::Render(void)
 		RwRenderStateSet(rwRENDERSTATEFOGCOLOR, prevFogColor);
 		RwRenderStateSet(rwRENDERSTATEFOGENABLE, prevFogEnable);
 	}
+}
+#endif
+
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+CFighterVulcanTracer CFighterVulcanTracers::aTracers[MAX_VULCAN_TRACERS];
+CFighterGunState     CFighterVulcanTracers::s_gunState;
+
+void
+CFighterVulcanTracers::Init(void)
+{
+	memset(aTracers, 0, sizeof(aTracers));
+#ifdef FIGHTER_MISSILES
+	SetFighterEntityRef(s_gunState.m_pVeh, (CVehicle*)nil);
+#else
+	if(s_gunState.m_pVeh)
+		s_gunState.m_pVeh->CleanUpOldReference((CEntity**)&s_gunState.m_pVeh);
+	s_gunState.m_pVeh = nil;
+#endif
+	s_gunState.m_nAmmo = 500;
+	s_gunState.m_bReloading = false;
+	s_gunState.m_nReloadStartMs = 0;
+	s_gunState.m_bFiringNow = false;
+}
+
+void
+CFighterVulcanTracers::Shutdown(void)
+{
+	Init();
+}
+
+bool
+CFighterVulcanTracers::SyncAndConsumeRound(CVehicle *pVeh, int32 maxAmmo, uint32 reloadMs, bool wantConsume)
+{
+	if(!pVeh)
+		return false;
+	maxAmmo  = Max(1, maxAmmo);
+	reloadMs = Max(500u, reloadMs);
+
+	if(s_gunState.m_pVeh != pVeh){
+#ifdef FIGHTER_MISSILES
+		SetFighterEntityRef(s_gunState.m_pVeh, pVeh);
+#else
+		if(s_gunState.m_pVeh)
+			s_gunState.m_pVeh->CleanUpOldReference((CEntity**)&s_gunState.m_pVeh);
+		s_gunState.m_pVeh = pVeh;
+		pVeh->RegisterReference((CEntity**)&s_gunState.m_pVeh);
+#endif
+		s_gunState.m_nAmmo = maxAmmo;
+		s_gunState.m_bReloading = false;
+		s_gunState.m_nReloadStartMs = 0;
+		s_gunState.m_bFiringNow = false;
+	}
+
+	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+	if(s_gunState.m_bReloading){
+		if(nowMs < s_gunState.m_nReloadStartMs || (nowMs - s_gunState.m_nReloadStartMs) >= reloadMs){
+			s_gunState.m_bReloading = false;
+			s_gunState.m_nAmmo = maxAmmo;
+		}else{
+			return false;
+		}
+	}
+
+	if(!wantConsume)
+		return (s_gunState.m_nAmmo > 0);
+	if(s_gunState.m_nAmmo <= 0){
+		s_gunState.m_bReloading = true;
+		s_gunState.m_nReloadStartMs = nowMs;
+		return false;
+	}
+
+	s_gunState.m_nAmmo--;
+	if(s_gunState.m_nAmmo <= 0){
+		s_gunState.m_nAmmo = 0;
+		s_gunState.m_bReloading = true;
+		s_gunState.m_nReloadStartMs = nowMs;
+	}
+	return true;
+}
+
+void
+CFighterVulcanTracers::SetFiringActive(CVehicle *pVeh, bool active)
+{
+	if(s_gunState.m_pVeh == pVeh)
+		s_gunState.m_bFiringNow = active;
+}
+
+bool
+CFighterVulcanTracers::IsFiringActive(const CVehicle *pVeh)
+{
+	return (pVeh && s_gunState.m_pVeh == pVeh && s_gunState.m_bFiringNow);
+}
+
+void
+CFighterVulcanTracers::GetGunHudStatus(CVehicle *pVeh, int32 maxAmmo, uint32 reloadMs,
+	int32 *pOutAmmo, bool *pOutReloading, float *pOutReloadProg)
+{
+	SyncAndConsumeRound(pVeh, maxAmmo, reloadMs, false);
+	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+	float prog = 1.0f;
+	if(s_gunState.m_bReloading){
+		prog = (nowMs >= s_gunState.m_nReloadStartMs)
+			? Clamp((float)(nowMs - s_gunState.m_nReloadStartMs) / (float)Max(500u, reloadMs), 0.0f, 1.0f)
+			: 0.0f;
+	}
+	if(pOutAmmo)       *pOutAmmo      = s_gunState.m_nAmmo;
+	if(pOutReloading)  *pOutReloading = s_gunState.m_bReloading;
+	if(pOutReloadProg) *pOutReloadProg = prog;
+}
+
+void
+CFighterVulcanTracers::Spawn(const CVector &startPos, const CVector &endPos, const CVector &inheritVel)
+{
+	CVector delta = endPos - startPos;
+	float maxDist = delta.Magnitude();
+	if(maxDist < 1.5f)
+		return;
+
+	static int32 s_nNextTracerSlot = 0;
+	int32 slot = -1;
+	for(int32 i = 0; i < MAX_VULCAN_TRACERS; i++){
+		if(!aTracers[i].m_bActive){
+			slot = i;
+			break;
+		}
+	}
+	if(slot < 0){
+		slot = s_nNextTracerSlot;
+		s_nNextTracerSlot = (s_nNextTracerSlot + 1) % MAX_VULCAN_TRACERS;
+	}
+
+	CVector dir = delta * (1.0f / maxDist);
+	CVector latVel = inheritVel - dir * DotProduct(inheritVel, dir);
+
+	CFighterVulcanTracer &tr = aTracers[slot];
+	tr.m_bActive      = true;
+	tr.m_bJustSpawned = true;
+	tr.m_origin       = startPos;
+	tr.m_dir          = dir;
+	tr.m_driftVel     = latVel * 0.35f;
+	tr.m_dist         = Min(maxDist, 1.8f);
+	tr.m_maxDist      = maxDist;
+	tr.m_speed        = 16.5f;
+	tr.m_warmTint     = (uint8)(CGeneral::GetRandomNumber() & 31);
+}
+
+void
+CFighterVulcanTracers::Update(void)
+{
+	float dt = CTimer::GetTimeStep();
+	if(dt <= 0.0f)
+		return;
+
+	for(int32 i = 0; i < MAX_VULCAN_TRACERS; i++){
+		CFighterVulcanTracer &tr = aTracers[i];
+		if(!tr.m_bActive)
+			continue;
+		if(tr.m_bJustSpawned){
+			// Keep the newly fired round anchored to the muzzle for its spawn frame
+			tr.m_bJustSpawned = false;
+			continue;
+		}
+		tr.m_origin += tr.m_driftVel * dt;
+		tr.m_dist   += tr.m_speed * dt;
+		if(tr.m_dist >= tr.m_maxDist)
+			tr.m_bActive = false;
+	}
+}
+
+static void
+EmitTracerRibbonBolt(const CVector &headPos, const CVector &tailPos, const CVector &sideAxis,
+	float halfWidth, uint8 hr, uint8 hg, uint8 hb, uint8 ha,
+	uint8 mr, uint8 mg, uint8 mb, uint8 ma)
+{
+	CVector span = headPos - tailPos;
+	CVector neck = tailPos + span * 0.86f;
+	CVector mid  = tailPos + span * 0.42f;
+
+	RwImVertexIndex *pIdx = NULL;
+	RwIm3DVertex *pVert = NULL;
+	RenderBuffer::StartStoring(12, 6, &pIdx, &pVert);
+
+	SetExhaustVertex(&pVert[0], headPos, hr, hg, hb, ha);
+	SetExhaustVertex(&pVert[1], neck - sideAxis * halfWidth, hr, hg, hb, ha);
+	SetExhaustVertex(&pVert[2], neck + sideAxis * halfWidth, hr, hg, hb, ha);
+	SetExhaustVertex(&pVert[3], mid  - sideAxis * (halfWidth * 0.68f), mr, mg, mb, ma);
+	SetExhaustVertex(&pVert[4], mid  + sideAxis * (halfWidth * 0.68f), mr, mg, mb, ma);
+	SetExhaustVertex(&pVert[5], tailPos, mr, mg, mb, 0);
+
+	pIdx[0]  = 0; pIdx[1]  = 1; pIdx[2]  = 2;
+	pIdx[3]  = 1; pIdx[4]  = 3; pIdx[5]  = 2;
+	pIdx[6]  = 2; pIdx[7]  = 3; pIdx[8]  = 4;
+	pIdx[9]  = 3; pIdx[10] = 5; pIdx[11] = 4;
+
+	RenderBuffer::StopStoring();
+}
+
+void
+CFighterVulcanTracers::Render(void)
+{
+	bool bAny = false;
+	for(int32 i = 0; i < MAX_VULCAN_TRACERS; i++){
+		if(aTracers[i].m_bActive){
+			bAny = true;
+			break;
+		}
+	}
+	if(!bAny)
+		return;
+
+	void *prevFogEnable = nil;
+	void *prevFogColor  = nil;
+	void *prevTexRaster = nil;
+	RwRenderStateGet(rwRENDERSTATEFOGENABLE, &prevFogEnable);
+	RwRenderStateGet(rwRENDERSTATEFOGCOLOR, &prevFogColor);
+	RwRenderStateGet(rwRENDERSTATETEXTURERASTER, &prevTexRaster);
+
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEFOGCOLOR, (void*)(uintptr)RWRGBALONG(0, 0, 0, 255));
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDONE);
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
+	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
+
+	RenderBuffer::ClearRenderBuffer();
+
+	CVector camPos = TheCamera.GetPosition();
+	for(int32 i = 0; i < MAX_VULCAN_TRACERS; i++){
+		const CFighterVulcanTracer &tr = aTracers[i];
+		if(!tr.m_bActive)
+			continue;
+
+		float headDist  = Min(tr.m_dist, tr.m_maxDist);
+		float sheathLen = Min(12.5f, headDist);
+		float coreLen   = Min(7.8f,  headDist);
+		if(sheathLen < 0.6f)
+			continue;
+
+		CVector headPos   = tr.m_origin + tr.m_dir * headDist;
+		CVector sheathEnd = tr.m_origin + tr.m_dir * (headDist - sheathLen);
+		CVector coreEnd   = tr.m_origin + tr.m_dir * (headDist - coreLen);
+
+		CVector toCam = camPos - headPos;
+		float camDist = toCam.Magnitude();
+		float distScale = Clamp(1.0f + camDist * 0.0042f, 1.0f, 2.4f);
+		float fadeFrac  = 1.0f - Clamp((headDist - (tr.m_maxDist - 12.0f)) / 12.0f, 0.0f, 0.55f);
+
+		CVector axis1 = CrossProduct(tr.m_dir, toCam);
+		float a1Len = axis1.Magnitude();
+		if(a1Len > 0.001f)
+			axis1 *= (1.0f / a1Len);
+		else
+			axis1 = (Abs(tr.m_dir.z) < 0.9f) ? CrossProduct(tr.m_dir, CVector(0.0f, 0.0f, 1.0f)) : CVector(1.0f, 0.0f, 0.0f);
+		axis1.Normalise();
+		CVector axis2 = CrossProduct(axis1, tr.m_dir);
+		axis2.Normalise();
+
+		uint8 sheathA = (uint8)(165.0f * fadeFrac);
+		uint8 midA    = (uint8)(88.0f  * fadeFrac);
+		uint8 coreA   = (uint8)(245.0f * fadeFrac);
+		uint8 warmG   = (uint8)(140 + (tr.m_warmTint >> 1));
+
+		float outerW = 0.135f * distScale;
+		float coreW  = 0.044f * distScale;
+
+		EmitTracerRibbonBolt(headPos + tr.m_dir * 0.35f, sheathEnd, axis1, outerW, 255, warmG, 32, sheathA, 255, 72, 12, midA);
+		EmitTracerRibbonBolt(headPos + tr.m_dir * 0.35f, sheathEnd, axis2, outerW, 255, warmG, 32, sheathA, 255, 72, 12, midA);
+		EmitTracerRibbonBolt(headPos, coreEnd, axis1, coreW, 255, 250, 215, coreA, 255, 195, 85, (uint8)(170.0f * fadeFrac));
+	}
+
+	RenderBuffer::RenderStuffInBuffer();
+
+	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLBACK);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, prevTexRaster);
+	RwRenderStateSet(rwRENDERSTATEFOGCOLOR, prevFogColor);
+	RwRenderStateSet(rwRENDERSTATEFOGENABLE, prevFogEnable);
 }
 #endif

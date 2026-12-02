@@ -138,6 +138,7 @@ CPlane::CPlane(int32 id, uint8 CreatedBy)
 #endif
 	bIsVisible = true;
 	m_bHasBeenHit = false;
+	m_fHealth = (id == MI_AIRTRAIN) ? 1000.0f : 150.0f;
 	m_bIsDrugRunCesna = false;
 	m_bIsDropOffCesna = false;
 	m_bTempPlane = false;
@@ -213,6 +214,7 @@ CPlane::ProcessControl(void)
 			if(bCooldownDone &&
 			   (GetPosition() - TheCamera.GetPosition()).MagnitudeSqr2D() > SQR(1200.0f)){
 				m_bHasBeenHit = false;
+				m_fHealth = 1000.0f;
 				bRenderScorched = false;
 				bIsVisible = true;
 				bUsesCollision = true;
@@ -1105,6 +1107,30 @@ CPlane::RemoveTemporaryPlanes(void)
 	bHelisActivated = false;
 }
 
+static void
+TriggerPlaneHitDestruction(CPlane *plane, int32 poolIdx, const CVector &hitPos)
+{
+	plane->m_nFrameWhenHit = CTimer::GetFrameCounter();
+	plane->m_bHasBeenHit = true;
+#ifdef AERIAL_TARGETS_EXPANDED
+	if(plane->GetModelIndex() == MI_AIRTRAIN){
+		if(plane->m_nPlaneId >= 0 && plane->m_nPlaneId < 3){
+			s_aAirtrainHitTimeMs[plane->m_nPlaneId] = CTimer::GetTimeInMilliseconds();
+			s_aAirtrainExplodeStage[plane->m_nPlaneId] = 0;
+		}
+		CExplosion::AddExplosion(nil, FindPlayerPed(), EXPLOSION_HELI, hitPos, 0);
+		SpawnAirtrainExplosionDebris(hitPos, 35);
+	}
+	if(FindPlayerPed() && FindPlayerPed()->m_pWanted){
+		FindPlayerPed()->m_pWanted->RegisterCrime_Immediately(CRIME_DESTROYED_CESSNA,
+			hitPos, s_nAirCrimeCounter++, false);
+	}
+#else
+	CWorld::Players[CWorld::PlayerInFocus].m_pPed->m_pWanted->RegisterCrime_Immediately(CRIME_DESTROYED_CESSNA,
+		plane->GetPosition(), poolIdx+1983, false);
+#endif
+}
+
 bool
 CPlane::TestRocketSegmentCollision(const CVector &p0, const CVector &p1, CVector *pOutHit)
 {
@@ -1147,29 +1173,82 @@ CPlane::TestRocketSegmentCollision(const CVector &p0, const CVector &p1, CVector
 		if(bHit){
 			if(pOutHit)
 				*pOutHit = hitPos;
-			plane->m_nFrameWhenHit = CTimer::GetFrameCounter();
-			plane->m_bHasBeenHit = true;
-#ifdef AERIAL_TARGETS_EXPANDED
-			if(plane->GetModelIndex() == MI_AIRTRAIN){
-				if(plane->m_nPlaneId >= 0 && plane->m_nPlaneId < 3){
-					s_aAirtrainHitTimeMs[plane->m_nPlaneId] = CTimer::GetTimeInMilliseconds();
-					s_aAirtrainExplodeStage[plane->m_nPlaneId] = 0;
-				}
-				CExplosion::AddExplosion(nil, FindPlayerPed(), EXPLOSION_HELI, hitPos, 0);
-				SpawnAirtrainExplosionDebris(hitPos, 35);
-			}
-			if(FindPlayerPed() && FindPlayerPed()->m_pWanted){
-				FindPlayerPed()->m_pWanted->RegisterCrime_Immediately(CRIME_DESTROYED_CESSNA,
-					hitPos, s_nAirCrimeCounter++, false);
-			}
-#else
-			CWorld::Players[CWorld::PlayerInFocus].m_pPed->m_pWanted->RegisterCrime_Immediately(CRIME_DESTROYED_CESSNA,
-				plane->GetPosition(), i+1983, false);
-#endif
+			TriggerPlaneHitDestruction(plane, i, hitPos);
 			return true;
 		}
 	}
 	return false;
+}
+
+bool
+CPlane::TestGunSegmentCollision(const CVector &p0, const CVector &p1, float damage, CVector *pOutHit)
+{
+	int32 bestPlaneIdx = -1;
+	float bestFrac = 2.0f;
+	CVector bestHitPos = p1;
+	CVector seg = p1 - p0;
+	float segLen = Max(seg.Magnitude(), 0.001f);
+
+	int32 i = CPools::GetVehiclePool()->GetSize();
+	while(--i >= 0){
+		CPlane *plane = (CPlane*)CPools::GetVehiclePool()->GetSlot(i);
+		if(!plane || !plane->IsPlane() || !plane->bIsVisible || plane->m_bHasBeenHit)
+			continue;
+		int16 mi = plane->GetModelIndex();
+		if(mi != MI_AIRTRAIN && mi != MI_DEADDODO)
+			continue;
+
+		bool bHit = false;
+		CVector hitPos = p1;
+		float hitFrac = 1.0f;
+		CColModel *colModel = plane->GetColModel();
+		if(mi == MI_AIRTRAIN && colModel && (colModel->numSpheres > 0 || colModel->numTriangles > 0 || colModel->numBoxes > 0)){
+			CColPoint colPoint;
+			float minDist = 1.0f;
+			if(CCollision::ProcessLineOfSight(CColLine(p0, p1), plane->GetMatrix(), *colModel, colPoint, minDist, false, false)){
+				hitPos = colPoint.point;
+				hitFrac = minDist;
+				bHit = true;
+			}
+		}
+		if(!bHit){
+			CVector closest;
+			float d = CCollision::DistToLine(&p0, &p1, &plane->GetPosition(), closest);
+			float thresh = (mi == MI_AIRTRAIN) ? 10.5f : 5.5f;
+			if(d < thresh){
+				hitPos = closest;
+				hitFrac = Clamp((closest - p0).Magnitude() / segLen, 0.0f, 1.0f);
+				bHit = true;
+			}
+		}
+		if(bHit && hitFrac < bestFrac){
+			bestFrac = hitFrac;
+			bestPlaneIdx = i;
+			bestHitPos = hitPos;
+		}
+	}
+
+	if(bestPlaneIdx < 0)
+		return false;
+
+	CPlane *hitPlane = (CPlane*)CPools::GetVehiclePool()->GetSlot(bestPlaneIdx);
+	if(pOutHit)
+		*pOutHit = bestHitPos;
+
+	for(int32 s = 0; s < 10; s++){
+		CParticle::AddParticle(PARTICLE_SPARK, bestHitPos,
+			CVector(CGeneral::GetRandomNumberInRange(-0.25f, 0.25f),
+			        CGeneral::GetRandomNumberInRange(-0.25f, 0.25f),
+			        CGeneral::GetRandomNumberInRange(-0.15f, 0.30f)));
+	}
+	CParticle::AddParticle(PARTICLE_BULLETHIT_SMOKE, bestHitPos, CVector(0.0f, 0.0f, 0.05f));
+
+	hitPlane->m_fHealth -= damage;
+	if(hitPlane->m_fHealth <= 0.0f){
+		hitPlane->m_fHealth = 0.0f;
+		TriggerPlaneHitDestruction(hitPlane, bestPlaneIdx, bestHitPos);
+	}
+	return true;
 }
 
 bool

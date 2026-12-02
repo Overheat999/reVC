@@ -375,7 +375,8 @@ PopulateBuiltinAircraftSpecs(void)
 #else
 		s.nModelId = -1;
 #endif
-		s.bIsJet = true;
+		s.bIsJet             = true;
+		s.bInstantEntry      = true;
 
 		// Surface & Landing Gear (F-16 exact tuned benchmark)
 		s.fGroundSpoolRate   = 0.013f;
@@ -431,10 +432,16 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fLockRange         = 1650.0f;
 		s.fDetectRange       = 2500.0f;
 		s.fLockConeDeg       = 19.0f;
-		s.bHasGun            = false;
-		s.nGunFireIntervalMs = 60;
+		s.bHasGun            = true;
+		s.nGunFireIntervalMs = 30;
 		s.nGunWeaponType     = WEAPONTYPE_HELICANNON;
-		s.vecGunOffset       = CVector(0.0f, 3.8f, -0.2f);
+		s.fGunRange          = 300.0f;
+		s.fGunDamage         = 25.0f;
+		s.nGunMaxAmmo        = 500;
+		s.nGunReloadMs       = 15000;
+		s.vecGunOffset       = CVector(-0.68f, -0.62f, -0.22f);
+		strncpy(s.szGunLoopAudioWav, "audio/jet_vulcan_loop.wav", sizeof(s.szGunLoopAudioWav) - 1);
+		strncpy(s.szGunEndAudioWav, "audio/jet_vulcan_end.wav", sizeof(s.szGunEndAudioWav) - 1);
 
 		// Jet Exhaust VFX, Audio & Chase Camera - builtin F-16 baseline matching DATA/AIRCRAFT.CFG
 		s.bHasJetExhaust     = true;
@@ -460,6 +467,7 @@ PopulateBuiltinAircraftSpecs(void)
 		strncpy(s.szName, "SKIMMER", sizeof(s.szName) - 1);
 		s.nModelId           = MI_SKIMMER;
 		s.bIsJet             = false;
+		s.bInstantEntry      = false;
 
 		// Surface (Water Float Step & Rudder)
 		s.fGroundSpoolRate   = 0.026f;
@@ -515,7 +523,13 @@ PopulateBuiltinAircraftSpecs(void)
 		s.bHasGun            = false;
 		s.nGunFireIntervalMs = 80;
 		s.nGunWeaponType     = WEAPONTYPE_M4;
+		s.fGunRange          = 220.0f;
+		s.fGunDamage         = 15.0f;
+		s.nGunMaxAmmo        = 500;
+		s.nGunReloadMs       = 15000;
 		s.vecGunOffset       = CVector(0.0f, 1.5f, 0.0f);
+		s.szGunLoopAudioWav[0] = '\0';
+		s.szGunEndAudioWav[0] = '\0';
 
 		// VFX, Audio & Chase Camera
 		s.bHasJetExhaust     = false;
@@ -595,10 +609,11 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fClimbPenalty      = 0.0130f;
 		s.fAirbrakeQuad      = 0.0041f;
 
-		// Outer underwing missile pylons (CAR_WING_LR / CAR_WING_RR)
+		// Outer underwing missile pylons & upper-nose Vulcan cannon (CAR_WING_LR / CAR_WING_RR)
 		s.bIndependentMissiles = true;
 		s.aPylonOffsets[0]   = CVector(-4.18f, -3.00f, -0.98f);
 		s.aPylonOffsets[1]   = CVector( 4.09f, -3.08f, -0.98f);
+		s.vecGunOffset       = CVector(0.04f, 5.25f, 0.27f);
 
 		// Twin side-by-side afterburner nozzles
 		s.nExhaustNozzles    = 2;
@@ -700,6 +715,7 @@ ApplyAircraftSpecKeyValue(CAircraftSpec *s, const char *key, const char *val)
 	bool bVal = (atoi(val) != 0 || CGeneral::faststricmp(val, "true") == 0 || CGeneral::faststricmp(val, "yes") == 0);
 
 	if(CGeneral::faststricmp(key, "bIsJet") == 0) s->bIsJet = bVal;
+	else if(CGeneral::faststricmp(key, "bInstantEntry") == 0) s->bInstantEntry = bVal;
 	else if(CGeneral::faststricmp(key, "fGroundSpoolRate") == 0) s->fGroundSpoolRate = fVal;
 	else if(CGeneral::faststricmp(key, "fGroundThrust") == 0) s->fGroundThrust = fVal;
 	else if(CGeneral::faststricmp(key, "fRotateSpeed") == 0) s->fRotateSpeed = fVal;
@@ -756,9 +772,21 @@ ApplyAircraftSpecKeyValue(CAircraftSpec *s, const char *key, const char *val)
 	else if(CGeneral::faststricmp(key, "bHasGun") == 0) s->bHasGun = bVal;
 	else if(CGeneral::faststricmp(key, "nGunFireIntervalMs") == 0) s->nGunFireIntervalMs = (uint32)Max(25, atoi(val));
 	else if(CGeneral::faststricmp(key, "nGunWeaponType") == 0) s->nGunWeaponType = atoi(val);
+	else if(CGeneral::faststricmp(key, "fGunRange") == 0) s->fGunRange = fVal;
+	else if(CGeneral::faststricmp(key, "fGunDamage") == 0) s->fGunDamage = fVal;
+	else if(CGeneral::faststricmp(key, "nGunMaxAmmo") == 0) s->nGunMaxAmmo = Max(1, atoi(val));
+	else if(CGeneral::faststricmp(key, "nGunReloadMs") == 0) s->nGunReloadMs = (uint32)Max(500, atoi(val));
 	else if(CGeneral::faststricmp(key, "fGunOffsetX") == 0) s->vecGunOffset.x = fVal;
 	else if(CGeneral::faststricmp(key, "fGunOffsetY") == 0) s->vecGunOffset.y = fVal;
 	else if(CGeneral::faststricmp(key, "fGunOffsetZ") == 0) s->vecGunOffset.z = fVal;
+	else if(CGeneral::faststricmp(key, "szGunLoopAudioWav") == 0){
+		memset(s->szGunLoopAudioWav, 0, sizeof(s->szGunLoopAudioWav));
+		strncpy(s->szGunLoopAudioWav, val, sizeof(s->szGunLoopAudioWav) - 1);
+	}
+	else if(CGeneral::faststricmp(key, "szGunEndAudioWav") == 0){
+		memset(s->szGunEndAudioWav, 0, sizeof(s->szGunEndAudioWav));
+		strncpy(s->szGunEndAudioWav, val, sizeof(s->szGunEndAudioWav) - 1);
+	}
 	else if(CGeneral::faststricmp(key, "bHasJetExhaust") == 0) s->bHasJetExhaust = bVal;
 	else if(CGeneral::faststricmp(key, "nExhaustNozzles") == 0) s->nExhaustNozzles = (int8)Clamp(atoi(val), 0, 2);
 	else if(CGeneral::faststricmp(key, "fExhaustSpacingX") == 0) s->fExhaustSpacingX = fVal;

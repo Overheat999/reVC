@@ -9,6 +9,7 @@
 #include "General.h"
 #include "ModelIndices.h"
 #include "Ped.h"
+#include "Particle.h"
 #include "PedType.h"
 #include "Plane.h"
 #include "Pools.h"
@@ -635,34 +636,63 @@ CAirUnitMgr::IsTargetableVehicle(CVehicle *pVeh)
 	return true;
 }
 
-bool
-CAirUnitMgr::TestRocketSegmentCollision(const CVector &p0, const CVector &p1, float proxRadius, CVector *pOutHit)
+static CVehicle *
+FindClosestAirUnitAlongSegment(const CVector &p0, const CVector &p1, float radius, const CEntity *pIgnore,
+                               CAirUnitSlot *slots, CVector *pOutHit)
 {
-	if(!s_bInitialised)
-		return false;
-
 	CVector seg = p1 - p0;
 	float segSqr = seg.MagnitudeSqr();
-	float radiusSq = SQR(proxRadius);
+	float radiusSq = SQR(radius);
+	CVehicle *bestVeh = nil;
+	float bestProj = 2.0f;
+	CVector bestHit = p1;
 
 	for(int32 i = 0; i < MAX_AIR_UNITS; i++){
-		CAirUnitSlot &slot = s_aSlots[i];
+		CAirUnitSlot &slot = slots[i];
 		if(!slot.m_bConfigured || slot.m_eState != AIRSLOT_ACTIVE)
 			continue;
 		CVehicle *pVeh = slot.m_pVehicle;
-		if(!pVeh || pVeh->IsPlane() || !IsTargetableVehicle(pVeh))
+		if(!pVeh || pVeh == pIgnore || pVeh->IsPlane() || !CAirUnitMgr::IsTargetableVehicle(pVeh))
 			continue;
 
 		CVector tPos = pVeh->GetPosition();
 		float proj = (segSqr > 0.0001f) ? Clamp(DotProduct(tPos - p0, seg) / segSqr, 0.0f, 1.0f) : 1.0f;
 		CVector closest = p0 + seg * proj;
-		if((tPos - closest).MagnitudeSqr() <= radiusSq){
-			if(pOutHit)
-				*pOutHit = closest;
-			return true;
+		if((tPos - closest).MagnitudeSqr() <= radiusSq && proj < bestProj){
+			bestProj = proj;
+			bestVeh = pVeh;
+			bestHit = closest;
 		}
 	}
-	return false;
+	if(bestVeh && pOutHit)
+		*pOutHit = bestHit;
+	return bestVeh;
+}
+
+bool
+CAirUnitMgr::TestRocketSegmentCollision(const CVector &p0, const CVector &p1, float proxRadius, CVector *pOutHit)
+{
+	if(!s_bInitialised)
+		return false;
+	return FindClosestAirUnitAlongSegment(p0, p1, proxRadius, nil, s_aSlots, pOutHit) != nil;
+}
+
+bool
+CAirUnitMgr::TestGunSegmentCollision(const CVector &p0, const CVector &p1, float grazeRadius, CEntity *pShooter, float damage, CVector *pOutHit)
+{
+	if(!s_bInitialised)
+		return false;
+	CVector hitPos;
+	CVehicle *pVeh = FindClosestAirUnitAlongSegment(p0, p1, grazeRadius, pShooter, s_aSlots, &hitPos);
+	if(!pVeh)
+		return false;
+	if(pOutHit)
+		*pOutHit = hitPos;
+	pVeh->InflictDamage(pShooter, WEAPONTYPE_HELICANNON, damage, hitPos);
+	for(int32 sp = 0; sp < 8; sp++)
+		CParticle::AddParticle(PARTICLE_SPARK, hitPos, CVector(0.0f, 0.0f, 0.05f));
+	CParticle::AddParticle(PARTICLE_BULLETHIT_SMOKE, hitPos, CVector(0.0f, 0.0f, 0.0f));
+	return true;
 }
 
 const char *

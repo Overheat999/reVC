@@ -234,7 +234,9 @@ CdStreamRead(int32 channel, void *buffer, uint32 offset, uint32 size)
 		CdReadInfo *pChannel = &gpReadInfo[channel];
 		ASSERT( pChannel != nil );
 		
-		pChannel->Overlapped.Offset = _GET_OFFSET(offset) * CDSTREAM_SECTOR_SIZE;
+		uint64 byteOffset = (uint64)_GET_OFFSET(offset) * CDSTREAM_SECTOR_SIZE;
+		pChannel->Overlapped.Offset = (DWORD)(byteOffset & 0xFFFFFFFFULL);
+		pChannel->Overlapped.OffsetHigh = (DWORD)(byteOffset >> 32);
 		
 		if ( !ReadFile(hImage, buffer, size * CDSTREAM_SECTOR_SIZE, NULL, &pChannel->Overlapped)
 					&& GetLastError() != ERROR_IO_PENDING )
@@ -411,7 +413,9 @@ WINAPI CdStreamThread(LPVOID lpThreadParameter)
 		{
 			if ( _gbCdStreamOverlapped )
 			{
-				pChannel->Overlapped.Offset = pChannel->nSectorOffset * CDSTREAM_SECTOR_SIZE;
+				uint64 byteOffset = (uint64)pChannel->nSectorOffset * CDSTREAM_SECTOR_SIZE;
+				pChannel->Overlapped.Offset = (DWORD)(byteOffset & 0xFFFFFFFFULL);
+				pChannel->Overlapped.OffsetHigh = (DWORD)(byteOffset >> 32);
 				
 				ASSERT(pChannel->hFile != nil );
 				ASSERT(pChannel->pBuffer != nil );
@@ -442,7 +446,13 @@ WINAPI CdStreamThread(LPVOID lpThreadParameter)
 				ASSERT(pChannel->hFile != nil );
 				ASSERT(pChannel->pBuffer != nil );
 				
+#ifdef BIG_IMG
+				LARGE_INTEGER liDistanceToMove;
+				liDistanceToMove.QuadPart = (LONGLONG)pChannel->nSectorOffset * CDSTREAM_SECTOR_SIZE;
+				SetFilePointerEx(pChannel->hFile, liDistanceToMove, nil, FILE_BEGIN);
+#else
 				SetFilePointer(pChannel->hFile, pChannel->nSectorOffset * CDSTREAM_SECTOR_SIZE, nil, FILE_BEGIN);
+#endif
 
 				DWORD NumberOfBytesRead;
 				if ( ReadFile(pChannel->hFile,

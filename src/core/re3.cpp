@@ -10,6 +10,7 @@
 #endif
 #endif
 #include "Renderer.h"
+#include "DistantCars.h"
 #include "Occlusion.h"
 #include "Credits.h"
 #include "Camera.h"
@@ -1189,6 +1190,9 @@ extern bool gbRenderWorld2;
 #endif
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 		DebugMenuAddCmd("Debug", "Reload Aircraft Specs", ReloadAircraftSpecsCmd);
+#endif
+#ifdef EXTENDED_RENDER_DISTANCE
+		DebugMenuAddVarBool8("Debug", "Distant Traffic", &CDistantCars::gbEnabled, nil);
 #endif
 
 #ifdef MAP_ENHANCEMENTS

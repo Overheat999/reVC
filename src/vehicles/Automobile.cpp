@@ -1536,15 +1536,27 @@ CAutomobile::ProcessControl(void)
 			if(pFlySpec && pFlySpec->bHasGun && GetStatus() == STATUS_PLAYER){
 				CPad *pad = CPad::GetPad(0);
 				uint32 nowMs = CTimer::GetTimeInMilliseconds();
-				if(!pad->ArePlayerControlsDisabled() && pad->GetHandBrake() &&
-				   nowMs > m_nGunFiringTime + pFlySpec->nGunFireIntervalMs){
-					CWeapon gun((eWeaponType)pFlySpec->nGunWeaponType, 5000);
-					CVector source = GetMatrix() * pFlySpec->vecGunOffset + m_vecMoveSpeed * CTimer::GetTimeStep();
-					gun.FireInstantHit(this, &source);
-					CStats::RoundsFiredByPlayer++;
-					DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 2.0f);
-					m_nGunFiringTime = nowMs;
+				int32 maxAmmo = (pFlySpec->nGunMaxAmmo > 0) ? pFlySpec->nGunMaxAmmo : 500;
+				uint32 reloadMs = (pFlySpec->nGunReloadMs > 0) ? pFlySpec->nGunReloadMs : 15000;
+
+				bool bAmmoReady = CFighterVulcanTracers::SyncAndConsumeRound(this, maxAmmo, reloadMs, false);
+				bool bTriggerHeld = !pad->ArePlayerControlsDisabled() && pad->GetLeftMouse();
+				bool bActivelyFiring = bTriggerHeld && bAmmoReady;
+				CFighterVulcanTracers::SetFiringActive(this, bActivelyFiring);
+
+				if(bActivelyFiring && nowMs >= m_nGunFiringTime + pFlySpec->nGunFireIntervalMs){
+					if(CFighterVulcanTracers::SyncAndConsumeRound(this, maxAmmo, reloadMs, true)){
+						CWeapon gun((eWeaponType)pFlySpec->nGunWeaponType, 5000);
+						CVector source = GetMatrix() * pFlySpec->vecGunOffset + m_vecMoveSpeed * CTimer::GetTimeStep();
+						gun.FireInstantHit(this, &source);
+						CStats::RoundsFiredByPlayer++;
+						m_nGunFiringTime = nowMs;
+					}else{
+						CFighterVulcanTracers::SetFiringActive(this, false);
+					}
 				}
+			}else{
+				CFighterVulcanTracers::SetFiringActive(this, false);
 			}
 #endif
 		}else{

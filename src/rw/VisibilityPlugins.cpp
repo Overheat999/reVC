@@ -155,6 +155,17 @@ CVisibilityPlugins::SetRenderWareCamera(RwCamera *camera)
 	else
 		ms_cullCompsDist = sq(TheCamera.LODDistMultiplier * 20.0f);
 
+#ifdef EXTENDED_RENDER_DISTANCE
+	float vehMult = Min(VEHICLE_LODDIST_MULTIPLIER, 1.25f);
+	float pedMult = Min(TheCamera.LODDistMultiplier, 1.15f);
+	ms_vehicleLod0Dist = sq(120.0f * vehMult);
+	ms_vehicleLod1Dist = sq(260.0f * vehMult);
+	ms_vehicleFadeDist = sq(280.0f * vehMult);
+	ms_bigVehicleLod0Dist = sq(95.0f * vehMult);
+	ms_bigVehicleLod1Dist = sq(240.0f * vehMult);
+	ms_pedLod1Dist = sq(135.0f * pedMult);
+	ms_pedFadeDist = sq(155.0f * pedMult);
+#else
 	ms_vehicleLod0Dist = sq(70.0f * VEHICLE_LODDIST_MULTIPLIER);
 	ms_vehicleLod1Dist = sq(90.0f * VEHICLE_LODDIST_MULTIPLIER);
 	ms_vehicleFadeDist = sq(100.0f * VEHICLE_LODDIST_MULTIPLIER);
@@ -162,6 +173,7 @@ CVisibilityPlugins::SetRenderWareCamera(RwCamera *camera)
 	ms_bigVehicleLod1Dist = sq(150.0f * VEHICLE_LODDIST_MULTIPLIER);
 	ms_pedLod1Dist = sq(60.0f * TheCamera.LODDistMultiplier);
 	ms_pedFadeDist = sq(70.0f * TheCamera.LODDistMultiplier);
+#endif
 }
 
 static float DistToCameraSq;

@@ -4779,7 +4779,19 @@ CPed::PreRender(void)
 		CTimeCycle::m_fShadowFrontX[CTimeCycle::m_CurrentStoredValue], CTimeCycle::m_fShadowFrontY[CTimeCycle::m_CurrentStoredValue],
 		CTimeCycle::m_fShadowSideX[CTimeCycle::m_CurrentStoredValue], CTimeCycle::m_fShadowSideY[CTimeCycle::m_CurrentStoredValue]);
 
+#ifdef EXTENDED_RENDER_DISTANCE
+	bool bUpdateAnim = true;
+	if (!IsPlayer() && !bInVehicle && !m_attachedTo &&
+	    (GetPosition() - TheCamera.GetPosition()).MagnitudeSqr() > SQR(75.0f)) {
+		int32 pedSlot = CPools::GetPedPool()->GetJustIndex_NoFreeAssert(this);
+		if (((pedSlot + CTimer::GetFrameCounter()) & 1) != 0)
+			bUpdateAnim = false;
+	}
+	if (bUpdateAnim)
+		UpdateRpHAnim();
+#else
 	UpdateRpHAnim();
+#endif
 
 	bool bIsWindModifierTurnedOn = false;
 	float fAnyDirectionShift = 1.0f;

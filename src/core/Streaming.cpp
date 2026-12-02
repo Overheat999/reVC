@@ -74,6 +74,26 @@ int32 CStreaming::ms_lastImageRead;
 int32 CStreaming::ms_imageSize;
 size_t CStreaming::ms_memoryAvailable;
 
+#ifdef FIX_BUGS
+static void
+CalcStreamingMemoryAvailable(void)
+{
+#define MB (1024*1024)
+	extern size_t _dwMemAvailPhys;
+	CStreaming::ms_memoryAvailable = (_dwMemAvailPhys > 10*MB) ? (_dwMemAvailPhys - 10*MB)/2 : 0;
+#ifdef EXTENDED_RENDER_DISTANCE
+	if(CStreaming::ms_memoryAvailable < 512*MB)
+		CStreaming::ms_memoryAvailable = 512*MB;
+	if(CStreaming::ms_memoryAvailable > 1536*MB)
+		CStreaming::ms_memoryAvailable = 1536*MB;
+#else
+	if(CStreaming::ms_memoryAvailable < 65*MB)
+		CStreaming::ms_memoryAvailable = 65*MB;
+#endif
+#undef MB
+}
+#endif
+
 int32 desiredNumVehiclesLoaded = 12;
 
 CEntity *pIslandLODmainlandEntity;
@@ -225,10 +245,7 @@ CStreaming::Init2(void)
 #define MB (1024*1024)
 #ifdef FIX_BUGS
 	// do what gta3 does
-	extern size_t _dwMemAvailPhys;
-	ms_memoryAvailable = (_dwMemAvailPhys - 10*MB)/2;
-	if(ms_memoryAvailable < 65*MB)
-		ms_memoryAvailable = 65*MB;
+	CalcStreamingMemoryAvailable();
 	desiredNumVehiclesLoaded = (int32)((ms_memoryAvailable / MB - 65) / 3 + 12);
 	if(desiredNumVehiclesLoaded > MAXVEHICLESLOADED)
 		desiredNumVehiclesLoaded = MAXVEHICLESLOADED;
@@ -2584,7 +2601,11 @@ CStreaming::UpdateMemoryUsed(void)
 #endif
 }
 
+#ifdef EXTENDED_RENDER_DISTANCE
+#define STREAM_DIST 240.0f
+#else
 #define STREAM_DIST 80.0f
+#endif
 
 void
 CStreaming::AddModelsToRequestList(const CVector &pos, int32 flags)
@@ -2621,12 +2642,13 @@ CStreaming::AddModelsToRequestList(const CVector &pos, int32 flags)
 			dx = ix - CWorld::GetSectorIndexX(pos.x);
 			d = dx*dx + dy*dy;
 			sect = CWorld::GetSector(ix, iy);
+			int maxSectorDist = (int)(STREAM_DIST / Min(SECTOR_SIZE_X, SECTOR_SIZE_Y)) + 1;
 			if(d <= 0){
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS], flags);
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS_OVERLAP], flags);
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_OBJECTS], flags);
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_DUMMIES], flags);
-			}else if(d <= 3*3){
+			}else if(d <= maxSectorDist * maxSectorDist){
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS], pos.x, pos.y, xmin, ymin, xmax, ymax, flags);
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS_OVERLAP], pos.x, pos.y, xmin, ymin, xmax, ymax, flags);
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_OBJECTS], pos.x, pos.y, xmin, ymin, xmax, ymax, flags);
@@ -3104,13 +3126,8 @@ void
 CStreaming::MakeSpaceFor(int32 size)
 {
 #ifdef FIX_BUGS
-#define MB (1024 * 1024)
-	if(ms_memoryAvailable == 0) {
-		extern size_t _dwMemAvailPhys;
-		ms_memoryAvailable = (_dwMemAvailPhys - 10 * MB) / 2;
-		if(ms_memoryAvailable < 65 * MB) ms_memoryAvailable = 65 * MB;
-	}
-#undef MB
+	if(ms_memoryAvailable == 0)
+		CalcStreamingMemoryAvailable();
 #endif
 	while(ms_memoryUsed >= ms_memoryAvailable - size)
 		if(!RemoveLeastUsedModel(STREAMFLAGS_20)){

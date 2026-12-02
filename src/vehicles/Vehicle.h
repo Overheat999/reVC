@@ -109,6 +109,7 @@ struct CAircraftSpec
 	char szName[24];          // Profile name in aircraft.cfg (e.g. "FIGHTER", "SKIMMER", "DODO")
 	int16 nModelId;           // Resolved vehicle model index (MI_FIGHTER, MI_SKIMMER, etc.)
 	bool bIsJet;              // True = turbofan/turbojet, False = piston/turboprop
+	bool bInstantEntry;       // True = warp directly in/out of cockpit without enter/exit animation
 
 	// --- Surface (Runway / Water) & Landing Gear ---
 	float fGroundSpoolRate;   // Engine throttle spool-up rate on runway/water
@@ -165,7 +166,13 @@ struct CAircraftSpec
 	bool bHasGun;               // True = nose/wing autocannon enabled
 	uint32 nGunFireIntervalMs;  // Autocannon fire interval (milliseconds)
 	int32 nGunWeaponType;       // eWeaponType for cannon rounds (e.g. WEAPONTYPE_HELICANNON)
+	float fGunRange;            // Base gun range in meters
+	float fGunDamage;           // Damage per round
+	int32 nGunMaxAmmo;          // Magazine capacity before reload (500)
+	uint32 nGunReloadMs;        // Reload cooldown once magazine hits 0 (15000 ms)
 	CVector vecGunOffset;       // Local cannon muzzle position
+	char szGunLoopAudioWav[64]; // Looping rotary cannon WAV path
+	char szGunEndAudioWav[64];  // Trigger-release barrel spin-down WAV path
 
 	// --- Jet Exhaust VFX, Audio & Chase Camera ---
 	bool bHasJetExhaust;        // True = render afterburner flame cone & heat haze

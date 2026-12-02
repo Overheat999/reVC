@@ -273,10 +273,16 @@ public:
 	void  SetJetEngineAudioPaths(const char *cruiseWav, const char *abWav);
 	void  UpdateJetEngineAudio(float throttle, float cruiseRatio, float abRatio, float speedNorm, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp);
 	void  StopJetEngineAudio(void);
+	void  SetJetCannonAudioPaths(const char *loopWav, const char *endWav);
+	void  UpdateJetCannonAudio(bool isFiring, float speedNorm, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp);
+	void  StopJetCannonAudio(bool playSpinDown);
 #else
 	inline void SetJetEngineAudioPaths(const char *, const char *) {}
 	inline void UpdateJetEngineAudio(float, float, float, float, float, float, float, bool, float) {}
 	inline void StopJetEngineAudio(void) {}
+	inline void SetJetCannonAudioPaths(const char *, const char *) {}
+	inline void UpdateJetCannonAudio(bool, float, float, float, float, bool, float) {}
+	inline void StopJetCannonAudio(bool) {}
 #endif
 #endif
 };

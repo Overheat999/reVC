@@ -628,7 +628,11 @@ CCamera::Process(void)
 			if(RwCameraGetNearClipPlane(Scene.camera) >= DEFAULT_NEAR)
 				RwCameraSetNearClipPlane(Scene.camera, NewNear);
 		}
+#ifdef EXTENDED_RENDER_DISTANCE
+		if(LODDistMultiplier > 3.2f) LODDistMultiplier = 3.2f;
+#else
 		if(LODDistMultiplier > 2.2f) LODDistMultiplier = 2.2f;
+#endif
 	}else
 		LODDistMultiplier = 1.0f;
 	GenerationDistMultiplier = LODDistMultiplier;

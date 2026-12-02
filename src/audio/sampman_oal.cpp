@@ -1078,6 +1078,7 @@ cSampleManager::Initialise(void)
 
 #ifdef JET_ENGINE_SFX
 static void DestroyJetEngineAudio(bool resetTriedInit);
+static void DestroyJetCannonAudio(bool resetTriedInit);
 #endif
 
 void
@@ -1116,6 +1117,8 @@ cSampleManager::Terminate(void)
 #ifdef JET_ENGINE_SFX
 	StopJetEngineAudio();
 	DestroyJetEngineAudio(true);
+	StopJetCannonAudio(false);
+	DestroyJetCannonAudio(true);
 #endif
 	CChannel::DestroyChannels();
 	
@@ -2288,28 +2291,40 @@ InitJetEngineAudio(void)
 }
 
 static void
+ReleaseJetAudioPair(ALuint &src, ALuint &buf)
+{
+	if (src != AL_NONE) {
+		alSourceStop(src);
+		alSourcei(src, AL_BUFFER, 0);
+		alDeleteSources(1, &src);
+		src = AL_NONE;
+	}
+	if (buf != AL_NONE) {
+		alDeleteBuffers(1, &buf);
+		buf = AL_NONE;
+	}
+}
+
+static void
+ConfigureJetRelativeSource(ALuint src, ALuint buf, bool looping, float refDist)
+{
+	alSourcei(src, AL_BUFFER, (ALint)buf);
+	alSourcei(src, AL_LOOPING, looping ? AL_TRUE : AL_FALSE);
+	alSourcei(src, AL_SOURCE_RELATIVE, AL_TRUE);
+	alSource3f(src, AL_POSITION, 0.0f, 0.0f, 0.0f);
+	alSourcef(src, AL_REFERENCE_DISTANCE, refDist);
+	alSourcef(src, AL_MAX_DISTANCE, 350.0f);
+	alSourcef(src, AL_ROLLOFF_FACTOR, 1.0f);
+	alSourcef(src, AL_MAX_GAIN, 1.0f);
+	alSourcef(src, AL_GAIN, 0.0f);
+	alSourcef(src, AL_PITCH, 1.0f);
+}
+
+static void
 DestroyJetEngineAudio(bool resetTriedInit)
 {
-	if (s_alJetCruiseSrc != AL_NONE) {
-		alSourceStop(s_alJetCruiseSrc);
-		alSourcei(s_alJetCruiseSrc, AL_BUFFER, 0);
-		alDeleteSources(1, &s_alJetCruiseSrc);
-		s_alJetCruiseSrc = AL_NONE;
-	}
-	if (s_alJetAbSrc != AL_NONE) {
-		alSourceStop(s_alJetAbSrc);
-		alSourcei(s_alJetAbSrc, AL_BUFFER, 0);
-		alDeleteSources(1, &s_alJetAbSrc);
-		s_alJetAbSrc = AL_NONE;
-	}
-	if (s_alJetCruiseBuf != AL_NONE) {
-		alDeleteBuffers(1, &s_alJetCruiseBuf);
-		s_alJetCruiseBuf = AL_NONE;
-	}
-	if (s_alJetAbBuf != AL_NONE) {
-		alDeleteBuffers(1, &s_alJetAbBuf);
-		s_alJetAbBuf = AL_NONE;
-	}
+	ReleaseJetAudioPair(s_alJetCruiseSrc, s_alJetCruiseBuf);
+	ReleaseJetAudioPair(s_alJetAbSrc, s_alJetAbBuf);
 	s_bJetAudioReady = FALSE;
 	if (resetTriedInit)
 		s_bJetAudioTriedInit = FALSE;
@@ -2408,6 +2423,134 @@ cSampleManager::UpdateJetEngineAudio(float throttle, float cruiseRatio, float ab
 
 	ApplyJetSourceParams(s_alJetCruiseSrc, s_fJetSmoothCruiseGain, s_fJetSmoothCruisePitch, camRelX, camRelY, camRelZ, true);
 	ApplyJetSourceParams(s_alJetAbSrc, s_fJetSmoothAbGain, s_fJetSmoothAbPitch, camRelX, camRelY, camRelZ, s_fJetSmoothAbGain > 0.003f);
+}
+
+static ALuint s_alVulcanLoopBuf = AL_NONE;
+static ALuint s_alVulcanLoopSrc = AL_NONE;
+static ALuint s_alVulcanEndBuf  = AL_NONE;
+static ALuint s_alVulcanEndSrc  = AL_NONE;
+static bool8  s_bVulcanTriedInit = FALSE;
+static bool8  s_bVulcanReady     = FALSE;
+static bool8  s_bVulcanWasFiring = FALSE;
+static char   s_szVulcanLoopWav[64] = "audio/jet_vulcan_loop.wav";
+static char   s_szVulcanEndWav[64]  = "audio/jet_vulcan_end.wav";
+
+static void
+DestroyJetCannonAudio(bool resetTriedInit)
+{
+	ReleaseJetAudioPair(s_alVulcanLoopSrc, s_alVulcanLoopBuf);
+	ReleaseJetAudioPair(s_alVulcanEndSrc, s_alVulcanEndBuf);
+	s_bVulcanReady = FALSE;
+	s_bVulcanWasFiring = FALSE;
+	if (resetTriedInit)
+		s_bVulcanTriedInit = FALSE;
+}
+
+static bool8
+InitJetCannonAudio(void)
+{
+	if (s_bVulcanTriedInit)
+		return s_bVulcanReady;
+	s_bVulcanTriedInit = TRUE;
+
+	if (!_bSampmanInitialised || !ALDevice || !ALContext)
+		return FALSE;
+
+	if (!LoadPcmWavToALBuffer(s_szVulcanLoopWav, &s_alVulcanLoopBuf)) {
+		DestroyJetCannonAudio(false);
+		return FALSE;
+	}
+	LoadPcmWavToALBuffer(s_szVulcanEndWav, &s_alVulcanEndBuf);
+
+	alGetError();
+	alGenSources(1, &s_alVulcanLoopSrc);
+	if (alGetError() != AL_NO_ERROR || s_alVulcanLoopSrc == AL_NONE) {
+		DestroyJetCannonAudio(false);
+		return FALSE;
+	}
+	ConfigureJetRelativeSource(s_alVulcanLoopSrc, s_alVulcanLoopBuf, true, 25.0f);
+
+	if (s_alVulcanEndBuf != AL_NONE) {
+		alGenSources(1, &s_alVulcanEndSrc);
+		if (alGetError() == AL_NO_ERROR && s_alVulcanEndSrc != AL_NONE)
+			ConfigureJetRelativeSource(s_alVulcanEndSrc, s_alVulcanEndBuf, false, 25.0f);
+	}
+
+	s_bVulcanReady = TRUE;
+	return TRUE;
+}
+
+void
+cSampleManager::SetJetCannonAudioPaths(const char *loopWav, const char *endWav)
+{
+	const char *wantLoop = (loopWav && loopWav[0]) ? loopWav : "audio/jet_vulcan_loop.wav";
+	const char *wantEnd  = (endWav  && endWav[0])  ? endWav  : "audio/jet_vulcan_end.wav";
+	if (strcmp(s_szVulcanLoopWav, wantLoop) != 0 || strcmp(s_szVulcanEndWav, wantEnd) != 0) {
+		DestroyJetCannonAudio(true);
+		memset(s_szVulcanLoopWav, 0, sizeof(s_szVulcanLoopWav));
+		memset(s_szVulcanEndWav, 0, sizeof(s_szVulcanEndWav));
+		strncpy(s_szVulcanLoopWav, wantLoop, sizeof(s_szVulcanLoopWav) - 1);
+		strncpy(s_szVulcanEndWav, wantEnd, sizeof(s_szVulcanEndWav) - 1);
+	}
+}
+
+void
+cSampleManager::StopJetCannonAudio(bool playSpinDown)
+{
+	if (!s_bVulcanReady) {
+		s_bVulcanWasFiring = FALSE;
+		return;
+	}
+	if (s_alVulcanLoopSrc != AL_NONE) {
+		ALint st = AL_INITIAL;
+		alGetSourcei(s_alVulcanLoopSrc, AL_SOURCE_STATE, &st);
+		if (st == AL_PLAYING)
+			alSourceStop(s_alVulcanLoopSrc);
+	}
+	if (playSpinDown && s_bVulcanWasFiring && s_alVulcanEndSrc != AL_NONE) {
+		float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
+		if (masterScale > 0.01f) {
+			alSourcef(s_alVulcanEndSrc, AL_GAIN, 0.88f * masterScale);
+			alSourcef(s_alVulcanEndSrc, AL_PITCH, 1.0f);
+			alSourceRewind(s_alVulcanEndSrc);
+			alSourcePlay(s_alVulcanEndSrc);
+		}
+	} else if (!playSpinDown && s_alVulcanEndSrc != AL_NONE) {
+		alSourceStop(s_alVulcanEndSrc);
+	}
+	s_bVulcanWasFiring = FALSE;
+}
+
+void
+cSampleManager::UpdateJetCannonAudio(bool isFiring, float speedNorm, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp)
+{
+	if (!_bSampmanInitialised || !InitJetCannonAudio())
+		return;
+
+	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME)) * Clamp(waterDamp, 0.0f, 1.0f);
+	if (!isFiring || masterScale <= 0.002f) {
+		StopJetCannonAudio(masterScale > 0.002f);
+		return;
+	}
+
+	if (s_alVulcanEndSrc != AL_NONE && !s_bVulcanWasFiring)
+		alSourceStop(s_alVulcanEndSrc);
+
+	float gain  = (isInteriorView ? 0.82f : 0.96f) * masterScale;
+	float pitch = 0.99f + 0.04f * Clamp(speedNorm, 0.0f, 1.0f);
+
+	alSource3f(s_alVulcanLoopSrc, AL_POSITION, -camRelX, camRelY, camRelZ);
+	if (s_alVulcanEndSrc != AL_NONE)
+		alSource3f(s_alVulcanEndSrc, AL_POSITION, -camRelX, camRelY, camRelZ);
+	alSourcef(s_alVulcanLoopSrc, AL_GAIN, gain);
+	alSourcef(s_alVulcanLoopSrc, AL_PITCH, pitch);
+
+	ALint state = AL_INITIAL;
+	alGetSourcei(s_alVulcanLoopSrc, AL_SOURCE_STATE, &state);
+	if (state != AL_PLAYING)
+		alSourcePlay(s_alVulcanLoopSrc);
+
+	s_bVulcanWasFiring = TRUE;
 }
 #endif
 

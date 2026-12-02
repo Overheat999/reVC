@@ -2,7 +2,7 @@
 
 ## Intro
 
-This fork (`Overheat999/reVC`, based on [mrxenginner/reVC](https://github.com/mrxenginner/reVC/tree/miami/)) adds an **Ace Combat-style jet flight model**, **F-16 Fighting Falcon & F/A-18 Hornet**, **missile lock-on FCS**, **ambient air traffic/targets**, **extended airspace**, **airport hangar safehouse**, and **Simplified Chinese UI/HUD** on top of GTA: Vice City's reversed source code (`reVC`).
+This fork (`Overheat999/reVC`, based on [mrxenginner/reVC](https://github.com/mrxenginner/reVC/tree/miami/)) adds an **Ace Combat-style jet flight model**, **F-16 Fighting Falcon & F/A-18 Hornet**, **missile lock-on FCS & M61A1 20mm Vulcan autocannon**, **instant cockpit boarding/exit**, **extended render distance & procedural distant traffic**, **ambient air traffic/targets**, **extended airspace**, **airport hangar safehouse**, and **Simplified Chinese UI/HUD** on top of GTA: Vice City's reversed source code (`reVC`).
 
 <details><summary>Upstream reVC Intro</summary>
 
@@ -26,19 +26,25 @@ We cannot build for PS2 or Xbox yet. If you're interested in doing so, get in to
   - **Skimmer & Dodo** (`SKIMMER`, `DODO`): Tuned under the unified `CAircraftSpec` physics framework alongside jets.
 - **Runway & Flight Physics**: Two-stage takeoff (nose rotation $V_R$ -> aerodynamic liftoff $V_{LOF}$), low-speed taxi/pushback wheel drive, progressive speed-tapered nosewheel steering, smooth stall nose-down pitch torque, high-G induced speed bleed, climb energy penalty, and chase-camera horizon/FOV/pullback coupling.
 - **Data-Driven `aircraft.cfg` + Hot Reload**: All per-aircraft parameters live in [`gamefiles/data/aircraft.cfg`](gamefiles/data/aircraft.cfg) (supports `inherit = FIGHTER`, reverse-order section resolution so custom entries override builtins, and live reload via Debug Menu -> **Debug** -> **Reload Aircraft Specs**).
+- **Instant Cockpit Entry/Exit (`bInstantEntry`)**: Configurable per-aircraft in `aircraft.cfg` (`1` on `FIGHTER` and inherited by `F18` and future fighter profiles; `0` on `SKIMMER`/`DODO` and `REGIONAL_JET`). Skips walk-up pathing, door alignment, and boarding/exiting animations so pilots warp directly in and out of the cockpit.
 
 ### Weapons, FCS & HUD (`FIGHTER_MISSILES` / `ACE_COMBAT_MISSILE_FCS` / `ACE_COMBAT_FLIGHT_HUD`)
 - **Independent Pylon Missiles**: Alternating left/right wing pylon firing (`Space` / char `' '`), per-pylon 4s cooldown sync, preserved lock when the second pylon is still loaded, `120 ms` launch guidance delay (`FIGHTER_MISSILE_GUIDANCE_DELAY_MS`), smoothed lateral-G / terminal LOS-rate exemption (`< 80 m`), and `8 m` proximity fuse (`FIGHTER_MISSILE_PROX_RADIUS`).
 - **Multi-Target Radar & Target Cycling**:
   - Locks scheduled airliners (`MI_AIRTRAIN` -> `AIR`), banner biplanes (`MI_DEADDODO` -> `DOD`), managed `CAirUnitMgr` patrols (`SKM`, etc.), wanted/script `CHeli` units (`HEL`, excluding shot-down/fleeing), and airborne physical helicopters (`MI_HUNTER`, `MI_POLMAV`, `MI_VCNMAV`, `MI_MAVERICK`, etc. -> `HEL`; excludes `MI_RCRAIDER`/`MI_RCGOBLIN` and `CPlane` scenery `MI_CHOPPER`).
   - Press `Tab` or Gamepad `R3` to manually cycle targets within detection range (supports rapid sequential paging inside a `2000 ms` window or immediate frontal threat capture after maneuvering).
-- **Autocannon**: Per-aircraft gun option (`bHasGun = 1` in `aircraft.cfg`) triggered via the Handbrake input with dedicated cannon audio routing separate from missile launches.
-- **Ace Combat HUD**: Dynamic boresight reticle (`800 m` nose projection), `SPD (KM/H)` / `ALT (M)` brackets, per-pylon `MSL` readiness bars, primary target lock box/tag + shrinking lock-acquiring brackets + off-screen directional arrow, plus plain green radar boxes for up to 16 secondary detected targets.
+- **M61A1 20mm Vulcan Autocannon**: Per-aircraft gun (`bHasGun = 1` in `aircraft.cfg`) fired with **Left Mouse Button**, featuring `30 ms` burst cadence (`~33 rounds/sec`), fixed `300 m` boresight range (`fGunRange = 300.0`), `25` damage per round, `500`-round magazine (`nGunMaxAmmo`) with `15 s` auto-reload (`nGunReloadMs`), per-airframe gun port offsets (`fGunOffsetX/Y/Z` for F-16 LERX & F/A-18 nose), tracer rounds (`CFighterVulcanTracers`), airliner/helicopter/air-unit/open-water hit handling, and seamless OpenAL loop/tail audio ([`jet_vulcan_loop.wav`](gamefiles/audio/jet_vulcan_loop.wav), [`jet_vulcan_end.wav`](gamefiles/audio/jet_vulcan_end.wav)).
+- **Ace Combat HUD**: Dynamic boresight reticle (`800 m` nose projection), `SPD (KM/H)` / `ALT (M)` brackets, per-pylon `MSL` readiness bars, `GUN` ammo counter / reload bar, primary target lock box/tag + shrinking lock-acquiring brackets + off-screen directional arrow, plus plain green radar boxes for up to 16 secondary detected targets.
 
-### World, Audio & Safehouse
+### World, Rendering, Audio & Safehouse
+- **Extended Render Distance & Streaming (`EXTENDED_RENDER_DISTANCE`)**:
+  - Expands camera `LODDistMultiplier` cap to `3.2x`, minimum `Timecycle` `FarClip` to `1,800 m`, streaming memory budget to `512–1,536 MB` (`GlobalMemoryStatusEx` 64-bit RAM detection + `BIG_IMG` 64-bit `CdStream` offsets, `STREAM_DIST = 240 m`), cross-island big-building scan (`ISLAND_LOADING_HIGH` default), corona distance scaling, and expanded entity/render pools (`NUMVISIBLEENTITIES = 12288`, `NUMCORONAS = 512`, `NUMALPHAENTITYLIST = 2048`, `NUMPEDS = 280`, `NUMVEHICLES = 260`).
+  - **Expanded Traffic & Pedestrians**: Scales true vehicle LOD/fade range to `280 m` (`DEFAULT_MAX_NUMBER_OF_CARS = 36`, `MAXVEHICLESLOADED = 75`) and pedestrian spawn/fade range to `155 m` (`DEFAULT_MAX_NUMBER_OF_PEDS = 48`), while suppressing ground ped spawns above `150 m` altitude when flying.
+  - **Procedural Distant Traffic (`CDistantCars`)**: Renders up to `768` low-poly distant vehicles and nighttime headlight/taillight streaks along `ThePaths` road segments beyond real-vehicle fade-out (`~280 m`) out to `920 m` (vehicle bodies) / `1,850 m` (lights).
+- **Large `.col` Collision Buffer Support**: Expands `work_buff` (`131,072` bytes) with dynamic overflow allocation in `FileLoader.cpp` to prevent buffer overruns on oversized vehicle collision archives.
 - **Extended Airspace & Open Sea** (`EXTENDED_AIRSPACE`): Expands flyable map radius to `20 km` (water up to `25 km`, ceiling `5,000 m`) with dedicated open-sea water rendering, clamped sector/range queries across `CWorld`, and out-of-bounds entity visibility/streaming support.
 - **Ambient Air Units** (`AIR_UNIT_MANAGER` & `EXPLODING_AIRTRAIN`): Up to 8 targetable ambient aircraft (`SKIMMER` patrols + `AIRTRAIN` jumbo jets) with isolated AI flight controls, `RegisterReference`-tracked entity lifetimes, damage smoke, bail-out/ditch cleanup, and explosion respawn.
-- **Dual-Layer Jet Engine Audio** (`JET_ENGINE_SFX`): Blends [`jet_cruise.wav`](gamefiles/audio/jet_cruise.wav) and [`jet_afterburner.wav`](gamefiles/audio/jet_afterburner.wav) by throttle/speed with interior cockpit damping.
+- **Dual-Layer Jet Engine & Gun Audio** (`JET_ENGINE_SFX`): Blends [`jet_cruise.wav`](gamefiles/audio/jet_cruise.wav) and [`jet_afterburner.wav`](gamefiles/audio/jet_afterburner.wav) by throttle/speed with interior cockpit damping, alongside dedicated OpenAL autocannon loop/end channels.
 - **Escobar Hangar Safehouse & Freeroam** (`AIRPORT_SAFEHOUSE`): Purchasable $100,000 airport hangar save pickup near `(-1776, -890, 15)` spawning the `MI_F18` fighter, plus [`freeroam_miami.scm`](gamefiles/data/freeroam_miami.scm) and Simplified Chinese GDI font/GXT support (`utils/gxt/`).
 
 ### Key Controls & Testing
@@ -46,7 +52,7 @@ We cannot build for PS2 or Xbox yet. If you're interested in doing so, get in to
 - **Roll / Pitch / Rudder Yaw**: Steering Left/Right + Pitch Up/Down (`Up`/`Down` arrows, numpad turret keys, or gamepad `LB`/`RB` yaw; inverted flight pitch controlled by `INVERT_FLIGHT_PITCH`)
 - **Cycle Radar Target**: `Tab` or Gamepad `R3` (`GetRightShockJustDown`)
 - **Fire Missile**: `Space` (`GetCharJustDown(' ')`)
-- **Fire Autocannon**: Vehicle Handbrake key (when enabled in `aircraft.cfg`)
+- **Fire Autocannon**: **Left Mouse Button** (`GetLeftMouse()`, when `bHasGun = 1` in `aircraft.cfg`)
 - **Debug Spawn**: `Ctrl+M` -> **Spawn** -> `Spawn F-16 Fighter` / `Spawn F/A-18 Hornet`
 
 ### Required Runtime Assets (Not Tracked in Git)

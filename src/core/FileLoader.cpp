@@ -174,6 +174,17 @@ struct ColHeader
 	uint32 size;
 };
 
+static uint8*
+GetCollisionScratchBuffer(uint32 dataSize, uint8 **dynBuf)
+{
+	if(dataSize > sizeof(work_buff)){
+		*dynBuf = new uint8[dataSize];
+		return *dynBuf;
+	}
+	*dynBuf = nil;
+	return work_buff;
+}
+
 void
 CFileLoader::LoadCollisionFile(const char *filename, uint8 colSlot)
 {
@@ -190,22 +201,27 @@ CFileLoader::LoadCollisionFile(const char *filename, uint8 colSlot)
 
 	while(CFileMgr::Read(fd, (char*)&header, sizeof(header))){
 		assert(header.ident == 'LLOC');
-		CFileMgr::Read(fd, (char*)work_buff, header.size);
-		memcpy(modelname, work_buff, 24);
+		if(header.size < 24)
+			break;
+		uint8 *dynBuf = nil;
+		uint8 *colData = GetCollisionScratchBuffer(header.size, &dynBuf);
+		CFileMgr::Read(fd, (char*)colData, header.size);
+		memcpy(modelname, colData, 24);
 
 		mi = CModelInfo::GetModelInfo(modelname, nil);
 		if(mi){
 			if(mi->GetColModel() && mi->DoesOwnColModel()){
-				LoadCollisionModel(work_buff+24, *mi->GetColModel(), modelname);
+				LoadCollisionModel(colData+24, *mi->GetColModel(), modelname);
 			}else{
 				CColModel *model = new CColModel;
 				model->level = colSlot;
-				LoadCollisionModel(work_buff+24, *model, modelname);
+				LoadCollisionModel(colData+24, *model, modelname);
 				mi->SetColModel(model, true);
 			}
 		}else{
 			debug("colmodel %s can't find a modelinfo\n", modelname);
 		}
+		delete[] dynBuf;
 	}
 
 	CFileMgr::CloseFile(fd);
@@ -228,10 +244,15 @@ CFileLoader::LoadCollisionFileFirstTime(uint8 *buffer, uint32 size, uint8 colSlo
 		modelsize = header->size;
 		if(header->ident != 'LLOC')
 			return size-8 < CDSTREAM_SECTOR_SIZE;
+		if(modelsize < 24 || modelsize > size - 8)
+			return false;
+		uint32 payloadSize = modelsize - 24;
+		uint8 *dynBuf = nil;
+		uint8 *colData = GetCollisionScratchBuffer(payloadSize, &dynBuf);
 		memcpy(modelname, buffer+8, 24);
-		memcpy(work_buff, buffer+32, modelsize-24);
-		size -= 32 + (modelsize-24);
-		buffer += 32 + (modelsize-24);
+		memcpy(colData, buffer+32, payloadSize);
+		size -= 32 + payloadSize;
+		buffer += 32 + payloadSize;
 		if(modelsize > 15*1024)
 			debug("colmodel %s is huge, size %d\n", modelname, modelsize);
 
@@ -240,11 +261,12 @@ CFileLoader::LoadCollisionFileFirstTime(uint8 *buffer, uint32 size, uint8 colSlo
 			CColStore::IncludeModelIndex(colSlot, modelIndex);
 			CColModel *model = new CColModel;
 			model->level = colSlot;
-			LoadCollisionModel(work_buff, *model, modelname);
+			LoadCollisionModel(colData, *model, modelname);
 			mi->SetColModel(model, true);
 		}else{
 			debug("colmodel %s can't find a modelinfo\n", modelname);
 		}
+		delete[] dynBuf;
 	}
 	return true;
 }
@@ -262,26 +284,32 @@ CFileLoader::LoadCollisionFile(uint8 *buffer, uint32 size, uint8 colSlot)
 		modelsize = header->size;
 		if(header->ident != 'LLOC')
 			return size-8 < CDSTREAM_SECTOR_SIZE;
+		if(modelsize < 24 || modelsize > size - 8)
+			return false;
+		uint32 payloadSize = modelsize - 24;
+		uint8 *dynBuf = nil;
+		uint8 *colData = GetCollisionScratchBuffer(payloadSize, &dynBuf);
 		memcpy(modelname, buffer+8, 24);
-		memcpy(work_buff, buffer+32, modelsize-24);
-		size -= 32 + (modelsize-24);
-		buffer += 32 + (modelsize-24);
+		memcpy(colData, buffer+32, payloadSize);
+		size -= 32 + payloadSize;
+		buffer += 32 + payloadSize;
 		if(modelsize > 15*1024)
 			debug("colmodel %s is huge, size %d\n", modelname, modelsize);
 
 		mi = CModelInfo::GetModelInfo(modelname, CColStore::GetSlot(colSlot)->minIndex, CColStore::GetSlot(colSlot)->maxIndex);
 		if(mi){
 			if(mi->GetColModel()){
-				LoadCollisionModel(work_buff, *mi->GetColModel(), modelname);
+				LoadCollisionModel(colData, *mi->GetColModel(), modelname);
 			}else{
 				CColModel *model = new CColModel;
 				model->level = colSlot;
-				LoadCollisionModel(work_buff, *model, modelname);
+				LoadCollisionModel(colData, *model, modelname);
 				mi->SetColModel(model, true);
 			}
 		}else{
 			debug("colmodel %s can't find a modelinfo\n", modelname);
 		}
+		delete[] dynBuf;
 	}
 	return true;
 }

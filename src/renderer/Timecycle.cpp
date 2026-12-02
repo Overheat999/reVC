@@ -506,6 +506,12 @@ CTimeCycle::Update(void)
 			m_fCurrentFarClip = Max(m_fCurrentFarClip, 3500.0f);
 			m_fCurrentFogStart = Max(m_fCurrentFogStart, m_fCurrentFarClip * 0.35f);
 		}
+#ifdef EXTENDED_RENDER_DISTANCE
+		if(m_fCurrentFarClip < 1800.0f){
+			m_fCurrentFarClip = 1800.0f;
+			m_fCurrentFogStart = Max(m_fCurrentFogStart, m_fCurrentFarClip * 0.25f);
+		}
+#endif
 	}
 #endif
 
