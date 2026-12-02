@@ -248,6 +248,7 @@ VALIDATESAVEBUF(size)
 void CPools::SaveVehiclePool(uint8* buf, uint32* size)
 {
 INITSAVEBUF
+	uint8 *bufStart = buf;
 	int nNumCars = 0;
 	int nNumBoats = 0;
 	int nNumBikes = 0;
@@ -364,6 +365,9 @@ INITSAVEBUF
 #endif
 		}
 	}
+#ifdef FORK_VERSIONED_SAVES
+	*size = (uint32)(buf - bufStart);
+#endif
 VALIDATESAVEBUF(*size)
 }
 
@@ -515,6 +519,7 @@ VALIDATESAVEBUF(size)
 void CPools::SavePedPool(uint8* buf, uint32* size)
 {
 INITSAVEBUF
+	uint8 *bufStart = buf;
 	int nNumPeds = 0;
 	int nPoolSize = GetPedPool()->GetSize();
 	for (int i = 0; i < nPoolSize; i++) {
@@ -544,6 +549,13 @@ INITSAVEBUF
 			CopyToBuf(buf, pPed->m_modelIndex);
 			int32 ref = GetPedRef(pPed);
 			CopyToBuf(buf, ref);
+#ifdef FORK_VERSIONED_SAVES
+			memcpy(buf, CModelInfo::GetModelInfo(pPed->GetModelIndex())->GetModelName(), MAX_MODEL_NAME);
+			SkipSaveBuf(buf, MAX_MODEL_NAME);
+			pPed->Save(buf);
+			CopyToBuf(buf, CWanted::MaximumWantedLevel);
+			CopyToBuf(buf, CWanted::nMaximumWantedLevel);
+#else
 #ifdef COMPATIBLE_SAVES
 			pPed->Save(buf);
 #else
@@ -554,8 +566,12 @@ INITSAVEBUF
 			CopyToBuf(buf, CWanted::nMaximumWantedLevel);
 			memcpy(buf, CModelInfo::GetModelInfo(pPed->GetModelIndex())->GetModelName(), MAX_MODEL_NAME);
 			SkipSaveBuf(buf, MAX_MODEL_NAME);
+#endif
 		}
 	}
+#ifdef FORK_VERSIONED_SAVES
+	*size = (uint32)(buf - bufStart);
+#endif
 VALIDATESAVEBUF(*size);
 #undef CopyToBuf
 }
@@ -573,7 +589,31 @@ INITSAVEBUF
 		CopyFromBuf(buf, pedtype);
 		CopyFromBuf(buf, model);
 		CopyFromBuf(buf, ref);
-#ifdef COMPATIBLE_SAVES
+#ifdef FORK_VERSIONED_SAVES
+		CPed* pPed;
+		char name[MAX_MODEL_NAME];
+		memcpy(name, buf, MAX_MODEL_NAME);
+		SkipSaveBuf(buf, MAX_MODEL_NAME);
+		CStreaming::RequestSpecialModel(model, name, STREAMFLAGS_DONT_REMOVE);
+		CStreaming::LoadAllRequestedModels(false);
+
+		if (pedtype == PEDTYPE_PLAYER1)
+			pPed = new(ref) CPlayerPed();
+		else
+			assert(0);
+
+		pPed->Load(buf);
+		if (pedtype == PEDTYPE_PLAYER1) {
+			CopyFromBuf(buf, CWanted::MaximumWantedLevel);
+			CopyFromBuf(buf, CWanted::nMaximumWantedLevel);
+		}
+
+		if (pedtype == PEDTYPE_PLAYER1) {
+			pPed->m_wepAccuracy = 100;
+			CWorld::Players[0].m_pPed = (CPlayerPed*)pPed;
+		}
+		CWorld::Add(pPed);
+#elif defined(COMPATIBLE_SAVES)
 		CPed* pPed;
 
 		char name[MAX_MODEL_NAME];

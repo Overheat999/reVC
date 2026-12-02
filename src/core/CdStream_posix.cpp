@@ -280,7 +280,7 @@ CdStreamInit(int32 numChannels)
 	RwFreeAlign(pBuffer);
 }
 
-uint32
+uint64
 GetGTA3ImgSize(void)
 {
 	ASSERT( gImgFiles[0] > 0 );
@@ -304,7 +304,7 @@ GetGTA3ImgSize(void)
 		return 0;
 	}
 	ok:
-	return (uint32)statbuf.st_size;
+	return (uint64)statbuf.st_size;
 }
 
 void

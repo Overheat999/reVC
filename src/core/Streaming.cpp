@@ -82,10 +82,13 @@ CalcStreamingMemoryAvailable(void)
 	extern size_t _dwMemAvailPhys;
 	CStreaming::ms_memoryAvailable = (_dwMemAvailPhys > 10*MB) ? (_dwMemAvailPhys - 10*MB)/2 : 0;
 #ifdef EXTENDED_RENDER_DISTANCE
+	size_t maxPhysBudget = (_dwMemAvailPhys / 4) * 3;
 	if(CStreaming::ms_memoryAvailable < 512*MB)
 		CStreaming::ms_memoryAvailable = 512*MB;
 	if(CStreaming::ms_memoryAvailable > 1536*MB)
 		CStreaming::ms_memoryAvailable = 1536*MB;
+	if(maxPhysBudget > 0 && CStreaming::ms_memoryAvailable > maxPhysBudget)
+		CStreaming::ms_memoryAvailable = maxPhysBudget;
 #else
 	if(CStreaming::ms_memoryAvailable < 65*MB)
 		CStreaming::ms_memoryAvailable = 65*MB;
@@ -402,7 +405,7 @@ CStreaming::LoadCdDirectory(void)
 	ms_imageOffsets[3] = -1;
 	ms_imageOffsets[4] = -1;
 	ms_imageOffsets[5] = -1;
-	ms_imageSize = GetGTA3ImgSize();
+	ms_imageSize = (int32)(GetGTA3ImgSize() / CDSTREAM_SECTOR_SIZE);
 	// PS2 uses CFileMgr::GetCdFile on all IMG files to fill the array
 #endif
 
@@ -414,7 +417,6 @@ CStreaming::LoadCdDirectory(void)
 	}
 
 	ms_lastImageRead = 0;
-	ms_imageSize /= CDSTREAM_SECTOR_SIZE;
 }
 
 void
@@ -1327,7 +1329,10 @@ CStreaming::RemoveIslandsNotUsed(eLevelName level)
 	} else
 #endif
 #ifdef EXTENDED_AIRSPACE
-	if(TheCamera.GetPosition().z <= 150.0f && level != LEVEL_GENERIC)
+	if(TheCamera.GetPosition().z > 150.0f){
+		DeleteIsland(pIslandLODmainlandEntity);
+		DeleteIsland(pIslandLODbeachEntity);
+	}else if(level != LEVEL_GENERIC)
 #endif
 	switch(level){
 	case LEVEL_MAINLAND:
@@ -2642,13 +2647,12 @@ CStreaming::AddModelsToRequestList(const CVector &pos, int32 flags)
 			dx = ix - CWorld::GetSectorIndexX(pos.x);
 			d = dx*dx + dy*dy;
 			sect = CWorld::GetSector(ix, iy);
-			int maxSectorDist = (int)(STREAM_DIST / Min(SECTOR_SIZE_X, SECTOR_SIZE_Y)) + 1;
 			if(d <= 0){
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS], flags);
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS_OVERLAP], flags);
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_OBJECTS], flags);
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_DUMMIES], flags);
-			}else if(d <= maxSectorDist * maxSectorDist){
+			}else{
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS], pos.x, pos.y, xmin, ymin, xmax, ymax, flags);
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS_OVERLAP], pos.x, pos.y, xmin, ymin, xmax, ymax, flags);
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_OBJECTS], pos.x, pos.y, xmin, ymin, xmax, ymax, flags);
@@ -2726,7 +2730,7 @@ CStreaming::DeleteFarAwayRwObjects(const CVector &pos)
 
 	// Move oldSectorX/Y to new sector and delete RW objects in its "wake" for every step:
 	// O is the old sector, <- is the direction in which we move it,
-	// X are the sectors we delete RW objects from (except we go up to 10)
+	// X are the sectors we delete RW objects from (except we go up to maxWakeRadius)
 	//            X
 	//          X X
 	//        X X X
@@ -2736,10 +2740,16 @@ CStreaming::DeleteFarAwayRwObjects(const CVector &pos)
 	//        X X X
 	//          X X
 	//            X
+#ifdef EXTENDED_RENDER_DISTANCE
+	const int minWakeRadius = 6;
+#else
+	const int minWakeRadius = 2;
+#endif
+	const int maxWakeRadius = minWakeRadius + 8;
 
 	while(posx != ms_oldSectorX){
 		if(posx < ms_oldSectorX){
-			for(r = 2; r <= 10; r++){
+			for(r = minWakeRadius; r <= maxWakeRadius; r++){
 				x = ms_oldSectorX + r;
 				if(x < 0)
 					continue;
@@ -2762,7 +2772,7 @@ CStreaming::DeleteFarAwayRwObjects(const CVector &pos)
 			}
 			ms_oldSectorX--;
 		}else{
-			for(r = 2; r <= 10; r++){
+			for(r = minWakeRadius; r <= maxWakeRadius; r++){
 				x = ms_oldSectorX - r;
 				if(x < 0)
 					break;
@@ -2789,7 +2799,7 @@ CStreaming::DeleteFarAwayRwObjects(const CVector &pos)
 
 	while(posy != ms_oldSectorY){
 		if(posy < ms_oldSectorY){
-			for(r = 2; r <= 10; r++){
+			for(r = minWakeRadius; r <= maxWakeRadius; r++){
 				y = ms_oldSectorY + r;
 				if(y < 0)
 					continue;
@@ -2812,7 +2822,7 @@ CStreaming::DeleteFarAwayRwObjects(const CVector &pos)
 			}
 			ms_oldSectorY--;
 		}else{
-			for(r = 2; r <= 10; r++){
+			for(r = minWakeRadius; r <= maxWakeRadius; r++){
 				y = ms_oldSectorY - r;
 				if(y < 0)
 					break;

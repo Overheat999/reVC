@@ -873,6 +873,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 
 	CVector source, target;
 	CColPoint point;
+	float fAceCustomDmg = -1.0f;
 	CEntity *victim = nil;
 
 	float heading = RADTODEG(shooter->GetForward().Heading());
@@ -1026,6 +1027,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			CVehicle *pJet = (CVehicle*)shooter;
 			float fEffRange = (pAceGunSpec->fGunRange > 1.0f) ? pAceGunSpec->fGunRange : 300.0f;
 			float fRoundDmg = (pAceGunSpec->fGunDamage > 0.5f) ? pAceGunSpec->fGunDamage : 25.0f;
+			fAceCustomDmg = fRoundDmg;
 
 			// Pure 3D nose-axis boresight ray + tight ~0.32 deg rotary dispersion (no auto-aim)
 			float spreadR = (CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f) + CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f)) * 0.5f;
@@ -1034,6 +1036,12 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			shotDir.Normalise();
 
 			target = *fireSource + shotDir * fEffRange;
+			float segLen = Max(fEffRange, 0.001f);
+
+			enum AceHitKind { ACE_HIT_NONE, ACE_HIT_WORLD, ACE_HIT_WATER, ACE_HIT_PLANE, ACE_HIT_HELI, ACE_HIT_AIRUNIT };
+			AceHitKind bestKind = ACE_HIT_NONE;
+			float bestT = 1.0f;
+			CVector bestPos = target;
 
 			CWorld::bIncludeBikers = true;
 			CWorld::bIncludeCarTyres = true;
@@ -1043,48 +1051,119 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			CWorld::bIncludeBikers = false;
 			CWorld::bIncludeCarTyres = false;
 
-			CVector finalEnd = bWorldHit ? point.point : target;
+			if (bWorldHit && victim) {
+				bestKind = ACE_HIT_WORLD;
+				bestT = Clamp((point.point - *fireSource).Magnitude() / segLen, 0.0f, 1.0f);
+				bestPos = point.point;
+			} else {
+				victim = nil;
+			}
 
-			CVector planeHitPos;
-			if (CPlane::TestGunSegmentCollision(*fireSource, finalEnd, fRoundDmg, &planeHitPos)) {
-				finalEnd = planeHitPos;
-				victim = nil;
-			}
-			CVector heliHitPos;
-			if (CHeli::TestBulletCollision(fireSource, &finalEnd, &heliHitPos, (int32)fRoundDmg)) {
-				for (int32 s = 0; s < 12; s++)
-					CParticle::AddParticle(PARTICLE_SPARK, heliHitPos, CVector(0.0f, 0.0f, 0.0f));
-				finalEnd = heliHitPos;
-				victim = nil;
-			}
-#ifdef AIR_UNIT_MANAGER
-			if (!victim) {
-				CVector airUnitHitPos;
-				if (CAirUnitMgr::TestGunSegmentCollision(*fireSource, finalEnd, 2.2f, shooter, fRoundDmg, &airUnitHitPos))
-					finalEnd = airUnitHitPos;
-			}
-#endif
-			if (!victim) {
+			// Probe open sea without blocking on prior !victim so shallow-angle water impacts before terrain/max range win
+			if (fireSource->z > 0.2f && target.z < fireSource->z) {
 				float waterZ = 0.0f;
-				if (fireSource->z > 0.2f && finalEnd.z <= 0.5f &&
-				    CWaterLevel::GetOpenSeaLevelNoWaves(finalEnd.x, finalEnd.y, finalEnd.z, &waterZ) &&
-				    fireSource->z > waterZ && finalEnd.z <= waterZ) {
-					float tWater = Clamp((fireSource->z - waterZ) / Max(fireSource->z - finalEnd.z, 0.01f), 0.0f, 1.0f);
-					finalEnd = *fireSource + (finalEnd - *fireSource) * tWater;
-					CParticle::AddParticle(PARTICLE_BOAT_SPLASH, finalEnd, CVector(0.0f, 0.0f, 0.18f), nil, 0.65f);
-					for (int32 w = 0; w < 4; w++)
-						CParticle::AddParticle(PARTICLE_WATER_SPARK, finalEnd, CVector(0.0f, 0.0f, 0.12f));
+				float estT = Clamp(fireSource->z / Max(fireSource->z - target.z, 0.01f), 0.0f, 1.0f);
+				CVector probePt = *fireSource + (target - *fireSource) * estT;
+				if (CWaterLevel::GetOpenSeaLevelNoWaves(probePt.x, probePt.y, probePt.z, &waterZ) &&
+				    fireSource->z > waterZ && target.z <= waterZ) {
+					float tWater = (fireSource->z - waterZ) / Max(fireSource->z - target.z, 0.01f);
+					if (tWater < bestT && tWater < 1.0f) {
+						CVector waterHitPos = *fireSource + (target - *fireSource) * tWater;
+						float exactWaterZ = waterZ;
+						if (CWaterLevel::GetOpenSeaLevelNoWaves(waterHitPos.x, waterHitPos.y, waterHitPos.z, &exactWaterZ)) {
+							bestKind = ACE_HIT_WATER;
+							bestT = tWater;
+							bestPos = waterHitPos;
+						}
+					}
 				}
 			}
-			target = finalEnd;
 
-			if (victim && victim->IsVehicle() && fRoundDmg > (float)info->m_nDamage)
-				((CVehicle*)victim)->InflictDamage(shooter, m_eWeaponType, fRoundDmg - (float)info->m_nDamage);
+			int32 planeSlot = -1;
+			CVector planeHitPos;
+			if (CPlane::FindClosestGunSegmentHit(*fireSource, bestPos, &planeHitPos, &planeSlot)) {
+				float tPlane = Clamp((planeHitPos - *fireSource).Magnitude() / segLen, 0.0f, 1.0f);
+				if (tPlane <= bestT) {
+					bestKind = ACE_HIT_PLANE;
+					bestT = tPlane;
+					bestPos = planeHitPos;
+				}
+			}
+
+			CVector heliHitPos;
+			CHeli *pHitHeli = CHeli::FindClosestBulletCollision(fireSource, &bestPos, &heliHitPos);
+			if (pHitHeli) {
+				float tHeli = Clamp((heliHitPos - *fireSource).Magnitude() / segLen, 0.0f, 1.0f);
+				if (tHeli <= bestT) {
+					bestKind = ACE_HIT_HELI;
+					bestT = tHeli;
+					bestPos = heliHitPos;
+				}
+			}
+
+#ifdef AIR_UNIT_MANAGER
+			CVector airHitPos;
+			CVehicle *pHitAir = CAirUnitMgr::FindClosestGunSegmentHit(*fireSource, bestPos, 2.2f, shooter, &airHitPos);
+			if (pHitAir) {
+				float tAir = Clamp((airHitPos - *fireSource).Magnitude() / segLen, 0.0f, 1.0f);
+				if (tAir <= bestT) {
+					bestKind = ACE_HIT_AIRUNIT;
+					bestT = tAir;
+					bestPos = airHitPos;
+				}
+			}
+#endif
+
+			// Forward direct world-LOS hits on CPlane / CHeli through their dedicated destruction handlers
+			if (bestKind == ACE_HIT_WORLD && victim && victim->IsVehicle()) {
+				CVehicle *pVicVeh = (CVehicle*)victim;
+				int16 vicModel = pVicVeh->GetModelIndex();
+				if (pVicVeh->IsPlane() && (vicModel == MI_AIRTRAIN || vicModel == MI_DEADDODO)) {
+					planeSlot = CPools::GetVehiclePool()->GetJustIndex_NoFreeAssert(pVicVeh);
+					bestKind = ACE_HIT_PLANE;
+				} else if (pVicVeh->IsHeli()) {
+					pHitHeli = (CHeli*)pVicVeh;
+					bestKind = ACE_HIT_HELI;
+				}
+			}
+
+			switch (bestKind) {
+			case ACE_HIT_WORLD:
+				break;
+			case ACE_HIT_WATER:
+				victim = nil;
+				CParticle::AddParticle(PARTICLE_BOAT_SPLASH, bestPos, CVector(0.0f, 0.0f, 0.18f), nil, 0.65f);
+				for (int32 w = 0; w < 4; w++)
+					CParticle::AddParticle(PARTICLE_WATER_SPARK, bestPos, CVector(0.0f, 0.0f, 0.12f));
+				break;
+			case ACE_HIT_PLANE:
+				victim = nil;
+				CPlane::ApplyGunSegmentHit(planeSlot, bestPos, fRoundDmg);
+				break;
+			case ACE_HIT_HELI:
+				victim = nil;
+				for (int32 s = 0; s < 12; s++)
+					CParticle::AddParticle(PARTICLE_SPARK, bestPos, CVector(0.0f, 0.0f, 0.0f));
+				CHeli::ApplyBulletDamage(pHitHeli, (int32)fRoundDmg);
+				break;
+#ifdef AIR_UNIT_MANAGER
+			case ACE_HIT_AIRUNIT:
+				victim = nil;
+				CAirUnitMgr::ApplyGunSegmentHit(pHitAir, shooter, fRoundDmg, bestPos);
+				break;
+#endif
+			case ACE_HIT_NONE:
+			default:
+				victim = nil;
+				break;
+			}
+
+			target = bestPos;
 
 			CCoronas::RegisterCorona((uint32)(uintptr)shooter + 95, 255, 205, 110, 235,
 				*fireSource + shotDir * 0.22f, 0.52f, 250.0f, CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
 				CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
-			CFighterVulcanTracers::Spawn(*fireSource, finalEnd, pJet->m_vecMoveSpeed);
+			CFighterVulcanTracers::Spawn(*fireSource, bestPos, pJet->m_vecMoveSpeed);
 		}
 		else
 #endif
@@ -1286,7 +1365,11 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 		default: break;
 	}
 
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	DoBulletImpact(shooter, victim, fireSource, &target, &point, ahead, fAceCustomDmg);
+#else
 	DoBulletImpact(shooter, victim, fireSource, &target, &point, ahead);
+#endif
 
 	return true;
 }
@@ -1388,7 +1471,7 @@ CWeapon::AddGunshell(CEntity *shooter, CVector const &source, CVector2D const &d
 
 void
 CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
-		CVector *source, CVector *target, CColPoint *point, CVector2D ahead)
+		CVector *source, CVector *target, CColPoint *point, CVector2D ahead, float customDamage)
 {
 	ASSERT(shooter!=nil);
 	ASSERT(source!=nil);
@@ -1396,6 +1479,7 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 	ASSERT(point!=nil);
 
 	CWeaponInfo *info = GetInfo();
+	float impactDamage = (customDamage > 0.0f) ? customDamage : (float)info->m_nDamage;
 
 	if ( victim )
 	{
@@ -1474,7 +1558,7 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 
 				if ( !victimPed->IsPedInControl() || victimPed->bIsDucking )
 				{
-					victimPed->InflictDamage(shooter, m_eWeaponType, info->m_nDamage, (ePedPieceTypes)point->pieceB, localDir);
+					victimPed->InflictDamage(shooter, m_eWeaponType, impactDamage, (ePedPieceTypes)point->pieceB, localDir);
 				}
 				else
 				{
@@ -1487,7 +1571,7 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 						victimPed->ApplyMoveForce(posOffset.x*-5.0f, posOffset.y*-5.0f, 5.0f);
 						victimPed->SetFall(1500, AnimationId(ANIM_STD_HIGHIMPACT_FRONT + localDir), false);
 
-						victimPed->InflictDamage(shooter, m_eWeaponType, info->m_nDamage, (ePedPieceTypes)point->pieceB, localDir);
+						victimPed->InflictDamage(shooter, m_eWeaponType, impactDamage, (ePedPieceTypes)point->pieceB, localDir);
 					}
 					else
 					{
@@ -1521,7 +1605,7 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 							asoc->blendDelta  = 8.0f;
 						}
 
-						victimPed->InflictDamage(shooter, m_eWeaponType, info->m_nDamage, (ePedPieceTypes)point->pieceB, localDir);
+						victimPed->InflictDamage(shooter, m_eWeaponType, impactDamage, (ePedPieceTypes)point->pieceB, localDir);
 					}
 				}
 
@@ -1619,7 +1703,7 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 					}
 					else
 					{
-						((CVehicle*)victim)->InflictDamage(shooter, m_eWeaponType, info->m_nDamage);
+						((CVehicle*)victim)->InflictDamage(shooter, m_eWeaponType, impactDamage);
 
 						for (int32 i = 0; i < 16; i++)
 							CParticle::AddParticle(PARTICLE_SPARK, point->point, point->normal * 0.05f);
@@ -3439,7 +3523,9 @@ CWeapon::Save(uint8*& buf)
 	CopyToBuf(buf, m_nAmmoTotal);
 	CopyToBuf(buf, m_nTimer);
 	CopyToBuf(buf, m_bAddRotOffset);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 3);
+#endif
 }
 
 void
@@ -3451,7 +3537,9 @@ CWeapon::Load(uint8*& buf)
 	CopyFromBuf(buf, m_nAmmoTotal);
 	CopyFromBuf(buf, m_nTimer);
 	CopyFromBuf(buf, m_bAddRotOffset);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 3);
+#endif
 }
 
 #undef CopyFromBuf

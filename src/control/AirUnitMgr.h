@@ -84,6 +84,8 @@ public:
 	static bool IsLongRangeAirClump(const RpClump *pClump);
 	static bool IsTargetableVehicle(CVehicle *pVeh);
 	static bool TestRocketSegmentCollision(const CVector &p0, const CVector &p1, float proxRadius, CVector *pOutHit);
+	static CVehicle *FindClosestGunSegmentHit(const CVector &p0, const CVector &p1, float grazeRadius, const CEntity *pShooter, CVector *pOutHit);
+	static void ApplyGunSegmentHit(CVehicle *pVeh, CEntity *pShooter, float damage, const CVector &hitPos);
 	static bool TestGunSegmentCollision(const CVector &p0, const CVector &p1, float grazeRadius, CEntity *pShooter, float damage, CVector *pOutHit);
 	static const char *GetHudTagForVehicle(const CVehicle *pVeh);
 	static float AdjustIncomingDamage(CVehicle *pVeh, eWeaponType weaponType, float damage);

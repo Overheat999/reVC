@@ -163,7 +163,7 @@ CVisibilityPlugins::SetRenderWareCamera(RwCamera *camera)
 	ms_vehicleFadeDist = sq(280.0f * vehMult);
 	ms_bigVehicleLod0Dist = sq(95.0f * vehMult);
 	ms_bigVehicleLod1Dist = sq(240.0f * vehMult);
-	ms_pedLod1Dist = sq(135.0f * pedMult);
+	ms_pedLod1Dist = sq(145.0f * pedMult);
 	ms_pedFadeDist = sq(155.0f * pedMult);
 #else
 	ms_vehicleLod0Dist = sq(70.0f * VEHICLE_LODDIST_MULTIPLIER);

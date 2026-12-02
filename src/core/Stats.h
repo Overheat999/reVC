@@ -11,7 +11,11 @@ public:
 		TOTAL_FASTEST_TIMES = 23,
 		TOTAL_HIGHEST_SCORES = 5,
 		TOTAL_BEST_POSITIONS = 1,
+#if defined(AIRPORT_SAFEHOUSE) && defined(FORK_VERSIONED_SAVES)
+		TOTAL_PROPERTIES = 16
+#else
 		TOTAL_PROPERTIES = 15
+#endif
 	};
 	static int32 SeagullsKilled;
 	static int32 DaysPassed;

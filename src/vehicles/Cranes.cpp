@@ -628,7 +628,10 @@ void CCranes::Save(uint8* buf, uint32* size)
 {
 	INITSAVEBUF
 
+	uint8 *bufStart = buf;
+#ifndef FORK_VERSIONED_SAVES
 	*size = 2 * sizeof(uint32) + CRANES_SAVE_SIZE;
+#endif
 	WriteSaveBuf(buf, NumCranes);
 	WriteSaveBuf(buf, CarsCollectedMilitaryCrane);
 	for (int i = 0; i < NUM_CRANES; i++) {
@@ -665,7 +668,9 @@ void CCranes::Save(uint8* buf, uint32* size)
 		WriteSaveBuf(buf, aCranes[i].m_bIsMilitaryCrane);
 		WriteSaveBuf(buf, aCranes[i].m_bWasMilitaryCrane);
 		WriteSaveBuf(buf, aCranes[i].m_bIsTop);
+#ifndef FORK_VERSIONED_SAVES
 		ZeroSaveBuf(buf, 1);
+#endif
 #else
 		CCrane *pCrane = WriteSaveBuf(buf, aCranes[i]);
 		if (pCrane->m_pCraneEntity != nil)
@@ -677,6 +682,9 @@ void CCranes::Save(uint8* buf, uint32* size)
 #endif
 	}
 
+#ifdef FORK_VERSIONED_SAVES
+	*size = (uint32)(buf - bufStart);
+#endif
 	VALIDATESAVEBUF(*size);
 }
 
@@ -721,7 +729,9 @@ void CCranes::Load(uint8* buf, uint32 size)
 		ReadSaveBuf(&aCranes[i].m_bIsMilitaryCrane, buf);
 		ReadSaveBuf(&aCranes[i].m_bWasMilitaryCrane, buf);
 		ReadSaveBuf(&aCranes[i].m_bIsTop, buf);
+#ifndef FORK_VERSIONED_SAVES
 		SkipSaveBuf(buf, 1);
+#endif
 #else
 		ReadSaveBuf(&aCranes[i], buf);
 	}

@@ -2239,28 +2239,40 @@ void
 CPlayerPed::Save(uint8*& buf)
 {
 	CPed::Save(buf);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 16);
+#endif
 	CopyToBuf(buf, m_fMaxStamina);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 28);
+#endif
 	CopyToBuf(buf, m_nTargettableObjects[0]);
 	CopyToBuf(buf, m_nTargettableObjects[1]);
 	CopyToBuf(buf, m_nTargettableObjects[2]);
 	CopyToBuf(buf, m_nTargettableObjects[3]);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 164);
+#endif
 }
 
 void
 CPlayerPed::Load(uint8*& buf)
 {
 	CPed::Load(buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 16);
+#endif
 	CopyFromBuf(buf, m_fMaxStamina);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 28);
+#endif
 	CopyFromBuf(buf, m_nTargettableObjects[0]);
 	CopyFromBuf(buf, m_nTargettableObjects[1]);
 	CopyFromBuf(buf, m_nTargettableObjects[2]);
 	CopyFromBuf(buf, m_nTargettableObjects[3]);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 164);
+#endif
 }
 #undef CopyFromBuf
 #undef CopyToBuf

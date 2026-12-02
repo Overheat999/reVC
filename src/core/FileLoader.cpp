@@ -198,15 +198,23 @@ CFileLoader::LoadCollisionFile(const char *filename, uint8 colSlot)
 	debug("Loading collision file %s\n", filename);
 	fd = CFileMgr::OpenFile(filename, "rb");
 	assert(fd > 0);
+	if(fd <= 0){
+		POP_MEMID();
+		return;
+	}
 
-	while(CFileMgr::Read(fd, (char*)&header, sizeof(header))){
+	while(CFileMgr::Read(fd, (char*)&header, sizeof(header)) == sizeof(header)){
 		assert(header.ident == 'LLOC');
-		if(header.size < 24)
+		if(header.ident != 'LLOC' || header.size < 24)
 			break;
 		uint8 *dynBuf = nil;
 		uint8 *colData = GetCollisionScratchBuffer(header.size, &dynBuf);
-		CFileMgr::Read(fd, (char*)colData, header.size);
-		memcpy(modelname, colData, 24);
+		if(CFileMgr::Read(fd, (char*)colData, header.size) != (ssize_t)header.size){
+			delete[] dynBuf;
+			break;
+		}
+		memcpy(modelname, colData, 23);
+		modelname[23] = '\0';
 
 		mi = CModelInfo::GetModelInfo(modelname, nil);
 		if(mi){
@@ -248,9 +256,11 @@ CFileLoader::LoadCollisionFileFirstTime(uint8 *buffer, uint32 size, uint8 colSlo
 			return false;
 		uint32 payloadSize = modelsize - 24;
 		uint8 *dynBuf = nil;
-		uint8 *colData = GetCollisionScratchBuffer(payloadSize, &dynBuf);
-		memcpy(modelname, buffer+8, 24);
-		memcpy(colData, buffer+32, payloadSize);
+		uint8 *colData = ((uintptr)(buffer + 32) & 3) == 0 ? (buffer + 32) : GetCollisionScratchBuffer(payloadSize, &dynBuf);
+		if(dynBuf)
+			memcpy(colData, buffer+32, payloadSize);
+		memcpy(modelname, buffer+8, 23);
+		modelname[23] = '\0';
 		size -= 32 + payloadSize;
 		buffer += 32 + payloadSize;
 		if(modelsize > 15*1024)
@@ -288,9 +298,11 @@ CFileLoader::LoadCollisionFile(uint8 *buffer, uint32 size, uint8 colSlot)
 			return false;
 		uint32 payloadSize = modelsize - 24;
 		uint8 *dynBuf = nil;
-		uint8 *colData = GetCollisionScratchBuffer(payloadSize, &dynBuf);
-		memcpy(modelname, buffer+8, 24);
-		memcpy(colData, buffer+32, payloadSize);
+		uint8 *colData = ((uintptr)(buffer + 32) & 3) == 0 ? (buffer + 32) : GetCollisionScratchBuffer(payloadSize, &dynBuf);
+		if(dynBuf)
+			memcpy(colData, buffer+32, payloadSize);
+		memcpy(modelname, buffer+8, 23);
+		modelname[23] = '\0';
 		size -= 32 + payloadSize;
 		buffer += 32 + payloadSize;
 		if(modelsize > 15*1024)

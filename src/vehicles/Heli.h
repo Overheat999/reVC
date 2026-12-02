@@ -88,6 +88,8 @@ public:
 	static void UpdateHelis(void);
 	static void SpecialHeliPreRender(void);
 	static bool TestRocketCollision(CVector *coors);
+	static CHeli *FindClosestBulletCollision(CVector *line0, CVector *line1, CVector *bulletPos);
+	static void ApplyBulletDamage(CHeli *heli, int32 damage);
 	static bool TestBulletCollision(CVector *line0, CVector *line1, CVector *bulletPos, int32 damage);
 	static bool TestSniperCollision(CVector *line0, CVector *line1);
 

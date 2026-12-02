@@ -1242,6 +1242,7 @@ void CHud::Draw()
 				AsciiToUnicode("M", wBuf);
 				CFont::PrintString(rightBoxR - SCREEN_SCALE_X(3.0f), lblBotY, wBuf);
 
+				bool bDrewMissiles = false;
 #ifdef FIGHTER_MISSILES
 				{
 #ifdef ACE_COMBAT_FLIGHT_MODEL
@@ -1253,6 +1254,7 @@ void CHud::Draw()
 					bool bHudMissiles = (pFlightVeh->GetModelIndex() == MI_FIGHTER || pFlightVeh->GetModelIndex() == MI_F18);
 #endif
 					if (bHudMissiles && nHudPylons > 0) {
+						bDrewMissiles = true;
 						bool pylonReady[MAX_FIGHTER_PYLONS] = { false, false };
 						float pylonProg[MAX_FIGHTER_PYLONS] = { 0.0f, 0.0f };
 						CFighterMissiles::GetLauncherHudStatus(pFlightVeh, nHudPylons, pylonReady, pylonProg);
@@ -1293,7 +1295,7 @@ void CHud::Draw()
 					uint32 reloadMs = (pHudSpec->nGunReloadMs > 0) ? pHudSpec->nGunReloadMs : 15000;
 					CFighterVulcanTracers::GetGunHudStatus(pFlightVeh, maxAmmo, reloadMs, &gunAmmo, &bGunReloading, &gunReloadProg);
 
-					float gunLblY = lblBotY + SCREEN_SCALE_Y(26.0f);
+					float gunLblY = lblBotY + SCREEN_SCALE_Y(bDrewMissiles ? 26.0f : 14.0f);
 					CFont::SetRightJustifyOff();
 					CFont::SetPropOn();
 					CFont::SetScale(SCREEN_SCALE_X(0.35f), SCREEN_SCALE_Y(0.66f));
@@ -1315,11 +1317,13 @@ void CHud::Draw()
 						snprintf(gunBuf, sizeof(gunBuf), "%d", gunAmmo);
 						CFont::SetPropOff();
 						CFont::SetRightJustifyOn();
-						CFont::SetColor(gunAmmo <= 80 ? CRGBA(255, 200, 70, 230) : hudCol);
+						CFont::SetColor(gunAmmo <= Max(1, maxAmmo / 6) ? CRGBA(255, 200, 70, 230) : hudCol);
 						AsciiToUnicode(gunBuf, wBuf);
 						CFont::PrintString(leftBoxR - SCREEN_SCALE_X(3.0f), gunLblY, wBuf);
 						CFont::SetRightJustifyOff();
+						CFont::SetPropOn();
 					}
+					CFont::SetColor(hudCol);
 				}
 #endif
 

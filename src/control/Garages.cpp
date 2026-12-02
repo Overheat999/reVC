@@ -2257,10 +2257,13 @@ void CGarages::SetAllDoorsBackToOriginalHeight()
 void CGarages::Save(uint8 * buf, uint32 * size)
 {
 //INITSAVEBUF
+	uint8 *bufStart = buf;
+#ifndef FORK_VERSIONED_SAVES
 	*size = 7876; // for some reason it's not actual size again
 	//*size = (6 * sizeof(uint32) + TOTAL_COLLECTCARS_GARAGES * sizeof(*CarTypesCollected) + sizeof(uint32) + TOTAL_HIDEOUT_GARAGES * NUM_GARAGE_STORED_CARS * sizeof(CStoredCar) + NUM_GARAGES * sizeof(CGarage));
 #if !defined THIS_IS_STUPID && defined COMPATIBLE_SAVES
 	memset(buf + 7340, 0, *size - 7340); // garbage data is written otherwise
+#endif
 #endif
 	CloseHideOutGaragesBeforeSave();
 	WriteSaveBuf(buf, NumGarages);
@@ -2286,9 +2289,13 @@ void CGarages::Save(uint8 * buf, uint32 * size)
 		WriteSaveBuf(buf, aGarages[i].m_bClosingWithoutTargetCar);
 		WriteSaveBuf(buf, aGarages[i].m_bDeactivated);
 		WriteSaveBuf(buf, aGarages[i].m_bResprayHappened);
+#ifndef FORK_VERSIONED_SAVES
 		ZeroSaveBuf(buf, 1);
+#endif
 		WriteSaveBuf(buf, aGarages[i].m_nTargetModelIndex);
+#ifndef FORK_VERSIONED_SAVES
 		ZeroSaveBuf(buf, 4 + 4);
+#endif
 		WriteSaveBuf(buf, aGarages[i].m_bDoor1PoolIndex);
 		WriteSaveBuf(buf, aGarages[i].m_bDoor2PoolIndex);
 		WriteSaveBuf(buf, aGarages[i].m_bDoor1IsDummy);
@@ -2296,7 +2303,9 @@ void CGarages::Save(uint8 * buf, uint32 * size)
 		WriteSaveBuf(buf, aGarages[i].m_bRecreateDoorOnNextRefresh);
 		WriteSaveBuf(buf, aGarages[i].m_bRotatedDoor);
 		WriteSaveBuf(buf, aGarages[i].m_bCameraFollowsPlayer);
+#ifndef FORK_VERSIONED_SAVES
 		ZeroSaveBuf(buf, 1);
+#endif
 		WriteSaveBuf(buf, aGarages[i].m_vecCorner1);
 		WriteSaveBuf(buf, aGarages[i].m_fInfZ);
 		WriteSaveBuf(buf, aGarages[i].m_vDir1);
@@ -2318,12 +2327,17 @@ void CGarages::Save(uint8 * buf, uint32 * size)
 		WriteSaveBuf(buf, aGarages[i].m_fDoor2Z);
 		WriteSaveBuf(buf, aGarages[i].m_nTimeToStartAction);
 		WriteSaveBuf(buf, aGarages[i].m_bCollectedCarsState);
+#ifndef FORK_VERSIONED_SAVES
 		ZeroSaveBuf(buf, 3 + 4);
 		ZeroSaveBuf(buf, sizeof(aGarages[i].m_sStoredCar));
+#endif
 #else
 		WriteSaveBuf(buf, aGarages[i]);
 #endif
 	}
+#ifdef FORK_VERSIONED_SAVES
+	*size = (uint32)(buf - bufStart);
+#endif
 //VALIDATESAVEBUF(*size);
 }
 
@@ -2345,7 +2359,9 @@ const CStoredCar &CStoredCar::operator=(const CStoredCar & other)
 void CGarages::Load(uint8* buf, uint32 size)
 {
 //INITSAVEBUF
+#ifndef FORK_VERSIONED_SAVES
 	assert(size == 7876);
+#endif
 	//assert(size == (6 * sizeof(uint32) + TOTAL_COLLECTCARS_GARAGES * sizeof(*CarTypesCollected) + sizeof(uint32) + TOTAL_HIDEOUT_GARAGES * NUM_GARAGE_STORED_CARS * sizeof(CStoredCar) + NUM_GARAGES * sizeof(CGarage)));
 	CloseHideOutGaragesBeforeSave();
 	ReadSaveBuf(&NumGarages, buf);
@@ -2374,9 +2390,13 @@ void CGarages::Load(uint8* buf, uint32 size)
 		ReadSaveBuf(&aGarages[i].m_bClosingWithoutTargetCar, buf);
 		ReadSaveBuf(&aGarages[i].m_bDeactivated, buf);
 		ReadSaveBuf(&aGarages[i].m_bResprayHappened, buf);
+#ifndef FORK_VERSIONED_SAVES
 		SkipSaveBuf(buf, 1);
+#endif
 		ReadSaveBuf(&aGarages[i].m_nTargetModelIndex, buf);
+#ifndef FORK_VERSIONED_SAVES
 		SkipSaveBuf(buf, 4 + 4);
+#endif
 		ReadSaveBuf(&aGarages[i].m_bDoor1PoolIndex, buf);
 		ReadSaveBuf(&aGarages[i].m_bDoor2PoolIndex, buf);
 		ReadSaveBuf(&aGarages[i].m_bDoor1IsDummy, buf);
@@ -2384,7 +2404,9 @@ void CGarages::Load(uint8* buf, uint32 size)
 		ReadSaveBuf(&aGarages[i].m_bRecreateDoorOnNextRefresh, buf);
 		ReadSaveBuf(&aGarages[i].m_bRotatedDoor, buf);
 		ReadSaveBuf(&aGarages[i].m_bCameraFollowsPlayer, buf);
+#ifndef FORK_VERSIONED_SAVES
 		SkipSaveBuf(buf, 1);
+#endif
 		ReadSaveBuf(&aGarages[i].m_vecCorner1, buf);
 		ReadSaveBuf(&aGarages[i].m_fInfZ, buf);
 		ReadSaveBuf(&aGarages[i].m_vDir1, buf);
@@ -2406,9 +2428,10 @@ void CGarages::Load(uint8* buf, uint32 size)
 		ReadSaveBuf(&aGarages[i].m_fDoor2Z, buf);
 		ReadSaveBuf(&aGarages[i].m_nTimeToStartAction, buf);
 		ReadSaveBuf(&aGarages[i].m_bCollectedCarsState, buf);
+#ifndef FORK_VERSIONED_SAVES
 		SkipSaveBuf(buf, 3 + 4);
 		SkipSaveBuf(buf, sizeof(aGarages[i].m_sStoredCar));
-#else
+#endif
 		ReadSaveBuf(&aGarages[i], buf);
 #endif
 		aGarages[i].m_pDoor1 = nil;

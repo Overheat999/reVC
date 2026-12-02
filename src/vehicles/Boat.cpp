@@ -805,7 +805,13 @@ CBoat::ProcessControl(void)
 			if(m_fMovingSpeed < 0.22f)
 				m_fMovingSpeed += 0.001f*CTimer::GetTimeStep();
 			FlyingControl(FLIGHT_MODEL_SEAPLANE);
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+			ProcessPlayerAircraftGun(CVehicle::GetAircraftSpec(this));
+#endif
 		}else{
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+			ProcessPlayerAircraftGun(nil);
+#endif
 			if(m_fMovingSpeed > 0.0005f*CTimer::GetTimeStep())
 				m_fMovingSpeed -= 0.0005f*CTimer::GetTimeStep();
 			else
@@ -1575,13 +1581,17 @@ void
 CBoat::Save(uint8*& buf)
 {
 	CVehicle::Save(buf);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 1216 - 672);
+#endif
 }
 
 void
 CBoat::Load(uint8*& buf)
 {
 	CVehicle::Load(buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 1216 - 672);
+#endif
 }
 #endif

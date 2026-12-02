@@ -2432,6 +2432,8 @@ static ALuint s_alVulcanEndSrc  = AL_NONE;
 static bool8  s_bVulcanTriedInit = FALSE;
 static bool8  s_bVulcanReady     = FALSE;
 static bool8  s_bVulcanWasFiring = FALSE;
+static bool8  s_bVulcanTailInterior = FALSE;
+static float  s_fVulcanTailWaterDamp = 1.0f;
 static char   s_szVulcanLoopWav[64] = "audio/jet_vulcan_loop.wav";
 static char   s_szVulcanEndWav[64]  = "audio/jet_vulcan_end.wav";
 
@@ -2457,10 +2459,16 @@ InitJetCannonAudio(void)
 		return FALSE;
 
 	if (!LoadPcmWavToALBuffer(s_szVulcanLoopWav, &s_alVulcanLoopBuf)) {
-		DestroyJetCannonAudio(false);
-		return FALSE;
+		if (strcmp(s_szVulcanLoopWav, "audio/jet_vulcan_loop.wav") == 0 ||
+		    !LoadPcmWavToALBuffer("audio/jet_vulcan_loop.wav", &s_alVulcanLoopBuf)) {
+			DestroyJetCannonAudio(false);
+			return FALSE;
+		}
 	}
-	LoadPcmWavToALBuffer(s_szVulcanEndWav, &s_alVulcanEndBuf);
+	if (!LoadPcmWavToALBuffer(s_szVulcanEndWav, &s_alVulcanEndBuf)) {
+		if (strcmp(s_szVulcanEndWav, "audio/jet_vulcan_end.wav") != 0)
+			LoadPcmWavToALBuffer("audio/jet_vulcan_end.wav", &s_alVulcanEndBuf);
+	}
 
 	alGetError();
 	alGenSources(1, &s_alVulcanLoopSrc);
@@ -2497,7 +2505,9 @@ cSampleManager::SetJetCannonAudioPaths(const char *loopWav, const char *endWav)
 void
 cSampleManager::StopJetCannonAudio(bool playSpinDown)
 {
-	if (!s_bVulcanReady) {
+	if (!s_bVulcanReady || !s_bVulcanWasFiring) {
+		if (!playSpinDown && s_bVulcanReady && s_alVulcanEndSrc != AL_NONE)
+			alSourceStop(s_alVulcanEndSrc);
 		s_bVulcanWasFiring = FALSE;
 		return;
 	}
@@ -2507,10 +2517,11 @@ cSampleManager::StopJetCannonAudio(bool playSpinDown)
 		if (st == AL_PLAYING)
 			alSourceStop(s_alVulcanLoopSrc);
 	}
-	if (playSpinDown && s_bVulcanWasFiring && s_alVulcanEndSrc != AL_NONE) {
-		float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
-		if (masterScale > 0.01f) {
-			alSourcef(s_alVulcanEndSrc, AL_GAIN, 0.88f * masterScale);
+	if (playSpinDown && s_alVulcanEndSrc != AL_NONE) {
+		float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME)) * s_fVulcanTailWaterDamp;
+		float tailScale = (s_bVulcanTailInterior ? 0.82f : 0.96f) * masterScale;
+		if (tailScale > 0.01f) {
+			alSourcef(s_alVulcanEndSrc, AL_GAIN, 0.88f * tailScale);
 			alSourcef(s_alVulcanEndSrc, AL_PITCH, 1.0f);
 			alSourceRewind(s_alVulcanEndSrc);
 			alSourcePlay(s_alVulcanEndSrc);
@@ -2527,8 +2538,13 @@ cSampleManager::UpdateJetCannonAudio(bool isFiring, float speedNorm, float camRe
 	if (!_bSampmanInitialised || !InitJetCannonAudio())
 		return;
 
-	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME)) * Clamp(waterDamp, 0.0f, 1.0f);
+	float clampedWater = Clamp(waterDamp, 0.0f, 1.0f);
+	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME)) * clampedWater;
 	if (!isFiring || masterScale <= 0.002f) {
+		if (s_bVulcanWasFiring && s_alVulcanEndSrc != AL_NONE)
+			alSource3f(s_alVulcanEndSrc, AL_POSITION, -camRelX, camRelY, camRelZ);
+		s_bVulcanTailInterior = isInteriorView ? TRUE : FALSE;
+		s_fVulcanTailWaterDamp = clampedWater;
 		StopJetCannonAudio(masterScale > 0.002f);
 		return;
 	}
@@ -2550,6 +2566,8 @@ cSampleManager::UpdateJetCannonAudio(bool isFiring, float speedNorm, float camRe
 	if (state != AL_PLAYING)
 		alSourcePlay(s_alVulcanLoopSrc);
 
+	s_bVulcanTailInterior = isInteriorView ? TRUE : FALSE;
+	s_fVulcanTailWaterDamp = clampedWater;
 	s_bVulcanWasFiring = TRUE;
 }
 #endif

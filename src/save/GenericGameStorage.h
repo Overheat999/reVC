@@ -26,6 +26,11 @@ bool CheckDataNotCorrupt(int32 slot, char *name);
 bool RestoreForStartLoad();
 int align4bytes(int32 size);
 
+#ifdef FORK_VERSIONED_SAVES
+#define ACE_SAVE_MAGIC   0x31454341u // 'ACE1'
+#define ACE_SAVE_VERSION 1u
+#endif
+
 #ifdef FIX_INCOMPATIBLE_SAVES
 uint8 GetSaveType(char *savename);
 bool FixSave(int32 slot, uint8 save_type);

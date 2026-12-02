@@ -259,13 +259,17 @@ int32 CTheCarGenerators::CreateCarGenerator(float x, float y, float z, float ang
 int32 CTheCarGenerators::EnsureCarGenerator(float x, float y, float z, float angle, int32 mi, bool switchOn)
 {
 	int32 foundIdx = -1;
-	bool bIsFighterReq = (mi == MI_FIGHTER || mi == MI_F18);
 	for (uint32 i = 0; i < NumOfCarGenerators; i++) {
 		CCarGenerator &gen = CarGeneratorArray[i];
 		float dx = gen.m_vecPos.x - x;
 		float dy = gen.m_vecPos.y - y;
+#ifdef FORK_VERSIONED_SAVES
+		bool bModelMatch = (gen.m_nModelIndex == mi);
+#else
+		bool bIsFighterReq = (mi == MI_FIGHTER || mi == MI_F18);
 		bool bModelMatch = (gen.m_nModelIndex == mi) ||
 		                   (bIsFighterReq && (gen.m_nModelIndex == MI_FIGHTER || gen.m_nModelIndex == MI_F18));
+#endif
 		if (dx * dx + dy * dy < 4.0f && bModelMatch) {
 			foundIdx = (int32)i;
 			break;
@@ -278,6 +282,7 @@ int32 CTheCarGenerators::EnsureCarGenerator(float x, float y, float z, float ang
 	}
 	if (foundIdx >= 0) {
 		CCarGenerator &gen = CarGeneratorArray[foundIdx];
+#ifndef FORK_VERSIONED_SAVES
 		if (gen.m_nModelIndex != mi) {
 			if (gen.m_nVehicleHandle != -1) {
 				CVehicle *pOldVeh = CPools::GetVehiclePool()->GetAt(gen.m_nVehicleHandle);
@@ -293,6 +298,7 @@ int32 CTheCarGenerators::EnsureCarGenerator(float x, float y, float z, float ang
 			if (switchOn)
 				GenerateEvenIfPlayerIsCloseCounter = 4;
 		}
+#endif
 		if (switchOn) {
 			if (gen.m_nUsesRemaining == 0) {
 				gen.SwitchOn();
@@ -316,6 +322,21 @@ void CTheCarGenerators::Init()
 
 void CTheCarGenerators::SaveAllCarGenerators(uint8 *buffer, uint32 *size)
 {
+#ifdef FORK_VERSIONED_SAVES
+	uint8 *bufStart = buffer;
+	const uint32 nGeneralDataSize = sizeof(NumOfCarGenerators) + sizeof(CurrentActiveCount) + sizeof(ProcessCounter) + sizeof(GenerateEvenIfPlayerIsCloseCounter);
+INITSAVEBUF
+	WriteSaveBuf(buffer, nGeneralDataSize);
+	WriteSaveBuf(buffer, NumOfCarGenerators);
+	WriteSaveBuf(buffer, CurrentActiveCount);
+	WriteSaveBuf(buffer, ProcessCounter);
+	WriteSaveBuf(buffer, GenerateEvenIfPlayerIsCloseCounter);
+	WriteSaveBuf(buffer, NumOfCarGenerators);
+	for (uint32 i = 0; i < NumOfCarGenerators; i++)
+		WriteSaveBuf(buffer, CarGeneratorArray[i]);
+	*size = (uint32)(buffer - bufStart);
+VALIDATESAVEBUF(*size)
+#else
 	const uint32 nGeneralDataSize = sizeof(NumOfCarGenerators) + sizeof(CurrentActiveCount) + sizeof(ProcessCounter) + sizeof(GenerateEvenIfPlayerIsCloseCounter) + sizeof(int16);
 	*size = sizeof(int) + nGeneralDataSize + sizeof(uint32) + sizeof(CarGeneratorArray) + SAVE_HEADER_SIZE;
 INITSAVEBUF
@@ -331,6 +352,7 @@ INITSAVEBUF
 	for (int i = 0; i < NUM_CARGENS; i++)
 		WriteSaveBuf(buffer, CarGeneratorArray[i]);
 VALIDATESAVEBUF(*size)
+#endif
 }
 
 void CTheCarGenerators::LoadAllCarGenerators(uint8* buffer, uint32 size)
@@ -340,6 +362,27 @@ void CTheCarGenerators::LoadAllCarGenerators(uint8* buffer, uint32 size)
 	CurrentActiveCount = 0;
 	ProcessCounter = 0;
 
+#ifdef FORK_VERSIONED_SAVES
+	const uint32 nGeneralDataSize = sizeof(NumOfCarGenerators) + sizeof(CurrentActiveCount) + sizeof(ProcessCounter) + sizeof(GenerateEvenIfPlayerIsCloseCounter);
+	Init();
+INITSAVEBUF
+	uint32 tmp = 0;
+	ReadSaveBuf(&tmp, buffer);
+	assert(tmp == nGeneralDataSize);
+	ReadSaveBuf(&NumOfCarGenerators, buffer);
+	ReadSaveBuf(&CurrentActiveCount, buffer);
+	ReadSaveBuf(&ProcessCounter, buffer);
+	ReadSaveBuf(&GenerateEvenIfPlayerIsCloseCounter, buffer);
+	uint32 count = 0;
+	ReadSaveBuf(&count, buffer);
+	uint32 toLoad = Min(count, (uint32)NUM_CARGENS);
+	for (uint32 i = 0; i < toLoad; i++)
+		ReadSaveBuf(&CarGeneratorArray[i], buffer);
+	if (count > toLoad)
+		SkipSaveBuf(buffer, (int32)((count - toLoad) * sizeof(CCarGenerator)));
+	NumOfCarGenerators = toLoad;
+VALIDATESAVEBUF(size)
+#else
 	const int32 nGeneralDataSize = sizeof(NumOfCarGenerators) + sizeof(CurrentActiveCount) + sizeof(ProcessCounter) + sizeof(GenerateEvenIfPlayerIsCloseCounter) + sizeof(int16);
 	Init();
 INITSAVEBUF
@@ -357,4 +400,5 @@ INITSAVEBUF
 	for (int i = 0; i < NUM_CARGENS; i++) 
 		ReadSaveBuf(&CarGeneratorArray[i], buffer);
 VALIDATESAVEBUF(size)
+#endif
 }

@@ -209,7 +209,9 @@ INITSAVEBUF
 	for (int i = 0; i < NUMPHONES; i++) {
 #ifdef COMPATIBLE_SAVES
 		ReadSaveBuf(&m_aPhones[i].m_vecPos, buf);
+#ifndef FORK_VERSIONED_SAVES
 		SkipSaveBuf(buf, 6 * 4);
+#endif
 		ReadSaveBuf(&m_aPhones[i].m_repeatedMessagePickupStart, buf);
 		int32 tmp;
 		ReadSaveBuf(&tmp, buf);
@@ -217,7 +219,9 @@ INITSAVEBUF
 		m_aPhones[i].m_pEntity = tmp != 0 ? CPools::GetBuildingPool()->GetSlot(tmp - 1) : nil;
 		ReadSaveBuf(&m_aPhones[i].m_nState, buf);
 		ReadSaveBuf(&m_aPhones[i].m_visibleToCam, buf);
+#ifndef FORK_VERSIONED_SAVES
 		SkipSaveBuf(buf, 3);
+#endif
 #else
 		ReadSaveBuf(&m_aPhones[i], buf);
 		// It's saved as building pool index in save file, convert it to true entity
@@ -318,21 +322,28 @@ CPhoneInfo::Initialise(void)
 void
 CPhoneInfo::Save(uint8 *buf, uint32 *size)
 {
+	uint8 *bufStart = buf;
+#ifndef FORK_VERSIONED_SAVES
 	*size = PHONEINFO_SAVE_SIZE;
+#endif
 INITSAVEBUF
 	WriteSaveBuf(buf, m_nMax);
 	WriteSaveBuf(buf, m_nScriptPhonesMax);
 	for(int phoneId = 0; phoneId < NUMPHONES; phoneId++) {
 #ifdef COMPATIBLE_SAVES
 		WriteSaveBuf(buf, m_aPhones[phoneId].m_vecPos);
+#ifndef FORK_VERSIONED_SAVES
 		ZeroSaveBuf(buf, 6 * 4);
+#endif
 		WriteSaveBuf(buf, m_aPhones[phoneId].m_repeatedMessagePickupStart);
 		// Convert entity pointer to building pool index while saving
 		int32 tmp = m_aPhones[phoneId].m_pEntity ? CPools::GetBuildingPool()->GetJustIndex_NoFreeAssert((CBuilding*)m_aPhones[phoneId].m_pEntity) + 1 : 0;
 		WriteSaveBuf(buf, tmp);
 		WriteSaveBuf(buf, m_aPhones[phoneId].m_nState);
 		WriteSaveBuf(buf, m_aPhones[phoneId].m_visibleToCam);
+#ifndef FORK_VERSIONED_SAVES
 		ZeroSaveBuf(buf, 3);
+#endif
 #else
 		CPhone* phone = WriteSaveBuf(buf, m_aPhones[phoneId]);
 
@@ -342,6 +353,9 @@ INITSAVEBUF
 		}
 #endif
 	}
+#ifdef FORK_VERSIONED_SAVES
+	*size = (uint32)(buf - bufStart);
+#endif
 VALIDATESAVEBUF(*size)
 }
 

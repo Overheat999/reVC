@@ -677,7 +677,11 @@ void CStats::SaveStats(uint8 *buf, uint32 *size)
 	PopulateFavoriteRadioStationList();
 	CopyToBuf(buf, FavoriteRadioStationList);
 
+#ifdef FORK_VERSIONED_SAVES
+	*size = (uint32)(buf - buf_start);
+#else
 	assert(buf - buf_start == *size);
+#endif
 #undef CopyToBuf
 }
 
@@ -1415,7 +1419,7 @@ CStats::ConstructStatLine(int rowIdx)
 	STAT_LINE_1(float, "ST_AUTO", AutoPaintingBudget, 3);
 	STAT_LINE_1(float, "ST_DAMA", PropertyBudget, 3);
 
-#ifdef AIRPORT_SAFEHOUSE
+#if defined(AIRPORT_SAFEHOUSE) && !defined(FORK_VERSIONED_SAVES)
 	bool bAirportHangarOwned = CPickups::IsAirportSafehouseOwned();
 	if (NumPropertyOwned > 0 || bAirportHangarOwned) {
 		STAT_LINE_1(int, "PROPOWN", NumPropertyOwned > 0 ? NumPropertyOwned : 1, 0);
@@ -1439,7 +1443,11 @@ CStats::ConstructStatLine(int rowIdx)
 		if (PropertyOwned[13]) TEXT_ON_RIGHT(TheText.Get("STPR_14"));
 		if (PropertyOwned[14]) TEXT_ON_RIGHT(TheText.Get("STPR_15"));
 #ifdef AIRPORT_SAFEHOUSE
+#ifdef FORK_VERSIONED_SAVES
+		if (PropertyOwned[15]) TEXT_ON_RIGHT(TheText.Get("STPR_16"));
+#else
 		if (bAirportHangarOwned) TEXT_ON_RIGHT(TheText.Get("STPR_16"));
+#endif
 #endif
 	}
 	STAT_LINE_1(int, "CHASE", HighestChaseValue, 0);

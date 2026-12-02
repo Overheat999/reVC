@@ -1276,7 +1276,9 @@ INITSAVEBUF
 	for (int32 i = 0; i < 3; i++) {
 #ifdef COMPATIBLE_SAVES
 		ReadSaveBuf(&aArray[i].m_numNodes, buf);
+#ifndef FORK_VERSIONED_SAVES
 		SkipSaveBuf(buf, 4);
+#endif
 		ReadSaveBuf(&aArray[i].m_fTotalLength, buf);
 		ReadSaveBuf(&aArray[i].m_fSpeed, buf);
 		ReadSaveBuf(&aArray[i].m_fPosition, buf);
@@ -1313,12 +1315,17 @@ VALIDATESAVEBUF(size)
 }
 
 void CScriptPaths::Save(uint8 *buf, uint32 *size) {
+	uint8 *bufStart = buf;
+#ifndef FORK_VERSIONED_SAVES
 	*size = SCRIPTPATHS_SAVE_SIZE;
+#endif
 INITSAVEBUF
 	for (int32 i = 0; i < 3; i++) {
 #ifdef COMPATIBLE_SAVES
 		WriteSaveBuf(buf, aArray[i].m_numNodes);
+#ifndef FORK_VERSIONED_SAVES
 		ZeroSaveBuf(buf, 4);
+#endif
 		WriteSaveBuf(buf, aArray[i].m_fTotalLength);
 		WriteSaveBuf(buf, aArray[i].m_fSpeed);
 		WriteSaveBuf(buf, aArray[i].m_fPosition);
@@ -1339,9 +1346,14 @@ INITSAVEBUF
 
 		for (int32 j = 0; j < aArray[i].m_numNodes; j++) {
 			WriteSaveBuf(buf, aArray[i].m_pNode[j]);
+#ifndef FORK_VERSIONED_SAVES
 			*size += sizeof(aArray[i].m_pNode[j]);
+#endif
 		}
 	}
+#ifdef FORK_VERSIONED_SAVES
+	*size = (uint32)(buf - bufStart);
+#endif
 VALIDATESAVEBUF(*size);
 }
 

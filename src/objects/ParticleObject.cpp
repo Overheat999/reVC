@@ -1062,7 +1062,11 @@ static inline void
 SaveOneParticle(CParticleObject *p, uint8 *&buffer)
 {
 #define SkipBuf(buf, num) buf += num
+#ifdef FORK_VERSIONED_SAVES
+#define ZeroBuf(buf, num) ((void)0)
+#else
 #define ZeroBuf(buf, num) memset(buf, 0, num); SkipBuf(buf, num)
+#endif
 #define CopyToBuf(buf, data) memcpy(buf, &data, sizeof(data)); SkipBuf(buf, sizeof(data))
 	// CPlaceable
 	{
@@ -1104,7 +1108,8 @@ CParticleObject::SaveParticle(uint8 *buffer, uint32 *length)
 {
 	ASSERT( buffer != nil );
 	ASSERT( length != nil );
-	
+	uint8 *bufStart = buffer;
+
 	int32 numObjects = 0;
 	
 	for ( CParticleObject *p = pCloseListHead; p != nil; p = p->m_pNext )
@@ -1147,7 +1152,11 @@ CParticleObject::SaveParticle(uint8 *buffer, uint32 *length)
 #endif
 	}
 	
+#ifdef FORK_VERSIONED_SAVES
+	*length = (uint32)(buffer - bufStart);
+#else
 	*length = dataLength;
+#endif
   
 	return true;
 }
@@ -1162,8 +1171,13 @@ CParticleObject::LoadParticle(uint8 *buffer, uint32  length)
 	int32 numObjects = *(int32 *)buffer;
 	buffer += sizeof(int32);
 	
+#ifdef FORK_VERSIONED_SAVES
+	if ( length < sizeof(int32) )
+		return false;
+#else
 	if ( length != PARTICLE_OBJECT_SIZEOF * (numObjects + 1) + sizeof(int32) )
 		return false;
+#endif
 	
 	if ( numObjects == 0 )
 		return true;
@@ -1203,8 +1217,12 @@ CParticleObject::LoadParticle(uint8 *buffer, uint32  length)
 		dst->m_nState = POBJECTSTATE_UPDATE_CLOSE;
 		dst->m_pParticle = NULL;
 
+#ifdef FORK_VERSIONED_SAVES
+#define SkipBuf(buf, num) ((void)0)
+#else
 #define SkipBuf(buf, num) buf += num
-#define CopyFromBuf(buf, data) memcpy(&data, buf, sizeof(data)); SkipBuf(buf, sizeof(data))
+#endif
+#define CopyFromBuf(buf, data) memcpy(&data, buf, sizeof(data)); buf += sizeof(data)
 		// CPlaceable
 		{
 			CMatrix matrix;

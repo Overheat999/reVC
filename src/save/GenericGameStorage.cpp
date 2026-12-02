@@ -40,11 +40,18 @@
 #include "Zones.h"
 #include "Timecycle.h"
 #include "Fluff.h"
+#ifdef FORK_VERSIONED_SAVES
+#include "DistantCars.h"
+#include "SpecialFX.h"
+#include <vector>
+#endif
 
 #define BLOCK_COUNT 22
+#ifndef FORK_VERSIONED_SAVES
 #define SIZE_OF_SIMPLEVARS 0xE4
 
 const uint32 SIZE_OF_ONE_GAME_IN_BYTES = 201729;
+#endif
 
 #ifdef MISSION_REPLAY
 int8 IsQuickSave;
@@ -92,6 +99,106 @@ PopulateRadioStationPositionList()
 #define ReadDataFromBufferPointer(buf, to) memcpy(&to, buf, sizeof(to)); buf += align4bytes(sizeof(to));
 #define WriteDataToBufferPointer(buf, from) memcpy(buf, &from, sizeof(from)); buf += align4bytes(sizeof(from));
 
+#ifdef FORK_VERSIONED_SAVES
+static std::vector<uint8> s_saveIoBuf;
+
+static uint8 *
+EnsureSaveIoBuffer(size_t minBytes)
+{
+	if (s_saveIoBuf.size() < minBytes)
+		s_saveIoBuf.resize(minBytes);
+	return s_saveIoBuf.data();
+}
+
+static void
+SaveAceExtensions(uint8 *buf, uint32 *size)
+{
+	uint8 *bufStart = buf;
+	const uint32 tag = 0x45454341u; // 'ACEE'
+	const uint16 chunkVer = 1;
+	const uint16 reserved = 0;
+	memcpy(buf, &tag, sizeof(tag)); buf += sizeof(tag);
+	memcpy(buf, &chunkVer, sizeof(chunkVer)); buf += sizeof(chunkVer);
+	memcpy(buf, &reserved, sizeof(reserved)); buf += sizeof(reserved);
+
+	uint8 distantCars = 1;
+#ifdef EXTENDED_RENDER_DISTANCE
+	distantCars = CDistantCars::gbEnabled ? 1 : 0;
+#endif
+	*buf++ = distantCars;
+
+	int32 gunVehRef = -1;
+	int32 gunAmmo = 0;
+	bool gunReloading = false;
+	uint32 gunElapsedReloadMs = 0;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	CFighterVulcanTracers::GetGunSaveState(&gunVehRef, &gunAmmo, &gunReloading, &gunElapsedReloadMs);
+#endif
+	uint8 gunReloadFlag = gunReloading ? 1 : 0;
+	memcpy(buf, &gunVehRef, sizeof(gunVehRef)); buf += sizeof(gunVehRef);
+	memcpy(buf, &gunAmmo, sizeof(gunAmmo)); buf += sizeof(gunAmmo);
+	*buf++ = gunReloadFlag;
+	memcpy(buf, &gunElapsedReloadMs, sizeof(gunElapsedReloadMs)); buf += sizeof(gunElapsedReloadMs);
+
+	*size = (uint32)(buf - bufStart);
+}
+
+static void
+LoadAceExtensions(uint8 *buf, uint32 size)
+{
+	if (size < 8)
+		return;
+	uint32 tag = 0;
+	uint16 chunkVer = 0;
+	uint16 reserved = 0;
+	memcpy(&tag, buf, sizeof(tag)); buf += sizeof(tag);
+	memcpy(&chunkVer, buf, sizeof(chunkVer)); buf += sizeof(chunkVer);
+	memcpy(&reserved, buf, sizeof(reserved)); buf += sizeof(reserved);
+	if (tag != 0x45454341u || chunkVer == 0)
+		return;
+
+	uint32 remaining = size - 8;
+	if (remaining >= 1) {
+		uint8 distantCars = *buf++;
+		remaining -= 1;
+#ifdef EXTENDED_RENDER_DISTANCE
+		CDistantCars::gbEnabled = (distantCars != 0);
+#else
+		(void)distantCars;
+#endif
+	}
+	if (remaining >= sizeof(int32) + sizeof(int32) + 1 + sizeof(uint32)) {
+		int32 gunVehRef = -1;
+		int32 gunAmmo = 0;
+		memcpy(&gunVehRef, buf, sizeof(gunVehRef)); buf += sizeof(gunVehRef);
+		memcpy(&gunAmmo, buf, sizeof(gunAmmo)); buf += sizeof(gunAmmo);
+		bool gunReloading = (*buf++ != 0);
+		uint32 gunElapsedReloadMs = 0;
+		memcpy(&gunElapsedReloadMs, buf, sizeof(gunElapsedReloadMs)); buf += sizeof(gunElapsedReloadMs);
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		CFighterVulcanTracers::RestoreGunSaveState(gunVehRef, gunAmmo, gunReloading, gunElapsedReloadMs);
+#else
+		(void)gunVehRef; (void)gunAmmo; (void)gunReloading; (void)gunElapsedReloadMs;
+#endif
+	}
+}
+
+#define SAVE_IO_BASE EnsureSaveIoBuffer(1024 * 1024)
+
+#define LoadSaveDataBlock()\
+do {\
+	if (!ReadDataFromFile(file, (uint8 *)&size, 4))\
+		return false;\
+	size = align4bytes(size);\
+	if (size > 16 * 1024 * 1024)\
+		return false;\
+	buf = EnsureSaveIoBuffer(size > 0 ? size : 4);\
+	if (size > 0 && !ReadDataFromFile(file, buf, size))\
+		return false;\
+} while (0)
+#else
+#define SAVE_IO_BASE work_buff
+
 #define LoadSaveDataBlock()\
 do {\
 	if (!ReadDataFromFile(file, (uint8 *) &size, 4))\
@@ -101,6 +208,7 @@ do {\
 		return false;\
 	buf = work_buff;\
 } while (0)
+#endif
 
 #define ReadDataFromBlock(msg,load_func)\
 do {\
@@ -113,16 +221,19 @@ do {\
 
 #define WriteSaveDataBlock(save_func, msg)\
 do {\
+	uint8 *blockBase = SAVE_IO_BASE;\
 	size = 0;\
-	buf = work_buff;\
+	buf = blockBase;\
 	reserved = 0;\
 	MakeSpaceForSizeInBufferPointer(presize, buf, postsize);\
 	save_func(buf, &size);\
 	debug(msg"== %i \n", size);\
+	if (align4bytes(size) > (int32)size)\
+		memset(postsize + size, 0, (size_t)(align4bytes(size) - size));\
 	CopySizeAndPreparePointer(presize, buf, postsize, reserved, size);\
-	if (!PcSaveHelper.PcClassSaveRoutine(file, work_buff, buf - work_buff))\
+	if (!PcSaveHelper.PcClassSaveRoutine(file, blockBase, buf - blockBase))\
 		return false;\
-	totalSize += buf - work_buff;\
+	totalSize += buf - blockBase;\
 } while (0)
 
 bool
@@ -141,7 +252,8 @@ GenericSave(int file)
 	CPad *currPad;
 
 	CheckSum = 0;
-	buf = work_buff;
+	uint8 *block0Base = SAVE_IO_BASE;
+	buf = block0Base;
 	reserved = 0;
 
 	// Save simple vars
@@ -165,6 +277,22 @@ GenericSave(int file)
 	WriteDataToBufferPointer(buf, saveName);
 	GetLocalTime(&saveTime);
 	WriteDataToBufferPointer(buf, saveTime);
+#ifdef FORK_VERSIONED_SAVES
+	uint32 saveMagic = ACE_SAVE_MAGIC;
+	WriteDataToBufferPointer(buf, saveMagic);
+	WriteDataToBufferPointer(buf, CGame::currLevel);
+	WriteDataToBufferPointer(buf, TheCamera.GetPosition().x);
+	WriteDataToBufferPointer(buf, TheCamera.GetPosition().y);
+	WriteDataToBufferPointer(buf, TheCamera.GetPosition().z);
+	{
+		uint8 qsFlag = 0;
+#ifdef MISSION_REPLAY
+		qsFlag = (uint8)IsQuickSave;
+#endif
+		uint32 verMeta = ((uint32)ACE_SAVE_VERSION & 0xFFFFu) | ((uint32)qsFlag << 24);
+		WriteDataToBufferPointer(buf, verMeta);
+	}
+#else
 #ifdef MISSION_REPLAY
 	int32 data = IsQuickSave << 24 | SIZE_OF_ONE_GAME_IN_BYTES;
 	WriteDataToBufferPointer(buf, data);
@@ -175,6 +303,7 @@ GenericSave(int file)
 	WriteDataToBufferPointer(buf, TheCamera.GetPosition().x);
 	WriteDataToBufferPointer(buf, TheCamera.GetPosition().y);
 	WriteDataToBufferPointer(buf, TheCamera.GetPosition().z);
+#endif
 	WriteDataToBufferPointer(buf, CClock::ms_nMillisecondsPerGameMinute);
 	WriteDataToBufferPointer(buf, CClock::ms_nLastClockTick);
 	WriteDataToBufferPointer(buf, CClock::ms_nGameClockHours);
@@ -194,7 +323,7 @@ GenericSave(int file)
 	WriteDataToBufferPointer(buf, CWeather::ForcedWeatherType);
 	WriteDataToBufferPointer(buf, CWeather::InterpolationValue);
 	WriteDataToBufferPointer(buf, CWeather::WeatherTypeInList);
-#ifdef COMPATIBLE_SAVES
+#if defined(COMPATIBLE_SAVES) && !defined(FORK_VERSIONED_SAVES)
 	// converted to float for compatibility with original format
 	// TODO: maybe remove this? not really gonna break anything vital
 	float f = TheCamera.CarZoomIndicator;
@@ -213,7 +342,9 @@ GenericSave(int file)
 	WriteDataToBufferPointer(buf, CTimeCycle::m_ExtraColourInter);
 	PopulateRadioStationPositionList();
 	WriteDataToBufferPointer(buf, RadioStationPosition);
+#ifndef FORK_VERSIONED_SAVES
 	assert(buf - work_buff == SIZE_OF_SIMPLEVARS);
+#endif
 
 	// Save scripts, block is nested within the same block as simple vars for some reason
 	presize = buf;
@@ -221,11 +352,13 @@ GenericSave(int file)
 	postsize = buf;
 	CTheScripts::SaveAllScripts(buf, &size);
 	debug("ScriptSize== %i \n", size);
+	if (align4bytes(size) > (int32)size)
+		memset(postsize + size, 0, (size_t)(align4bytes(size) - size));
 	CopySizeAndPreparePointer(presize, buf, postsize, reserved, size);
-	if (!PcSaveHelper.PcClassSaveRoutine(file, work_buff, buf - work_buff))
+	if (!PcSaveHelper.PcClassSaveRoutine(file, block0Base, buf - block0Base))
 		return false;
 
-	totalSize = buf - work_buff;
+	totalSize = buf - block0Base;
 
 	// Save the rest
 	WriteSaveDataBlock(CPools::SavePedPool, "PedPoolSize");
@@ -251,6 +384,12 @@ GenericSave(int file)
 	WriteSaveDataBlock(CStreaming::MemoryCardSave, "StreamingSize");
 	WriteSaveDataBlock(CPedType::Save, "PedTypeSize");
 
+#ifdef FORK_VERSIONED_SAVES
+	WriteSaveDataBlock(SaveAceExtensions, "AceExtSize");
+	// Write zero-length end-of-blocks sentinel instead of fixed-size padding
+	if (!PcSaveHelper.PcClassSaveRoutine(file, SAVE_IO_BASE, 0))
+		return false;
+#else
 	// sure just write garbage data repeatedly ...
 #ifndef THIS_IS_STUPID
 	memset(work_buff, 0, sizeof(work_buff));
@@ -267,6 +406,7 @@ GenericSave(int file)
 			totalSize += size;
 		}
 	}
+#endif
 	
 	// Write checksum and close
 	CFileMgr::Write(file, (const char *) &CheckSum, sizeof(CheckSum));
@@ -292,7 +432,9 @@ GenericLoad()
 	int8 qs;
 #endif
 
+#ifndef FORK_VERSIONED_SAVES
 	int32 saveSize;
+#endif
 	CPad *currPad;
 
 	// Load SimpleVars and Scripts
@@ -302,6 +444,34 @@ GenericLoad()
 	if (!ReadInSizeofSaveFileBuffer(file, size))
 		return false;
 	size = align4bytes(size);
+#ifdef FORK_VERSIONED_SAVES
+	if (size < 0x40 + sizeof(uint32) || size > 16 * 1024 * 1024)
+		return false;
+	buf = EnsureSaveIoBuffer(size);
+	if (!ReadDataFromFile(file, buf, size))
+		return false;
+	buf += 0x40;
+	{
+		uint32 saveMagic = 0;
+		ReadDataFromBufferPointer(buf, saveMagic);
+		if (saveMagic != ACE_SAVE_MAGIC)
+			return false;
+	}
+	ReadDataFromBufferPointer(buf, CGame::currLevel);
+	ReadDataFromBufferPointer(buf, TheCamera.GetMatrix().GetPosition().x);
+	ReadDataFromBufferPointer(buf, TheCamera.GetMatrix().GetPosition().y);
+	ReadDataFromBufferPointer(buf, TheCamera.GetMatrix().GetPosition().z);
+	{
+		uint32 verMeta = 0;
+		ReadDataFromBufferPointer(buf, verMeta);
+		uint16 saveVer = (uint16)(verMeta & 0xFFFFu);
+		if (saveVer == 0 || saveVer > ACE_SAVE_VERSION)
+			return false;
+#ifdef MISSION_REPLAY
+		qs = (int8)((verMeta >> 24) & 0xFFu);
+#endif
+	}
+#else
 	ReadDataFromFile(file, work_buff, size);
 	buf = (work_buff + 0x40);
 	ReadDataFromBufferPointer(buf, saveSize);
@@ -312,6 +482,7 @@ GenericLoad()
 	ReadDataFromBufferPointer(buf, TheCamera.GetMatrix().GetPosition().x);
 	ReadDataFromBufferPointer(buf, TheCamera.GetMatrix().GetPosition().y);
 	ReadDataFromBufferPointer(buf, TheCamera.GetMatrix().GetPosition().z);
+#endif
 	ReadDataFromBufferPointer(buf, CClock::ms_nMillisecondsPerGameMinute);
 	ReadDataFromBufferPointer(buf, CClock::ms_nLastClockTick);
 	ReadDataFromBufferPointer(buf, CClock::ms_nGameClockHours);
@@ -336,7 +507,7 @@ GenericLoad()
 #endif
 	ReadDataFromBufferPointer(buf, CWeather::InterpolationValue);
 	ReadDataFromBufferPointer(buf, CWeather::WeatherTypeInList);
-#ifdef COMPATIBLE_SAVES
+#if defined(COMPATIBLE_SAVES) && !defined(FORK_VERSIONED_SAVES)
 	// converted to float for compatibility with original format
 	// TODO: maybe remove this? not really gonna break anything vital
 	float f;
@@ -359,7 +530,9 @@ GenericLoad()
 	ReadDataFromBufferPointer(buf, CTimeCycle::m_bExtraColourOn);
 	ReadDataFromBufferPointer(buf, CTimeCycle::m_ExtraColourInter);
 	ReadDataFromBufferPointer(buf, RadioStationPosition);
+#ifndef FORK_VERSIONED_SAVES
 	assert(buf - work_buff == SIZE_OF_SIMPLEVARS);
+#endif
 #ifdef MISSION_REPLAY
 	WaitForSave = 0;
 	if (FrontEndMenuManager.m_nCurrSaveSlot == PAUSE_SAVE_SLOT && qs == 3)
@@ -415,6 +588,27 @@ GenericLoad()
 	ReadDataFromBlock("Loading Streaming Stuff \n", CStreaming::MemoryCardLoad);
 	LoadSaveDataBlock();
 	ReadDataFromBlock("Loading PedType Stuff \n", CPedType::Load);
+#ifdef FORK_VERSIONED_SAVES
+	while (true) {
+		uint32 extSize = 0;
+		if (!ReadDataFromFile(file, (uint8 *)&extSize, 4))
+			return false;
+		if (extSize == 0)
+			break;
+		uint32 alignedExt = align4bytes(extSize);
+		if (alignedExt > 16 * 1024 * 1024)
+			return false;
+		uint8 *extBuf = EnsureSaveIoBuffer(alignedExt);
+		if (!ReadDataFromFile(file, extBuf, alignedExt))
+			return false;
+		uint32 payloadLen = 0;
+		if (alignedExt >= sizeof(uint32)) {
+			memcpy(&payloadLen, extBuf, sizeof(payloadLen));
+			if (payloadLen <= alignedExt - sizeof(uint32))
+				LoadAceExtensions(extBuf + sizeof(uint32), payloadLen);
+		}
+	}
+#endif
 
 	DMAudio.SetMusicMasterVolume(FrontEndMenuManager.m_PrefsMusicVolume);
 	DMAudio.SetEffectsMasterVolume(FrontEndMenuManager.m_PrefsSfxVolume);
@@ -560,6 +754,57 @@ CheckDataNotCorrupt(int32 slot, char *name)
 	if (file == 0)
 		return false;
 	strcpy(name, filename);
+#ifdef FORK_VERSIONED_SAVES
+	while (blocknum < 128) {
+		uint32 blocksize = 0;
+		if (!ReadDataFromFile(file, (uint8*)&blocksize, sizeof(blocksize))) {
+			CloseFile(file);
+			return false;
+		}
+		CheckSum += ((uint8*)&blocksize)[0];
+		CheckSum += ((uint8*)&blocksize)[1];
+		CheckSum += ((uint8*)&blocksize)[2];
+		CheckSum += ((uint8*)&blocksize)[3];
+		if (blocksize == 0)
+			break;
+		uint32 alignedSize = align4bytes(blocksize);
+		if (alignedSize > 16 * 1024 * 1024) {
+			CloseFile(file);
+			return false;
+		}
+		uint8 *blockBuf = EnsureSaveIoBuffer(alignedSize);
+		if (!ReadDataFromFile(file, blockBuf, alignedSize)) {
+			CloseFile(file);
+			return false;
+		}
+		uint8 *p = blockBuf;
+		for (uint32 i = 0; i < alignedSize; i++) {
+			CheckSum += *p++;
+			bytes_processed++;
+		}
+		if (blocknum == 0) {
+			if (alignedSize < 0x40 + sizeof(uint32) + sizeof(level) + 3 * sizeof(float) + sizeof(uint32)) {
+				CloseFile(file);
+				return false;
+			}
+			uint32 magic = 0;
+			memcpy(&magic, blockBuf + 0x40, sizeof(magic));
+			if (magic != ACE_SAVE_MAGIC) {
+				CloseFile(file);
+				return false;
+			}
+			memcpy(&level, blockBuf + 0x44, sizeof(level));
+			uint32 verMeta = 0;
+			memcpy(&verMeta, blockBuf + 0x48 + 3 * sizeof(float), sizeof(verMeta));
+			uint16 ver = (uint16)(verMeta & 0xFFFFu);
+			if (ver == 0 || ver > ACE_SAVE_VERSION) {
+				CloseFile(file);
+				return false;
+			}
+		}
+		blocknum++;
+	}
+#else
 	while (SIZE_OF_ONE_GAME_IN_BYTES - sizeof(uint32) > bytes_processed && blocknum < 40) {
 		int32 blocksize;
 		if (!ReadDataFromFile(file, (uint8*)&blocksize, sizeof(blocksize))) {
@@ -587,6 +832,7 @@ CheckDataNotCorrupt(int32 slot, char *name)
 			memcpy(&level, work_buff+4, sizeof(level));
 		blocknum++;
 	}
+#endif
 	int32 _checkSum;
 	if (ReadDataFromFile(file, (uint8*)&_checkSum, sizeof(_checkSum))) {
 		if (CloseFile(file)) {
@@ -620,7 +866,7 @@ RestoreForStartLoad()
 			PcSaveHelper.nErrorCode = SAVESTATUS_ERR_LOAD_CLOSE;
 		return false;
 	} else {
-		uint8 *_buf = buf + sizeof(int32) + sizeof(wchar[24]) + sizeof(SYSTEMTIME) + sizeof(SIZE_OF_ONE_GAME_IN_BYTES);
+		uint8 *_buf = buf + sizeof(int32) + sizeof(wchar[24]) + sizeof(SYSTEMTIME) + sizeof(uint32);
 		ReadDataFromBufferPointer(_buf, CGame::currLevel);
 		ReadDataFromBufferPointer(_buf, TheCamera.GetMatrix().GetPosition().x);
 		ReadDataFromBufferPointer(_buf, TheCamera.GetMatrix().GetPosition().y);

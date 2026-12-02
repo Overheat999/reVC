@@ -85,7 +85,7 @@ BlockedRange* CRenderer::pEmptyBlockedRanges;
 void
 CRenderer::Init(void)
 {
-	gSortedVehiclesAndPeds.Init(40);
+	gSortedVehiclesAndPeds.Init(Max(40, (int)NUMVEHICLES));
 	SortBIGBuildings();
 }
 
@@ -1181,9 +1181,6 @@ CRenderer::ScanWorld(void)
 			{
 #ifdef EXTENDED_AIRSPACE
 			if(ms_vecCameraPosition.z > 150.0f || CGame::currLevel == LEVEL_GENERIC ||
-#ifdef EXTENDED_RENDER_DISTANCE
-			   CTimeCycle::GetFarClip() >= 1500.0f ||
-#endif
 			   ms_vecCameraPosition.x < WORLD_MIN_X || ms_vecCameraPosition.x > WORLD_MAX_X ||
 			   ms_vecCameraPosition.y < WORLD_MIN_Y || ms_vecCameraPosition.y > WORLD_MAX_Y){
 				ScanBigBuildingList(CWorld::GetBigBuildingList(LEVEL_BEACH));

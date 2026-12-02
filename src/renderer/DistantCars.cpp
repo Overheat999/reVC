@@ -21,7 +21,7 @@ bool CDistantCars::gbEnabled = true;
 
 namespace
 {
-constexpr int32 kMaxDistantCars = 768;
+constexpr int32 kMaxDistantCars = 1024;
 constexpr float kMinSegmentLen = 8.0f;
 constexpr float kNodeEndMargin = 3.2f;
 constexpr float kBoxMaxDrawDist = 920.0f;
@@ -31,7 +31,6 @@ struct DistantRoadSegment
 	uint16 nodeA;
 	uint16 nodeB;
 	CVector posA;
-	CVector posB;
 	CVector center;
 	CVector fwd;
 	CVector right;
@@ -94,7 +93,7 @@ SetIm3DVert(RwIm3DVertex *v, const CVector &p, uint8 r, uint8 g, uint8 b, uint8 
 }
 
 static CCarPathLink *
-FindCarLinkForEdge(const CPathNode &nodeA, int32 linkIdx, uint16 nodeAIdx, uint16 nodeBIdx)
+FindCarLinkForEdge(int32 linkIdx)
 {
 	if(linkIdx < 0 || linkIdx >= NUM_PATHCONNECTIONS)
 		return nil;
@@ -146,7 +145,6 @@ BuildRoadSegmentCache(void)
 			seg.nodeA = (uint16)i;
 			seg.nodeB = nodeBIdx;
 			seg.posA = posA;
-			seg.posB = posB;
 			seg.center = (posA + posB) * 0.5f;
 			seg.fwd = delta * (1.0f / len);
 			seg.right = CVector(delta.y / len2D, -delta.x / len2D, 0.0f);
@@ -159,21 +157,20 @@ BuildRoadSegmentCache(void)
 			uint8 leftLanes = 1;
 			uint8 rightLanes = 1;
 			float divHalfW = Max(nodeA.GetDividerWidth(), nodeB.GetDividerWidth());
-			if(CCarPathLink *clink = FindCarLinkForEdge(nodeA, linkSlot, (uint16)i, nodeBIdx)){
-				float dirDot = clink->GetDirX() * seg.fwd.x + clink->GetDirY() * seg.fwd.y;
-				if(dirDot >= 0.0f){
-					leftLanes = (uint8)Max((int)0, (int)clink->numLeftLanes);
-					rightLanes = (uint8)Max((int)0, (int)clink->numRightLanes);
-				}else{
-					leftLanes = (uint8)Max((int)0, (int)clink->numRightLanes);
+			if(CCarPathLink *clink = FindCarLinkForEdge(linkSlot)){
+				// Match CarCtrl lane polarity: pathNodeIndex == nodeBIdx means the link is oriented A -> B.
+				bool forwardMatchesB = (clink->pathNodeIndex == nodeBIdx);
+				if(forwardMatchesB){
 					rightLanes = (uint8)Max((int)0, (int)clink->numLeftLanes);
+					leftLanes = (uint8)Max((int)0, (int)clink->numRightLanes);
+				}else{
+					rightLanes = (uint8)Max((int)0, (int)clink->numRightLanes);
+					leftLanes = (uint8)Max((int)0, (int)clink->numLeftLanes);
 				}
+				if(leftLanes == 0 && rightLanes == 0)
+					continue;
 				if(clink->width > 0)
 					divHalfW = Max(divHalfW, clink->width / (2.0f * 8.0f));
-			}
-			if(leftLanes == 0 && rightLanes == 0){
-				leftLanes = 1;
-				rightLanes = 1;
 			}
 			seg.numLeftLanes = (uint8)Min((int)leftLanes, 3);
 			seg.numRightLanes = (uint8)Min((int)rightLanes, 3);
@@ -248,10 +245,10 @@ EmitSimpleCarHull(const DistantCarInstance &car, uint8 fogR, uint8 fogG, uint8 f
 	uint8 roofB = (uint8)Min(255, (int)(bodyB * 1.12f));
 	uint8 a = (uint8)Clamp(car.bodyAlpha * 255.0f, 0.0f, 255.0f);
 
-	// 12 verts, 16 tris (4 lower sides + 4 cabin sides + hood/trunk/roof tops)
+	// 12 verts, 18 tris (4 lower sides + 4 cabin sides + roof cap)
 	RwImVertexIndex *idx = nil;
 	RwIm3DVertex *v = nil;
-	RenderBuffer::StartStoring(48, 12, &idx, &v);
+	RenderBuffer::StartStoring(54, 12, &idx, &v);
 
 	SetIm3DVert(&v[0],  flb, darkR, darkG, darkB, a);
 	SetIm3DVert(&v[1],  frb, darkR, darkG, darkB, a);
@@ -266,7 +263,7 @@ EmitSimpleCarHull(const DistantCarInstance &car, uint8 fogR, uint8 fogG, uint8 f
 	SetIm3DVert(&v[10], crr, roofR, roofG, roofB, a);
 	SetIm3DVert(&v[11], crl, roofR, roofG, roofB, a);
 
-	static const RwImVertexIndex kCarTris[48] = {
+	static const RwImVertexIndex kCarTris[54] = {
 		// lower perimeter
 		0, 1, 5,  0, 5, 4,
 		1, 2, 6,  1, 6, 5,
@@ -277,20 +274,12 @@ EmitSimpleCarHull(const DistantCarInstance &car, uint8 fogR, uint8 fogG, uint8 f
 		5, 6, 10, 5, 10, 9,
 		6, 7, 11, 6, 11, 10,
 		7, 4, 8,  7, 8, 11,
+		// roof cap
+		8, 9, 10, 8, 10, 11,
 	};
-	for(int32 k = 0; k < 48; k++)
+	for(int32 k = 0; k < 54; k++)
 		idx[k] = kCarTris[k];
 
-	RenderBuffer::StopStoring();
-
-	// Separate small roof cap flush with StartStoring so indices stay compact
-	RenderBuffer::StartStoring(6, 4, &idx, &v);
-	SetIm3DVert(&v[0], cfl, roofR, roofG, roofB, a);
-	SetIm3DVert(&v[1], cfr, roofR, roofG, roofB, a);
-	SetIm3DVert(&v[2], crr, roofR, roofG, roofB, a);
-	SetIm3DVert(&v[3], crl, roofR, roofG, roofB, a);
-	idx[0] = 0; idx[1] = 1; idx[2] = 2;
-	idx[3] = 0; idx[4] = 2; idx[5] = 3;
 	RenderBuffer::StopStoring();
 }
 
@@ -351,7 +340,7 @@ CDistantCars::Render(void)
 	float fadeOutStart = Max(fadeInEnd + 100.0f, maxDrawDist - 240.0f);
 
 	CVector camPos = TheCamera.GetPosition();
-	float timeSec = CTimer::GetTimeInMilliseconds() * 0.001f;
+	double timeSec = (double)CTimer::GetTimeInMilliseconds() * 0.001;
 	float nightLight = ComputeNightLightIntensity();
 	float boxBright = Clamp(0.32f + ((CTimeCycle::GetAmbientRed() + CTimeCycle::GetAmbientGreen() + CTimeCycle::GetAmbientBlue()) / 3.0f) * 0.85f, 0.32f, 1.05f);
 
@@ -359,7 +348,19 @@ CDistantCars::Render(void)
 	if((int32)s_visibleCars.capacity() < kMaxDistantCars)
 		s_visibleCars.reserve(kMaxDistantCars);
 
-	for(size_t si = 0; si < s_roadSegments.size() && (int32)s_visibleCars.size() < kMaxDistantCars; si++){
+	size_t segCount = s_roadSegments.size();
+	size_t stride = 997u % segCount;
+	if(stride == 0)
+		stride = 1;
+	auto gcdSize = [](size_t a, size_t b) {
+		while(b != 0) { size_t t = a % b; a = b; b = t; }
+		return a;
+	};
+	while(gcdSize(stride, segCount) != 1)
+		stride++;
+
+	for(size_t step = 0; step < segCount && (int32)s_visibleCars.size() < kMaxDistantCars; step++){
+		size_t si = (step * stride) % segCount;
 		const DistantRoadSegment &seg = s_roadSegments[si];
 		if(ThePaths.m_pathNodes[seg.nodeA].bDisabled || ThePaths.m_pathNodes[seg.nodeB].bDisabled)
 			continue;
@@ -401,8 +402,8 @@ CDistantCars::Render(void)
 				for(int32 c = 0; c < carsPerLane && (int32)s_visibleCars.size() < kMaxDistantCars; c++){
 					uint32 carHash = HashU32(laneHash + (uint32)c * 0x9e3779b1u);
 					float phase = (float)(carHash & 0xFFFFu) / 65535.0f;
-					float jitterSpeed = carSpeed * (0.90f + 0.20f * ((float)((carHash >> 16) & 255) / 255.0f));
-					float along = fmodf(phase * seg.length + timeSec * jitterSpeed, seg.length);
+					double jitterSpeed = (double)carSpeed * (0.90 + 0.20 * ((double)((carHash >> 16) & 255) / 255.0));
+					float along = (float)fmod((double)phase * (double)seg.length + timeSec * jitterSpeed, (double)seg.length);
 					if(dirSign < 0)
 						along = seg.length - along;
 					if(along < kNodeEndMargin || along > seg.length - kNodeEndMargin)
@@ -476,9 +477,20 @@ CDistantCars::Render(void)
 	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
 	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
 
+	// Pass 1a: Opaque hulls (alpha >= 0.85) write depth cleanly
 	RenderBuffer::ClearRenderBuffer();
 	for(size_t i = 0; i < s_visibleCars.size(); i++){
-		if(s_visibleCars[i].bodyAlpha > 0.03f)
+		if(s_visibleCars[i].bodyAlpha >= 0.85f)
+			EmitSimpleCarHull(s_visibleCars[i], fogR, fogG, fogB, boxBright);
+	}
+	RenderBuffer::RenderStuffInBuffer();
+
+	// Pass 1b: Fading hulls (0.03 < alpha < 0.85) blend without writing depth
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
+	RenderBuffer::ClearRenderBuffer();
+	for(size_t i = 0; i < s_visibleCars.size(); i++){
+		float a = s_visibleCars[i].bodyAlpha;
+		if(a > 0.03f && a < 0.85f)
 			EmitSimpleCarHull(s_visibleCars[i], fogR, fogG, fogB, boxBright);
 	}
 	RenderBuffer::RenderStuffInBuffer();

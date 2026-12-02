@@ -38,10 +38,11 @@ We cannot build for PS2 or Xbox yet. If you're interested in doing so, get in to
 
 ### World, Rendering, Audio & Safehouse
 - **Extended Render Distance & Streaming (`EXTENDED_RENDER_DISTANCE`)**:
-  - Expands camera `LODDistMultiplier` cap to `3.2x`, minimum `Timecycle` `FarClip` to `1,800 m`, streaming memory budget to `512–1,536 MB` (`GlobalMemoryStatusEx` 64-bit RAM detection + `BIG_IMG` 64-bit `CdStream` offsets, `STREAM_DIST = 240 m`), cross-island big-building scan (`ISLAND_LOADING_HIGH` default), corona distance scaling, and expanded entity/render pools (`NUMVISIBLEENTITIES = 12288`, `NUMCORONAS = 512`, `NUMALPHAENTITYLIST = 2048`, `NUMPEDS = 280`, `NUMVEHICLES = 260`).
+  - Expands camera `LODDistMultiplier` cap to `3.2x`, minimum `Timecycle` `FarClip` to `1,800 m`, streaming memory budget to `512–1,536 MB` (capped at `3/4` of physical RAM via `GlobalMemoryStatusEx` + `BIG_IMG` 64-bit `CdStream` offsets, `STREAM_DIST = 240 m`), cross-island big-building scan (`ISLAND_LOADING_HIGH` default), corona distance scaling, and expanded entity/render pools (`NUMVISIBLEENTITIES = 12288`, `NUMCORONAS = 512`, `NUMALPHAENTITYLIST = 2048`, `NUMPTRNODES = 150000`, `NUMENTRYINFOS = 12000`, `NUMPEDS = 240`, `NUMVEHICLES = 126`).
   - **Expanded Traffic & Pedestrians**: Scales true vehicle LOD/fade range to `280 m` (`DEFAULT_MAX_NUMBER_OF_CARS = 36`, `MAXVEHICLESLOADED = 75`) and pedestrian spawn/fade range to `155 m` (`DEFAULT_MAX_NUMBER_OF_PEDS = 48`), while suppressing ground ped spawns above `150 m` altitude when flying.
-  - **Procedural Distant Traffic (`CDistantCars`)**: Renders up to `768` low-poly distant vehicles and nighttime headlight/taillight streaks along `ThePaths` road segments beyond real-vehicle fade-out (`~280 m`) out to `920 m` (vehicle bodies) / `1,850 m` (lights).
-- **Large `.col` Collision Buffer Support**: Expands `work_buff` (`131,072` bytes) with dynamic overflow allocation in `FileLoader.cpp` to prevent buffer overruns on oversized vehicle collision archives.
+  - **Procedural Distant Traffic (`CDistantCars`)**: Renders up to `1,024` low-poly distant vehicles and nighttime headlight/taillight streaks along `ThePaths` road segments beyond real-vehicle fade-out (`~280 m`) out to `920 m` (vehicle bodies) / `1,850 m` (lights).
+- **Large `.col` Collision Buffer Support**: Expands `work_buff` (`131,072` bytes) with dynamic overflow allocation and aligned zero-copy loading in `FileLoader.cpp` to prevent buffer overruns on oversized vehicle collision archives.
+- **Versioned Fork Save Format (`FORK_VERSIONED_SAVES`)**: Saves are stored in dedicated `reVCAcesf` files (`'ACE1'`–`'ACEE'` chunked layout), decoupled from vanilla `GTAVCsf` saves so fighter/cannon/missiles/air-unit state persists cleanly without vanilla save layout constraints.
 - **Extended Airspace & Open Sea** (`EXTENDED_AIRSPACE`): Expands flyable map radius to `20 km` (water up to `25 km`, ceiling `5,000 m`) with dedicated open-sea water rendering, clamped sector/range queries across `CWorld`, and out-of-bounds entity visibility/streaming support.
 - **Ambient Air Units** (`AIR_UNIT_MANAGER` & `EXPLODING_AIRTRAIN`): Up to 8 targetable ambient aircraft (`SKIMMER` patrols + `AIRTRAIN` jumbo jets) with isolated AI flight controls, `RegisterReference`-tracked entity lifetimes, damage smoke, bail-out/ditch cleanup, and explosion respawn.
 - **Dual-Layer Jet Engine & Gun Audio** (`JET_ENGINE_SFX`): Blends [`jet_cruise.wav`](gamefiles/audio/jet_cruise.wav) and [`jet_afterburner.wav`](gamefiles/audio/jet_afterburner.wav) by throttle/speed with interior cockpit damping, alongside dedicated OpenAL autocannon loop/end channels.
@@ -136,6 +137,12 @@ Sorry for the inconvenience.
 When using premake, you may want to point GTA_VC_RE_DIR environment variable to GTA Vice City root folder if you want the executable to be moved there via post-build script.
 
 Clone the repository with `git clone --recursive -b miami https://github.com/mrxenginner/reVC.git reVC`. Then `cd reVC` into the cloned repository.
+
+<details><summary>Windows MSVC / Premake</summary>
+
+Generate or open [`build/reVC.sln`](build/reVC.sln) / [`build/reVC.vcxproj`](build/reVC.vcxproj) via `premake5`, then build the `Release` configuration for `win-amd64-librw_d3d9-oal` with MSBuild / Visual Studio 2022.
+
+</details>
 
 <details><summary>Android</summary>
 

@@ -2950,13 +2950,17 @@ void
 CBike::Save(uint8*& buf)
 {
 	CVehicle::Save(buf);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 1260 - 672);
+#endif
 }
 
 void
 CBike::Load(uint8*& buf)
 {
 	CVehicle::Load(buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 1260 - 672);
+#endif
 }
 #endif

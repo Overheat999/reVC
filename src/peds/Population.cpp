@@ -30,18 +30,20 @@
 #include "WaterLevel.h"
 
 #ifdef EXTENDED_RENDER_DISTANCE
-#define MIN_CREATION_DIST		105.0f
-#define CREATION_RANGE			25.0f
+#define MIN_CREATION_DIST		(CGame::IsInInterior() ? 40.0f : 60.0f)
+#define CREATION_RANGE			(CGame::IsInInterior() ? 10.0f : 40.0f)
 #define OFFSCREEN_CREATION_MULT	0.5f
-#define PED_GEN_DIST_MULT		(Min(TheCamera.GenerationDistMultiplier, 1.15f))
+#define PED_GEN_DIST_MULT		(CGame::IsInInterior() ? 1.0f : Min(TheCamera.GenerationDistMultiplier, 1.15f))
+#define PED_REMOVE_DIST			(CGame::IsInInterior() ? 51.0f : 140.0f)
+#define PED_REMOVE_DIST_SPECIAL	(CGame::IsInInterior() ? 65.0f : 155.0f)
 #else
 #define MIN_CREATION_DIST		40.0f // not for start of the game (look at the GeneratePedsAtStartOfGame)
 #define CREATION_RANGE			10.0f // added over the MIN_CREATION_DIST.
 #define OFFSCREEN_CREATION_MULT	0.5f
 #define PED_GEN_DIST_MULT		(TheCamera.GenerationDistMultiplier)
-#endif
 #define PED_REMOVE_DIST			(MIN_CREATION_DIST + CREATION_RANGE + 1.0f)
 #define PED_REMOVE_DIST_SPECIAL	(MIN_CREATION_DIST + CREATION_RANGE + 15.0f) // for peds with bCullExtraFarAway flag
+#endif
 
 PedGroup CPopulation::ms_pPedGroups[NUMPEDGROUPS];
 bool CPopulation::ms_bGivePedsWeapons;
@@ -388,6 +390,7 @@ CPopulation::Update(bool addPeds)
 			CVehicle *pPlayerVeh = FindPlayerVehicle();
 			if (pPlayerVeh && pPlayerVeh->GetPosition().z > 150.0f &&
 			    (pPlayerVeh->IsPlane() || pPlayerVeh->IsHeli() ||
+			     CVehicle::GetAircraftSpec(pPlayerVeh) != nil ||
 			     (pPlayerVeh->pHandling && (pPlayerVeh->pHandling->Flags & (HANDLING_IS_PLANE | HANDLING_IS_HELI)))))
 				bSkipHighAltitudeSpawn = true;
 #endif

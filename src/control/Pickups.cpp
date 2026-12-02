@@ -718,7 +718,11 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 							CMessages::AddBigMessage(pBig, 5000, 0);
 							CHud::SetHelpMessage(TheText.Get("BUYSAVE"), true);
 							CStats::PropertyBudget += (float)m_nQuantity;
+#ifdef FORK_VERSIONED_SAVES
+							CStats::AddPropertyAsOwned(15);
+#else
 							CStats::NumPropertyOwned++;
+#endif
 
 							EnsurePickupModelLoaded(MI_PICKUP_SAVEGAME);
 							GetRidOfObjects();
@@ -1680,7 +1684,9 @@ INITSAVEBUF
 		ReadSaveBuf(&flags, buf);
 		aPickUps[i].m_bWasAmmoCollected = !!(flags & BIT(0));
 		aPickUps[i].m_bWasControlMessageShown = !!(flags & BIT(1));
+#ifndef FORK_VERSIONED_SAVES
 		SkipSaveBuf(buf, 3);
+#endif
 
 		aPickUps[i].m_pObject = aPickUps[i].m_eType != PICKUP_NONE && tmp_pObject != 0 ? CPools::GetObjectPool()->GetSlot(tmp_pObject - 1) : nil;
 		aPickUps[i].m_pExtraObject = aPickUps[i].m_eType != PICKUP_NONE && tmp_pExtraObject != 0 ? CPools::GetObjectPool()->GetSlot(tmp_pExtraObject - 1) : nil;
@@ -1713,8 +1719,11 @@ VALIDATESAVEBUF(size)
 void
 CPickups::Save(uint8 *buf, uint32 *size)
 {
+	uint8 *bufStart = buf;
+#ifndef FORK_VERSIONED_SAVES
 	*size = PICKUPS_SAVE_SIZE;
 	*size += sizeof(uint16) + sizeof(uint16) + sizeof(aPickUpsCollected);
+#endif
 
 INITSAVEBUF
 
@@ -1739,7 +1748,9 @@ INITSAVEBUF
 		if (aPickUps[i].m_bWasAmmoCollected) flags |= BIT(0);
 		if (aPickUps[i].m_bWasControlMessageShown) flags |= BIT(1);
 		WriteSaveBuf(buf, flags);
+#ifndef FORK_VERSIONED_SAVES
 		ZeroSaveBuf(buf, 3);
+#endif
 #else
 		CPickup *buf_pickup = WriteSaveBuf(buf, aPickUps[i]);
 		if (buf_pickup->m_eType != PICKUP_NONE) {
@@ -1757,6 +1768,9 @@ INITSAVEBUF
 	for (uint16 i = 0; i < NUMCOLLECTEDPICKUPS; i++)
 		WriteSaveBuf(buf, aPickUpsCollected[i]);
 
+#ifdef FORK_VERSIONED_SAVES
+	*size = (uint32)(buf - bufStart);
+#endif
 VALIDATESAVEBUF(*size)
 }
 

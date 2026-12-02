@@ -79,7 +79,7 @@
 
 #ifdef EXTENDED_RENDER_DISTANCE
 #define ONSCREEN_DESPAWN_RANGE (280.0f)
-#define MINIMAL_DISTANCE_TO_SPAWN_ONSCREEN (200.0f)
+#define MINIMAL_DISTANCE_TO_SPAWN_ONSCREEN (115.0f)
 #define REQUEST_ONSCREEN_DISTANCE ((ONSCREEN_DESPAWN_RANGE + MINIMAL_DISTANCE_TO_SPAWN_ONSCREEN) / 2)
 #define OFFSCREEN_DESPAWN_RANGE (100.0f)
 #define OFFSCREEN_SPAWN_PREFERRED (85.0f)
@@ -358,6 +358,29 @@ CCarCtrl::GenerateOneRandomCar()
 	if (lanesOnCurrentRoad == 0)
 		/* Not spawning vehicle if road is one way and intended direction is opposide to that way. */
 		return;
+	if (pCurNode->numLinks == 1)
+		/* Do not create vehicle if there is nowhere to go. */
+		return;
+	{
+		float preZ = positionBetweenNodes * pNextNode->GetZ() + (1.0f - positionBetweenNodes) * pCurNode->GetZ();
+		CVector preProbePos(spawnPosition.x, spawnPosition.y, preZ);
+		float preGroundZ = INFINITE_Z;
+		if (bBoatGenerated) {
+			if (!CWaterLevel::GetWaterLevel(preProbePos, &preGroundZ, true))
+				return;
+		} else {
+			CColPoint preColPoint;
+			CEntity* preEntity = nil;
+			if (CWorld::ProcessVerticalLine(preProbePos, 1000.0f, preColPoint, preEntity, true, false, false, false, true, false, nil))
+				preGroundZ = preColPoint.point.z;
+			if (CWorld::ProcessVerticalLine(preProbePos, -1000.0f, preColPoint, preEntity, true, false, false, false, true, false, nil)) {
+				if (ABS(preColPoint.point.z - preZ) < ABS(preGroundZ - preZ))
+					preGroundZ = preColPoint.point.z;
+			}
+			if (preGroundZ == INFINITE_Z || ABS(preGroundZ - preZ) > 12.0f)
+				return;
+		}
+	}
 	CVehicle* pVehicle;
 	if (CModelInfo::IsBoatModel(carModel))
 		pVehicle = new CBoat(carModel, RANDOM_VEHICLE);
@@ -675,14 +698,18 @@ CCarCtrl::GenerateOneRandomCar()
 		nMadDrivers = 6;
 		break;
 	}
-	if ((CGeneral::GetRandomNumber() & 0x7F) < nMadDrivers || bMadDriversCheat) {
+	bool withinPhysicsRange = true;
+#ifdef EXTENDED_RENDER_DISTANCE
+	withinPhysicsRange = distanceToTarget.MagnitudeSqr() <= SQR(135.0f);
+#endif
+	if (withinPhysicsRange && ((CGeneral::GetRandomNumber() & 0x7F) < nMadDrivers || bMadDriversCheat)) {
 		pVehicle->SetStatus(STATUS_PHYSICS);
 		pVehicle->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
 		pVehicle->AutoPilot.m_nCruiseSpeed += 10;
 	}
 	if (carClass == COPS)
 		LastTimeLawEnforcerCreated = CTimer::GetTimeInMilliseconds();
-	if (pVehicle->GetModelIndex() == MI_CADDY) {
+	if (withinPhysicsRange && pVehicle->GetModelIndex() == MI_CADDY) {
 		pVehicle->SetStatus(STATUS_PHYSICS);
 		pVehicle->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
 	}

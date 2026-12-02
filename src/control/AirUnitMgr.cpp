@@ -621,12 +621,12 @@ CAirUnitMgr::IsLongRangeAirClump(const RpClump *pClump)
 	return false;
 }
 
-bool
-CAirUnitMgr::IsTargetableVehicle(CVehicle *pVeh)
+static bool
+IsSlotTargetableDirect(const CAirUnitSlot &slot)
 {
-	CAirUnitSlot *pSlot = FindSlotByVehicle(pVeh);
-	if(!pSlot || pSlot->m_eState != AIRSLOT_ACTIVE)
+	if(!slot.m_bConfigured || slot.m_eState != AIRSLOT_ACTIVE)
 		return false;
+	CVehicle *pVeh = slot.m_pVehicle;
 	if(!pVeh || !IsVehiclePointerValid(pVeh))
 		return false;
 	if(!pVeh->bIsVisible || pVeh->GetStatus() == STATUS_WRECKED)
@@ -634,6 +634,13 @@ CAirUnitMgr::IsTargetableVehicle(CVehicle *pVeh)
 	if(pVeh->m_fHealth <= 0.0f || pVeh->m_nBombTimer != 0)
 		return false;
 	return true;
+}
+
+bool
+CAirUnitMgr::IsTargetableVehicle(CVehicle *pVeh)
+{
+	CAirUnitSlot *pSlot = FindSlotByVehicle(pVeh);
+	return pSlot && IsSlotTargetableDirect(*pSlot);
 }
 
 static CVehicle *
@@ -649,10 +656,10 @@ FindClosestAirUnitAlongSegment(const CVector &p0, const CVector &p1, float radiu
 
 	for(int32 i = 0; i < MAX_AIR_UNITS; i++){
 		CAirUnitSlot &slot = slots[i];
-		if(!slot.m_bConfigured || slot.m_eState != AIRSLOT_ACTIVE)
+		if(!IsSlotTargetableDirect(slot))
 			continue;
 		CVehicle *pVeh = slot.m_pVehicle;
-		if(!pVeh || pVeh == pIgnore || pVeh->IsPlane() || !CAirUnitMgr::IsTargetableVehicle(pVeh))
+		if(pVeh == pIgnore || pVeh->IsPlane())
 			continue;
 
 		CVector tPos = pVeh->GetPosition();
@@ -677,21 +684,35 @@ CAirUnitMgr::TestRocketSegmentCollision(const CVector &p0, const CVector &p1, fl
 	return FindClosestAirUnitAlongSegment(p0, p1, proxRadius, nil, s_aSlots, pOutHit) != nil;
 }
 
-bool
-CAirUnitMgr::TestGunSegmentCollision(const CVector &p0, const CVector &p1, float grazeRadius, CEntity *pShooter, float damage, CVector *pOutHit)
+CVehicle *
+CAirUnitMgr::FindClosestGunSegmentHit(const CVector &p0, const CVector &p1, float grazeRadius, const CEntity *pShooter, CVector *pOutHit)
 {
 	if(!s_bInitialised)
-		return false;
-	CVector hitPos;
-	CVehicle *pVeh = FindClosestAirUnitAlongSegment(p0, p1, grazeRadius, pShooter, s_aSlots, &hitPos);
+		return nil;
+	return FindClosestAirUnitAlongSegment(p0, p1, grazeRadius, pShooter, s_aSlots, pOutHit);
+}
+
+void
+CAirUnitMgr::ApplyGunSegmentHit(CVehicle *pVeh, CEntity *pShooter, float damage, const CVector &hitPos)
+{
 	if(!pVeh)
-		return false;
-	if(pOutHit)
-		*pOutHit = hitPos;
+		return;
 	pVeh->InflictDamage(pShooter, WEAPONTYPE_HELICANNON, damage, hitPos);
 	for(int32 sp = 0; sp < 8; sp++)
 		CParticle::AddParticle(PARTICLE_SPARK, hitPos, CVector(0.0f, 0.0f, 0.05f));
 	CParticle::AddParticle(PARTICLE_BULLETHIT_SMOKE, hitPos, CVector(0.0f, 0.0f, 0.0f));
+}
+
+bool
+CAirUnitMgr::TestGunSegmentCollision(const CVector &p0, const CVector &p1, float grazeRadius, CEntity *pShooter, float damage, CVector *pOutHit)
+{
+	CVector hitPos;
+	CVehicle *pVeh = FindClosestGunSegmentHit(p0, p1, grazeRadius, pShooter, &hitPos);
+	if(!pVeh)
+		return false;
+	if(pOutHit)
+		*pOutHit = hitPos;
+	ApplyGunSegmentHit(pVeh, pShooter, damage, hitPos);
 	return true;
 }
 

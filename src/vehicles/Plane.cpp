@@ -1181,7 +1181,7 @@ CPlane::TestRocketSegmentCollision(const CVector &p0, const CVector &p1, CVector
 }
 
 bool
-CPlane::TestGunSegmentCollision(const CVector &p0, const CVector &p1, float damage, CVector *pOutHit)
+CPlane::FindClosestGunSegmentHit(const CVector &p0, const CVector &p1, CVector *pOutHit, int32 *pOutPlaneIdx)
 {
 	int32 bestPlaneIdx = -1;
 	float bestFrac = 2.0f;
@@ -1231,23 +1231,47 @@ CPlane::TestGunSegmentCollision(const CVector &p0, const CVector &p1, float dama
 	if(bestPlaneIdx < 0)
 		return false;
 
-	CPlane *hitPlane = (CPlane*)CPools::GetVehiclePool()->GetSlot(bestPlaneIdx);
 	if(pOutHit)
 		*pOutHit = bestHitPos;
+	if(pOutPlaneIdx)
+		*pOutPlaneIdx = bestPlaneIdx;
+	return true;
+}
+
+void
+CPlane::ApplyGunSegmentHit(int32 planeIdx, const CVector &hitPos, float damage)
+{
+	if(planeIdx < 0 || planeIdx >= CPools::GetVehiclePool()->GetSize())
+		return;
+	CPlane *hitPlane = (CPlane*)CPools::GetVehiclePool()->GetSlot(planeIdx);
+	if(!hitPlane || !hitPlane->IsPlane() || hitPlane->m_bHasBeenHit)
+		return;
 
 	for(int32 s = 0; s < 10; s++){
-		CParticle::AddParticle(PARTICLE_SPARK, bestHitPos,
+		CParticle::AddParticle(PARTICLE_SPARK, hitPos,
 			CVector(CGeneral::GetRandomNumberInRange(-0.25f, 0.25f),
 			        CGeneral::GetRandomNumberInRange(-0.25f, 0.25f),
 			        CGeneral::GetRandomNumberInRange(-0.15f, 0.30f)));
 	}
-	CParticle::AddParticle(PARTICLE_BULLETHIT_SMOKE, bestHitPos, CVector(0.0f, 0.0f, 0.05f));
+	CParticle::AddParticle(PARTICLE_BULLETHIT_SMOKE, hitPos, CVector(0.0f, 0.0f, 0.05f));
 
 	hitPlane->m_fHealth -= damage;
 	if(hitPlane->m_fHealth <= 0.0f){
 		hitPlane->m_fHealth = 0.0f;
-		TriggerPlaneHitDestruction(hitPlane, bestPlaneIdx, bestHitPos);
+		TriggerPlaneHitDestruction(hitPlane, planeIdx, hitPos);
 	}
+}
+
+bool
+CPlane::TestGunSegmentCollision(const CVector &p0, const CVector &p1, float damage, CVector *pOutHit)
+{
+	int32 bestPlaneIdx = -1;
+	CVector bestHitPos = p1;
+	if(!FindClosestGunSegmentHit(p0, p1, &bestHitPos, &bestPlaneIdx))
+		return false;
+	if(pOutHit)
+		*pOutHit = bestHitPos;
+	ApplyGunSegmentHit(bestPlaneIdx, bestHitPos, damage);
 	return true;
 }
 

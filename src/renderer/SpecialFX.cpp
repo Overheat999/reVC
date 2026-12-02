@@ -1546,10 +1546,7 @@ CSpecialParticleStuff::UpdateBoatFoamAnimation(CMatrix* pMatrix)
 	}
 }
 
-#ifdef JET_EXHAUST_FX
-int CJetExhausts::NumExhausts;
-CJetExhaustEntry CJetExhausts::aExhausts[MAX_JET_EXHAUSTS];
-
+#if defined(JET_EXHAUST_FX) || defined(FIGHTER_MISSILES)
 static void
 SetExhaustVertex(RwIm3DVertex *pVert, const CVector &pos, uint8 r, uint8 g, uint8 b, uint8 a)
 {
@@ -1558,6 +1555,11 @@ SetExhaustVertex(RwIm3DVertex *pVert, const CVector &pos, uint8 r, uint8 g, uint
 	RwIm3DVertexSetU(pVert, 0.0f);
 	RwIm3DVertexSetV(pVert, 0.0f);
 }
+#endif
+
+#ifdef JET_EXHAUST_FX
+int CJetExhausts::NumExhausts;
+CJetExhaustEntry CJetExhausts::aExhausts[MAX_JET_EXHAUSTS];
 
 void
 CJetExhausts::Init(void)
@@ -1622,12 +1624,24 @@ CJetExhausts::Render(void)
 		sin6[s] = Sin(ang);
 	}
 
+	void *prevZWrite = nil;
+	void *prevZTest = nil;
+	void *prevVtxAlpha = nil;
 	void *prevFogEnable = nil;
 	void *prevFogColor = nil;
+	void *prevSrcBlend = nil;
+	void *prevDestBlend = nil;
 	void *prevTexRaster = nil;
+	void *prevCullMode = nil;
+	RwRenderStateGet(rwRENDERSTATEZWRITEENABLE, &prevZWrite);
+	RwRenderStateGet(rwRENDERSTATEZTESTENABLE, &prevZTest);
+	RwRenderStateGet(rwRENDERSTATEVERTEXALPHAENABLE, &prevVtxAlpha);
 	RwRenderStateGet(rwRENDERSTATEFOGENABLE, &prevFogEnable);
 	RwRenderStateGet(rwRENDERSTATEFOGCOLOR, &prevFogColor);
+	RwRenderStateGet(rwRENDERSTATESRCBLEND, &prevSrcBlend);
+	RwRenderStateGet(rwRENDERSTATEDESTBLEND, &prevDestBlend);
 	RwRenderStateGet(rwRENDERSTATETEXTURERASTER, &prevTexRaster);
+	RwRenderStateGet(rwRENDERSTATECULLMODE, &prevCullMode);
 
 	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
 	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)TRUE);
@@ -1769,14 +1783,15 @@ CJetExhausts::Render(void)
 	}
 
 	RenderBuffer::RenderStuffInBuffer();
-	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLBACK);
-	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
-	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
-	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)FALSE);
-	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATECULLMODE, prevCullMode);
 	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, prevTexRaster);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, prevDestBlend);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, prevSrcBlend);
 	RwRenderStateSet(rwRENDERSTATEFOGCOLOR, prevFogColor);
 	RwRenderStateSet(rwRENDERSTATEFOGENABLE, prevFogEnable);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, prevVtxAlpha);
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, prevZTest);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, prevZWrite);
 
 	NumExhausts = 0;
 }
@@ -3085,6 +3100,7 @@ CFighterVulcanTracers::SyncAndConsumeRound(CVehicle *pVeh, int32 maxAmmo, uint32
 			return false;
 		}
 	}
+	s_gunState.m_nAmmo = Min(s_gunState.m_nAmmo, maxAmmo);
 
 	if(!wantConsume)
 		return (s_gunState.m_nAmmo > 0);
@@ -3120,18 +3136,74 @@ void
 CFighterVulcanTracers::GetGunHudStatus(CVehicle *pVeh, int32 maxAmmo, uint32 reloadMs,
 	int32 *pOutAmmo, bool *pOutReloading, float *pOutReloadProg)
 {
-	SyncAndConsumeRound(pVeh, maxAmmo, reloadMs, false);
-	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+	maxAmmo  = Max(1, maxAmmo);
+	reloadMs = Max(500u, reloadMs);
+
+	int32 ammo = maxAmmo;
+	bool reloading = false;
 	float prog = 1.0f;
-	if(s_gunState.m_bReloading){
-		prog = (nowMs >= s_gunState.m_nReloadStartMs)
-			? Clamp((float)(nowMs - s_gunState.m_nReloadStartMs) / (float)Max(500u, reloadMs), 0.0f, 1.0f)
-			: 0.0f;
+
+	if(pVeh && s_gunState.m_pVeh == pVeh){
+		uint32 nowMs = CTimer::GetTimeInMilliseconds();
+		if(s_gunState.m_bReloading){
+			if(nowMs >= s_gunState.m_nReloadStartMs && (nowMs - s_gunState.m_nReloadStartMs) < reloadMs){
+				reloading = true;
+				prog = Clamp((float)(nowMs - s_gunState.m_nReloadStartMs) / (float)reloadMs, 0.0f, 1.0f);
+				ammo = 0;
+			}else{
+				reloading = false;
+				prog = 1.0f;
+				ammo = maxAmmo;
+			}
+		}else{
+			ammo = Clamp(s_gunState.m_nAmmo, 0, maxAmmo);
+		}
 	}
-	if(pOutAmmo)       *pOutAmmo      = s_gunState.m_nAmmo;
-	if(pOutReloading)  *pOutReloading = s_gunState.m_bReloading;
+	if(pOutAmmo)       *pOutAmmo      = ammo;
+	if(pOutReloading)  *pOutReloading = reloading;
 	if(pOutReloadProg) *pOutReloadProg = prog;
 }
+
+#ifdef FORK_VERSIONED_SAVES
+void
+CFighterVulcanTracers::GetGunSaveState(int32 *pOutVehRef, int32 *pOutAmmo, bool *pOutReloading, uint32 *pOutElapsedReloadMs)
+{
+	int32 vehRef = -1;
+	if(s_gunState.m_pVeh && CPools::GetVehiclePool()){
+		int32 idx = CPools::GetVehiclePool()->GetJustIndex_NoFreeAssert(s_gunState.m_pVeh);
+		if(idx >= 0)
+			vehRef = CPools::GetVehicleRef(s_gunState.m_pVeh);
+	}
+	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+	uint32 elapsedMs = (s_gunState.m_bReloading && nowMs >= s_gunState.m_nReloadStartMs) ? (nowMs - s_gunState.m_nReloadStartMs) : 0;
+	if(pOutVehRef)          *pOutVehRef          = vehRef;
+	if(pOutAmmo)            *pOutAmmo            = s_gunState.m_nAmmo;
+	if(pOutReloading)       *pOutReloading       = s_gunState.m_bReloading;
+	if(pOutElapsedReloadMs) *pOutElapsedReloadMs = elapsedMs;
+}
+
+void
+CFighterVulcanTracers::RestoreGunSaveState(int32 vehRef, int32 ammo, bool reloading, uint32 elapsedReloadMs)
+{
+	Init();
+	if(vehRef < 0)
+		return;
+	CVehicle *pVeh = CPools::GetVehicle(vehRef);
+	if(!pVeh)
+		return;
+#ifdef FIGHTER_MISSILES
+	SetFighterEntityRef(s_gunState.m_pVeh, pVeh);
+#else
+	s_gunState.m_pVeh = pVeh;
+	pVeh->RegisterReference((CEntity**)&s_gunState.m_pVeh);
+#endif
+	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+	s_gunState.m_nAmmo = Max(0, ammo);
+	s_gunState.m_bReloading = reloading;
+	s_gunState.m_nReloadStartMs = (reloading && nowMs >= elapsedReloadMs) ? (nowMs - elapsedReloadMs) : 0;
+	s_gunState.m_bFiringNow = false;
+}
+#endif
 
 void
 CFighterVulcanTracers::Spawn(const CVector &startPos, const CVector &endPos, const CVector &inheritVel)
@@ -3172,6 +3244,9 @@ CFighterVulcanTracers::Spawn(const CVector &startPos, const CVector &endPos, con
 void
 CFighterVulcanTracers::Update(void)
 {
+	if(s_gunState.m_bFiringNow && (!FindPlayerVehicle() || FindPlayerVehicle() != s_gunState.m_pVeh))
+		s_gunState.m_bFiringNow = false;
+
 	float dt = CTimer::GetTimeStep();
 	if(dt <= 0.0f)
 		return;
@@ -3233,12 +3308,24 @@ CFighterVulcanTracers::Render(void)
 	if(!bAny)
 		return;
 
+	void *prevZWrite = nil;
+	void *prevZTest = nil;
+	void *prevVtxAlpha = nil;
 	void *prevFogEnable = nil;
 	void *prevFogColor  = nil;
+	void *prevSrcBlend = nil;
+	void *prevDestBlend = nil;
 	void *prevTexRaster = nil;
+	void *prevCullMode = nil;
+	RwRenderStateGet(rwRENDERSTATEZWRITEENABLE, &prevZWrite);
+	RwRenderStateGet(rwRENDERSTATEZTESTENABLE, &prevZTest);
+	RwRenderStateGet(rwRENDERSTATEVERTEXALPHAENABLE, &prevVtxAlpha);
 	RwRenderStateGet(rwRENDERSTATEFOGENABLE, &prevFogEnable);
 	RwRenderStateGet(rwRENDERSTATEFOGCOLOR, &prevFogColor);
+	RwRenderStateGet(rwRENDERSTATESRCBLEND, &prevSrcBlend);
+	RwRenderStateGet(rwRENDERSTATEDESTBLEND, &prevDestBlend);
 	RwRenderStateGet(rwRENDERSTATETEXTURERASTER, &prevTexRaster);
+	RwRenderStateGet(rwRENDERSTATECULLMODE, &prevCullMode);
 
 	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
 	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)TRUE);
@@ -3298,13 +3385,14 @@ CFighterVulcanTracers::Render(void)
 
 	RenderBuffer::RenderStuffInBuffer();
 
-	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLBACK);
-	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
-	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
-	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)FALSE);
-	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATECULLMODE, prevCullMode);
 	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, prevTexRaster);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, prevDestBlend);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, prevSrcBlend);
 	RwRenderStateSet(rwRENDERSTATEFOGCOLOR, prevFogColor);
 	RwRenderStateSet(rwRENDERSTATEFOGENABLE, prevFogEnable);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, prevVtxAlpha);
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, prevZTest);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, prevZWrite);
 }
 #endif

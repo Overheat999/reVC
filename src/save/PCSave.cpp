@@ -20,12 +20,20 @@ void
 C_PcSave::SetSaveDirectory(const char *path)
 {
 #if defined ANDROID || defined __APPLE__
+#ifdef FORK_VERSIONED_SAVES
+	sprintf(DefaultPCSaveFileName, "%s/%s", path, "reVCAcesf");
+#else
 	sprintf(DefaultPCSaveFileName, "%s/%s", path, "GTAVCsf");
+#endif
 #if defined ANDROID
     debug("SetSaveDirectory: %s", DefaultPCSaveFileName);
 #endif
 #else
+#ifdef FORK_VERSIONED_SAVES
+    sprintf(DefaultPCSaveFileName, "%s\\%s", path, "reVCAcesf");
+#else
     sprintf(DefaultPCSaveFileName, "%s\\%s", path, "GTAVCsf");
+#endif
 #endif
 }
 

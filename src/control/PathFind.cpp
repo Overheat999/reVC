@@ -1736,17 +1736,19 @@ CPathFind::DoPathSearch(uint8 type, CVector start, int32 startNodeId, CVector ta
 	if(pDist)
 		*pDist = m_pathNodes[startNodeId].distance;
 
-	nodes[(*pNumNodes)++] = curNode;
-	// Trace back to target and update list of nodes
-	while(*pNumNodes < maxNumNodes && curNode != &m_pathNodes[targetNodeId])
-		for(i = 0; i < curNode->numLinks; i++){
-			int next = ConnectedNode(curNode->firstLink + i);
-			if(curNode->distance - m_distances[curNode->firstLink + i] == m_pathNodes[next].distance){
-				curNode = &m_pathNodes[next];
-				nodes[(*pNumNodes)++] = curNode;
-				i = 29030;	// could have used a break...
+	if(nodes && maxNumNodes > 0){
+		nodes[(*pNumNodes)++] = curNode;
+		// Trace back to target and update list of nodes
+		while(*pNumNodes < maxNumNodes && curNode != &m_pathNodes[targetNodeId])
+			for(i = 0; i < curNode->numLinks; i++){
+				int next = ConnectedNode(curNode->firstLink + i);
+				if(curNode->distance - m_distances[curNode->firstLink + i] == m_pathNodes[next].distance){
+					curNode = &m_pathNodes[next];
+					nodes[(*pNumNodes)++] = curNode;
+					i = 29030;	// could have used a break...
+				}
 			}
-		}
+	}
 
 	for(i = 0; i < numNodesToBeCleared; i++)
 		apNodesToBeCleared[i]->distance = MAX_DIST;

@@ -42,6 +42,7 @@
 #ifdef FIGHTER_MISSILES
 #include "SpecialFX.h"
 #endif
+#include "Weapon.h"
 
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 static void ClearAceRuntimeSlot(CVehicle *pVeh);
@@ -771,7 +772,7 @@ ApplyAircraftSpecKeyValue(CAircraftSpec *s, const char *key, const char *val)
 	else if(CGeneral::faststricmp(key, "fLockConeDeg") == 0) s->fLockConeDeg = fVal;
 	else if(CGeneral::faststricmp(key, "bHasGun") == 0) s->bHasGun = bVal;
 	else if(CGeneral::faststricmp(key, "nGunFireIntervalMs") == 0) s->nGunFireIntervalMs = (uint32)Max(25, atoi(val));
-	else if(CGeneral::faststricmp(key, "nGunWeaponType") == 0) s->nGunWeaponType = atoi(val);
+	else if(CGeneral::faststricmp(key, "nGunWeaponType") == 0) s->nGunWeaponType = Clamp(atoi(val), (int)WEAPONTYPE_UNARMED, (int)WEAPONTYPE_TOTALWEAPONS - 1);
 	else if(CGeneral::faststricmp(key, "fGunRange") == 0) s->fGunRange = fVal;
 	else if(CGeneral::faststricmp(key, "fGunDamage") == 0) s->fGunDamage = fVal;
 	else if(CGeneral::faststricmp(key, "nGunMaxAmmo") == 0) s->nGunMaxAmmo = Max(1, atoi(val));
@@ -920,6 +921,50 @@ CVehicle::IsAirborneAceCombatVehicle(const CVehicle *pVeh)
 		return (!pVeh->bIsInWater && !pBoat->bBoatInWater);
 	}
 	return false;
+}
+
+void
+CVehicle::ProcessPlayerAircraftGun(const CAircraftSpec *pSpec)
+{
+#ifdef FIGHTER_MISSILES
+	if(!pSpec || !pSpec->bHasGun || (GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE)){
+		CFighterVulcanTracers::SetFiringActive(this, false);
+		return;
+	}
+	CPad *pad = CPad::GetPad(0);
+	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+	int32 maxAmmo = (pSpec->nGunMaxAmmo > 0) ? pSpec->nGunMaxAmmo : 500;
+	uint32 reloadMs = (pSpec->nGunReloadMs > 0) ? pSpec->nGunReloadMs : 15000;
+	uint32 fireIntervalMs = (pSpec->nGunFireIntervalMs > 0) ? pSpec->nGunFireIntervalMs : 16;
+
+	bool bAmmoReady = CFighterVulcanTracers::SyncAndConsumeRound(this, maxAmmo, reloadMs, false);
+	bool bTriggerHeld = !pad->ArePlayerControlsDisabled() && (pad->GetLeftMouse() || pad->GetCircle());
+	bool bActivelyFiring = bTriggerHeld && bAmmoReady;
+	CFighterVulcanTracers::SetFiringActive(this, bActivelyFiring);
+
+	if(!bActivelyFiring)
+		return;
+
+	if(m_nGunFiringTime == 0 || nowMs - m_nGunFiringTime > fireIntervalMs * 4)
+		m_nGunFiringTime = nowMs - fireIntervalMs;
+
+	int32 roundsThisStep = 0;
+	const int32 maxCatchupRounds = 4;
+	while(roundsThisStep < maxCatchupRounds && (int32)(nowMs - m_nGunFiringTime) >= (int32)fireIntervalMs){
+		if(!CFighterVulcanTracers::SyncAndConsumeRound(this, maxAmmo, reloadMs, true)){
+			CFighterVulcanTracers::SetFiringActive(this, false);
+			break;
+		}
+		CWeapon gun((eWeaponType)pSpec->nGunWeaponType, 5000);
+		CVector source = GetMatrix() * pSpec->vecGunOffset + m_vecMoveSpeed * CTimer::GetTimeStep();
+		gun.FireInstantHit(this, &source);
+		CStats::RoundsFiredByPlayer++;
+		if(!pSpec->bHasJetAudio)
+			DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 2.0f);
+		m_nGunFiringTime += fireIntervalMs;
+		roundsThisStep++;
+	}
+#endif
 }
 
 static void
@@ -3498,38 +3543,58 @@ DestroyVehicleAndDriverAndPassengers(CVehicle* pVehicle)
 void
 CVehicle::Save(uint8*& buf)
 {
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 4);
+#endif
 	WriteSaveBuf(buf, GetRight().x);
 	WriteSaveBuf(buf, GetRight().y);
 	WriteSaveBuf(buf, GetRight().z);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 4);
+#endif
 	WriteSaveBuf(buf, GetForward().x);
 	WriteSaveBuf(buf, GetForward().y);
 	WriteSaveBuf(buf, GetForward().z);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 4);
+#endif
 	WriteSaveBuf(buf, GetUp().x);
 	WriteSaveBuf(buf, GetUp().y);
 	WriteSaveBuf(buf, GetUp().z);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 4);
+#endif
 	WriteSaveBuf(buf, GetPosition().x);
 	WriteSaveBuf(buf, GetPosition().y);
 	WriteSaveBuf(buf, GetPosition().z);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 16);
+#endif
 	SaveEntityFlags(buf);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 208);
+#endif
 	AutoPilot.Save(buf);
 	WriteSaveBuf(buf, m_currentColour1);
 	WriteSaveBuf(buf, m_currentColour2);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 2);
+#endif
 	WriteSaveBuf(buf, m_nAlarmState);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 42);
+#endif
 	WriteSaveBuf(buf, m_nNumMaxPassengers);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 3);
+#endif
 	WriteSaveBuf(buf, field_1D0[0]);
 	WriteSaveBuf(buf, field_1D0[1]);
 	WriteSaveBuf(buf, field_1D0[2]);
 	WriteSaveBuf(buf, field_1D0[3]);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 8);
+#endif
 	WriteSaveBuf(buf, m_fSteerAngle);
 	WriteSaveBuf(buf, m_fGasPedal);
 	WriteSaveBuf(buf, m_fBrakePedal);
@@ -3542,57 +3607,89 @@ CVehicle::Save(uint8*& buf)
 	if (bLightsOn) flags |= BIT(6);
 	if (bFreebies) flags |= BIT(7);
 	WriteSaveBuf(buf, flags);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 10);
+#endif
 	WriteSaveBuf(buf, m_fHealth);
 	WriteSaveBuf(buf, m_nCurrentGear);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 3);
+#endif
 	WriteSaveBuf(buf, m_fChangeGearTime);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 12);
+#endif
 	WriteSaveBuf(buf, m_nTimeOfDeath);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 2);
+#endif
 	WriteSaveBuf(buf, m_nBombTimer);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 12);
+#endif
 	WriteSaveBuf(buf, m_nDoorLock);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 108);
+#endif
 }
 
 void
 CVehicle::Load(uint8*& buf)
 {
 	CMatrix tmp;
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 4);
+#endif
 	ReadSaveBuf(&tmp.GetRight().x, buf);
 	ReadSaveBuf(&tmp.GetRight().y, buf);
 	ReadSaveBuf(&tmp.GetRight().z, buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 4);
+#endif
 	ReadSaveBuf(&tmp.GetForward().x, buf);
 	ReadSaveBuf(&tmp.GetForward().y, buf);
 	ReadSaveBuf(&tmp.GetForward().z, buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 4);
+#endif
 	ReadSaveBuf(&tmp.GetUp().x, buf);
 	ReadSaveBuf(&tmp.GetUp().y, buf);
 	ReadSaveBuf(&tmp.GetUp().z, buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 4);
+#endif
 	ReadSaveBuf(&tmp.GetPosition().x, buf);
 	ReadSaveBuf(&tmp.GetPosition().y, buf);
 	ReadSaveBuf(&tmp.GetPosition().z, buf);
 	m_matrix = tmp;
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 16);
+#endif
 	LoadEntityFlags(buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 208);
+#endif
 	AutoPilot.Load(buf);
 	ReadSaveBuf(&m_currentColour1, buf);
 	ReadSaveBuf(&m_currentColour2, buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 2);
+#endif
 	ReadSaveBuf(&m_nAlarmState, buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 42);
+#endif
 	ReadSaveBuf(&m_nNumMaxPassengers, buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 3);
+#endif
 	ReadSaveBuf(&field_1D0[0], buf);
 	ReadSaveBuf(&field_1D0[1], buf);
 	ReadSaveBuf(&field_1D0[2], buf);
 	ReadSaveBuf(&field_1D0[3], buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 8);
+#endif
 	ReadSaveBuf(&m_fSteerAngle, buf);
 	ReadSaveBuf(&m_fGasPedal, buf);
 	ReadSaveBuf(&m_fBrakePedal, buf);
@@ -3605,18 +3702,30 @@ CVehicle::Load(uint8*& buf)
 	bIsHandbrakeOn = !!(flags & BIT(5));
 	bLightsOn = !!(flags & BIT(6));
 	bFreebies = !!(flags & BIT(7));
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 10);
+#endif
 	ReadSaveBuf(&m_fHealth, buf);
 	ReadSaveBuf(&m_nCurrentGear, buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 3);
+#endif
 	ReadSaveBuf(&m_fChangeGearTime, buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 12);
+#endif
 	ReadSaveBuf(&m_nTimeOfDeath, buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 2);
+#endif
 	ReadSaveBuf(&m_nBombTimer, buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 12);
+#endif
 	ReadSaveBuf(&m_nDoorLock, buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 108);
+#endif
 }
 #endif
 

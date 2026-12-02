@@ -1532,33 +1532,9 @@ CAutomobile::ProcessControl(void)
 				CPlane::TestFighterCollision(this);
 #endif
 			}
-			// Optional aircraft autocannon (enabled per aircraft in aircraft.cfg via bHasGun = 1)
-			if(pFlySpec && pFlySpec->bHasGun && GetStatus() == STATUS_PLAYER){
-				CPad *pad = CPad::GetPad(0);
-				uint32 nowMs = CTimer::GetTimeInMilliseconds();
-				int32 maxAmmo = (pFlySpec->nGunMaxAmmo > 0) ? pFlySpec->nGunMaxAmmo : 500;
-				uint32 reloadMs = (pFlySpec->nGunReloadMs > 0) ? pFlySpec->nGunReloadMs : 15000;
-
-				bool bAmmoReady = CFighterVulcanTracers::SyncAndConsumeRound(this, maxAmmo, reloadMs, false);
-				bool bTriggerHeld = !pad->ArePlayerControlsDisabled() && pad->GetLeftMouse();
-				bool bActivelyFiring = bTriggerHeld && bAmmoReady;
-				CFighterVulcanTracers::SetFiringActive(this, bActivelyFiring);
-
-				if(bActivelyFiring && nowMs >= m_nGunFiringTime + pFlySpec->nGunFireIntervalMs){
-					if(CFighterVulcanTracers::SyncAndConsumeRound(this, maxAmmo, reloadMs, true)){
-						CWeapon gun((eWeaponType)pFlySpec->nGunWeaponType, 5000);
-						CVector source = GetMatrix() * pFlySpec->vecGunOffset + m_vecMoveSpeed * CTimer::GetTimeStep();
-						gun.FireInstantHit(this, &source);
-						CStats::RoundsFiredByPlayer++;
-						m_nGunFiringTime = nowMs;
-					}else{
-						CFighterVulcanTracers::SetFiringActive(this, false);
-					}
-				}
-			}else{
-				CFighterVulcanTracers::SetFiringActive(this, false);
-			}
 #endif
+			// Optional aircraft autocannon (enabled per aircraft in aircraft.cfg via bHasGun = 1)
+			ProcessPlayerAircraftGun(pFlySpec);
 		}else{
 #endif
 		bool isPlane = GetModelIndex() == MI_DODO || bAllDodosCheat;
@@ -6294,7 +6270,9 @@ CAutomobile::Save(uint8*& buf)
 {
 	CVehicle::Save(buf);
 	WriteSaveBuf(buf, Damage);
+#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 1500 - 672 - sizeof(CDamageManager));
+#endif
 }
 
 void
@@ -6302,7 +6280,9 @@ CAutomobile::Load(uint8*& buf)
 {
 	CVehicle::Load(buf);
 	ReadSaveBuf(&Damage, buf);
+#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 1500 - 672 - sizeof(CDamageManager));
+#endif
 	SetupDamageAfterLoad();
 }
 #endif

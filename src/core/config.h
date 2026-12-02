@@ -6,6 +6,10 @@
 #define VANILLA_DEFINES
 #endif
 
+#ifndef VANILLA_DEFINES
+#define EXTENDED_RENDER_DISTANCE
+#endif
+
 enum Config {
 	NUMPLAYERS = 1,
 
@@ -36,12 +40,15 @@ enum Config {
 	NUMOBJECTINFO = 210,
 
 	// Pool sizes
+#ifdef EXTENDED_RENDER_DISTANCE
 	NUMPTRNODES = 150000,
 	NUMENTRYINFOS = 12000,
-#ifdef EXTENDED_RENDER_DISTANCE
-	NUMPEDS = 280,
-	NUMVEHICLES = 260,
+	// Bounded for Replay compatibility: tPedUpdatePacket::vehicle_index is int8 (slot+1 <= 126), index is uint8 (< 255)
+	NUMPEDS = 240,
+	NUMVEHICLES = 126,
 #else
+	NUMPTRNODES = 50000,
+	NUMENTRYINFOS = 3200,
 	NUMPEDS = 140,
 	NUMVEHICLES = 110,
 #endif
@@ -67,10 +74,16 @@ enum Config {
 	// Link list lengths
 	NUMALPHALIST = 20,
 	NUMBOATALPHALIST = 20,
+#ifdef EXTENDED_RENDER_DISTANCE
 	NUMALPHAENTITYLIST = 2048,
-	NUMALPHAUNTERWATERENTITYLIST = 30,
+	NUMCOLCACHELINKS = 50,
+	NUMREFERENCES = 2048,
+#else
+	NUMALPHAENTITYLIST = 200,
 	NUMCOLCACHELINKS = 50,
 	NUMREFERENCES = 800,
+#endif
+	NUMALPHAUNTERWATERENTITYLIST = 30,
 
 	// Zones
 	NUMAUDIOZONES = 14,
@@ -91,7 +104,11 @@ enum Config {
 
 	NUMEXTRADIRECTIONALS = 4,
 	NUMANTENNAS = 8,
+#ifdef EXTENDED_RENDER_DISTANCE
 	NUMCORONAS = 512,
+#else
+	NUMCORONAS = 56,
+#endif
 	NUMPOINTLIGHTS = 32,
 	NUM3DMARKERS = 32,
 	NUMBRIGHTLIGHTS = 32,
@@ -112,7 +129,11 @@ enum Config {
 	NUMPACMANPICKUPS = 256,
 	NUMEVENTS = 64,
 
+#if defined(AIRPORT_SAFEHOUSE) || defined(FORK_VERSIONED_SAVES)
+	NUM_CARGENS = 512,
+#else
 	NUM_CARGENS = 185,
+#endif
 
 	NUM_PATH_NODES_IN_AUTOPILOT = 8,
 
@@ -135,14 +156,20 @@ enum Config {
 	NUMROADBLOCKS = 300,
 	NUM_SCRIPT_ROADBLOCKS = 16,
 
+#ifdef EXTENDED_RENDER_DISTANCE
 	NUMVISIBLEENTITIES = 12288,
 	NUMINVISIBLEENTITIES = 512,
+	NUM_AUDIOENTITIES = 450,
+#else
+	NUMVISIBLEENTITIES = 2000,
+	NUMINVISIBLEENTITIES = 150,
+	NUM_AUDIOENTITIES = 250,
+#endif
 
 	NUM_AUDIOENTITY_EVENTS = 4,
 	NUM_PED_COMMENTS_SLOTS = 20,
 
 	NUM_SOUND_QUEUES = 2,
-	NUM_AUDIOENTITIES = 250,
 
 	NUM_SCRIPT_MAX_ENTITIES = 40,
 
@@ -294,8 +321,11 @@ enum Config {
 
 #define FIX_BUGS		// fixes bugs that we've came across during reversing. You can undefine this only on release builds.
 #define MORE_LANGUAGES		// Add more translations to the game
-#define COMPATIBLE_SAVES // this allows changing structs while keeping saves compatible, and keeps saves compatible between platforms
+#define COMPATIBLE_SAVES // keep field-by-field serialization instead of raw pointer memcpy
+#define FORK_VERSIONED_SAVES // drop legacy GTA VC save compatibility for versioned extensible chunks
+#ifndef FORK_VERSIONED_SAVES
 #define FIX_INCOMPATIBLE_SAVES // try to fix incompatible saves, requires COMPATIBLE_SAVES
+#endif
 #define LOAD_INI_SETTINGS // as the name suggests. fundamental for CUSTOM_FRONTEND_OPTIONS
 
 #define NO_MOVIES	// add option to disable intro videos
@@ -453,7 +483,6 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #define EXTENDED_AIRSPACE_WATER_LIMIT 25000.0f
 #define EXTENDED_AIRSPACE_MAX_ALTITUDE 5000.0f
 #endif
-#define EXTENDED_RENDER_DISTANCE
 #define ACE_COMBAT_FLIGHT_MODEL
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 #define INVERT_FLIGHT_PITCH

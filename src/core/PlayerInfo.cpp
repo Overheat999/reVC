@@ -393,7 +393,12 @@ CPlayerInfo::Process(void)
 						}
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 					} else if (CVehicle::GetAircraftSpec(carBelow) && CVehicle::GetAircraftSpec(carBelow)->bInstantEntry) {
-						if (!carBelow->pDriver && carBelow->CanPedOpenLocks(m_pPed) && carBelow->CanPedEnterCar()) {
+						bool bCloseAndClear = !carBelow->pDriver &&
+							carBelow->CanPedOpenLocks(m_pPed) &&
+							carBelow->CanPedEnterCar() &&
+							(m_pPed->GetPosition() - carBelow->GetPosition()).MagnitudeSqr() <= SQR(7.5f) &&
+							CWorld::GetIsLineOfSightClear(m_pPed->GetPosition() + CVector(0.0f, 0.0f, 0.6f), carBelow->GetPosition() + CVector(0.0f, 0.0f, 0.6f), true, false, false, true, false, false, false);
+						if (bCloseAndClear) {
 							m_pPed->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, carBelow);
 							m_pPed->m_vehDoor = CAR_DOOR_LF;
 							m_pPed->SetEnterCar(carBelow, m_pPed->m_vehDoor);

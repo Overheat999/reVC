@@ -164,11 +164,14 @@ CdStreamInit(int32 numChannels)
 	RwFreeAlign(pBuffer);
 }
 
-uint32
+uint64
 GetGTA3ImgSize(void)
 {
 	ASSERT( gImgFiles[0] != nil );
-	return (uint32)GetFileSize(gImgFiles[0], nil);
+	LARGE_INTEGER fileSize;
+	if ( !GetFileSizeEx(gImgFiles[0], &fileSize) || fileSize.QuadPart <= 0 )
+		return 0;
+	return (uint64)fileSize.QuadPart;
 }
 
 void
@@ -446,22 +449,27 @@ WINAPI CdStreamThread(LPVOID lpThreadParameter)
 				ASSERT(pChannel->hFile != nil );
 				ASSERT(pChannel->pBuffer != nil );
 				
+				bool bSeekOk = true;
 #ifdef BIG_IMG
 				LARGE_INTEGER liDistanceToMove;
 				liDistanceToMove.QuadPart = (LONGLONG)pChannel->nSectorOffset * CDSTREAM_SECTOR_SIZE;
-				SetFilePointerEx(pChannel->hFile, liDistanceToMove, nil, FILE_BEGIN);
+				bSeekOk = SetFilePointerEx(pChannel->hFile, liDistanceToMove, nil, FILE_BEGIN) != 0;
 #else
-				SetFilePointer(pChannel->hFile, pChannel->nSectorOffset * CDSTREAM_SECTOR_SIZE, nil, FILE_BEGIN);
+				bSeekOk = SetFilePointer(pChannel->hFile, pChannel->nSectorOffset * CDSTREAM_SECTOR_SIZE, nil, FILE_BEGIN) != INVALID_SET_FILE_POINTER;
 #endif
 
 				DWORD NumberOfBytesRead;
-				if ( ReadFile(pChannel->hFile,
+				if ( bSeekOk && ReadFile(pChannel->hFile,
 						pChannel->pBuffer,
 						pChannel->nSectorsToRead * CDSTREAM_SECTOR_SIZE,
 						&NumberOfBytesRead,
 						NULL) )
 				{
 					pChannel->nStatus = STREAM_NONE;
+				}
+				else
+				{
+					pChannel->nStatus = STREAM_ERROR;
 				}
 			}
 		}

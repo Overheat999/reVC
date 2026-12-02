@@ -974,6 +974,53 @@ CHeli::TestRocketCollision(CVector *rocketPos)
 	return hit;
 }
 
+CHeli *
+CHeli::FindClosestBulletCollision(CVector *line0, CVector *line1, CVector *bulletPos)
+{
+	CHeli *bestHeli = nil;
+	float bestDistToLine0 = 1e9f;
+	CVector bestHit = *line1;
+
+	for(int i = 0; i < NUM_HELIS; i++){
+		if(pHelis[i] && !pHelis[i]->bBulletProof && CCollision::DistToLine(line0, line1, &pHelis[i]->GetPosition()) < 5.0f){
+			float distToHeli = (pHelis[i]->GetPosition() - *line0).Magnitude();
+			if(distToHeli < bestDistToLine0){
+				bestDistToLine0 = distToHeli;
+				bestHeli = pHelis[i];
+				CVector line = (*line1 - *line0);
+				float lineLength = Max(line.Magnitude(), 0.001f);
+				bestHit = *line0 + line * Clamp(Max(1.0f, distToHeli - 5.0f) / lineLength, 0.0f, 1.0f);
+			}
+		}
+	}
+	if(bestHeli && bulletPos)
+		*bulletPos = bestHit;
+	return bestHeli;
+}
+
+void
+CHeli::ApplyBulletDamage(CHeli *heli, int32 damage)
+{
+	if(!heli || heli->bBulletProof)
+		return;
+
+	heli->m_nBulletDamage += damage;
+
+	uint32 shotDownThresh = (heli->m_heliType == HELI_CATALINA) ? 400u : 700u;
+	uint32 destroyThresh = shotDownThresh + 500u;
+	if(heli->m_nBulletDamage > shotDownThresh){
+		if(heli->m_heliStatus != HELI_STATUS_SHOT_DOWN){
+			heli->m_fAngularSpeed = CGeneral::GetRandomTrueFalse() ? 0.05f : -0.05f;
+			heli->m_heliStatus = HELI_STATUS_SHOT_DOWN;
+			heli->m_nExplosionTimer = CTimer::GetTimeInMilliseconds() + 10000;
+		}else if(heli->m_nBulletDamage > destroyThresh){
+			uint32 earlyExplode = CTimer::GetTimeInMilliseconds() + 300;
+			if(heli->m_nExplosionTimer > earlyExplode)
+				heli->m_nExplosionTimer = earlyExplode;
+		}
+	}
+}
+
 bool
 CHeli::TestBulletCollision(CVector *line0, CVector *line1, CVector *bulletPos, int32 damage)
 {
@@ -985,18 +1032,10 @@ CHeli::TestBulletCollision(CVector *line0, CVector *line1, CVector *bulletPos, i
 			// Find bullet position
 			float distToHeli = (pHelis[i]->GetPosition() - *line0).Magnitude();
 			CVector line = (*line1 - *line0);
-			float lineLength = line.Magnitude();
-			*bulletPos = *line0 + line*Max(1.0f, distToHeli-5.0f)/lineLength;
+			float lineLength = Max(line.Magnitude(), 0.001f);
+			*bulletPos = *line0 + line * Clamp(Max(1.0f, distToHeli - 5.0f) / lineLength, 0.0f, 1.0f);
 
-			pHelis[i]->m_nBulletDamage += damage;
-
-			if(pHelis[i]->m_heliType == HELI_CATALINA && pHelis[i]->m_nBulletDamage > 400 ||
-			   pHelis[i]->m_heliType != HELI_CATALINA && pHelis[i]->m_nBulletDamage > 700){
-				pHelis[i]->m_fAngularSpeed = CGeneral::GetRandomTrueFalse() ? 0.05f : -0.05f;
-				pHelis[i]->m_heliStatus = HELI_STATUS_SHOT_DOWN;
-				pHelis[i]->m_nExplosionTimer = CTimer::GetTimeInMilliseconds() + 10000;
-			}
-
+			ApplyBulletDamage(pHelis[i], damage);
 			hit = true;
 		}
 	return hit;

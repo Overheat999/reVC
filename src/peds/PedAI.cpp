@@ -3986,7 +3986,8 @@ CPed::SetEnterCar_AllClear(CVehicle *car, uint32 doorNode, uint32 doorFlag)
 		car->AutoPilot.m_nCruiseSpeed = 0;
 
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-	} else if (CVehicle::GetAircraftSpec(car) && CVehicle::GetAircraftSpec(car)->bInstantEntry) {
+	} else if (CVehicle::GetAircraftSpec(car) && CVehicle::GetAircraftSpec(car)->bInstantEntry &&
+	           car->CanPedOpenLocks(this) && car->CanPedEnterCar() && !car->bIsBeingCarJacked) {
 		RemoveWeaponWhenEnteringVehicle();
 		bIsInTheAir = false;
 		RpAnimBlendClumpSetBlendDeltas(GetClump(), ASSOC_PARTIAL, -1000.0f);
@@ -4391,13 +4392,23 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 		if (!teleportNeeded && CVehicle::GetAircraftSpec(veh) && CVehicle::GetAircraftSpec(veh)->bInstantEntry) {
 			m_vehDoor = optedDoorNode;
-			if (veh->GetUp().z <= -0.8f) {
+			bool bAirborneBailout = CVehicle::IsAirborneAceCombatVehicle(veh) ||
+				(!veh->m_pCurGroundEntity && !veh->bIsInWater && veh->m_vecMoveSpeed.MagnitudeSqr() > SQR(0.35f));
+			if (bAirborneBailout) {
+				CVector ejectPos = veh->GetPosition() + veh->GetUp() * 2.4f;
+				CWorld::Remove(this);
+				SetPosition(ejectPos);
+				CWorld::Add(this);
+				m_vecMoveSpeed = veh->m_vecMoveSpeed * 0.85f + veh->GetUp() * 0.32f;
+				bIsInTheAir = true;
+			} else if (veh->GetUp().z <= -0.8f) {
 				PositionPedOutOfCollision();
 			} else {
 				CVector exitPos = GetPositionToOpenCarDoor(veh, optedDoorNode);
 				CColPoint foundCol;
 				CEntity *foundEnt = nil;
-				if (CWorld::ProcessVerticalLine(exitPos, exitPos.z - 4.0f, foundCol, foundEnt, true, false, false, true, false, false, nil))
+				CVector probeStart = exitPos + CVector(0.0f, 0.0f, 1.5f);
+				if (CWorld::ProcessVerticalLine(probeStart, exitPos.z - 4.0f, foundCol, foundEnt, true, false, false, true, false, false, nil))
 					exitPos.z = FEET_OFFSET + foundCol.point.z;
 				CWorld::Remove(this);
 				SetPosition(exitPos);

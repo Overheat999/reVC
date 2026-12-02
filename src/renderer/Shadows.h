@@ -1,9 +1,15 @@
 #ifndef __GTA_SHADOWS_H__
 #define __GTA_SHADOWS_H__
 
+#ifdef EXTENDED_RENDER_DISTANCE
+#define MAX_STOREDSHADOWS    128
+#define MAX_POLYBUNCHES      760
+#define MAX_STATICSHADOWS    128
+#else
 #define MAX_STOREDSHADOWS    48
 #define MAX_POLYBUNCHES      380
 #define MAX_STATICSHADOWS    48
+#endif
 #define MAX_PERMAMENTSHADOWS 48
 
 

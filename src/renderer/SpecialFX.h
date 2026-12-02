@@ -434,6 +434,10 @@ public:
 	static void SetFiringActive(CVehicle *pVeh, bool active);
 	static bool IsFiringActive(const CVehicle *pVeh);
 	static void GetGunHudStatus(CVehicle *pVeh, int32 maxAmmo, uint32 reloadMs, int32 *pOutAmmo, bool *pOutReloading, float *pOutReloadProg);
+#ifdef FORK_VERSIONED_SAVES
+	static void GetGunSaveState(int32 *pOutVehRef, int32 *pOutAmmo, bool *pOutReloading, uint32 *pOutElapsedReloadMs);
+	static void RestoreGunSaveState(int32 vehRef, int32 ammo, bool reloading, uint32 elapsedReloadMs);
+#endif
 };
 #endif
 

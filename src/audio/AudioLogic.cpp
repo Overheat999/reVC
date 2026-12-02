@@ -126,13 +126,18 @@ cAudioManager::ServiceJetEngineAudio()
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	SampleManager.SetJetEngineAudioPaths(pJetSpec->szCruiseAudioWav, pJetSpec->szAfterburnerAudioWav);
 	SampleManager.SetJetCannonAudioPaths(pJetSpec->szGunLoopAudioWav, pJetSpec->szGunEndAudioWav);
+	CVector gunWorldPos = jet->GetMatrix() * pJetSpec->vecGunOffset;
+	CVector gunCamRelPos(0.0f, 0.0f, 0.0f);
+	TranslateEntity(&gunWorldPos, &gunCamRelPos);
+	if (isInterior)
+		gunCamRelPos *= 0.25f;
 	bool isFiringGun = (jet == FindVehicleOfPlayer()) && CFighterVulcanTracers::IsFiringActive(jet);
 	SampleManager.UpdateJetCannonAudio(
 		isFiringGun,
 		fSpeedNorm,
-		camRelPos.x,
-		camRelPos.y,
-		camRelPos.z,
+		gunCamRelPos.x,
+		gunCamRelPos.y,
+		gunCamRelPos.z,
 		isInterior,
 		waterDamp);
 #endif

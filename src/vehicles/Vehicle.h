@@ -427,6 +427,7 @@ public:
 	static float GetAceCombatThrottle(const CVehicle *pVeh);
 	static float GetAceCombatAirbrake(const CVehicle *pVeh);
 	static void ResetAceCombatState(void);
+	void ProcessPlayerAircraftGun(const CAircraftSpec *pSpec);
 #endif
 	bool DoBladeCollision(CVector pos, CMatrix &matrix, int16 rotorType, float radius, float damageMult);
 	bool BladeColSectorList(CPtrList &list, CColModel &rotorColModel, CMatrix &matrix, int16 rotorType, float damageMult);
