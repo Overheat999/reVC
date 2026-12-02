@@ -8,9 +8,11 @@
 #include "Coronas.h"
 #include "Game.h"
 #include "PathFind.h"
+#include "PlayerInfo.h"
 #include "RenderBuffer.h"
 #include "Timecycle.h"
 #include "Timer.h"
+#include "Vehicle.h"
 #include "VisibilityPlugins.h"
 #include "Weather.h"
 #include "Zones.h"
@@ -177,7 +179,7 @@ BuildRoadSegmentCache(void)
 			seg.right = CVector(delta.y / len2D, -delta.x / len2D, 0.0f);
 			seg.length = len;
 			seg.radius = len * 0.5f;
-			seg.spawnRate = Max(nodeA.spawnRate, nodeB.spawnRate);
+			seg.spawnRate = Min(nodeA.spawnRate, nodeB.spawnRate);
 			if(seg.spawnRate == 0)
 				continue;
 			seg.speedLimit = Max(nodeA.speedLimit, nodeB.speedLimit);
@@ -362,13 +364,25 @@ CDistantCars::Render(void)
 	if(s_roadSegments.empty())
 		return;
 
+	CVector camPos = TheCamera.GetPosition();
 	float vehFadeDist = Sqrt(Max(1.0f, CVisibilityPlugins::ms_vehicleFadeDist));
 	float fadeInStart = Max(180.0f, vehFadeDist - 25.0f);
+	CVehicle *pPlayVeh = FindPlayerVehicle();
+	if(pPlayVeh && camPos.z > 145.0f &&
+	   (pPlayVeh->IsHeli() || pPlayVeh->IsPlane() ||
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	    CVehicle::GetAircraftSpec(pPlayVeh) != nil ||
+#endif
+	    (pPlayVeh->pHandling && (pPlayVeh->pHandling->Flags & (HANDLING_IS_HELI | HANDLING_IS_PLANE))))){
+		// Real traffic cuts out above z = 200 m while vehMult pushes fadeInStart to 325 m;
+		// blend fadeInStart down to 145 m as altitude rises past 145-210 m so streets below stay populated.
+		float airBlend = Clamp((camPos.z - 145.0f) / 65.0f, 0.0f, 1.0f);
+		fadeInStart = fadeInStart * (1.0f - airBlend) + 145.0f * airBlend;
+	}
 	float fadeInEnd = fadeInStart + 55.0f;
 	float maxDrawDist = Clamp(CTimeCycle::GetFarClip() * 0.94f, 600.0f, 1850.0f);
 	float fadeOutStart = Max(fadeInEnd + 100.0f, maxDrawDist - 240.0f);
 
-	CVector camPos = TheCamera.GetPosition();
 	double timeSec = (double)CTimer::GetTimeInMilliseconds() * 0.001;
 	float nightLight = ComputeNightLightIntensity();
 	float boxBright = Clamp(0.32f + ((CTimeCycle::GetAmbientRed() + CTimeCycle::GetAmbientGreen() + CTimeCycle::GetAmbientBlue()) / 3.0f) * 0.85f, 0.32f, 1.05f);

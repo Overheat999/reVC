@@ -326,9 +326,6 @@ enum Config {
 #ifndef FORK_VERSIONED_SAVES
 #define FIX_INCOMPATIBLE_SAVES // try to fix incompatible saves, requires COMPATIBLE_SAVES
 #endif
-#if defined(FORK_VERSIONED_SAVES) && (!defined(COMPATIBLE_SAVES) || !defined(PC_MENU))
-#error "FORK_VERSIONED_SAVES requires COMPATIBLE_SAVES and PC_MENU"
-#endif
 #define LOAD_INI_SETTINGS // as the name suggests. fundamental for CUSTOM_FRONTEND_OPTIONS
 
 #define NO_MOVIES	// add option to disable intro videos
@@ -620,6 +617,9 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #endif
 #if defined(GTA_PS2) && defined(EXTERNAL_3D_SOUND)
 #error EXTERNAL_3D_SOUND cannot work on PS2
+#endif
+#if defined(FORK_VERSIONED_SAVES) && (!defined(COMPATIBLE_SAVES) || !defined(PC_MENU))
+#error "FORK_VERSIONED_SAVES requires COMPATIBLE_SAVES and PC_MENU"
 #endif
 
 #endif // __GTA_CONFIG_H__

@@ -657,14 +657,17 @@ CCarCtrl::GenerateOneRandomCar()
 	}
 	CVisibilityPlugins::SetClumpAlpha(pVehicle->GetClump(), 0);
 	if (!pVehicle->GetIsOnScreen()){
-		if ((vecTargetPos - pVehicle->GetPosition()).Magnitude2D() > OFFSCREEN_DESPAWN_RANGE * (pVehicle->bExtendedRange ? EXTENDED_RANGE_DESPAWN_MULTIPLIER : 1.0f)) {
+		float offscreenSpawnMax = (bPlayerInAircraft ? 175.0f : OFFSCREEN_DESPAWN_RANGE) *
+			(pVehicle->bExtendedRange ? EXTENDED_RANGE_DESPAWN_MULTIPLIER : 1.0f);
+		if ((vecTargetPos - pVehicle->GetPosition()).Magnitude2D() > offscreenSpawnMax) {
 			/* Too far away cars that are not visible aren't needed. */
 			delete pVehicle;
 			return;
 		}
 	}else{
-		float minOnscreen2D = bPlayerInAircraft ? 55.0f : (CAR_GEN_DIST_MULT * MINIMAL_DISTANCE_TO_SPAWN_ONSCREEN);
-		bool tooCloseToCam = bPlayerInAircraft
+		bool bElevatedAircraft = bPlayerInAircraft && (pPlayerVehicle->GetPosition().z - finalPosition.z > 25.0f);
+		float minOnscreen2D = bElevatedAircraft ? 55.0f : (CAR_GEN_DIST_MULT * MINIMAL_DISTANCE_TO_SPAWN_ONSCREEN);
+		bool tooCloseToCam = bElevatedAircraft
 			? ((TheCamera.GetPosition() - pVehicle->GetPosition()).Magnitude() < 60.0f)
 			: ((TheCamera.GetPosition() - pVehicle->GetPosition()).Magnitude2D() < 82.5f * CAR_GEN_DIST_MULT);
 		if ((vecTargetPos - pVehicle->GetPosition()).Magnitude2D() > CAR_GEN_DIST_MULT * (pVehicle->bExtendedRange ? EXTENDED_RANGE_DESPAWN_MULTIPLIER : 1.0f) * ONSCREEN_DESPAWN_RANGE ||
@@ -1060,7 +1063,7 @@ CCarCtrl::PossiblyRemoveVehicle(CVehicle* pVehicle)
 		if (!pVehicle->GetIsOnScreen() && pVehicle->VehicleCreatedBy == RANDOM_VEHICLE &&
 		    !pVehicle->bIsLawEnforcer && !pVehicle->bIsCarParkVehicle &&
 		    IsPlayerFlyingVehicle(FindPlayerVehicle())) {
-			threshold = OFFSCREEN_DESPAWN_RANGE * 1.5f;
+			threshold = 175.0f;
 		}
 #endif
 		if (pVehicle->bExtendedRange)
