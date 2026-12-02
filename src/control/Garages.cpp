@@ -2256,7 +2256,9 @@ void CGarages::SetAllDoorsBackToOriginalHeight()
 
 void CGarages::Save(uint8 * buf, uint32 * size)
 {
-//INITSAVEBUF
+#ifdef FORK_VERSIONED_SAVES
+	INITSAVEBUF
+#endif
 	uint8 *bufStart = buf;
 #ifndef FORK_VERSIONED_SAVES
 	*size = 7876; // for some reason it's not actual size again
@@ -2337,8 +2339,8 @@ void CGarages::Save(uint8 * buf, uint32 * size)
 	}
 #ifdef FORK_VERSIONED_SAVES
 	*size = (uint32)(buf - bufStart);
+	VALIDATESAVEBUF(*size);
 #endif
-//VALIDATESAVEBUF(*size);
 }
 
 const CStoredCar &CStoredCar::operator=(const CStoredCar & other)
@@ -2358,8 +2360,9 @@ const CStoredCar &CStoredCar::operator=(const CStoredCar & other)
 
 void CGarages::Load(uint8* buf, uint32 size)
 {
-//INITSAVEBUF
-#ifndef FORK_VERSIONED_SAVES
+#ifdef FORK_VERSIONED_SAVES
+	INITSAVEBUF
+#else
 	assert(size == 7876);
 #endif
 	//assert(size == (6 * sizeof(uint32) + TOTAL_COLLECTCARS_GARAGES * sizeof(*CarTypesCollected) + sizeof(uint32) + TOTAL_HIDEOUT_GARAGES * NUM_GARAGE_STORED_CARS * sizeof(CStoredCar) + NUM_GARAGES * sizeof(CGarage)));
@@ -2432,6 +2435,7 @@ void CGarages::Load(uint8* buf, uint32 size)
 		SkipSaveBuf(buf, 3 + 4);
 		SkipSaveBuf(buf, sizeof(aGarages[i].m_sStoredCar));
 #endif
+#else
 		ReadSaveBuf(&aGarages[i], buf);
 #endif
 		aGarages[i].m_pDoor1 = nil;
@@ -2444,7 +2448,9 @@ void CGarages::Load(uint8* buf, uint32 size)
 		else
 			aGarages[i].UpdateDoorsHeight();
 	}
-//VALIDATESAVEBUF(size);
+#ifdef FORK_VERSIONED_SAVES
+	VALIDATESAVEBUF(size);
+#endif
 
 	MessageEndTime = 0;
 	bCamShouldBeOutisde = false;

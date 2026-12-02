@@ -13,6 +13,7 @@
 #include "Timer.h"
 #include "VisibilityPlugins.h"
 #include "Weather.h"
+#include "Zones.h"
 
 #include <math.h>
 #include <vector>
@@ -103,6 +104,28 @@ FindCarLinkForEdge(int32 linkIdx)
 	return nil;
 }
 
+static bool
+ShouldExcludeDistantRoadPoint(const CVector &pt)
+{
+	if(CZone *infoZone = CTheZones::FindInformationZoneForPosition(&pt)){
+		if(strncmp(infoZone->name, "Golf", 4) == 0 && pt.z < 16.0f)
+			return true;
+		if(strcmp(infoZone->name, "Airport") == 0)
+			return true;
+	}
+	// GOLFC and A_PORT use ZONE_DEFAULT (0), so include default zones in lookup.
+	if(CZone *navZone = CTheZones::FindSmallestNavigationZoneForPosition(&pt, true, true)){
+		if(strcmp(navZone->name, "GOLFC") == 0 && pt.z < 16.0f)
+			return true;
+		if(strcmp(navZone->name, "A_PORT") == 0 && pt.y < -250.0f)
+			return true;
+	}
+	// Cover runway/apron/terminal edges just outside info/nav zone boxes without touching eastern avenues (x > -1200).
+	if(pt.x >= -1960.0f && pt.x <= -1200.0f && pt.y >= -1800.0f && pt.y <= -260.0f)
+		return true;
+	return false;
+}
+
 static void
 BuildRoadSegmentCache(void)
 {
@@ -146,11 +169,17 @@ BuildRoadSegmentCache(void)
 			seg.nodeB = nodeBIdx;
 			seg.posA = posA;
 			seg.center = (posA + posB) * 0.5f;
+			if(ShouldExcludeDistantRoadPoint(posA) ||
+			   ShouldExcludeDistantRoadPoint(posB) ||
+			   ShouldExcludeDistantRoadPoint(seg.center))
+				continue;
 			seg.fwd = delta * (1.0f / len);
 			seg.right = CVector(delta.y / len2D, -delta.x / len2D, 0.0f);
 			seg.length = len;
 			seg.radius = len * 0.5f;
 			seg.spawnRate = Max(nodeA.spawnRate, nodeB.spawnRate);
+			if(seg.spawnRate == 0)
+				continue;
 			seg.speedLimit = Max(nodeA.speedLimit, nodeB.speedLimit);
 			seg.seed = HashU32(((uint32)i << 16) ^ (uint32)nodeBIdx ^ 0x9e3779b9u);
 
@@ -387,10 +416,8 @@ CDistantCars::Render(void)
 				return;
 			bool twoWay = (seg.numLeftLanes > 0 && seg.numRightLanes > 0);
 			CVector laneFwd = (dirSign > 0) ? seg.fwd : -seg.fwd;
-			float spacing = 42.0f / spawnScale;
-			int32 carsPerLane = Clamp((int32)(usableLen / spacing) + (((seg.seed >> (dirSign > 0 ? 3 : 7)) & 1) ? 1 : 0), 0, 4);
-			if(carsPerLane == 0 && (seg.seed & 3) == 0 && usableLen > 14.0f)
-				carsPerLane = 1;
+			float spacing = 125.0f / spawnScale;
+			float expectedCars = usableLen / spacing;
 
 			for(uint8 lane = 0; lane < laneCount; lane++){
 				float lateral = twoWay
@@ -398,6 +425,10 @@ CDistantCars::Render(void)
 					: ((lane - 0.5f * (laneCount - 1)) * LANE_WIDTH);
 				CVector laneShift = seg.right * lateral;
 				uint32 laneHash = HashU32(seg.seed ^ ((uint32)(dirSign > 0 ? 1 : 2) << 12) ^ ((uint32)lane << 4));
+				int32 carsPerLane = (int32)expectedCars;
+				if((expectedCars - (float)carsPerLane) > ((float)((laneHash >> 8) & 0xFFu) / 256.0f))
+					carsPerLane++;
+				carsPerLane = Clamp(carsPerLane, 0, 2);
 
 				for(int32 c = 0; c < carsPerLane && (int32)s_visibleCars.size() < kMaxDistantCars; c++){
 					uint32 carHash = HashU32(laneHash + (uint32)c * 0x9e3779b1u);

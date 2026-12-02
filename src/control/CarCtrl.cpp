@@ -79,8 +79,8 @@
 
 #ifdef EXTENDED_RENDER_DISTANCE
 #define ONSCREEN_DESPAWN_RANGE (280.0f)
-#define MINIMAL_DISTANCE_TO_SPAWN_ONSCREEN (115.0f)
-#define REQUEST_ONSCREEN_DISTANCE ((ONSCREEN_DESPAWN_RANGE + MINIMAL_DISTANCE_TO_SPAWN_ONSCREEN) / 2)
+#define MINIMAL_DISTANCE_TO_SPAWN_ONSCREEN (105.0f)
+#define REQUEST_ONSCREEN_DISTANCE (148.0f)
 #define OFFSCREEN_DESPAWN_RANGE (100.0f)
 #define OFFSCREEN_SPAWN_PREFERRED (85.0f)
 #define CAR_GEN_DIST_MULT (Min(TheCamera.GenerationDistMultiplier, 1.25f))
@@ -120,6 +120,22 @@ int32 CCarCtrl::LoadedCarsArray[TOTAL_CUSTOM_CLASSES][MAX_CAR_MODELS_IN_ARRAY];
 CVehicle* apCarsToKeep[MAX_CARS_TO_KEEP];
 uint32 aCarsToKeepTime[MAX_CARS_TO_KEEP];
 
+static bool
+IsPlayerFlyingVehicle(CVehicle* pVeh)
+{
+	if (!pVeh)
+		return false;
+	if (pVeh->IsHeli() || pVeh->IsPlane())
+		return true;
+	if (pVeh->pHandling && (pVeh->pHandling->Flags & (HANDLING_IS_HELI | HANDLING_IS_PLANE)))
+		return true;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	if (CVehicle::GetAircraftSpec(pVeh) != nil)
+		return true;
+#endif
+	return false;
+}
+
 void
 CCarCtrl::GenerateRandomCars()
 {
@@ -132,9 +148,13 @@ CCarCtrl::GenerateRandomCars()
 #else
 	if (NumRandomCars < 30){
 #endif
-		if (CountDownToCarsAtStart == 0)
+		if (CountDownToCarsAtStart == 0) {
 			GenerateOneRandomCar();
-		else if (--CountDownToCarsAtStart == 0) {
+			CVehicle* pPlayVeh = FindPlayerVehicle();
+			if (IsPlayerFlyingVehicle(pPlayVeh) && pPlayVeh->GetPosition().z < 180.0f &&
+			    NumRandomCars < MaxNumberOfCarsInUse / 2)
+				GenerateOneRandomCar();
+		} else if (--CountDownToCarsAtStart == 0) {
 			for (int i = 0; i < 100; i++)
 				GenerateOneRandomCar();
 			CTheCarGenerators::GenerateEvenIfPlayerIsCloseCounter = 20;
@@ -187,8 +207,11 @@ CCarCtrl::GenerateOneRandomCar()
 	float positionBetweenNodes;
 	bool testForCollision;
 	CVehicle* pPlayerVehicle = FindPlayerVehicle();
+	bool bPlayerInAircraft = IsPlayerFlyingVehicle(pPlayerVehicle);
+	if (bPlayerInAircraft && pPlayerVehicle->GetPosition().z > 200.0f)
+		return;
 	CVector2D vecPlayerVehicleSpeed;
-	float fPlayerVehicleSpeed;
+	float fPlayerVehicleSpeed = 0.0f;
 	if (pPlayerVehicle) {
 		vecPlayerVehicleSpeed = FindPlayerVehicle()->GetMoveSpeed();
 		fPlayerVehicleSpeed = vecPlayerVehicleSpeed.Magnitude();
@@ -305,6 +328,8 @@ CCarCtrl::GenerateOneRandomCar()
 			break;
 		}
 	}
+	if (bPlayerInAircraft)
+		preferredDistance = Clamp(preferredDistance, 75.0f, 165.0f);
 	if (!ThePaths.GenerateCarCreationCoors(vecTargetPos.x, vecTargetPos.y, frontX, frontY,
 		preferredDistance, angleLimit, invertAngleLimitTest, &spawnPosition, &curNodeId, &nextNodeId,
 		&positionBetweenNodes, carClass == COPS && pWanted->GetWantedLevel() >= 1))
@@ -343,7 +368,7 @@ CCarCtrl::GenerateOneRandomCar()
 	if (colliding)
 		/* If something is already present in spawn position, do not create vehicle*/
 		return;
-	if (!bBoatGenerated && !ThePaths.TestCoorsCloseness(vecTargetPos, false, spawnPosition))
+	if (!bBoatGenerated && !bPlayerInAircraft && !ThePaths.TestCoorsCloseness(vecTargetPos, false, spawnPosition))
 		/* Testing if spawn position can reach target position via valid path. */
 		return;
 	int16 idInNode = 0;
@@ -613,9 +638,13 @@ CCarCtrl::GenerateOneRandomCar()
 	pVehicle->SetMoveSpeed(directionIncludingCurve / GAME_SPEED_TO_CARAI_SPEED);
 	CVector2D speedDifferenceWithTarget = (CVector2D)pVehicle->GetMoveSpeed() - vecPlayerSpeed;
 	CVector2D distanceToTarget = positionIncludingCurve - vecTargetPos;
+	bool withinPhysicsRange = true;
+#ifdef EXTENDED_RENDER_DISTANCE
+	withinPhysicsRange = distanceToTarget.MagnitudeSqr() <= SQR(135.0f);
+#endif
 	switch (carClass) {
 	case COPS:
-		pVehicle->SetStatus((pVehicle->AutoPilot.m_nCarMission == MISSION_CRUISE) ? STATUS_SIMPLE : STATUS_PHYSICS);
+		pVehicle->SetStatus((!withinPhysicsRange || pVehicle->AutoPilot.m_nCarMission == MISSION_CRUISE) ? STATUS_SIMPLE : STATUS_PHYSICS);
 		pVehicle->ChangeLawEnforcerState(1);
 		break;
 	case COPS_BOAT:
@@ -634,12 +663,16 @@ CCarCtrl::GenerateOneRandomCar()
 			return;
 		}
 	}else{
+		float minOnscreen2D = bPlayerInAircraft ? 55.0f : (CAR_GEN_DIST_MULT * MINIMAL_DISTANCE_TO_SPAWN_ONSCREEN);
+		bool tooCloseToCam = bPlayerInAircraft
+			? ((TheCamera.GetPosition() - pVehicle->GetPosition()).Magnitude() < 60.0f)
+			: ((TheCamera.GetPosition() - pVehicle->GetPosition()).Magnitude2D() < 82.5f * CAR_GEN_DIST_MULT);
 		if ((vecTargetPos - pVehicle->GetPosition()).Magnitude2D() > CAR_GEN_DIST_MULT * (pVehicle->bExtendedRange ? EXTENDED_RANGE_DESPAWN_MULTIPLIER : 1.0f) * ONSCREEN_DESPAWN_RANGE ||
-			(vecTargetPos - pVehicle->GetPosition()).Magnitude2D() < CAR_GEN_DIST_MULT * MINIMAL_DISTANCE_TO_SPAWN_ONSCREEN) {
+			(vecTargetPos - pVehicle->GetPosition()).Magnitude2D() < minOnscreen2D) {
 			delete pVehicle;
 			return;
 		}
-		if ((TheCamera.GetPosition() - pVehicle->GetPosition()).Magnitude2D() < 82.5f * CAR_GEN_DIST_MULT || bTopDownCamera) {
+		if (tooCloseToCam || bTopDownCamera) {
 			delete pVehicle;
 			return;
 		}
@@ -698,10 +731,6 @@ CCarCtrl::GenerateOneRandomCar()
 		nMadDrivers = 6;
 		break;
 	}
-	bool withinPhysicsRange = true;
-#ifdef EXTENDED_RENDER_DISTANCE
-	withinPhysicsRange = distanceToTarget.MagnitudeSqr() <= SQR(135.0f);
-#endif
 	if (withinPhysicsRange && ((CGeneral::GetRandomNumber() & 0x7F) < nMadDrivers || bMadDriversCheat)) {
 		pVehicle->SetStatus(STATUS_PHYSICS);
 		pVehicle->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
@@ -1026,6 +1055,13 @@ CCarCtrl::PossiblyRemoveVehicle(CVehicle* pVehicle)
 #ifndef EXTENDED_OFFSCREEN_DESPAWN_RANGE
 		if (TheCamera.GetForward().z < -0.9f)
 			threshold = 70.0f;
+#endif
+#ifdef EXTENDED_RENDER_DISTANCE
+		if (!pVehicle->GetIsOnScreen() && pVehicle->VehicleCreatedBy == RANDOM_VEHICLE &&
+		    !pVehicle->bIsLawEnforcer && !pVehicle->bIsCarParkVehicle &&
+		    IsPlayerFlyingVehicle(FindPlayerVehicle())) {
+			threshold = OFFSCREEN_DESPAWN_RANGE * 1.5f;
+		}
 #endif
 		if (pVehicle->bExtendedRange)
 			threshold *= EXTENDED_RANGE_DESPAWN_MULTIPLIER;

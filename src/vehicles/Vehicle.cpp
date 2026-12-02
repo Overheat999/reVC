@@ -39,7 +39,7 @@
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
-#ifdef FIGHTER_MISSILES
+#if defined(FIGHTER_MISSILES) || defined(ACE_COMBAT_FLIGHT_MODEL)
 #include "SpecialFX.h"
 #endif
 #include "Weapon.h"
@@ -926,7 +926,6 @@ CVehicle::IsAirborneAceCombatVehicle(const CVehicle *pVeh)
 void
 CVehicle::ProcessPlayerAircraftGun(const CAircraftSpec *pSpec)
 {
-#ifdef FIGHTER_MISSILES
 	if(!pSpec || !pSpec->bHasGun || (GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE)){
 		CFighterVulcanTracers::SetFiringActive(this, false);
 		return;
@@ -959,12 +958,13 @@ CVehicle::ProcessPlayerAircraftGun(const CAircraftSpec *pSpec)
 		CVector source = GetMatrix() * pSpec->vecGunOffset + m_vecMoveSpeed * CTimer::GetTimeStep();
 		gun.FireInstantHit(this, &source);
 		CStats::RoundsFiredByPlayer++;
-		if(!pSpec->bHasJetAudio)
+#ifdef AUDIO_OAL
+		if(!pSpec->bHasJetAudio || !pSpec->szGunLoopAudioWav[0])
+#endif
 			DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 2.0f);
 		m_nGunFiringTime += fireIntervalMs;
 		roundsThisStep++;
 	}
-#endif
 }
 
 static void

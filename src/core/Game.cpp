@@ -780,6 +780,9 @@ void CGame::ShutDownForRestart(void)
 #ifdef AIR_UNIT_MANAGER
 	CAirUnitMgr::Shutdown();
 #endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	CVehicle::ResetAceCombatState();
+#endif
 	CWorld::ClearForRestart();
 	CGameLogic::ClearShortCut();
 	CTimer::Shutdown();

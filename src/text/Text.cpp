@@ -153,6 +153,10 @@ CText::Get(const char *key)
 		static wchar s_f18NameEn[] = { 'F', '-', '1', '8', ' ', 'H', 'o', 'r', 'n', 'e', 't', 0 };
 		return bUseChinese ? s_f18NameZh : s_f18NameEn;
 	}
+	if (!result && key && strcmp(key, "STPR_16") == 0) {
+		static wchar s_hangarPropFallback[] = { 'E','s','c','o','b','a','r',' ','I','n','t','l','.',' ','H','a','n','g','a','r', 0 };
+		return s_hangarPropFallback;
+	}
 	return outstr;
 }
 

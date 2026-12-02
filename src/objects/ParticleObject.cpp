@@ -1168,11 +1168,21 @@ CParticleObject::LoadParticle(uint8 *buffer, uint32  length)
 	
 	RemoveAllParticleObjects();
 	
+#ifdef FORK_VERSIONED_SAVES
+	if ( length < sizeof(int32) )
+		return false;
+#endif
 	int32 numObjects = *(int32 *)buffer;
 	buffer += sizeof(int32);
 	
 #ifdef FORK_VERSIONED_SAVES
-	if ( length < sizeof(int32) )
+	const size_t kSavedParticleBytes =
+		sizeof(CMatrix::f) + sizeof(CMatrix::m_hasRwMatrix) + sizeof(uint32) +
+		sizeof(eParticleObjectType) + sizeof(tParticleType) +
+		sizeof(uint8) + sizeof(uint8) + sizeof(uint16) + sizeof(uint16) +
+		sizeof(CVector) + sizeof(float) + sizeof(float) + sizeof(CRGBA) +
+		sizeof(uint8) + sizeof(int8);
+	if ( numObjects < 0 || (size_t)numObjects > (length - sizeof(int32)) / kSavedParticleBytes )
 		return false;
 #else
 	if ( length != PARTICLE_OBJECT_SIZEOF * (numObjects + 1) + sizeof(int32) )
@@ -1244,7 +1254,11 @@ CParticleObject::LoadParticle(uint8 *buffer, uint32  length)
 			CopyFromBuf(buffer, dst->m_nNumEffectCycles);
 			CopyFromBuf(buffer, dst->m_nSkipFrames);
 			CopyFromBuf(buffer, dst->m_nFrameCounter);
-			SkipBuf(buffer, 2);
+			{
+				uint16 savedState = 0;
+				CopyFromBuf(buffer, savedState);
+				(void)savedState;
+			}
 			SkipBuf(buffer, 2);
 			CopyFromBuf(buffer, dst->m_vecTarget);
 			CopyFromBuf(buffer, dst->m_fRandVal);

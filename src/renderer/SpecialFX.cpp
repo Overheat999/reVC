@@ -1546,7 +1546,7 @@ CSpecialParticleStuff::UpdateBoatFoamAnimation(CMatrix* pMatrix)
 	}
 }
 
-#if defined(JET_EXHAUST_FX) || defined(FIGHTER_MISSILES)
+#if defined(JET_EXHAUST_FX) || defined(FIGHTER_MISSILES) || defined(ACE_COMBAT_FLIGHT_MODEL)
 static void
 SetExhaustVertex(RwIm3DVertex *pVert, const CVector &pos, uint8 r, uint8 g, uint8 b, uint8 a)
 {
@@ -2379,7 +2379,8 @@ CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded)
 	}
 
 	// Immediately drop target if shot down, fleeing, or despawned
-	if(s_fcs.m_pTarget && !IsValidAirTarget(s_fcs.m_pTarget))
+	if((s_fcs.m_pTarget && !IsValidAirTarget(s_fcs.m_pTarget)) ||
+	   (!s_fcs.m_pTarget && s_fcs.m_bManualTarget))
 		ClearFcsTargetState(s_fcs);
 
 	CVector fighterPos = pFighter->GetPosition();

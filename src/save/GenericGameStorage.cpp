@@ -190,8 +190,10 @@ do {\
 	if (!ReadDataFromFile(file, (uint8 *)&size, 4))\
 		return false;\
 	size = align4bytes(size);\
-	if (size > 16 * 1024 * 1024)\
+	if (size > 16 * 1024 * 1024) {\
+		CloseFile(file);\
 		return false;\
+	}\
 	buf = EnsureSaveIoBuffer(size > 0 ? size : 4);\
 	if (size > 0 && !ReadDataFromFile(file, buf, size))\
 		return false;\
@@ -445,17 +447,23 @@ GenericLoad()
 		return false;
 	size = align4bytes(size);
 #ifdef FORK_VERSIONED_SAVES
-	if (size < 0x40 + sizeof(uint32) || size > 16 * 1024 * 1024)
+	if (size < 0xEC || size > 16 * 1024 * 1024) {
+		CloseFile(file);
 		return false;
-	buf = EnsureSaveIoBuffer(size);
+	}
+	uint8 *block0Start = EnsureSaveIoBuffer(size);
+	uint8 *block0End = block0Start + size;
+	buf = block0Start;
 	if (!ReadDataFromFile(file, buf, size))
 		return false;
 	buf += 0x40;
 	{
 		uint32 saveMagic = 0;
 		ReadDataFromBufferPointer(buf, saveMagic);
-		if (saveMagic != ACE_SAVE_MAGIC)
+		if (saveMagic != ACE_SAVE_MAGIC) {
+			CloseFile(file);
 			return false;
+		}
 	}
 	ReadDataFromBufferPointer(buf, CGame::currLevel);
 	ReadDataFromBufferPointer(buf, TheCamera.GetMatrix().GetPosition().x);
@@ -465,8 +473,10 @@ GenericLoad()
 		uint32 verMeta = 0;
 		ReadDataFromBufferPointer(buf, verMeta);
 		uint16 saveVer = (uint16)(verMeta & 0xFFFFu);
-		if (saveVer == 0 || saveVer > ACE_SAVE_VERSION)
+		if (saveVer == 0 || saveVer > ACE_SAVE_VERSION) {
+			CloseFile(file);
 			return false;
+		}
 #ifdef MISSION_REPLAY
 		qs = (int8)((verMeta >> 24) & 0xFFu);
 #endif
@@ -538,6 +548,21 @@ GenericLoad()
 	if (FrontEndMenuManager.m_nCurrSaveSlot == PAUSE_SAVE_SLOT && qs == 3)
 		WaitForMissionActivate = CTimer::GetTimeInMilliseconds() + 2000;
 #endif
+#ifdef FORK_VERSIONED_SAVES
+	if (buf + sizeof(uint32) > block0End) {
+		CloseFile(file);
+		return false;
+	}
+	{
+		uint32 peekScriptSize = 0;
+		memcpy(&peekScriptSize, buf, sizeof(peekScriptSize));
+		uint32 alignedScriptSize = align4bytes(peekScriptSize);
+		if (alignedScriptSize > (uint32)(block0End - (buf + sizeof(uint32)))) {
+			CloseFile(file);
+			return false;
+		}
+	}
+#endif
 	ReadDataFromBlock("Loading Scripts \n", CTheScripts::LoadAllScripts);
 
 	// Load the rest
@@ -589,15 +614,20 @@ GenericLoad()
 	LoadSaveDataBlock();
 	ReadDataFromBlock("Loading PedType Stuff \n", CPedType::Load);
 #ifdef FORK_VERSIONED_SAVES
-	while (true) {
+	bool bLoadedTerminator = false;
+	for (int32 extIdx = 0; extIdx < 64; extIdx++) {
 		uint32 extSize = 0;
 		if (!ReadDataFromFile(file, (uint8 *)&extSize, 4))
 			return false;
-		if (extSize == 0)
+		if (extSize == 0) {
+			bLoadedTerminator = true;
 			break;
+		}
 		uint32 alignedExt = align4bytes(extSize);
-		if (alignedExt > 16 * 1024 * 1024)
+		if (alignedExt > 16 * 1024 * 1024) {
+			CloseFile(file);
 			return false;
+		}
 		uint8 *extBuf = EnsureSaveIoBuffer(alignedExt);
 		if (!ReadDataFromFile(file, extBuf, alignedExt))
 			return false;
@@ -607,6 +637,10 @@ GenericLoad()
 			if (payloadLen <= alignedExt - sizeof(uint32))
 				LoadAceExtensions(extBuf + sizeof(uint32), payloadLen);
 		}
+	}
+	if (!bLoadedTerminator) {
+		CloseFile(file);
+		return false;
 	}
 #endif
 
@@ -755,6 +789,7 @@ CheckDataNotCorrupt(int32 slot, char *name)
 		return false;
 	strcpy(name, filename);
 #ifdef FORK_VERSIONED_SAVES
+	bool bSawTerminator = false;
 	while (blocknum < 128) {
 		uint32 blocksize = 0;
 		if (!ReadDataFromFile(file, (uint8*)&blocksize, sizeof(blocksize))) {
@@ -765,8 +800,10 @@ CheckDataNotCorrupt(int32 slot, char *name)
 		CheckSum += ((uint8*)&blocksize)[1];
 		CheckSum += ((uint8*)&blocksize)[2];
 		CheckSum += ((uint8*)&blocksize)[3];
-		if (blocksize == 0)
+		if (blocksize == 0) {
+			bSawTerminator = true;
 			break;
+		}
 		uint32 alignedSize = align4bytes(blocksize);
 		if (alignedSize > 16 * 1024 * 1024) {
 			CloseFile(file);
@@ -803,6 +840,10 @@ CheckDataNotCorrupt(int32 slot, char *name)
 			}
 		}
 		blocknum++;
+	}
+	if (!bSawTerminator) {
+		CloseFile(file);
+		return false;
 	}
 #else
 	while (SIZE_OF_ONE_GAME_IN_BYTES - sizeof(uint32) > bytes_processed && blocknum < 40) {

@@ -423,11 +423,12 @@ WINAPI CdStreamThread(LPVOID lpThreadParameter)
 				ASSERT(pChannel->hFile != nil );
 				ASSERT(pChannel->pBuffer != nil );
 				
-				DWORD NumberOfBytesTransferred;
+				DWORD expectedBytes = pChannel->nSectorsToRead * CDSTREAM_SECTOR_SIZE;
+				DWORD NumberOfBytesTransferred = 0;
 				
 				if ( ReadFile(pChannel->hFile,
 						pChannel->pBuffer,
-						pChannel->nSectorsToRead * CDSTREAM_SECTOR_SIZE,
+						expectedBytes,
 						NULL,
 						&pChannel->Overlapped) )
 				{
@@ -435,7 +436,8 @@ WINAPI CdStreamThread(LPVOID lpThreadParameter)
 				}
 				// Beware: This is blocking call (because of last parameter)
 				else if ( GetLastError() == ERROR_IO_PENDING
-						&& GetOverlappedResult(pChannel->hFile, &pChannel->Overlapped, &NumberOfBytesTransferred, TRUE) )
+						&& GetOverlappedResult(pChannel->hFile, &pChannel->Overlapped, &NumberOfBytesTransferred, TRUE)
+						&& NumberOfBytesTransferred == expectedBytes )
 				{
 					pChannel->nStatus = STREAM_NONE;
 				}
@@ -458,12 +460,13 @@ WINAPI CdStreamThread(LPVOID lpThreadParameter)
 				bSeekOk = SetFilePointer(pChannel->hFile, pChannel->nSectorOffset * CDSTREAM_SECTOR_SIZE, nil, FILE_BEGIN) != INVALID_SET_FILE_POINTER;
 #endif
 
-				DWORD NumberOfBytesRead;
+				DWORD NumberOfBytesRead = 0;
+				DWORD expectedBytes = pChannel->nSectorsToRead * CDSTREAM_SECTOR_SIZE;
 				if ( bSeekOk && ReadFile(pChannel->hFile,
 						pChannel->pBuffer,
-						pChannel->nSectorsToRead * CDSTREAM_SECTOR_SIZE,
+						expectedBytes,
 						&NumberOfBytesRead,
-						NULL) )
+						NULL) && NumberOfBytesRead == expectedBytes )
 				{
 					pChannel->nStatus = STREAM_NONE;
 				}

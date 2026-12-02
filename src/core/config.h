@@ -326,6 +326,9 @@ enum Config {
 #ifndef FORK_VERSIONED_SAVES
 #define FIX_INCOMPATIBLE_SAVES // try to fix incompatible saves, requires COMPATIBLE_SAVES
 #endif
+#if defined(FORK_VERSIONED_SAVES) && (!defined(COMPATIBLE_SAVES) || !defined(PC_MENU))
+#error "FORK_VERSIONED_SAVES requires COMPATIBLE_SAVES and PC_MENU"
+#endif
 #define LOAD_INI_SETTINGS // as the name suggests. fundamental for CUSTOM_FRONTEND_OPTIONS
 
 #define NO_MOVIES	// add option to disable intro videos
