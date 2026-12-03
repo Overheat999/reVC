@@ -1081,6 +1081,7 @@ cSampleManager::Initialise(void)
 static void DestroyJetEngineAudio(bool resetTriedInit);
 static void DestroyJetCannonAudio(bool resetTriedInit);
 static void DestroyJetRwrAudio(bool resetTriedInit);
+static void DestroyGuardCommsAudio(bool resetTriedInit);
 #endif
 
 void
@@ -1123,6 +1124,8 @@ cSampleManager::Terminate(void)
 	DestroyJetCannonAudio(true);
 	StopJetRwrAudio();
 	DestroyJetRwrAudio(true);
+	StopGuardCommsAudio();
+	DestroyGuardCommsAudio(true);
 #endif
 	CChannel::DestroyChannels();
 	
@@ -2796,6 +2799,183 @@ cSampleManager::UpdateJetRwrAudio(int32 threatLevel, float missileUrgency01, boo
 		if (st != AL_PLAYING)
 			alSourcePlay(s_alRwrToneSrc);
 	}
+}
+
+#define GUARD_COMMS_CACHE_CAP 16
+struct GuardCommsBufEntry
+{
+	char   path[96];
+	ALuint buf;
+};
+static GuardCommsBufEntry s_aGuardCommsBufCache[GUARD_COMMS_CACHE_CAP];
+static int32  s_nGuardCommsBufCount = 0;
+static ALuint s_alGuardCommsSrc     = AL_NONE;
+static bool8  s_bGuardCommsTried    = FALSE;
+static bool8  s_bGuardCommsReady    = FALSE;
+
+static void
+DestroyGuardCommsAudio(bool resetTriedInit)
+{
+	ReleaseJetRwrSource(s_alGuardCommsSrc);
+	for (int32 i = 0; i < s_nGuardCommsBufCount; i++) {
+		if (s_aGuardCommsBufCache[i].buf != AL_NONE) {
+			alDeleteBuffers(1, &s_aGuardCommsBufCache[i].buf);
+			s_aGuardCommsBufCache[i].buf = AL_NONE;
+		}
+		s_aGuardCommsBufCache[i].path[0] = '\0';
+	}
+	s_nGuardCommsBufCount = 0;
+	s_bGuardCommsReady = FALSE;
+	if (resetTriedInit)
+		s_bGuardCommsTried = FALSE;
+}
+
+static bool8
+InitGuardCommsAudio(void)
+{
+	if (s_bGuardCommsTried)
+		return s_bGuardCommsReady;
+	s_bGuardCommsTried = TRUE;
+
+	if (!_bSampmanInitialised || !ALDevice || !ALContext)
+		return FALSE;
+
+	alGetError();
+	alGenSources(1, &s_alGuardCommsSrc);
+	if (alGetError() != AL_NO_ERROR || s_alGuardCommsSrc == AL_NONE) {
+		DestroyGuardCommsAudio(false);
+		return FALSE;
+	}
+
+	alSourcei(s_alGuardCommsSrc, AL_SOURCE_RELATIVE, AL_TRUE);
+	alSource3f(s_alGuardCommsSrc, AL_POSITION, 0.0f, 0.0f, 0.0f);
+	alSourcef(s_alGuardCommsSrc, AL_ROLLOFF_FACTOR, 0.0f);
+	alSourcef(s_alGuardCommsSrc, AL_MAX_GAIN, 1.0f);
+	alSourcef(s_alGuardCommsSrc, AL_GAIN, 0.0f);
+	alSourcef(s_alGuardCommsSrc, AL_PITCH, 1.0f);
+	alSourcei(s_alGuardCommsSrc, AL_LOOPING, AL_FALSE);
+
+	s_bGuardCommsReady = TRUE;
+	return TRUE;
+}
+
+static ALuint
+GetOrLoadGuardCommsBuffer(const char *wavPath)
+{
+	if (!wavPath || !wavPath[0])
+		return AL_NONE;
+	for (int32 i = 0; i < s_nGuardCommsBufCount; i++) {
+		if (strcmp(s_aGuardCommsBufCache[i].path, wavPath) == 0)
+			return s_aGuardCommsBufCache[i].buf;
+	}
+	ALuint buf = AL_NONE;
+	if (!LoadPcmWavToALBuffer(wavPath, &buf) || buf == AL_NONE)
+		return AL_NONE;
+
+	int32 slotIdx = s_nGuardCommsBufCount;
+	if (slotIdx >= GUARD_COMMS_CACHE_CAP) {
+		// Evict slot 0 only if cache exceeds expected clip count; detach source first if bound
+		slotIdx = 0;
+		ALint boundBuf = AL_NONE;
+		if (s_alGuardCommsSrc != AL_NONE)
+			alGetSourcei(s_alGuardCommsSrc, AL_BUFFER, &boundBuf);
+		if ((ALuint)boundBuf == s_aGuardCommsBufCache[0].buf) {
+			alSourceStop(s_alGuardCommsSrc);
+			alSourcei(s_alGuardCommsSrc, AL_BUFFER, 0);
+		}
+		if (s_aGuardCommsBufCache[0].buf != AL_NONE)
+			alDeleteBuffers(1, &s_aGuardCommsBufCache[0].buf);
+	} else {
+		s_nGuardCommsBufCount++;
+	}
+	memset(s_aGuardCommsBufCache[slotIdx].path, 0, sizeof(s_aGuardCommsBufCache[slotIdx].path));
+	strncpy(s_aGuardCommsBufCache[slotIdx].path, wavPath, sizeof(s_aGuardCommsBufCache[slotIdx].path) - 1);
+	s_aGuardCommsBufCache[slotIdx].buf = buf;
+	return buf;
+}
+
+bool
+cSampleManager::IsGuardCommsRwrBusy(void)
+{
+	if (!s_bRwrAudioReady)
+		return false;
+	if (s_nCurRwrToneMode >= 2)
+		return true;
+	if (s_alRwrVoiceSrc != AL_NONE) {
+		ALint st = AL_STOPPED;
+		alGetSourcei(s_alRwrVoiceSrc, AL_SOURCE_STATE, &st);
+		if (st == AL_PLAYING)
+			return true;
+	}
+	return false;
+}
+
+bool
+cSampleManager::IsGuardCommsPlaying(void)
+{
+	if (!s_bGuardCommsReady || s_alGuardCommsSrc == AL_NONE)
+		return false;
+	ALint st = AL_STOPPED;
+	alGetSourcei(s_alGuardCommsSrc, AL_SOURCE_STATE, &st);
+	return st == AL_PLAYING;
+}
+
+void
+cSampleManager::StopGuardCommsAudio(void)
+{
+	if (!s_bGuardCommsReady || s_alGuardCommsSrc == AL_NONE)
+		return;
+	alSourceStop(s_alGuardCommsSrc);
+}
+
+bool
+cSampleManager::PlayGuardCommsAudio(const char *wavPath, bool allowInterrupt)
+{
+	if (!_bSampmanInitialised || !InitGuardCommsAudio() || !wavPath || !wavPath[0])
+		return false;
+	if (s_alGuardCommsSrc == AL_NONE)
+		return false;
+	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
+	if (masterScale <= 0.005f)
+		return false;
+	if (!allowInterrupt && IsGuardCommsPlaying())
+		return false;
+
+	ALuint buf = GetOrLoadGuardCommsBuffer(wavPath);
+	if (buf == AL_NONE)
+		return false;
+
+	float duckScale = IsGuardCommsRwrBusy() ? 0.25f : 1.0f;
+	alSourceStop(s_alGuardCommsSrc);
+	alSourcei(s_alGuardCommsSrc, AL_BUFFER, (ALint)buf);
+	alSourcei(s_alGuardCommsSrc, AL_LOOPING, AL_FALSE);
+	alSourcef(s_alGuardCommsSrc, AL_GAIN, 0.86f * duckScale * masterScale);
+	alSourcef(s_alGuardCommsSrc, AL_PITCH, 1.0f);
+	alSourcePlay(s_alGuardCommsSrc);
+	return true;
+}
+
+void
+cSampleManager::UpdateGuardCommsAudio(bool isPausedOrInvalid, bool rwrPriorityActive)
+{
+	if (!s_bGuardCommsReady || s_alGuardCommsSrc == AL_NONE)
+		return;
+	if (isPausedOrInvalid) {
+		StopGuardCommsAudio();
+		return;
+	}
+	ALint st = AL_STOPPED;
+	alGetSourcei(s_alGuardCommsSrc, AL_SOURCE_STATE, &st);
+	if (st != AL_PLAYING)
+		return;
+
+	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
+	if (masterScale <= 0.002f) {
+		alSourceStop(s_alGuardCommsSrc);
+		return;
+	}
+	bool duck = rwrPriorityActive || IsGuardCommsRwrBusy();
+	alSourcef(s_alGuardCommsSrc, AL_GAIN, (duck ? 0.25f : 1.0f) * 0.86f * masterScale);
 }
 #endif
 

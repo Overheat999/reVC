@@ -428,6 +428,8 @@ public:
 	bool IsPlane(void) { return m_vehType == VEHICLE_TYPE_PLANE; }
 	bool IsBike(void) { return m_vehType == VEHICLE_TYPE_BIKE; }
 
+	static bool IsJetAircraft(const CVehicle *pVeh);
+	bool IsJetAircraft(void) const { return IsJetAircraft(this); }
 	void FlyingControl(eFlightModel flightModel);
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	static void InitAircraftSpecs(void);

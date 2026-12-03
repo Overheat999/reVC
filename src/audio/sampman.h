@@ -280,6 +280,11 @@ public:
 	void  UpdateJetRwrAudio(int32 threatLevel, float missileUrgency01, bool triggerLockVoice, bool triggerMissileVoice);
 	void  PlayJetFlareDispenseAudio(void);
 	void  StopJetRwrAudio(void);
+	bool  PlayGuardCommsAudio(const char *wavPath, bool allowInterrupt);
+	void  UpdateGuardCommsAudio(bool isPausedOrInvalid, bool rwrPriorityActive);
+	bool  IsGuardCommsPlaying(void);
+	bool  IsGuardCommsRwrBusy(void);
+	void  StopGuardCommsAudio(void);
 #else
 	inline void SetJetEngineAudioPaths(const char *, const char *) {}
 	inline void UpdateJetEngineAudio(float, float, float, float, float, float, float, bool, float) {}
@@ -291,6 +296,11 @@ public:
 	inline void UpdateJetRwrAudio(int32, float, bool, bool) {}
 	inline void PlayJetFlareDispenseAudio(void) {}
 	inline void StopJetRwrAudio(void) {}
+	inline bool PlayGuardCommsAudio(const char *, bool) { return false; }
+	inline void UpdateGuardCommsAudio(bool, bool) {}
+	inline bool IsGuardCommsPlaying(void) { return false; }
+	inline bool IsGuardCommsRwrBusy(void) { return false; }
+	inline void StopGuardCommsAudio(void) {}
 #endif
 #endif
 };

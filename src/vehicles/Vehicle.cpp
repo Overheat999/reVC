@@ -954,6 +954,24 @@ CVehicle::GetAircraftSpec(const CVehicle *pVeh)
 }
 
 bool
+CVehicle::IsJetAircraft(const CVehicle *pVeh)
+{
+	if(!pVeh)
+		return false;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	const CAircraftSpec *pSpec = GetAircraftSpec(pVeh);
+	if(pSpec)
+		return pSpec->bIsJet;
+#endif
+#ifdef FIGHTER_PLANE
+	int16 mi = pVeh->GetModelIndex();
+	return (mi == MI_FIGHTER || mi == MI_F18);
+#else
+	return false;
+#endif
+}
+
+bool
 CVehicle::IsFixedWingAircraft(const CVehicle *pVeh)
 {
 	if(!pVeh || pVeh->GetStatus() == STATUS_WRECKED || pVeh->bIsDrowning)
@@ -964,10 +982,8 @@ CVehicle::IsFixedWingAircraft(const CVehicle *pVeh)
 	if(pVeh->m_vehType == VEHICLE_TYPE_HELI ||
 	   (pVeh->m_vehType == VEHICLE_TYPE_CAR && ((CAutomobile*)pVeh)->IsRealHeli()))
 		return false;
-#ifdef FIGHTER_PLANE
-	if(mi == MI_FIGHTER || mi == MI_F18)
+	if(IsJetAircraft(pVeh))
 		return true;
-#endif
 	if(mi == MI_SKIMMER || mi == MI_DODO || ((CVehicle*)pVeh)->IsRealPlane())
 		return true;
 	return GetAircraftSpec(pVeh) != nil;
@@ -1577,7 +1593,7 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		}
 #endif
 #ifdef EXTENDED_AIRSPACE
-		float fMaxAirSpeed = (GetModelIndex() == MI_FIGHTER) ? 3.6f : 2.2f;
+		float fMaxAirSpeed = IsJetAircraft() ? 3.6f : 2.2f;
 		if (pHandling && pHandling->Transmission.fMaxVelocity > 0.0f)
 			fMaxAirSpeed = Max(fMaxAirSpeed, pHandling->Transmission.fMaxVelocity * 1.5f);
 		fMaxAirSpeed = Min(fMaxAirSpeed, 6.0f);
@@ -1595,10 +1611,10 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		if(flightModel == FLIGHT_MODEL_PLANE_UNUSED)
 			fThrustAccel *= 0.3f;
 #ifdef EXTENDED_AIRSPACE
-		else if(flightModel == FLIGHT_MODEL_PLANE && GetModelIndex() != MI_FIGHTER)
+		else if(flightModel == FLIGHT_MODEL_PLANE && !IsJetAircraft())
 			fThrustAccel *= 0.5f;
 #else
-		else if(flightModel == FLIGHT_MODEL_PLANE && GetModelIndex() != MI_FIGHTER)
+		else if(flightModel == FLIGHT_MODEL_PLANE && !IsJetAircraft())
 			fThrustAccel *= 0.1f;
 #endif
 		ApplyMoveForce(fThrustAccel * GetForward() * m_fMass * CTimer::GetTimeStep());
@@ -1664,14 +1680,14 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 				fLiftImpulse = CTimer::GetTimeStep() * 0.9f*GRAVITY * m_fMass;
 			else if (flightModel == FLIGHT_MODEL_SEAPLANE && GetPosition().z > 80.0f)
 				fLiftImpulse = CTimer::GetTimeStep() * 0.9f*GRAVITY * m_fMass;
-			else if (GetModelIndex() == MI_FIGHTER && GetPosition().z > 250.0f)
+			else if (IsJetAircraft() && GetPosition().z > 250.0f)
 				fLiftImpulse = CTimer::GetTimeStep() * 0.9f * GRAVITY * m_fMass;
 #ifdef BETTER_ALLCARSAREDODO_CHEAT
 			else if(bAllDodosCheat && GetPosition().z > 170.0f)
 				fLiftImpulse = CTimer::GetTimeStep() * 0.9f * GRAVITY * m_fMass;
 #endif
 		}
-		if (GetModelIndex() == MI_FIGHTER && fLiftImpulse > GRAVITY * CTimer::GetTimeStep() * m_fMass * 1.4f)
+		if (IsJetAircraft() && fLiftImpulse > GRAVITY * CTimer::GetTimeStep() * m_fMass * 1.4f)
 			fLiftImpulse = GRAVITY * CTimer::GetTimeStep() * m_fMass * 1.4f;
 #endif
 		if (bBarrelRollActive && GetUp().z < 0.0f)
@@ -1692,7 +1708,7 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 
 
 #ifndef EXTENDED_AIRSPACE
-		float fMaxAirSpeed = (GetModelIndex() == MI_FIGHTER) ? 2.4f : 1.5f;
+		float fMaxAirSpeed = IsJetAircraft() ? 2.4f : 1.5f;
 #endif
 		float fMoveSpeed = m_vecMoveSpeed.MagnitudeSqr();
 		if(fMoveSpeed > SQR(fMaxAirSpeed))

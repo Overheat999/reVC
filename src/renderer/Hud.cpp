@@ -1247,11 +1247,10 @@ void CHud::Draw()
 				{
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 					int32 nHudPylons = pHudSpec ? Clamp((int32)pHudSpec->nPylonCount, 0, MAX_FIGHTER_PYLONS) : 2;
-					bool bHudMissiles = ((pHudSpec && pHudSpec->bHasMissiles) ||
-					                     pFlightVeh->GetModelIndex() == MI_FIGHTER || pFlightVeh->GetModelIndex() == MI_F18);
+					bool bHudMissiles = pHudSpec ? pHudSpec->bHasMissiles : pFlightVeh->IsJetAircraft();
 #else
 					int32 nHudPylons = 2;
-					bool bHudMissiles = (pFlightVeh->GetModelIndex() == MI_FIGHTER || pFlightVeh->GetModelIndex() == MI_F18);
+					bool bHudMissiles = pFlightVeh->IsJetAircraft();
 #endif
 					if (bHudMissiles && nHudPylons > 0) {
 						bDrewMissiles = true;
@@ -1374,10 +1373,9 @@ void CHud::Draw()
 #ifdef ACE_COMBAT_MISSILE_FCS
 				// 3. Minimalist Ace Combat target tracking box, lock-on bracket & off-screen arrow
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-				bool bHasFcsHud = ((pHudSpec && pHudSpec->bHasMissiles) ||
-				                   pFlightVeh->GetModelIndex() == MI_FIGHTER || pFlightVeh->GetModelIndex() == MI_F18);
+				bool bHasFcsHud = pHudSpec ? pHudSpec->bHasMissiles : pFlightVeh->IsJetAircraft();
 #else
-				bool bHasFcsHud = (pFlightVeh->GetModelIndex() == MI_FIGHTER || pFlightVeh->GetModelIndex() == MI_F18);
+				bool bHasFcsHud = pFlightVeh->IsJetAircraft();
 #endif
 				if (bHasFcsHud &&
 				    (Mode == CCam::MODE_CAM_ON_A_STRING || Mode == CCam::MODE_1STPERSON) &&

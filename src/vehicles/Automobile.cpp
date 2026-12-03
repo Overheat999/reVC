@@ -903,9 +903,9 @@ CAutomobile::ProcessControl(void)
 				acceleration = 0.0f;
 		}
 #else
-		if(IsRealHeli() || (IsRealPlane() && GetModelIndex() != MI_FIGHTER))
+		if(IsRealHeli() || (IsRealPlane() && !IsJetAircraft()))
 			acceleration = 0.0f;
-		else if(GetModelIndex() == MI_FIGHTER){
+		else if(IsJetAircraft()){
 			float signedFwdSpeed = DotProduct(m_vecMoveSpeed, GetForward());
 			if(m_fGasPedal < 0.0f){
 				if(signedFwdSpeed > -0.068f)
@@ -1141,7 +1141,7 @@ CAutomobile::ProcessControl(void)
 			const CAircraftSpec *pRearAceSpec = CVehicle::GetAircraftSpec(this);
 			if(bIsHandbrakeOn && !(pRearAceSpec && pRearAceSpec->bDisableHandbrake)){
 #else
-			if(bIsHandbrakeOn && GetModelIndex() != MI_FIGHTER){
+			if(bIsHandbrakeOn && !IsJetAircraft()){
 #endif
 #ifdef FIX_BUGS
 				// Not sure if this is needed, but brake usually has timestep as a factor
@@ -1480,7 +1480,7 @@ CAutomobile::ProcessControl(void)
 		if(isAcePlane && (GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE) && CTimer::GetTimeStep() > 0.0f){
 			FlyingControl(FLIGHT_MODEL_PLANE);
 #ifdef FIGHTER_MISSILES
-			if(((pFlySpec && pFlySpec->bHasMissiles) || GetModelIndex() == MI_FIGHTER || GetModelIndex() == MI_F18) &&
+			if((pFlySpec ? pFlySpec->bHasMissiles : IsJetAircraft()) &&
 			   GetStatus() == STATUS_PLAYER){
 				uint32 nowMs = CTimer::GetTimeInMilliseconds();
 				int32 nPylons = pFlySpec ? Clamp((int32)pFlySpec->nPylonCount, 0, MAX_FIGHTER_PYLONS) : 2;
@@ -1573,7 +1573,7 @@ CAutomobile::ProcessControl(void)
 #endif
 #ifndef ACE_COMBAT_FLIGHT_MODEL
 		bool isFighterAir = false;
-		if (GetModelIndex() == MI_FIGHTER && (GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE || GetStatus() == STATUS_PHYSICS)) {
+		if (IsJetAircraft() && (GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE || GetStatus() == STATUS_PHYSICS)) {
 			float fwdSpeed = DotProduct(m_vecMoveSpeed, GetForward());
 			bool pressTakeoff = (CPad::GetPad(0)->GetCarGunUpDown() < -1.0f);
 			if (m_nWheelsOnGround == 0 && fwdSpeed > 0.15f) {
@@ -2227,7 +2227,7 @@ CAutomobile::PreRender(void)
 		}
 	}
 #else
-	if((GetModelIndex() == MI_FIGHTER || GetModelIndex() == MI_F18) && bEngineOn && GetStatus() != STATUS_WRECKED && !bIsDrowning){
+	if(IsJetAircraft() && bEngineOn && GetStatus() != STATUS_WRECKED && !bIsDrowning){
 		float fThrottle = 0.45f;
 		if(fThrottle > 0.02f){
 			CVector localNozzle = mi->m_positions[CAR_POS_EXHAUST];
@@ -2267,9 +2267,9 @@ CAutomobile::PreRender(void)
 	if(bEngineOn && !(pHandling->Flags & HANDLING_NO_EXHAUST) && fwdSpeed < 130.0f
 #ifdef JET_EXHAUST_FX
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-	   && !(pExhaustSpec && pExhaustSpec->bHasJetExhaust)
+	   && !(pExhaustSpec ? pExhaustSpec->bHasJetExhaust : IsJetAircraft())
 #else
-	   && GetModelIndex() != MI_FIGHTER && GetModelIndex() != MI_F18
+	   && !IsJetAircraft()
 #endif
 #endif
 	){
@@ -2505,14 +2505,7 @@ CAutomobile::PreRender(void)
 		break;
 	}
 
-	bool bSkipJetCarLights = (GetModelIndex() == MI_FIGHTER || GetModelIndex() == MI_F18);
-#ifdef ACE_COMBAT_FLIGHT_MODEL
-	if(!bSkipJetCarLights){
-		const CAircraftSpec *pLightSpec = CVehicle::GetAircraftSpec(this);
-		if(pLightSpec && pLightSpec->bIsJet)
-			bSkipJetCarLights = true;
-	}
-#endif
+	bool bSkipJetCarLights = IsJetAircraft();
 	if(!bSkipJetCarLights && GetModelIndex() != MI_RCBANDIT && GetModelIndex() != MI_DODO &&
 	   GetModelIndex() != MI_RHINO && GetModelIndex() != MI_RCBARON &&
 	   GetVehicleAppearance() != VEHICLE_APPEARANCE_HELI) {
@@ -2828,14 +2821,8 @@ CAutomobile::PreRender(void)
 
 	if (IsRealHeli())
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_HELI);
-#ifdef ACE_COMBAT_FLIGHT_MODEL
-	else if (GetModelIndex() == MI_FIGHTER || GetModelIndex() == MI_F18 ||
-	         (CVehicle::GetAircraftSpec(this) && CVehicle::GetAircraftSpec(this)->bIsJet))
+	else if (IsJetAircraft())
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);
-#else
-	else if (GetModelIndex() == MI_FIGHTER || GetModelIndex() == MI_F18)
-		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);
-#endif
 	else if ( GetModelIndex() == MI_RCBARON)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_RCPLANE);
 	else
@@ -3417,7 +3404,7 @@ CAutomobile::ProcessControlInputs(uint8 pad)
 	if(pInputAceSpec && pInputAceSpec->bDisableHandbrake)
 		bIsHandbrakeOn = false;
 #else
-	if(GetModelIndex() == MI_FIGHTER)
+	if(IsJetAircraft())
 		bIsHandbrakeOn = false;
 #endif
 	else if(!CPad::GetPad(pad)->GetExitVehicle() ||
@@ -3518,7 +3505,7 @@ CAutomobile::ProcessControlInputs(uint8 pad)
 		             (pInputAceSpec->fHighSpeedSteerDeg - pInputAceSpec->fLowSpeedSteerDeg) * fSteerSpeedFrac;
 	}
 #else
-	if(GetModelIndex() == MI_FIGHTER){
+	if(IsJetAircraft()){
 		float fSteerSpeedFrac = Clamp((Abs(speed) - 0.14f) / (0.65f - 0.14f), 0.0f, 1.0f);
 		fSteerLock = pHandling->fSteeringLock + (2.0f - pHandling->fSteeringLock) * fSteerSpeedFrac;
 	}
@@ -4558,7 +4545,7 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 				if(!(CVehicle::GetAircraftSpec(this) && CVehicle::GetAircraftSpec(this)->bHasMissiles))
 #else
-				if(GetModelIndex() != MI_FIGHTER)
+				if(!IsJetAircraft())
 #endif
 #endif
 				if(Damage.ApplyDamage(COMPONENT_PANEL_FRONT_LEFT, impulse*impulseMult, pHandling->fCollisionDamageMultiplier))
@@ -4571,7 +4558,7 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 				if(!(CVehicle::GetAircraftSpec(this) && CVehicle::GetAircraftSpec(this)->bHasMissiles))
 #else
-				if(GetModelIndex() != MI_FIGHTER)
+				if(!IsJetAircraft())
 #endif
 #endif
 				if(Damage.ApplyDamage(COMPONENT_PANEL_FRONT_RIGHT, impulse*impulseMult, pHandling->fCollisionDamageMultiplier))
@@ -4584,7 +4571,7 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 				if(!(CVehicle::GetAircraftSpec(this) && CVehicle::GetAircraftSpec(this)->bHasMissiles))
 #else
-				if(GetModelIndex() != MI_FIGHTER)
+				if(!IsJetAircraft())
 #endif
 #endif
 				if(Damage.ApplyDamage(COMPONENT_PANEL_REAR_LEFT, impulse*impulseMult, pHandling->fCollisionDamageMultiplier))
@@ -4597,7 +4584,7 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 				if(!(CVehicle::GetAircraftSpec(this) && CVehicle::GetAircraftSpec(this)->bHasMissiles))
 #else
-				if(GetModelIndex() != MI_FIGHTER)
+				if(!IsJetAircraft())
 #endif
 #endif
 				if(Damage.ApplyDamage(COMPONENT_PANEL_REAR_RIGHT, impulse*impulseMult, pHandling->fCollisionDamageMultiplier))
@@ -5204,12 +5191,7 @@ CAutomobile::BlowUpCar(CEntity *culprit)
 #ifdef FIGHTER_MISSILES
 		CFighterMissiles::ClearLauncher(this);
 #endif
-#ifdef ACE_COMBAT_FLIGHT_MODEL
-		const CAircraftSpec *pBlowSpec = CVehicle::GetAircraftSpec(this);
-		if(GetModelIndex() == MI_FIGHTER || GetModelIndex() == MI_F18 || (pBlowSpec && pBlowSpec->bIsJet)){
-#else
-		if(GetModelIndex() == MI_FIGHTER || GetModelIndex() == MI_F18){
-#endif
+		if(IsJetAircraft()){
 			static const int32 fighterDebris[] = {
 				CAR_WINDSCREEN, CAR_WING_LF, CAR_WING_RF, CAR_WING_LR, CAR_WING_RR
 			};

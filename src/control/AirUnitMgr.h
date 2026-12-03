@@ -3,6 +3,7 @@
 
 #include "common.h"
 #include "WeaponType.h"
+#include "ModelIndices.h"
 
 #ifdef AIR_UNIT_MANAGER
 
@@ -33,7 +34,8 @@ enum eAirUnitRole
 	AIRUNIT_ROLE_NONE = 0,
 	AIRUNIT_ROLE_AMBIENT_PATROL,
 	AIRUNIT_ROLE_WANTED_HELI,
-	AIRUNIT_ROLE_WANTED_FIGHTER
+	AIRUNIT_ROLE_WANTED_FIGHTER,
+	AIRUNIT_ROLE_EVENT_FIGHTER
 };
 
 enum eAirUnitSlotState
@@ -57,6 +59,7 @@ struct CAirUnitProfile
 	float m_fCruiseSpeedKmh;
 	float m_fAltOffset;
 	uint32 m_nRespawnMs;
+	bool m_bNoRespawn;
 	const char *m_szHudTag;
 };
 
@@ -83,6 +86,10 @@ struct CAirUnitSlot
 	int32 m_nAiFlarePairsLeft;
 	uint32 m_nNextAiFlareMs;
 	int8 m_nEvadeSign;
+	bool m_bHasCustomSpawn;
+	CVector m_vecCustomSpawnPos;
+	CVector m_vecCustomSpawnFwd;
+	bool m_bEventForceDisengage;
 };
 
 class CAirUnitMgr
@@ -108,6 +115,14 @@ public:
 	static bool ProcessManagedFighterFlight(CAutomobile *pJet);
 	static void SetWantedDogfightEnabled(bool bEnabled);
 	static bool IsWantedDogfightEnabled(void);
+	static void SetAmbientPatrolEnabled(bool bEnabled);
+	static bool IsAmbientPatrolEnabled(void);
+	static int32 SpawnEventFighter(int32 vehModelId, eFighterAiDifficulty diff, int32 wingIdx = 0,
+		bool bNoRespawn = true, float maxHealth = 1200.0f, float expDamageScale = 0.60f,
+		const char *szHudTag = "FTR", int32 pilotModelId = MI_SPECIAL21, uint32 respawnMs = 45000,
+		const CVector *pSpawnPos = nil, const CVector *pSpawnFwd = nil);
+	static void ClearEventFighters(bool bImmediate = false);
+	static int32 GetActiveEventFighterCount(void);
 	static CVehicle *GetRenderableAirUnit(int32 slotIdx);
 
 	static bool IsManagedVehicle(const CVehicle *pVeh);

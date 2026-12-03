@@ -224,7 +224,7 @@ CExplosion::AddExplosion(CEntity *explodingEntity, CEntity *culprit, eExplosionT
 
 			if (veh->IsBike()) {
 				veh->GetComponentWorldPosition(BIKE_FORKS_REAR, componentPos);
-			} else if (veh->GetModelIndex() == MI_FIGHTER || veh->GetModelIndex() == MI_F18
+			} else if (veh->IsJetAircraft()
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 			           || CVehicle::GetAircraftSpec(veh) != nil
 #endif

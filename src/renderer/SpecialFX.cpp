@@ -2183,11 +2183,10 @@ IsFighterFcsCapable(CVehicle *pFighter)
 {
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	const CAircraftSpec *spec = pFighter ? CVehicle::GetAircraftSpec(pFighter) : nil;
-	return ((spec && spec->bHasMissiles) ||
-	        (pFighter && (pFighter->GetModelIndex() == MI_FIGHTER || pFighter->GetModelIndex() == MI_F18)));
-#else
-	return (pFighter && (pFighter->GetModelIndex() == MI_FIGHTER || pFighter->GetModelIndex() == MI_F18));
+	if(spec)
+		return spec->bHasMissiles;
 #endif
+	return CVehicle::IsJetAircraft(pFighter);
 }
 
 static void
@@ -3699,8 +3698,7 @@ CFighterRWR::NotifyEnemyRadarLock(CVehicle *pAttacker, float lockProgress01)
 	if (!pSpec || !pSpec->bHasRwr)
 		return;
 #else
-	int16 mi = pPlayerVeh->GetModelIndex();
-	if (mi != MI_FIGHTER && mi != MI_F18)
+	if (!pPlayerVeh->IsJetAircraft())
 		return;
 #endif
 	uint32 curFrame = CTimer::GetFrameCounter();
@@ -3729,8 +3727,7 @@ CFighterRWR::Update(void)
 		const CAircraftSpec *pSpec = CVehicle::GetAircraftSpec(pPlayerVeh);
 		bRwrEnabled = (pSpec && pSpec->bHasRwr && CVehicle::IsFixedWingAircraft(pPlayerVeh));
 #else
-		int16 mi = pPlayerVeh->GetModelIndex();
-		bRwrEnabled = (mi == MI_FIGHTER || mi == MI_F18);
+		bRwrEnabled = pPlayerVeh->IsJetAircraft();
 #endif
 	}
 
@@ -3835,8 +3832,7 @@ CFighterRWR::ConsumeAudioTriggers(int32 *pOutLevel, float *pOutUrgency01,
 		const CAircraftSpec *pSpec = CVehicle::GetAircraftSpec(pPlayerVeh);
 		bRwrEnabled = (pSpec && pSpec->bHasRwr && CVehicle::IsFixedWingAircraft(pPlayerVeh));
 #else
-		int16 mi = pPlayerVeh->GetModelIndex();
-		bRwrEnabled = (mi == MI_FIGHTER || mi == MI_F18);
+		bRwrEnabled = pPlayerVeh->IsJetAircraft();
 #endif
 	}
 	if (!bRwrEnabled) {
