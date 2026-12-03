@@ -420,21 +420,28 @@ struct CFighterFlarePellet
 	float     m_fPhaseSeed;
 };
 
+#define MAX_FLARE_DISPENSERS 8
+
 struct CFighterFlareDispenser
 {
 	CVehicle *m_pVeh;
 	int32     m_nSalvosLeft;
+	int32     m_nMaxSalvos;
+	uint32    m_nReloadMs;
 	bool      m_bReloading;
 	uint32    m_nReloadStartMs;
 	uint32    m_nLastTriggerMs;
 	int32     m_nBurstPairsRemaining;
 	uint32    m_nNextPairMs;
+	uint32    m_nLastAccessFrame;
 };
 
 class CFighterFlares
 {
 	static CFighterFlarePellet    aPellets[MAX_ACTIVE_FLARES];
-	static CFighterFlareDispenser s_playerDisp;
+	static CFighterFlareDispenser aDispensers[MAX_FLARE_DISPENSERS];
+	static CFighterFlareDispenser *GetOrAllocDispenser(CVehicle *pVeh, int32 maxSalvos, uint32 reloadMs);
+	static CFighterFlareDispenser *FindDispenser(CVehicle *pVeh);
 	static void EmitFlarePair(CVehicle *pVeh, bool bPlayAudio);
 public:
 	static void Init(void);
@@ -519,5 +526,26 @@ public:
 #endif
 };
 #endif
+
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+class CWingtipVortices
+{
+public:
+	static void Init(void);
+	static void Shutdown(void);
+	static void Update(void);
+	static void Render(void);
+};
+#endif
+
+class CAirExplosions
+{
+public:
+	static void Init(void);
+	static void Shutdown(void);
+	static void Spawn(const CVector &pos, const CVector &inheritVelMps, float scale, int32 subBursts = 0);
+	static void Update(void);
+	static void Render(void);
+};
 
 #endif // __GTA_SPECIALFX_H__

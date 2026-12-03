@@ -2850,7 +2850,7 @@ InitGuardCommsAudio(void)
 	alSourcei(s_alGuardCommsSrc, AL_SOURCE_RELATIVE, AL_TRUE);
 	alSource3f(s_alGuardCommsSrc, AL_POSITION, 0.0f, 0.0f, 0.0f);
 	alSourcef(s_alGuardCommsSrc, AL_ROLLOFF_FACTOR, 0.0f);
-	alSourcef(s_alGuardCommsSrc, AL_MAX_GAIN, 1.0f);
+	alSourcef(s_alGuardCommsSrc, AL_MAX_GAIN, 1.5f);
 	alSourcef(s_alGuardCommsSrc, AL_GAIN, 0.0f);
 	alSourcef(s_alGuardCommsSrc, AL_PITCH, 1.0f);
 	alSourcei(s_alGuardCommsSrc, AL_LOOPING, AL_FALSE);
@@ -2949,7 +2949,7 @@ cSampleManager::PlayGuardCommsAudio(const char *wavPath, bool allowInterrupt)
 	alSourceStop(s_alGuardCommsSrc);
 	alSourcei(s_alGuardCommsSrc, AL_BUFFER, (ALint)buf);
 	alSourcei(s_alGuardCommsSrc, AL_LOOPING, AL_FALSE);
-	alSourcef(s_alGuardCommsSrc, AL_GAIN, 0.86f * duckScale * masterScale);
+	alSourcef(s_alGuardCommsSrc, AL_GAIN, 1.22f * duckScale * masterScale);
 	alSourcef(s_alGuardCommsSrc, AL_PITCH, 1.0f);
 	alSourcePlay(s_alGuardCommsSrc);
 	return true;
@@ -2984,7 +2984,7 @@ cSampleManager::UpdateGuardCommsAudio(bool isPaused, bool isInvalid, bool rwrPri
 		return;
 	}
 	bool duck = rwrPriorityActive || IsGuardCommsRwrBusy();
-	alSourcef(s_alGuardCommsSrc, AL_GAIN, (duck ? 0.25f : 1.0f) * 0.86f * masterScale);
+	alSourcef(s_alGuardCommsSrc, AL_GAIN, (duck ? 0.25f : 1.0f) * 1.22f * masterScale);
 }
 #endif
 

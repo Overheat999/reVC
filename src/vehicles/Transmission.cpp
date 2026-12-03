@@ -43,16 +43,14 @@ cTransmission::CalculateGearForSimpleCar(float speed, uint8 &gear)
 {
 	static tGear *pGearRatio;
 
+	if(gear > nNumberOfGears)
+		gear = nNumberOfGears;
 	pGearRatio = &Gears[gear];
 	fCurVelocity = speed;
-	if(speed > pGearRatio->fShiftUpVelocity)
+	if(speed > pGearRatio->fShiftUpVelocity && gear < nNumberOfGears)
 		gear++;
-	else if(speed < pGearRatio->fShiftDownVelocity){
-		if(gear - 1 < 0)
-			gear = 0;
-		else
-			gear--;
-	}
+	else if(speed < pGearRatio->fShiftDownVelocity && gear > 0)
+		gear--;
 }
 
 float
@@ -74,10 +72,12 @@ cTransmission::CalculateDriveAcceleration(const float &gasPedal, uint8 &gear, fl
 	}
 	fCurVelocity = fVelocity;
 
+	if(gear > nNumberOfGears)
+		gear = nNumberOfGears;
 	assert(gear <= nNumberOfGears);
 
 	pGearRatio = &Gears[gear];
-	if(fVelocity > pGearRatio->fShiftUpVelocity){
+	if(fVelocity > pGearRatio->fShiftUpVelocity && gear < nNumberOfGears){
 		if(gear != 0 || gasPedal > 0.0f){
 			gear++;
 			return CalculateDriveAcceleration(gasPedal, gear, time, fVelocity, false);

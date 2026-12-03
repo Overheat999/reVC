@@ -1048,13 +1048,18 @@ cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 		ComputeAmbienceVol(FALSE, volume);
 		SampleManager.SetStreamedVolumeAndPan(volume, SURROUND_PAN(63, 30), TRUE);
 	} else { 
+		bool bDuckRadioVoice = AudioManager.ShouldDuckMissionAudio(0) || AudioManager.ShouldDuckMissionAudio(1);
+#ifdef JET_ENGINE_SFX
+		if (SampleManager.IsGuardCommsPlaying())
+			bDuckRadioVoice = true;
+#endif
 		if (CTimer::GetIsSlowMotionActive()) {
 			if (TheCamera.pTargetEntity) {
 				float DistToTargetSq = (TheCamera.pTargetEntity->GetPosition() - TheCamera.GetPosition()).MagnitudeSqr();
 				if (DistToTargetSq < SQR(MAX_RADIO_DIST)) {
 					if (DistToTargetSq < SQR(MIN_RADIO_DIST)) {
-						if (AudioManager.ShouldDuckMissionAudio(0) || AudioManager.ShouldDuckMissionAudio(1))
-							SampleManager.SetStreamedVolumeAndPan(m_nCurrentVolume, SURROUND_PAN(63, 30), FALSE);
+						if (bDuckRadioVoice)
+							SampleManager.SetStreamedVolumeAndPan(Min(m_nCurrentVolume, (MAX_RADIO_VOLUME >> 2)), SURROUND_PAN(63, 30), FALSE);
 						else if (gRetuneCounter != 0)
 							SampleManager.SetStreamedVolumeAndPan(0, SURROUND_PAN(63, 30), FALSE);
 						else
@@ -1062,7 +1067,7 @@ cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 					} else {
 						volume = ((MAX_RADIO_DIST - MIN_RADIO_DIST) - (Sqrt(DistToTargetSq) - MIN_RADIO_DIST)) / (MAX_RADIO_DIST - MIN_RADIO_DIST) * m_nCurrentVolume;
 						uint8 pan;
-						if (AudioManager.ShouldDuckMissionAudio(0) || AudioManager.ShouldDuckMissionAudio(1))
+						if (bDuckRadioVoice)
 							volume >>= 2;
 						if (volume > 0) {
 							CVector panVec;
@@ -1079,7 +1084,7 @@ cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 			}
 		} else {
 			// regular gameplay
-			if (AudioManager.ShouldDuckMissionAudio(0) || AudioManager.ShouldDuckMissionAudio(1)) { // some story character speaks important wisdom
+			if (bDuckRadioVoice) { // mission audio or Guard 121.5 tactical radio speaks
 				SampleManager.SetStreamedVolumeAndPan(Min(m_nCurrentVolume, (MAX_RADIO_VOLUME >> 2)), SURROUND_PAN(63, 30), FALSE);
 				nFramesSinceCutsceneEnded = 0;
 			} else {

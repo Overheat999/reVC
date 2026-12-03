@@ -8386,16 +8386,28 @@ cAudioManager::ProcessExplosions(int32 id)
 			}
 			m_sQueueSample.m_vecPos = *CExplosion::GetExplosionPosition(i);
 			distSquared = GetDistanceSquared(m_sQueueSample.m_vecPos);
+			uint8 emitVol = MAX_VOLUME;
+			if (m_sQueueSample.m_vecPos.z > 25.0f && type != EXPLOSION_MOLOTOV) {
+				bool bHeavyAirKill = (type == EXPLOSION_CAR || type == EXPLOSION_HELI || type == EXPLOSION_HELI2);
+				m_sQueueSample.m_MaxDistance = bHeavyAirKill ? 1850.0f : 1450.0f;
+				float d = Sqrt(distSquared);
+				float farT = Clamp((d - 120.0f) / (m_sQueueSample.m_MaxDistance - 120.0f), 0.0f, 1.0f);
+				// Compensate OpenAL ReferenceDistance (= MaxDistance/4) & absorb high frequencies at long range
+				emitVol = (uint8)Clamp(127.0f * (1.0f - 0.62f * Sqrt(farT)), 20.0f, 127.0f);
+				m_sQueueSample.m_nFrequency = (uint32)(m_sQueueSample.m_nFrequency * (1.0f - 0.38f * farT));
+				if (m_sQueueSample.m_vecPos.z > 45.0f)
+					SET_SOUND_REFLECTION(FALSE);
+			}
 			if (distSquared < SQR(m_sQueueSample.m_MaxDistance)) {
 				m_sQueueSample.m_fDistance = Sqrt(distSquared);
-				m_sQueueSample.m_nVolume = ComputeVolume(MAX_VOLUME, m_sQueueSample.m_MaxDistance, m_sQueueSample.m_fDistance);
+				m_sQueueSample.m_nVolume = ComputeVolume(emitVol, m_sQueueSample.m_MaxDistance, m_sQueueSample.m_fDistance);
 				if (m_sQueueSample.m_nVolume > 0) {
 					m_sQueueSample.m_nCounter = i;
 					m_sQueueSample.m_fSpeedMultiplier = 2.0f;
 					m_sQueueSample.m_bIs2D = FALSE;
 					m_sQueueSample.m_nLoopCount = 1;
 					m_sQueueSample.m_bStatic = TRUE;
-					SET_EMITTING_VOLUME(MAX_VOLUME);
+					SET_EMITTING_VOLUME(emitVol);
 					RESET_LOOP_OFFSETS
 					SET_SOUND_REVERB(TRUE);
 					AddSampleToRequestedQueue();

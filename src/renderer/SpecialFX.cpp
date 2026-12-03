@@ -14,6 +14,7 @@
 #include "Lights.h"
 #include "PointLights.h"
 #include "ModelIndices.h"
+#include "NodeName.h"
 #include "VisibilityPlugins.h"
 #include "World.h"
 #include "PlayerPed.h"
@@ -34,10 +35,10 @@
 #include "Explosion.h"
 #include "WaterLevel.h"
 #include "Automobile.h"
-#if defined(FIGHTER_MISSILES) || defined(ACE_COMBAT_MISSILE_FCS)
+#include "Replay.h"
+#if defined(FIGHTER_MISSILES) || defined(ACE_COMBAT_MISSILE_FCS) || defined(ACE_COMBAT_FLIGHT_MODEL)
 #include "Pools.h"
 #include "CutsceneMgr.h"
-#include "Replay.h"
 #endif
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
@@ -45,6 +46,8 @@
 #ifdef JET_ENGINE_SFX
 #include "sampman.h"
 #endif
+
+extern RwTexture *gpCloudTex[5];
 
 RwIm3DVertex StreakVertices[4];
 RwImVertexIndex StreakIndexList[12];
@@ -121,7 +124,9 @@ CSpecialFX::Init(void)
 #endif
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	CFighterVulcanTracers::Init();
+	CWingtipVortices::Init();
 #endif
+	CAirExplosions::Init();
 #ifdef EXTENDED_RENDER_DISTANCE
 	CDistantCars::Init();
 #endif
@@ -194,7 +199,9 @@ CSpecialFX::Update(void)
 #endif
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 		CFighterVulcanTracers::Update();
+		CWingtipVortices::Update();
 #endif
+		CAirExplosions::Update();
 	}
 }
 
@@ -209,7 +216,9 @@ CSpecialFX::Shutdown(void)
 #endif
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	CFighterVulcanTracers::Shutdown();
+	CWingtipVortices::Shutdown();
 #endif
+	CAirExplosions::Shutdown();
 #ifdef EXTENDED_RENDER_DISTANCE
 	CDistantCars::Shutdown();
 #endif
@@ -242,6 +251,10 @@ CSpecialFX::Render(void)
 #ifdef JET_EXHAUST_FX
 	CJetExhausts::Render();
 #endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	CWingtipVortices::Render();
+#endif
+	CAirExplosions::Render();
 	POP_RENDERGROUP();
 }
 
@@ -3150,7 +3163,72 @@ CFighterMissiles::Render(void)
 }
 
 CFighterFlarePellet    CFighterFlares::aPellets[MAX_ACTIVE_FLARES];
-CFighterFlareDispenser CFighterFlares::s_playerDisp;
+CFighterFlareDispenser CFighterFlares::aDispensers[MAX_FLARE_DISPENSERS];
+
+static void
+ResetFlareDispenserSlot(CFighterFlareDispenser &d, CVehicle *pVeh, int32 maxSalvos, uint32 reloadMs, uint32 curFrame)
+{
+	SetFighterEntityRef(d.m_pVeh, pVeh);
+	d.m_nMaxSalvos           = Max(1, maxSalvos);
+	d.m_nSalvosLeft          = d.m_nMaxSalvos;
+	d.m_nReloadMs            = Max(1000u, reloadMs);
+	d.m_bReloading           = false;
+	d.m_nReloadStartMs       = 0;
+	d.m_nLastTriggerMs       = 0;
+	d.m_nBurstPairsRemaining = 0;
+	d.m_nNextPairMs          = 0;
+	d.m_nLastAccessFrame     = curFrame;
+}
+
+CFighterFlareDispenser *
+CFighterFlares::FindDispenser(CVehicle *pVeh)
+{
+	if (!pVeh)
+		return nil;
+	for (int32 i = 0; i < MAX_FLARE_DISPENSERS; i++) {
+		if (aDispensers[i].m_pVeh == pVeh)
+			return &aDispensers[i];
+	}
+	return nil;
+}
+
+CFighterFlareDispenser *
+CFighterFlares::GetOrAllocDispenser(CVehicle *pVeh, int32 maxSalvos, uint32 reloadMs)
+{
+	if (!pVeh)
+		return nil;
+	uint32 curFrame = CTimer::GetFrameCounter();
+	CVehicle *pPlayerVeh = FindPlayerVehicle();
+	int32 emptyIdx = -1;
+	int32 oldestIdx = -1;
+	uint32 oldestFrame = 0xFFFFFFFF;
+
+	for (int32 i = 0; i < MAX_FLARE_DISPENSERS; i++) {
+		CFighterFlareDispenser &d = aDispensers[i];
+		if (d.m_pVeh && d.m_pVeh != pVeh) {
+			if (!IsVehiclePointerValid(d.m_pVeh) || d.m_pVeh->GetStatus() == STATUS_WRECKED)
+				ResetFlareDispenserSlot(d, nil, 4, 45000, 0);
+		}
+		if (d.m_pVeh == pVeh) {
+			d.m_nMaxSalvos = Max(1, maxSalvos);
+			d.m_nReloadMs  = Max(1000u, reloadMs);
+			d.m_nLastAccessFrame = curFrame;
+			return &d;
+		}
+		if (d.m_pVeh == nil) {
+			if (emptyIdx < 0)
+				emptyIdx = i;
+		} else if (d.m_pVeh != pPlayerVeh && d.m_nLastAccessFrame < oldestFrame) {
+			oldestFrame = d.m_nLastAccessFrame;
+			oldestIdx = i;
+		}
+	}
+
+	int32 fallbackIdx = (aDispensers[0].m_pVeh == pPlayerVeh) ? 1 : 0;
+	int32 idx = (emptyIdx >= 0) ? emptyIdx : ((oldestIdx >= 0) ? oldestIdx : fallbackIdx);
+	ResetFlareDispenserSlot(aDispensers[idx], pVeh, maxSalvos, reloadMs, curFrame);
+	return &aDispensers[idx];
+}
 
 // Blackbody color-temperature curve (2200K flash -> incandescent white-gold -> molten amber -> dark ember)
 static void
@@ -3188,13 +3266,8 @@ CFighterFlares::Init(void)
 		SetFighterEntityRef(aPellets[i].m_pOwnerVeh, (CVehicle*)nil);
 		aPellets[i].m_bActive = false;
 	}
-	SetFighterEntityRef(s_playerDisp.m_pVeh, (CVehicle*)nil);
-	s_playerDisp.m_nSalvosLeft = 4;
-	s_playerDisp.m_bReloading = false;
-	s_playerDisp.m_nReloadStartMs = 0;
-	s_playerDisp.m_nLastTriggerMs = 0;
-	s_playerDisp.m_nBurstPairsRemaining = 0;
-	s_playerDisp.m_nNextPairMs = 0;
+	for (int32 i = 0; i < MAX_FLARE_DISPENSERS; i++)
+		ResetFlareDispenserSlot(aDispensers[i], nil, 4, 45000, 0);
 }
 
 void
@@ -3269,42 +3342,40 @@ CFighterFlares::TryTriggerPlayerSalvo(CVehicle *pVeh, int32 maxSalvos, uint32 re
 	reloadMs   = Max(1000u, reloadMs);
 	cooldownMs = Max(400u, cooldownMs);
 
-	if (s_playerDisp.m_pVeh != pVeh) {
-		SetFighterEntityRef(s_playerDisp.m_pVeh, pVeh);
-		s_playerDisp.m_nSalvosLeft = maxSalvos;
-		s_playerDisp.m_bReloading = false;
-		s_playerDisp.m_nBurstPairsRemaining = 0;
-	}
+	CFighterFlareDispenser *pDisp = GetOrAllocDispenser(pVeh, maxSalvos, reloadMs);
+	if (!pDisp)
+		return false;
 
 	uint32 nowMs = CTimer::GetTimeInMilliseconds();
-	if (s_playerDisp.m_bReloading) {
-		if (nowMs >= s_playerDisp.m_nReloadStartMs && (nowMs - s_playerDisp.m_nReloadStartMs) >= reloadMs) {
-			s_playerDisp.m_bReloading = false;
-			s_playerDisp.m_nSalvosLeft = maxSalvos;
+	if (pDisp->m_bReloading) {
+		if (nowMs >= pDisp->m_nReloadStartMs && (nowMs - pDisp->m_nReloadStartMs) >= reloadMs) {
+			pDisp->m_bReloading = false;
+			pDisp->m_nSalvosLeft = maxSalvos;
 		} else {
 			return false;
 		}
 	}
-	if (s_playerDisp.m_nSalvosLeft > maxSalvos)
-		s_playerDisp.m_nSalvosLeft = maxSalvos;
-	if (s_playerDisp.m_nBurstPairsRemaining > 0 || (nowMs - s_playerDisp.m_nLastTriggerMs) < cooldownMs)
+	if (pDisp->m_nSalvosLeft > maxSalvos)
+		pDisp->m_nSalvosLeft = maxSalvos;
+	if (pDisp->m_nBurstPairsRemaining > 0 ||
+	    (pDisp->m_nLastTriggerMs != 0 && nowMs >= pDisp->m_nLastTriggerMs && (nowMs - pDisp->m_nLastTriggerMs) < cooldownMs))
 		return false;
-	if (s_playerDisp.m_nSalvosLeft <= 0) {
-		s_playerDisp.m_bReloading = true;
-		s_playerDisp.m_nReloadStartMs = nowMs;
+	if (pDisp->m_nSalvosLeft <= 0) {
+		pDisp->m_bReloading = true;
+		pDisp->m_nReloadStartMs = nowMs;
 		return false;
 	}
 
-	s_playerDisp.m_nSalvosLeft--;
-	s_playerDisp.m_nLastTriggerMs = nowMs;
+	pDisp->m_nSalvosLeft--;
+	pDisp->m_nLastTriggerMs = nowMs;
 	EmitFlarePair(pVeh, true);
-	s_playerDisp.m_nBurstPairsRemaining = 3;
-	s_playerDisp.m_nNextPairMs = nowMs + 110;
+	pDisp->m_nBurstPairsRemaining = 3;
+	pDisp->m_nNextPairMs = nowMs + 110;
 
-	if (s_playerDisp.m_nSalvosLeft <= 0) {
-		s_playerDisp.m_nSalvosLeft = 0;
-		s_playerDisp.m_bReloading = true;
-		s_playerDisp.m_nReloadStartMs = nowMs;
+	if (pDisp->m_nSalvosLeft <= 0) {
+		pDisp->m_nSalvosLeft = 0;
+		pDisp->m_bReloading = true;
+		pDisp->m_nReloadStartMs = nowMs;
 	}
 	return true;
 }
@@ -3325,20 +3396,20 @@ CFighterFlares::GetHudStatus(CVehicle *pVeh, int32 maxSalvos, uint32 reloadMs,
 	bool reloading = false;
 	float prog = 1.0f;
 
-	if (pVeh && s_playerDisp.m_pVeh == pVeh) {
+	CFighterFlareDispenser *pDisp = FindDispenser(pVeh);
+	if (pDisp) {
 		uint32 nowMs = CTimer::GetTimeInMilliseconds();
-		if (s_playerDisp.m_bReloading) {
-			if (nowMs >= s_playerDisp.m_nReloadStartMs && (nowMs - s_playerDisp.m_nReloadStartMs) < reloadMs) {
+		if (pDisp->m_bReloading) {
+			if (nowMs >= pDisp->m_nReloadStartMs && (nowMs - pDisp->m_nReloadStartMs) < reloadMs) {
 				reloading = true;
-				prog = Clamp((float)(nowMs - s_playerDisp.m_nReloadStartMs) / (float)reloadMs, 0.0f, 1.0f);
+				prog = Clamp((float)(nowMs - pDisp->m_nReloadStartMs) / (float)reloadMs, 0.0f, 1.0f);
 				salvos = 0;
-			} else if (nowMs >= s_playerDisp.m_nReloadStartMs) {
-				s_playerDisp.m_bReloading = false;
-				s_playerDisp.m_nSalvosLeft = maxSalvos;
+			} else if (nowMs >= pDisp->m_nReloadStartMs) {
+				reloading = false;
 				salvos = maxSalvos;
 			}
 		} else {
-			salvos = Clamp(s_playerDisp.m_nSalvosLeft, 0, maxSalvos);
+			salvos = Clamp(pDisp->m_nSalvosLeft, 0, maxSalvos);
 		}
 	}
 	if (pOutSalvos)     *pOutSalvos     = salvos;
@@ -3354,15 +3425,29 @@ CFighterFlares::Update(void)
 		return;
 
 	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+	CVehicle *pPlayerVeh = FindPlayerVehicle();
 
-	if (s_playerDisp.m_nBurstPairsRemaining > 0) {
-		if (!s_playerDisp.m_pVeh || s_playerDisp.m_pVeh != FindPlayerVehicle() ||
-		    s_playerDisp.m_pVeh->GetStatus() == STATUS_WRECKED) {
-			s_playerDisp.m_nBurstPairsRemaining = 0;
-		} else if (nowMs >= s_playerDisp.m_nNextPairMs) {
-			EmitFlarePair(s_playerDisp.m_pVeh, (s_playerDisp.m_nBurstPairsRemaining == 2));
-			s_playerDisp.m_nBurstPairsRemaining--;
-			s_playerDisp.m_nNextPairMs = nowMs + 110;
+	for (int32 d = 0; d < MAX_FLARE_DISPENSERS; d++) {
+		CFighterFlareDispenser &disp = aDispensers[d];
+		if (!disp.m_pVeh)
+			continue;
+		if (!IsVehiclePointerValid(disp.m_pVeh) || disp.m_pVeh->GetStatus() == STATUS_WRECKED) {
+			ResetFlareDispenserSlot(disp, nil, 4, 45000, 0);
+			continue;
+		}
+		if (disp.m_bReloading && nowMs >= disp.m_nReloadStartMs &&
+		    (nowMs - disp.m_nReloadStartMs) >= disp.m_nReloadMs) {
+			disp.m_bReloading = false;
+			disp.m_nSalvosLeft = disp.m_nMaxSalvos;
+		}
+		if (disp.m_nBurstPairsRemaining > 0) {
+			if (disp.m_pVeh != pPlayerVeh) {
+				disp.m_nBurstPairsRemaining = 0;
+			} else if (nowMs >= disp.m_nNextPairMs) {
+				EmitFlarePair(disp.m_pVeh, (disp.m_nBurstPairsRemaining == 2));
+				disp.m_nBurstPairsRemaining--;
+				disp.m_nNextPairMs = nowMs + 110;
+			}
 		}
 	}
 
@@ -3410,13 +3495,30 @@ CFighterFlares::Update(void)
 			continue;
 		}
 
-		if (nowMs - fp.m_nLastTrailMs >= 24) {
+		bool bStepTrail = (nowMs < fp.m_nLastTrailMs || (nowMs - fp.m_nLastTrailMs) >= 24);
+		if (bStepTrail) {
+			CVector prevTrailHead = fp.m_trail[0];
 			for (int32 t = Min(fp.m_nTrailCount, FLARE_TRAIL_PTS - 1); t > 0; t--)
 				fp.m_trail[t] = fp.m_trail[t - 1];
 			fp.m_trail[0] = fp.m_pos;
 			if (fp.m_nTrailCount < FLARE_TRAIL_PTS)
 				fp.m_nTrailCount++;
 			fp.m_nLastTrailMs = nowMs;
+
+			if (u < 0.82f) {
+				RwRGBA mgoCol = { 238, 234, 226, (uint8)Clamp(185.0f * (1.0f - u * 0.7f), 40.0f, 200.0f) };
+				CVector drift(CGeneral::GetRandomNumberInRange(-0.02f, 0.02f),
+				              CGeneral::GetRandomNumberInRange(-0.02f, 0.02f),
+				              CGeneral::GetRandomNumberInRange(0.01f, 0.04f));
+				CParticle::AddParticlesAlongLine(PARTICLE_ROCKET_SMOKE, prevTrailHead, fp.m_pos,
+					drift, 0.95f + 0.65f * u, nil, 0.0f, mgoCol, 0, 0, 0, 3100);
+			}
+			if (u > 0.18f && u < 0.85f && ((CGeneral::GetRandomNumber() & 1) == 0)) {
+				CParticle::AddParticle(PARTICLE_SPARK, fp.m_pos,
+					CVector(CGeneral::GetRandomNumberInRange(-0.12f, 0.12f),
+					        CGeneral::GetRandomNumberInRange(-0.12f, 0.12f),
+					        CGeneral::GetRandomNumberInRange(-0.18f, 0.04f)));
+			}
 		} else {
 			fp.m_trail[0] = fp.m_pos;
 		}
@@ -3439,21 +3541,6 @@ CFighterFlares::Update(void)
 			float pwr = (1.0f - u / 0.20f);
 			CPointLights::AddLight(CPointLights::LIGHT_POINT, fp.m_pos, CVector(0.0f, 0.0f, 0.0f),
 				16.0f * pwr, 1.0f * pwr, 0.82f * pwr, 0.42f * pwr, CPointLights::FOG_NONE, false);
-		}
-
-		if (u < 0.82f) {
-			RwRGBA mgoCol = { 238, 234, 226, (uint8)Clamp(185.0f * (1.0f - u * 0.7f), 40.0f, 200.0f) };
-			CVector drift(CGeneral::GetRandomNumberInRange(-0.02f, 0.02f),
-			              CGeneral::GetRandomNumberInRange(-0.02f, 0.02f),
-			              CGeneral::GetRandomNumberInRange(0.01f, 0.04f));
-			CParticle::AddParticlesAlongLine(PARTICLE_ROCKET_SMOKE, fp.m_prevPos, fp.m_pos,
-				drift, 0.95f + 0.65f * u, nil, 0.0f, mgoCol, 0, 0, 0, 3100);
-		}
-		if (u > 0.18f && u < 0.85f && ((CGeneral::GetRandomNumber() & 3) == 0)) {
-			CParticle::AddParticle(PARTICLE_SPARK, fp.m_pos,
-				CVector(CGeneral::GetRandomNumberInRange(-0.12f, 0.12f),
-				        CGeneral::GetRandomNumberInRange(-0.12f, 0.12f),
-				        CGeneral::GetRandomNumberInRange(-0.18f, 0.04f)));
 		}
 	}
 }
@@ -4233,3 +4320,1009 @@ CFighterVulcanTracers::Render(void)
 	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, prevZWrite);
 }
 #endif
+
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+enum {
+	VORTEX_RIBBON_PTS = 28,
+	VORTEX_LIFE_MS    = 680
+};
+
+struct CVortexNode
+{
+	CVector pos;
+	CVector driftVel;
+	uint32  spawnMs;
+	float   intensity01;
+	bool    bBreakBefore;
+};
+
+static CVortexNode s_aWingVortex[2][VORTEX_RIBBON_PTS];
+static int32       s_nWingVortexCount[2] = { 0, 0 };
+static CVehicle   *s_pVortexTrackVeh     = nil;
+static CVector     s_vecPrevJetVelMps(0.0f, 0.0f, 0.0f);
+static float       s_fSmoothWingG        = 1.0f;
+static bool        s_bWasEmittingVortex  = false;
+static uint32      s_nLastVortexSampleMs = 0;
+static uint32      s_nLastSeaSprayMs     = 0;
+
+enum { MAX_WINGTIP_CACHE = 8 };
+struct CWingtipModelCache
+{
+	int32   modelId;
+	CVector leftTip;
+	CVector rightTip;
+};
+static CWingtipModelCache s_aWingtipCache[MAX_WINGTIP_CACHE];
+static int32              s_nWingtipCacheCount = 0;
+
+void
+CWingtipVortices::Init(void)
+{
+	s_nWingVortexCount[0] = 0;
+	s_nWingVortexCount[1] = 0;
+	s_pVortexTrackVeh     = nil;
+	s_vecPrevJetVelMps    = CVector(0.0f, 0.0f, 0.0f);
+	s_fSmoothWingG        = 1.0f;
+	s_bWasEmittingVortex  = false;
+	s_nLastVortexSampleMs = 0;
+	s_nLastSeaSprayMs     = 0;
+	s_nWingtipCacheCount  = 0;
+}
+
+void
+CWingtipVortices::Shutdown(void)
+{
+	Init();
+}
+
+static bool
+ContainsSubstrCI(const char *hay, const char *needle)
+{
+	if (!hay || !needle || !*needle)
+		return false;
+	for (const char *p = hay; *p; p++) {
+		const char *a = p, *b = needle;
+		while (*a && *b) {
+			char ca = (*a >= 'A' && *a <= 'Z') ? (*a + ('a' - 'A')) : *a;
+			char cb = (*b >= 'A' && *b <= 'Z') ? (*b + ('a' - 'A')) : *b;
+			if (ca != cb)
+				break;
+			a++; b++;
+		}
+		if (!*b)
+			return true;
+	}
+	return false;
+}
+
+struct CWingtipScanCtx
+{
+	CMatrix rootMat;
+	int32   pass;
+	float   minX;
+	float   maxX;
+	float   leftMinY;
+	float   rightMinY;
+	CVector leftSum;
+	CVector rightSum;
+	int32   leftCnt;
+	int32   rightCnt;
+};
+
+static RpAtomic *
+ScanWingtipVerticesCB(RpAtomic *atomic, void *data)
+{
+	CWingtipScanCtx *ctx = (CWingtipScanCtx*)data;
+	RwFrame *pFrame = RpAtomicGetFrame(atomic);
+	RpGeometry *pGeom = RpAtomicGetGeometry(atomic);
+	if (!pFrame || !pGeom || RpGeometryGetNumVertices(pGeom) <= 0)
+		return atomic;
+
+	const char *nm = GetFrameNodeName(pFrame);
+	if (nm && (ContainsSubstrCI(nm, "vlo") || ContainsSubstrCI(nm, "_dam")))
+		return atomic;
+
+	RpMorphTarget *pMorph = RpGeometryGetMorphTarget(pGeom, 0);
+	RwV3d *verts = pMorph ? RpMorphTargetGetVertices(pMorph) : nil;
+	int32 numVerts = RpGeometryGetNumVertices(pGeom);
+	if (!verts || numVerts <= 0)
+		return atomic;
+
+	CMatrix atomMat(RwFrameGetLTM(pFrame));
+	const CVector &rootPos   = ctx->rootMat.GetPosition();
+	const CVector &rootRight = ctx->rootMat.GetRight();
+	const CVector &rootFwd   = ctx->rootMat.GetForward();
+	const CVector &rootUp    = ctx->rootMat.GetUp();
+
+	for (int32 i = 0; i < numVerts; i++) {
+		CVector wp = atomMat * CVector(verts[i].x, verts[i].y, verts[i].z);
+		CVector d  = wp - rootPos;
+		float lx = DotProduct(d, rootRight);
+		float ly = DotProduct(d, rootFwd);
+		float lz = DotProduct(d, rootUp);
+
+		if (ctx->pass == 0) {
+			if (lx < ctx->minX) ctx->minX = lx;
+			if (lx > ctx->maxX) ctx->maxX = lx;
+		} else if (ctx->pass == 1) {
+			if (lx <= ctx->minX + 0.25f && ly < ctx->leftMinY)  ctx->leftMinY  = ly;
+			if (lx >= ctx->maxX - 0.25f && ly < ctx->rightMinY) ctx->rightMinY = ly;
+		} else {
+			if (lx <= ctx->minX + 0.25f && ly <= ctx->leftMinY + 0.25f) {
+				ctx->leftSum += CVector(lx, ly, lz);
+				ctx->leftCnt++;
+			}
+			if (lx >= ctx->maxX - 0.25f && ly <= ctx->rightMinY + 0.25f) {
+				ctx->rightSum += CVector(lx, ly, lz);
+				ctx->rightCnt++;
+			}
+		}
+	}
+	return atomic;
+}
+
+static void
+ComputeJetWingtipLocalOffsets(CVehicle *pVeh, const CAircraftSpec *pSpec, CVector &outLeft, CVector &outRight)
+{
+	int32 modelId = pVeh->GetModelIndex();
+	for (int32 i = 0; i < s_nWingtipCacheCount; i++) {
+		if (s_aWingtipCache[i].modelId == modelId) {
+			outLeft  = s_aWingtipCache[i].leftTip;
+			outRight = s_aWingtipCache[i].rightTip;
+			return;
+		}
+	}
+
+	if (pVeh->m_rwObject && RwObjectGetType(pVeh->m_rwObject) == rpCLUMP) {
+		RpClump *pClump = (RpClump*)pVeh->m_rwObject;
+		RwFrame *pRootFrame = RpClumpGetFrame(pClump);
+		if (pRootFrame) {
+			CWingtipScanCtx ctx;
+			ctx.rootMat   = CMatrix(RwFrameGetLTM(pRootFrame));
+			ctx.minX      =  9999.0f;
+			ctx.maxX      = -9999.0f;
+			ctx.leftMinY  =  9999.0f;
+			ctx.rightMinY =  9999.0f;
+			ctx.leftSum   = CVector(0.0f, 0.0f, 0.0f);
+			ctx.rightSum  = CVector(0.0f, 0.0f, 0.0f);
+			ctx.leftCnt   = 0;
+			ctx.rightCnt  = 0;
+
+			ctx.pass = 0; RpClumpForAllAtomics(pClump, ScanWingtipVerticesCB, &ctx);
+			if (ctx.minX < -1.8f && ctx.maxX > 1.8f) {
+				ctx.pass = 1; RpClumpForAllAtomics(pClump, ScanWingtipVerticesCB, &ctx);
+				ctx.pass = 2; RpClumpForAllAtomics(pClump, ScanWingtipVerticesCB, &ctx);
+				if (ctx.leftCnt > 0 && ctx.rightCnt > 0) {
+					outLeft  = ctx.leftSum * (1.0f / (float)ctx.leftCnt);
+					outRight = ctx.rightSum * (1.0f / (float)ctx.rightCnt);
+					if (s_nWingtipCacheCount < MAX_WINGTIP_CACHE) {
+						s_aWingtipCache[s_nWingtipCacheCount].modelId  = modelId;
+						s_aWingtipCache[s_nWingtipCacheCount].leftTip  = outLeft;
+						s_aWingtipCache[s_nWingtipCacheCount].rightTip = outRight;
+						s_nWingtipCacheCount++;
+					}
+					return;
+				}
+			}
+		}
+	}
+
+	float spanX = 4.90f;
+	float tipY  = -1.80f;
+	float tipZ  = -0.05f;
+	if (CColModel *col = pVeh->GetColModel()) {
+		float boxSpan = Max(Abs(col->boundingBox.max.x), Abs(col->boundingBox.min.x));
+		if (boxSpan > 1.8f)
+			spanX = boxSpan * 0.96f;
+		tipY = col->boundingBox.min.y * 0.45f;
+	}
+	if (pSpec && pSpec->nPylonCount >= 2) {
+		float outerPylonX = Max(Abs(pSpec->aPylonOffsets[0].x), Abs(pSpec->aPylonOffsets[1].x));
+		spanX = Max(spanX, outerPylonX + 1.45f);
+	}
+	outLeft  = CVector(-spanX, tipY, tipZ);
+	outRight = CVector( spanX, tipY, tipZ);
+}
+
+void
+CWingtipVortices::Update(void)
+{
+	float dtSec = CTimer::GetTimeStepInSeconds();
+	if (dtSec <= 0.0001f)
+		return;
+
+	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+
+	// Advance & expire existing vortex nodes so released ribbons dissipate smoothly
+	for (int32 side = 0; side < 2; side++) {
+		int32 validCnt = 0;
+		for (int32 i = 0; i < s_nWingVortexCount[side]; i++) {
+			CVortexNode &nd = s_aWingVortex[side][i];
+			if (nowMs < nd.spawnMs || (nowMs - nd.spawnMs) >= VORTEX_LIFE_MS)
+				break;
+			nd.pos += nd.driftVel * dtSec;
+			validCnt++;
+		}
+		s_nWingVortexCount[side] = validCnt;
+	}
+
+	CVehicle *pVeh = FindPlayerVehicle();
+	const CAircraftSpec *pSpec = pVeh ? CVehicle::GetAircraftSpec(pVeh) : nil;
+	bool bAirborneJet = (pVeh && pSpec && pSpec->bIsJet &&
+	                     CVehicle::IsAirborneAceCombatVehicle(pVeh) &&
+	                     pVeh->GetStatus() != STATUS_WRECKED);
+
+	if (!bAirborneJet) {
+		s_pVortexTrackVeh    = nil;
+		s_fSmoothWingG       = 1.0f;
+		s_bWasEmittingVortex = false;
+		return;
+	}
+
+	CVector velMps = pVeh->m_vecMoveSpeed * 50.0f;
+	float speedMps = velMps.Magnitude();
+
+	if (s_pVortexTrackVeh != pVeh) {
+		s_pVortexTrackVeh    = pVeh;
+		s_vecPrevJetVelMps   = velMps;
+		s_fSmoothWingG       = 1.0f;
+		s_bWasEmittingVortex = false;
+	} else {
+		CVector properAccel = (velMps - s_vecPrevJetVelMps) * (1.0f / dtSec) + CVector(0.0f, 0.0f, 9.81f);
+		float rawWingG = Abs(DotProduct(properAccel, pVeh->GetUp())) / 9.81f;
+		rawWingG = Clamp(rawWingG, 0.0f, 12.0f);
+		float gLerp = 1.0f - expf(-dtSec * 14.0f);
+		s_fSmoothWingG += (rawWingG - s_fSmoothWingG) * gLerp;
+		s_vecPrevJetVelMps = velMps;
+	}
+
+	// 1. High-G Wingtip Condensation Vortices (> 4.0G onset -> 6.5G full)
+	if (s_fSmoothWingG > 4.0f && speedMps > 38.0f) {
+		float gStrength = Clamp((s_fSmoothWingG - 4.0f) / 2.5f, 0.0f, 1.0f);
+		CVector localTip[2];
+		ComputeJetWingtipLocalOffsets(pVeh, pSpec, localTip[0], localTip[1]);
+
+		bool bPushNewSample = (s_nLastVortexSampleMs == 0 || nowMs < s_nLastVortexSampleMs || (nowMs - s_nLastVortexSampleMs) >= 18);
+		for (int32 side = 0; side < 2; side++) {
+			CVector worldTip = pVeh->GetMatrix() * localTip[side];
+			CVector outDrift = pVeh->GetRight() * ((side == 0 ? -1.0f : 1.0f) * 0.9f) - pVeh->GetUp() * 1.1f;
+			if (bPushNewSample || s_nWingVortexCount[side] == 0) {
+				int32 newCnt = Min(s_nWingVortexCount[side] + 1, (int32)VORTEX_RIBBON_PTS);
+				for (int32 k = newCnt - 1; k > 0; k--)
+					s_aWingVortex[side][k] = s_aWingVortex[side][k - 1];
+				s_aWingVortex[side][0].pos          = worldTip;
+				s_aWingVortex[side][0].driftVel     = outDrift;
+				s_aWingVortex[side][0].spawnMs      = nowMs;
+				s_aWingVortex[side][0].intensity01  = gStrength;
+				s_aWingVortex[side][0].bBreakBefore = !s_bWasEmittingVortex;
+				s_nWingVortexCount[side] = newCnt;
+			} else {
+				// Pin head vertex directly to live wingtip between samples so zero gap appears at 144+ FPS
+				s_aWingVortex[side][0].pos         = worldTip;
+				s_aWingVortex[side][0].intensity01 = gStrength;
+			}
+		}
+		if (bPushNewSample)
+			s_nLastVortexSampleMs = nowMs;
+		s_bWasEmittingVortex = true;
+	} else {
+		s_bWasEmittingVortex = false;
+	}
+
+	// 2. Low-Altitude Supersonic Sea-Skimming Spray Wake (< 15m ASL, > 220 km/h = 61 m/s)
+	CVector jetPos = pVeh->GetPosition();
+	if (jetPos.z > 0.2f && jetPos.z < 18.0f && speedMps > 61.0f &&
+	    (s_nLastSeaSprayMs == 0 || nowMs < s_nLastSeaSprayMs || (nowMs - s_nLastSeaSprayMs) >= 28)) {
+		float waterZ = 0.0f;
+		bool bOverWater = CWaterLevel::GetWaterLevelNoWaves(jetPos.x, jetPos.y, jetPos.z, &waterZ);
+#ifdef EXTENDED_AIRSPACE
+		if (!bOverWater)
+			bOverWater = CWaterLevel::GetOpenSeaLevelNoWaves(jetPos.x, jetPos.y, jetPos.z, &waterZ);
+#endif
+		float altAboveSea = jetPos.z - waterZ;
+		if (bOverWater && altAboveSea > 0.3f && altAboveSea < 15.0f) {
+			s_nLastSeaSprayMs = nowMs;
+			float altFactor = 1.0f - (altAboveSea / 15.0f);
+			float spdFactor = Clamp((speedMps - 61.0f) / 55.0f, 0.25f, 1.0f);
+			float wakePwr   = altFactor * spdFactor;
+
+			CVector fwd2D(pVeh->GetForward().x, pVeh->GetForward().y, 0.0f);
+			if (fwd2D.MagnitudeSqr() > 0.001f) fwd2D.Normalise(); else fwd2D = CVector(0.0f, 1.0f, 0.0f);
+			CVector right2D(fwd2D.y, -fwd2D.x, 0.0f);
+
+			CVector wakeCenter(jetPos.x - fwd2D.x * 5.5f, jetPos.y - fwd2D.y * 5.5f, waterZ + 0.12f);
+			CParticle::AddParticle(PARTICLE_BOAT_SPLASH, wakeCenter,
+				CVector(0.0f, 0.0f, 0.09f + 0.14f * wakePwr), nil, 0.55f + 0.85f * wakePwr);
+
+			RwRGBA mistCol = { 236, 244, 252, (uint8)(95.0f + 115.0f * wakePwr) };
+			for (int32 s = -1; s <= 1; s += 2) {
+				CVector roosterVel = right2D * ((float)s * (0.16f + 0.22f * wakePwr))
+				                   - fwd2D * 0.12f + CVector(0.0f, 0.0f, 0.06f + 0.10f * wakePwr);
+				CParticle::AddParticle(PARTICLE_STEAM_NY, wakeCenter + right2D * ((float)s * 1.4f),
+					roosterVel, nil, 1.35f + 1.65f * wakePwr, mistCol);
+			}
+		}
+	}
+}
+
+void
+CWingtipVortices::Render(void)
+{
+	if (s_nWingVortexCount[0] < 2 && s_nWingVortexCount[1] < 2)
+		return;
+
+	void *prevZWrite = nil, *prevZTest = nil, *prevVtxAlpha = nil;
+	void *prevFogEnable = nil, *prevSrcBlend = nil, *prevDestBlend = nil;
+	void *prevTexRaster = nil, *prevCullMode = nil;
+	RwRenderStateGet(rwRENDERSTATEZWRITEENABLE, &prevZWrite);
+	RwRenderStateGet(rwRENDERSTATEZTESTENABLE, &prevZTest);
+	RwRenderStateGet(rwRENDERSTATEVERTEXALPHAENABLE, &prevVtxAlpha);
+	RwRenderStateGet(rwRENDERSTATEFOGENABLE, &prevFogEnable);
+	RwRenderStateGet(rwRENDERSTATESRCBLEND, &prevSrcBlend);
+	RwRenderStateGet(rwRENDERSTATEDESTBLEND, &prevDestBlend);
+	RwRenderStateGet(rwRENDERSTATETEXTURERASTER, &prevTexRaster);
+	RwRenderStateGet(rwRENDERSTATECULLMODE, &prevCullMode);
+
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
+	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
+
+	RenderBuffer::ClearRenderBuffer();
+
+	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+	CVector camPos = TheCamera.GetPosition();
+	CVector camRight = TheCamera.GetRight();
+
+	for (int32 side = 0; side < 2; side++) {
+		int32 nPts = s_nWingVortexCount[side];
+		for (int32 k = 0; k + 1 < nPts; k++) {
+			const CVortexNode &n0 = s_aWingVortex[side][k];
+			const CVortexNode &n1 = s_aWingVortex[side][k + 1];
+			if (n0.bBreakBefore)
+				continue;
+
+			float age0 = Clamp((float)(nowMs - n0.spawnMs) / (float)VORTEX_LIFE_MS, 0.0f, 1.0f);
+			float age1 = Clamp((float)(nowMs - n1.spawnMs) / (float)VORTEX_LIFE_MS, 0.0f, 1.0f);
+			float a0 = (1.0f - age0) * (1.0f - age0) * n0.intensity01;
+			float a1 = (1.0f - age1) * (1.0f - age1) * n1.intensity01;
+			if (a0 <= 0.01f && a1 <= 0.01f)
+				continue;
+
+			CVector seg = n0.pos - n1.pos;
+			if (seg.MagnitudeSqr() > SQR(16.0f))
+				continue;
+
+			CVector side0 = CrossProduct(seg, camPos - n0.pos);
+			if (side0.MagnitudeSqr() > 0.0001f) side0.Normalise(); else side0 = camRight;
+
+			float w0 = 0.045f + 0.19f * age0;
+			float w1 = 0.045f + 0.19f * age1;
+			uint8 al0 = (uint8)Clamp(148.0f * a0, 0.0f, 165.0f);
+			uint8 al1 = (uint8)Clamp(148.0f * a1, 0.0f, 165.0f);
+
+			RwImVertexIndex *pIdx = nil;
+			RwIm3DVertex *pVert = nil;
+			RenderBuffer::StartStoring(6, 4, &pIdx, &pVert);
+			SetExhaustVertex(&pVert[0], n0.pos - side0 * w0, 238, 245, 255, al0);
+			SetExhaustVertex(&pVert[1], n0.pos + side0 * w0, 238, 245, 255, al0);
+			SetExhaustVertex(&pVert[2], n1.pos - side0 * w1, 228, 238, 250, al1);
+			SetExhaustVertex(&pVert[3], n1.pos + side0 * w1, 228, 238, 250, al1);
+			pIdx[0] = 0; pIdx[1] = 1; pIdx[2] = 2;
+			pIdx[3] = 1; pIdx[4] = 3; pIdx[5] = 2;
+			RenderBuffer::StopStoring();
+		}
+	}
+
+	RenderBuffer::RenderStuffInBuffer();
+
+	RwRenderStateSet(rwRENDERSTATECULLMODE, prevCullMode);
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, prevTexRaster);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, prevDestBlend);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, prevSrcBlend);
+	RwRenderStateSet(rwRENDERSTATEFOGENABLE, prevFogEnable);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, prevVtxAlpha);
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, prevZTest);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, prevZWrite);
+}
+#endif // ACE_COMBAT_FLIGHT_MODEL
+
+// =============================================================================
+// CAirExplosions - Long-Range Two-Pass Aerial Detonation & Wreckage Choreography
+// =============================================================================
+enum {
+	MAX_AIR_EXPLOSIONS    = 16,
+	AIR_EXP_PUFF_COUNT    = 7,
+	AIR_EXP_DEBRIS_COUNT  = 8,
+	AIR_EXP_DEBRIS_TRAIL  = 9
+};
+
+struct CAirExpPuff
+{
+	CVector offset;
+	CVector driftVel;
+	float   baseRadius;
+	float   rotRad;
+	float   rotSpeed;
+	float   fireDelay01;
+};
+
+struct CAirExpDebris
+{
+	bool    bActive;
+	CVector pos;
+	CVector vel;
+	CVector trail[AIR_EXP_DEBRIS_TRAIL];
+	int32   trailCount;
+	uint32  lifeMs;
+	float   phase;
+};
+
+struct CAirExplosionSlot
+{
+	bool          bActive;
+	CVector       origin;
+	CVector       cloudCenter;
+	CVector       driftVel;
+	CVector       shockRight;
+	CVector       shockFwd;
+	float         scale;
+	uint32        spawnMs;
+	uint32        totalLifeMs;
+	uint32        fireLifeMs;
+	uint32        lastTrailStepMs;
+	uint32        reFlashMs;
+	int32         subBurstsLeft;
+	uint32        nextSubBurstMs;
+	int32         numPuffs;
+	int32         numDebris;
+	CAirExpPuff   puffs[AIR_EXP_PUFF_COUNT];
+	CAirExpDebris debris[AIR_EXP_DEBRIS_COUNT];
+};
+
+static CAirExplosionSlot s_aAirExplosions[MAX_AIR_EXPLOSIONS];
+
+static inline void
+SetTexturedFxVertex(RwIm3DVertex *pVert, const CVector &pos, uint8 r, uint8 g, uint8 b, uint8 a, float u, float v)
+{
+	RwIm3DVertexSetPos(pVert, pos.x, pos.y, pos.z);
+	RwIm3DVertexSetRGBA(pVert, r, g, b, a);
+	RwIm3DVertexSetU(pVert, u);
+	RwIm3DVertexSetV(pVert, v);
+}
+
+// 5-stage aviation-fuel detonation blackbody curve (3800K flash -> 2500K gold -> 1700K boiling orange -> 1050K crimson -> soot)
+static void
+EvalDetonationFireColor(float u, uint8 &outR, uint8 &outG, uint8 &outB, uint8 &outA)
+{
+	u = Clamp(u, 0.0f, 1.0f);
+	if (u < 0.08f) {
+		float k = u / 0.08f;
+		outR = 255;
+		outG = (uint8)(255.0f - 10.0f * k);
+		outB = (uint8)(250.0f - 75.0f * k);
+		outA = 250;
+	} else if (u < 0.36f) {
+		float k = (u - 0.08f) / 0.28f;
+		outR = 255;
+		outG = (uint8)(245.0f - 72.0f * k);
+		outB = (uint8)(175.0f - 140.0f * k);
+		outA = (uint8)(250.0f - 25.0f * k);
+	} else if (u < 0.72f) {
+		float k = (u - 0.36f) / 0.36f;
+		outR = (uint8)(255.0f - 45.0f * k);
+		outG = (uint8)(173.0f - 118.0f * k);
+		outB = (uint8)(35.0f  - 28.0f * k);
+		outA = (uint8)(225.0f - 105.0f * k);
+	} else {
+		float k = (u - 0.72f) / 0.28f;
+		outR = (uint8)(210.0f * (1.0f - 0.70f * k));
+		outG = (uint8)(55.0f  * (1.0f - k));
+		outB = (uint8)(7.0f   * (1.0f - k));
+		outA = (uint8)(120.0f * (1.0f - k) * (1.0f - k));
+	}
+}
+
+static void
+EmitDebrisArcPair(CAirExplosionSlot &ex, const CVector &burstPos, float scale, int32 startIdx, int32 count)
+{
+	for (int32 i = 0; i < count && (startIdx + i) < AIR_EXP_DEBRIS_COUNT; i++) {
+		CAirExpDebris &db = ex.debris[startIdx + i];
+		float az = CGeneral::GetRandomNumberInRange(0.0f, TWOPI);
+		float el = CGeneral::GetRandomNumberInRange(-0.28f, 0.68f);
+		float spd = CGeneral::GetRandomNumberInRange(22.0f, 52.0f) * (0.65f + 0.35f * scale);
+		CVector radial(Cos(az) * Cos(el), Sin(az) * Cos(el), Sin(el));
+
+		db.bActive    = true;
+		db.pos        = burstPos + radial * (1.2f * scale);
+		db.vel        = ex.driftVel * 0.75f + radial * spd;
+		db.trail[0]   = db.pos;
+		db.trailCount = 1;
+		db.lifeMs     = (uint32)(CGeneral::GetRandomNumberInRange(850, 1450) * Clamp(scale, 0.85f, 2.5f));
+		db.phase      = CGeneral::GetRandomNumberInRange(0.0f, 6.28f);
+	}
+}
+
+void
+CAirExplosions::Init(void)
+{
+	for (int32 i = 0; i < MAX_AIR_EXPLOSIONS; i++)
+		s_aAirExplosions[i].bActive = false;
+}
+
+void
+CAirExplosions::Shutdown(void)
+{
+	Init();
+}
+
+void
+CAirExplosions::Spawn(const CVector &pos, const CVector &inheritVelMps, float scale, int32 subBursts)
+{
+	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+	scale = Clamp(scale, 0.75f, 3.60f);
+
+	// Coalesce multi-stage airliner/aircraft chain-explosions within 48m into an active slot's secondary boilover
+	if (scale >= 1.8f) {
+		for (int32 i = 0; i < MAX_AIR_EXPLOSIONS; i++) {
+			CAirExplosionSlot &cur = s_aAirExplosions[i];
+			if (cur.bActive && nowMs >= cur.spawnMs && (nowMs - cur.spawnMs) < 1950u &&
+			    (cur.cloudCenter - pos).MagnitudeSqr() < SQR(48.0f)) {
+				cur.reFlashMs = nowMs;
+				cur.scale = Max(cur.scale, scale);
+				EmitDebrisArcPair(cur, pos, cur.scale, cur.numDebris % (AIR_EXP_DEBRIS_COUNT - 1), 2);
+				return;
+			}
+		}
+	}
+
+	int32 slot = -1;
+	uint32 oldestMs = 0xFFFFFFFF;
+	int32 oldestSlot = 0;
+	for (int32 i = 0; i < MAX_AIR_EXPLOSIONS; i++) {
+		if (!s_aAirExplosions[i].bActive) { slot = i; break; }
+		if (s_aAirExplosions[i].spawnMs < oldestMs) { oldestMs = s_aAirExplosions[i].spawnMs; oldestSlot = i; }
+	}
+	if (slot < 0)
+		slot = oldestSlot;
+
+	CAirExplosionSlot &ex = s_aAirExplosions[slot];
+	ex.bActive         = true;
+	ex.origin          = pos;
+	ex.cloudCenter     = pos;
+	ex.driftVel        = inheritVelMps * ((scale >= 1.8f) ? 0.55f : 0.35f);
+	ex.scale           = scale;
+	ex.spawnMs         = nowMs;
+	ex.reFlashMs       = nowMs;
+	ex.lastTrailStepMs = nowMs;
+	ex.fireLifeMs      = (uint32)(820.0f + 460.0f * scale);
+	ex.totalLifeMs     = (uint32)(2100.0f + 1580.0f * scale);
+	ex.subBurstsLeft   = Clamp(subBursts, 0, 3);
+	ex.nextSubBurstMs  = nowMs + 190;
+
+	// Build shockwave ring plane slightly tilted toward motion/random axis for dynamic 3D perspective
+	CVector ringNormal = inheritVelMps;
+	if (ringNormal.MagnitudeSqr() < 4.0f) {
+		ringNormal = CVector(CGeneral::GetRandomNumberInRange(-0.35f, 0.35f),
+		                     CGeneral::GetRandomNumberInRange(-0.35f, 0.35f), 1.0f);
+	} else {
+		ringNormal.Normalise();
+		ringNormal = ringNormal * 0.42f + CVector(0.0f, 0.0f, 0.90f);
+	}
+	ringNormal.Normalise();
+	ex.shockRight = CrossProduct(ringNormal, (Abs(ringNormal.z) < 0.9f) ? CVector(0.0f, 0.0f, 1.0f) : CVector(1.0f, 0.0f, 0.0f));
+	ex.shockRight.Normalise();
+	ex.shockFwd = CrossProduct(ex.shockRight, ringNormal);
+	ex.shockFwd.Normalise();
+
+	ex.numPuffs = (scale >= 1.8f) ? AIR_EXP_PUFF_COUNT : 5;
+	for (int32 p = 0; p < ex.numPuffs; p++) {
+		CAirExpPuff &pf = ex.puffs[p];
+		if (p == 0) {
+			pf.offset = CVector(0.0f, 0.0f, 0.0f);
+			pf.driftVel = CVector(0.0f, 0.0f, 2.4f);
+			pf.baseRadius = 4.2f * scale;
+			pf.fireDelay01 = 0.0f;
+		} else {
+			float ang = (TWOPI * (float)(p - 1)) / (float)(ex.numPuffs - 1) + CGeneral::GetRandomNumberInRange(-0.35f, 0.35f);
+			float elev = CGeneral::GetRandomNumberInRange(-0.45f, 0.65f);
+			CVector dir(Cos(ang), Sin(ang), elev);
+			dir.Normalise();
+			pf.offset      = dir * (CGeneral::GetRandomNumberInRange(1.2f, 2.8f) * scale);
+			pf.driftVel    = dir * (CGeneral::GetRandomNumberInRange(3.2f, 7.5f) * (0.5f + 0.5f * scale)) + CVector(0.0f, 0.0f, 3.6f);
+			pf.baseRadius  = CGeneral::GetRandomNumberInRange(2.9f, 4.6f) * scale;
+			pf.fireDelay01 = CGeneral::GetRandomNumberInRange(0.0f, 0.14f);
+		}
+		pf.rotRad   = CGeneral::GetRandomNumberInRange(0.0f, TWOPI);
+		pf.rotSpeed = CGeneral::GetRandomNumberInRange(0.55f, 1.35f) * ((p & 1) ? 1.0f : -1.0f);
+	}
+
+	for (int32 d = 0; d < AIR_EXP_DEBRIS_COUNT; d++)
+		ex.debris[d].bActive = false;
+	ex.numDebris = (scale >= 1.8f) ? AIR_EXP_DEBRIS_COUNT : 6;
+	EmitDebrisArcPair(ex, pos, scale, 0, ex.numDebris);
+}
+
+void
+CAirExplosions::Update(void)
+{
+	float dtSec = CTimer::GetTimeStepInSeconds();
+	if (dtSec <= 0.0f)
+		return;
+
+	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+
+	for (int32 i = 0; i < MAX_AIR_EXPLOSIONS; i++) {
+		CAirExplosionSlot &ex = s_aAirExplosions[i];
+		if (!ex.bActive)
+			continue;
+
+		uint32 ageMs = (nowMs >= ex.spawnMs) ? (nowMs - ex.spawnMs) : ex.totalLifeMs;
+		if (ageMs >= ex.totalLifeMs) {
+			ex.bActive = false;
+			continue;
+		}
+
+		// Momentum decay of main fireball/smoke cluster
+		float cloudDrag = expf(-dtSec * 1.35f);
+		ex.driftVel *= cloudDrag;
+		ex.cloudCenter += ex.driftVel * dtSec;
+
+		for (int32 p = 0; p < ex.numPuffs; p++) {
+			CAirExpPuff &pf = ex.puffs[p];
+			pf.driftVel.x *= expf(-dtSec * 1.6f);
+			pf.driftVel.y *= expf(-dtSec * 1.6f);
+			pf.offset += pf.driftVel * dtSec;
+			pf.rotRad += pf.rotSpeed * dtSec;
+		}
+
+		// Secondary fuel/ammo boilover sub-detonations for fighter & airliner kills
+		if (ex.subBurstsLeft > 0 && nowMs >= ex.nextSubBurstMs) {
+			ex.subBurstsLeft--;
+			ex.reFlashMs = nowMs;
+			ex.nextSubBurstMs = nowMs + 260;
+			CVector subPos = ex.cloudCenter + CVector(
+				CGeneral::GetRandomNumberInRange(-3.5f, 3.5f) * ex.scale,
+				CGeneral::GetRandomNumberInRange(-3.5f, 3.5f) * ex.scale,
+				CGeneral::GetRandomNumberInRange(-1.5f, 2.5f) * ex.scale);
+			EmitDebrisArcPair(ex, subPos, ex.scale * 0.85f, (ex.subBurstsLeft * 2) % (AIR_EXP_DEBRIS_COUNT - 1), 2);
+		}
+
+		bool bStepTrail = (nowMs < ex.lastTrailStepMs || (nowMs - ex.lastTrailStepMs) >= 28);
+		if (bStepTrail)
+			ex.lastTrailStepMs = nowMs;
+
+		float dragDebris = expf(-dtSec * 0.92f);
+		float gravStep   = ((ex.scale >= 1.8f) ? 12.8f : 7.5f) * dtSec;
+		for (int32 d = 0; d < AIR_EXP_DEBRIS_COUNT; d++) {
+			CAirExpDebris &db = ex.debris[d];
+			if (!db.bActive)
+				continue;
+			if (ageMs >= db.lifeMs) {
+				db.bActive = false;
+				continue;
+			}
+			db.vel.x *= dragDebris;
+			db.vel.y *= dragDebris;
+			db.vel.z = db.vel.z * expf(-dtSec * 0.45f) - gravStep;
+			db.pos += db.vel * dtSec;
+
+			if (bStepTrail) {
+				for (int32 t = Min(db.trailCount, (int32)AIR_EXP_DEBRIS_TRAIL - 1); t > 0; t--)
+					db.trail[t] = db.trail[t - 1];
+				db.trail[0] = db.pos;
+				if (db.trailCount < AIR_EXP_DEBRIS_TRAIL)
+					db.trailCount++;
+			} else {
+				db.trail[0] = db.pos;
+			}
+		}
+
+		// Long-range 2200m detonation flash coronas + close-range dynamic cockpit illumination
+		uint32 flashAgeMs = (nowMs >= ex.reFlashMs) ? (nowMs - ex.reFlashMs) : 9999;
+		if (flashAgeMs < 220) {
+			float f01 = 1.0f - (float)flashAgeMs / 220.0f;
+			float flashCurve = f01 * f01;
+			uint32 corId = (uint32)(uintptr)&s_aAirExplosions[i] + 710;
+			CCoronas::RegisterCorona(corId, 255, 248, 225, (uint8)(255.0f * flashCurve),
+				ex.cloudCenter, (5.5f + 4.5f * f01) * ex.scale, 2200.0f,
+				CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
+				CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
+			CCoronas::RegisterCorona(corId + 1, 255, 155, 52, (uint8)(195.0f * f01),
+				ex.cloudCenter, (13.0f + 8.0f * (1.0f - f01)) * ex.scale, 2200.0f,
+				CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
+				CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
+
+			CPointLights::AddLight(CPointLights::LIGHT_POINT, ex.cloudCenter, CVector(0.0f, 0.0f, 0.0f),
+				28.0f * ex.scale * f01, 1.0f * f01, 0.76f * f01, 0.34f * f01, CPointLights::FOG_NONE, false);
+		}
+	}
+}
+
+static void
+EmitCameraBillboardQuad(const CVector &center, const CVector &camRight, const CVector &camUp,
+                        float radius, float rotRad, uint8 r, uint8 g, uint8 b, uint8 a)
+{
+	if (a < 3 || radius <= 0.05f)
+		return;
+	float cs = Cos(rotRad), sn = Sin(rotRad);
+	CVector axX = (camRight * cs + camUp * sn) * radius;
+	CVector axY = (-camRight * sn + camUp * cs) * radius;
+
+	RwImVertexIndex *pIdx = nil;
+	RwIm3DVertex *pVert = nil;
+	RenderBuffer::StartStoring(6, 4, &pIdx, &pVert);
+	SetTexturedFxVertex(&pVert[0], center - axX + axY, r, g, b, a, 0.0f, 0.0f);
+	SetTexturedFxVertex(&pVert[1], center + axX + axY, r, g, b, a, 1.0f, 0.0f);
+	SetTexturedFxVertex(&pVert[2], center - axX - axY, r, g, b, a, 0.0f, 1.0f);
+	SetTexturedFxVertex(&pVert[3], center + axX - axY, r, g, b, a, 1.0f, 1.0f);
+	pIdx[0] = 0; pIdx[1] = 1; pIdx[2] = 2;
+	pIdx[3] = 1; pIdx[4] = 3; pIdx[5] = 2;
+	RenderBuffer::StopStoring();
+}
+
+void
+CAirExplosions::Render(void)
+{
+	bool bAny = false;
+	for (int32 i = 0; i < MAX_AIR_EXPLOSIONS; i++) {
+		if (s_aAirExplosions[i].bActive) { bAny = true; break; }
+	}
+	if (!bAny)
+		return;
+
+	void *prevZWrite = nil, *prevZTest = nil, *prevVtxAlpha = nil;
+	void *prevFogEnable = nil, *prevFogColor = nil, *prevSrcBlend = nil;
+	void *prevDestBlend = nil, *prevTexRaster = nil, *prevCullMode = nil;
+	RwRenderStateGet(rwRENDERSTATEZWRITEENABLE, &prevZWrite);
+	RwRenderStateGet(rwRENDERSTATEZTESTENABLE, &prevZTest);
+	RwRenderStateGet(rwRENDERSTATEVERTEXALPHAENABLE, &prevVtxAlpha);
+	RwRenderStateGet(rwRENDERSTATEFOGENABLE, &prevFogEnable);
+	RwRenderStateGet(rwRENDERSTATEFOGCOLOR, &prevFogColor);
+	RwRenderStateGet(rwRENDERSTATESRCBLEND, &prevSrcBlend);
+	RwRenderStateGet(rwRENDERSTATEDESTBLEND, &prevDestBlend);
+	RwRenderStateGet(rwRENDERSTATETEXTURERASTER, &prevTexRaster);
+	RwRenderStateGet(rwRENDERSTATECULLMODE, &prevCullMode);
+
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
+
+	uint32 nowMs     = CTimer::GetTimeInMilliseconds();
+	CVector camPos   = TheCamera.GetPosition();
+	CVector camRight = TheCamera.GetRight();
+	CVector camUp    = TheCamera.GetUp();
+
+	// =========================================================================
+	// PASS 1: Volumetric Dark Smoke Clouds & Parabolic Wreckage Smoke Trails
+	//         (SRCALPHA + INVSRCALPHA, Timecycle sky-fog color)
+	// =========================================================================
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEFOGCOLOR,
+		(void*)(uintptr)RWRGBALONG(CTimeCycle::GetFogRed(), CTimeCycle::GetFogGreen(), CTimeCycle::GetFogBlue(), 255));
+
+	// Pass 1A: Untextured smooth-alpha tapered smoke ribbons behind arcing wreckage
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
+	RenderBuffer::ClearRenderBuffer();
+	for (int32 i = 0; i < MAX_AIR_EXPLOSIONS; i++) {
+		const CAirExplosionSlot &ex = s_aAirExplosions[i];
+		if (!ex.bActive)
+			continue;
+		uint32 ageMs = (nowMs >= ex.spawnMs) ? (nowMs - ex.spawnMs) : ex.totalLifeMs;
+		float camDist = (ex.cloudCenter - camPos).Magnitude();
+		float farBoost = 1.0f + Clamp((camDist - 250.0f) / 1600.0f, 0.0f, 0.85f);
+
+		for (int32 d = 0; d < AIR_EXP_DEBRIS_COUNT; d++) {
+			const CAirExpDebris &db = ex.debris[d];
+			if (!db.bActive || db.trailCount < 2)
+				continue;
+			float lifeLeft = 1.0f - Clamp((float)ageMs / (float)Max(1u, db.lifeMs), 0.0f, 1.0f);
+			int32 nPts = db.trailCount;
+			RwImVertexIndex *pIdx = nil;
+			RwIm3DVertex *pVert = nil;
+			RenderBuffer::StartStoring((nPts - 1) * 6, nPts * 2, &pIdx, &pVert);
+			for (int32 k = 0; k < nPts; k++) {
+				float frac = 1.0f - (float)k / (float)(nPts - 1);
+				CVector segDir = (k + 1 < nPts) ? (db.trail[k] - db.trail[k + 1]) : (db.trail[k - 1] - db.trail[k]);
+				CVector side = CrossProduct(segDir, camPos - db.trail[k]);
+				if (side.MagnitudeSqr() > 0.0001f) side.Normalise(); else side = camRight;
+
+				float halfW = (0.18f + 0.55f * (1.0f - frac)) * (0.55f + 0.45f * ex.scale) * farBoost;
+				uint8 smkR = (uint8)(38.0f + 55.0f * frac * lifeLeft);
+				uint8 smkG = (uint8)(36.0f + 26.0f * frac * lifeLeft);
+				uint8 smkB = 38;
+				uint8 smkA = (uint8)Clamp(175.0f * frac * lifeLeft, 0.0f, 185.0f);
+				SetExhaustVertex(&pVert[k * 2 + 0], db.trail[k] - side * halfW, smkR, smkG, smkB, smkA);
+				SetExhaustVertex(&pVert[k * 2 + 1], db.trail[k] + side * halfW, smkR, smkG, smkB, smkA);
+			}
+			for (int32 k = 0; k < nPts - 1; k++) {
+				int32 v0 = k * 2;
+				pIdx[k * 6 + 0] = v0;     pIdx[k * 6 + 1] = v0 + 1; pIdx[k * 6 + 2] = v0 + 2;
+				pIdx[k * 6 + 3] = v0 + 1; pIdx[k * 6 + 4] = v0 + 3; pIdx[k * 6 + 5] = v0 + 2;
+			}
+			RenderBuffer::StopStoring();
+		}
+	}
+	RenderBuffer::RenderStuffInBuffer();
+
+	// Pass 1B: Alpha-masked gpCloudTex[4] ("cloudmasked") rolling dark smoke puffs with internal fire glow
+	if (gpCloudTex[4]) {
+		RwRenderStateSet(rwRENDERSTATETEXTURERASTER, RwTextureGetRaster(gpCloudTex[4]));
+		RenderBuffer::ClearRenderBuffer();
+		for (int32 i = 0; i < MAX_AIR_EXPLOSIONS; i++) {
+			const CAirExplosionSlot &ex = s_aAirExplosions[i];
+			if (!ex.bActive)
+				continue;
+			uint32 ageMs = (nowMs >= ex.spawnMs) ? (nowMs - ex.spawnMs) : ex.totalLifeMs;
+			float uTotal = Clamp((float)ageMs / (float)Max(1u, ex.totalLifeMs), 0.0f, 1.0f);
+			float camDist = (ex.cloudCenter - camPos).Magnitude();
+			float nearFade = Clamp((camDist - 4.0f) / 14.0f, 0.0f, 1.0f);
+			if (nearFade <= 0.02f)
+				continue;
+			float farBoost = 1.0f + Clamp((camDist - 250.0f) / 1600.0f, 0.0f, 0.85f);
+
+			uint32 flashAgeMs = (nowMs >= ex.reFlashMs) ? (nowMs - ex.reFlashMs) : 9999;
+			float innerGlow = Clamp(1.0f - (float)flashAgeMs / 750.0f, 0.0f, 1.0f);
+
+			float smokeIn  = Clamp((float)ageMs / 160.0f, 0.0f, 1.0f);
+			float smokeOut = 1.0f - Clamp((uTotal - 0.42f) / 0.58f, 0.0f, 1.0f);
+			uint8 smkA = (uint8)Clamp(215.0f * smokeIn * smokeOut * nearFade, 0.0f, 220.0f);
+			uint8 smkR = (uint8)(32.0f + 78.0f * innerGlow);
+			uint8 smkG = (uint8)(33.0f + 34.0f * innerGlow);
+			uint8 smkB = (uint8)(36.0f - 10.0f * innerGlow);
+
+			for (int32 p = 0; p < ex.numPuffs; p++) {
+				const CAirExpPuff &pf = ex.puffs[p];
+				float expand = 0.72f + 1.45f * Sqrt(uTotal);
+				EmitCameraBillboardQuad(ex.cloudCenter + pf.offset, camRight, camUp,
+					pf.baseRadius * expand * farBoost, pf.rotRad, smkR, smkG, smkB, smkA);
+			}
+		}
+		RenderBuffer::RenderStuffInBuffer();
+	}
+
+	// =========================================================================
+	// PASS 2: Additive 3D Shockwave Ring, Boiling Blackbody Fireballs & Sparks
+	//         (SRCALPHA + ONE, black fog)
+	// =========================================================================
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDONE);
+	RwRenderStateSet(rwRENDERSTATEFOGCOLOR, (void*)(uintptr)RWRGBALONG(0, 0, 0, 255));
+
+	// Pass 2A: 3D Condensation Shockwave Ring + Molten Debris Sparks (untextured)
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
+	RenderBuffer::ClearRenderBuffer();
+	static const int32 kRingSegs = 24;
+	for (int32 i = 0; i < MAX_AIR_EXPLOSIONS; i++) {
+		const CAirExplosionSlot &ex = s_aAirExplosions[i];
+		if (!ex.bActive)
+			continue;
+		uint32 ageMs = (nowMs >= ex.spawnMs) ? (nowMs - ex.spawnMs) : ex.totalLifeMs;
+		float camDist = (ex.cloudCenter - camPos).Magnitude();
+		float nearFade = Clamp((camDist - 4.0f) / 14.0f, 0.0f, 1.0f);
+		float farBoost = 1.0f + Clamp((camDist - 250.0f) / 1600.0f, 0.0f, 0.85f);
+
+		// 3D radial-feathered Prandtl-Glauert shockwave ring (0..420ms)
+		if (ageMs < 420 && nearFade > 0.02f) {
+			float uRing = (float)ageMs / 420.0f;
+			float inv   = 1.0f - uRing;
+			float ease  = 1.0f - inv * inv * inv;
+			float midR  = (2.5f + 22.0f * ease) * ex.scale * farBoost;
+			float bandW = (1.1f + 2.6f * uRing) * ex.scale * farBoost;
+			uint8 peakA = (uint8)Clamp(195.0f * inv * inv * nearFade, 0.0f, 210.0f);
+
+			if (peakA >= 4) {
+				RwImVertexIndex *pIdx = nil;
+				RwIm3DVertex *pVert = nil;
+				RenderBuffer::StartStoring(kRingSegs * 12, kRingSegs * 3, &pIdx, &pVert);
+				for (int32 s = 0; s < kRingSegs; s++) {
+					float a = (TWOPI * (float)s) / (float)kRingSegs;
+					CVector radial = ex.shockRight * Cos(a) + ex.shockFwd * Sin(a);
+					SetExhaustVertex(&pVert[s * 3 + 0], ex.origin + radial * Max(0.1f, midR - bandW), 200, 225, 255, 0);
+					SetExhaustVertex(&pVert[s * 3 + 1], ex.origin + radial * midR,                    245, 250, 255, peakA);
+					SetExhaustVertex(&pVert[s * 3 + 2], ex.origin + radial * (midR + bandW),          255, 215, 165, 0);
+				}
+				int32 w = 0;
+				for (int32 s = 0; s < kRingSegs; s++) {
+					int32 nx = (s + 1) % kRingSegs;
+					int32 c0 = s * 3, n0 = nx * 3;
+					pIdx[w++] = c0;     pIdx[w++] = c0 + 1; pIdx[w++] = n0 + 1;
+					pIdx[w++] = c0;     pIdx[w++] = n0 + 1; pIdx[w++] = n0;
+					pIdx[w++] = c0 + 1; pIdx[w++] = c0 + 2; pIdx[w++] = n0 + 2;
+					pIdx[w++] = c0 + 1; pIdx[w++] = n0 + 2; pIdx[w++] = n0 + 1;
+				}
+				RenderBuffer::StopStoring();
+			}
+		}
+
+		// Incandescent molten heads on flying wreckage / shrapnel
+		for (int32 d = 0; d < AIR_EXP_DEBRIS_COUNT; d++) {
+			const CAirExpDebris &db = ex.debris[d];
+			if (!db.bActive)
+				continue;
+			float uDeb = Clamp((float)ageMs / (float)Max(1u, db.lifeMs), 0.0f, 1.0f);
+			float flk  = 0.75f + 0.25f * Sin(db.phase + (float)nowMs * 0.045f);
+			uint8 eR, eG, eB, eA;
+			EvalDetonationFireColor(uDeb * 0.85f, eR, eG, eB, eA);
+			eA = (uint8)(eA * flk);
+			if (eA < 8)
+				continue;
+
+			CVector tailEnd = (db.trailCount >= 2) ? db.trail[1] : (db.pos - db.vel * 0.035f);
+			CVector seg = db.pos - tailEnd;
+			CVector side = CrossProduct(seg, camPos - db.pos);
+			if (side.MagnitudeSqr() > 0.0001f) side.Normalise(); else side = camRight;
+			float sparkW = (0.16f + 0.14f * ex.scale) * farBoost;
+
+			RwImVertexIndex *pIdx = nil;
+			RwIm3DVertex *pVert = nil;
+			RenderBuffer::StartStoring(6, 4, &pIdx, &pVert);
+			SetExhaustVertex(&pVert[0], db.pos  - side * sparkW,        255, 250, 225, eA);
+			SetExhaustVertex(&pVert[1], db.pos  + side * sparkW,        255, 250, 225, eA);
+			SetExhaustVertex(&pVert[2], tailEnd - side * sparkW * 0.3f, eR,  eG,  eB,  0);
+			SetExhaustVertex(&pVert[3], tailEnd + side * sparkW * 0.3f, eR,  eG,  eB,  0);
+			pIdx[0] = 0; pIdx[1] = 1; pIdx[2] = 2;
+			pIdx[3] = 1; pIdx[4] = 3; pIdx[5] = 2;
+			RenderBuffer::StopStoring();
+		}
+	}
+	RenderBuffer::RenderStuffInBuffer();
+
+	// Pass 2B: Boiling Blackbody Fireball Cluster using gpCloudTex[3] ("cloudhilit")
+	RwTexture *pFireTex = gpCloudTex[3] ? gpCloudTex[3] : gpCoronaTexture[0];
+	if (pFireTex) {
+		RwRenderStateSet(rwRENDERSTATETEXTURERASTER, RwTextureGetRaster(pFireTex));
+		RenderBuffer::ClearRenderBuffer();
+		for (int32 i = 0; i < MAX_AIR_EXPLOSIONS; i++) {
+			const CAirExplosionSlot &ex = s_aAirExplosions[i];
+			if (!ex.bActive)
+				continue;
+			uint32 ageMs = (nowMs >= ex.spawnMs) ? (nowMs - ex.spawnMs) : ex.totalLifeMs;
+			uint32 subAgeMs = (nowMs >= ex.reFlashMs) ? (nowMs - ex.reFlashMs) : ageMs;
+			if (ageMs >= ex.fireLifeMs && subAgeMs >= 520)
+				continue;
+
+			float camDist = (ex.cloudCenter - camPos).Magnitude();
+			float nearFade = Clamp((camDist - 4.0f) / 14.0f, 0.0f, 1.0f);
+			if (nearFade <= 0.02f)
+				continue;
+			float farBoost = 1.0f + Clamp((camDist - 250.0f) / 1600.0f, 0.0f, 0.85f);
+
+			float uFire = (float)ageMs / (float)Max(1u, ex.fireLifeMs);
+			if (subAgeMs < ageMs && subAgeMs < 520)
+				uFire = Min(uFire, (float)subAgeMs / 520.0f * 0.78f + 0.10f);
+
+			for (int32 p = 0; p < ex.numPuffs; p++) {
+				const CAirExpPuff &pf = ex.puffs[p];
+				float uLobe = Clamp((uFire - pf.fireDelay01) / (1.0f - pf.fireDelay01), 0.0f, 1.0f);
+				if (uLobe <= 0.0f || uLobe >= 1.0f)
+					continue;
+				uint8 fR, fG, fB, fA;
+				EvalDetonationFireColor(uLobe, fR, fG, fB, fA);
+				fA = (uint8)(fA * nearFade);
+
+				float fireExpand = 0.45f + 0.92f * Sin(Min(1.0f, uLobe * 1.35f) * HALFPI);
+				EmitCameraBillboardQuad(ex.cloudCenter + pf.offset * 0.78f, camRight, camUp,
+					pf.baseRadius * fireExpand * farBoost, -pf.rotRad * 1.25f, fR, fG, fB, fA);
+			}
+		}
+		RenderBuffer::RenderStuffInBuffer();
+	}
+
+	RwRenderStateSet(rwRENDERSTATECULLMODE, prevCullMode);
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, prevTexRaster);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, prevDestBlend);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, prevSrcBlend);
+	RwRenderStateSet(rwRENDERSTATEFOGCOLOR, prevFogColor);
+	RwRenderStateSet(rwRENDERSTATEFOGENABLE, prevFogEnable);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, prevVtxAlpha);
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, prevZTest);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, prevZWrite);
+}

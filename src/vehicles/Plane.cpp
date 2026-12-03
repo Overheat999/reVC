@@ -244,14 +244,14 @@ CPlane::ProcessControl(void)
 					int32 st = s_aAirtrainExplodeStage[m_nPlaneId];
 					if(st == 0){
 						CVector centerPos = GetMatrix() * CVector(0.0f, 0.0f, 0.0f);
-						CExplosion::AddExplosion(nil, FindPlayerPed(), EXPLOSION_HELI, centerPos, 0);
+						CExplosion::AddExplosion(this, FindPlayerPed(), EXPLOSION_HELI, centerPos, 0);
 						SpawnAirtrainExplosionDebris(centerPos, 55);
 					}else{
 						pos.x = ((CGeneral::GetRandomNumber() & 0x3F) - 32) * 0.25f;
 						pos.z = ((CGeneral::GetRandomNumber() & 0x3F) - 32) * 0.15f;
 						pos.y = stageOffsetY[st];
 						pos = GetMatrix() * pos;
-						CExplosion::AddExplosion(nil, FindPlayerPed(), EXPLOSION_HELI, pos, 0);
+						CExplosion::AddExplosion(this, FindPlayerPed(), EXPLOSION_HELI, pos, 0);
 						SpawnAirtrainExplosionDebris(pos, 25);
 						if(st == 1)
 							bRenderScorched = true;
@@ -1118,7 +1118,7 @@ TriggerPlaneHitDestruction(CPlane *plane, int32 poolIdx, const CVector &hitPos)
 			s_aAirtrainHitTimeMs[plane->m_nPlaneId] = CTimer::GetTimeInMilliseconds();
 			s_aAirtrainExplodeStage[plane->m_nPlaneId] = 0;
 		}
-		CExplosion::AddExplosion(nil, FindPlayerPed(), EXPLOSION_HELI, hitPos, 0);
+		CExplosion::AddExplosion(plane, FindPlayerPed(), EXPLOSION_HELI, hitPos, 0);
 		SpawnAirtrainExplosionDebris(hitPos, 35);
 	}
 	if(FindPlayerPed() && FindPlayerPed()->m_pWanted){
@@ -1368,7 +1368,7 @@ CPlane::TestFighterCollision(CVehicle *pFighter)
 					s_aAirtrainHitTimeMs[plane->m_nPlaneId] = CTimer::GetTimeInMilliseconds();
 					s_aAirtrainExplodeStage[plane->m_nPlaneId] = 0;
 				}
-				CExplosion::AddExplosion(nil, FindPlayerPed(), EXPLOSION_HELI, avgPoint, 0);
+				CExplosion::AddExplosion(plane, FindPlayerPed(), EXPLOSION_HELI, avgPoint, 0);
 				SpawnAirtrainExplosionDebris(avgPoint, 45);
 				if(FindPlayerPed() && FindPlayerPed()->m_pWanted){
 					FindPlayerPed()->m_pWanted->RegisterCrime_Immediately(CRIME_DESTROYED_CESSNA,

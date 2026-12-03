@@ -14,6 +14,7 @@
 #include "Particle.h"
 #include "PointLights.h"
 #include "Shadows.h"
+#include "SpecialFX.h"
 #include "Timer.h"
 #include "Vehicle.h"
 #include "WaterLevel.h"
@@ -350,6 +351,20 @@ CExplosion::AddExplosion(CEntity *explodingEntity, CEntity *culprit, eExplosionT
 	if (bDontExplode) {
 		explosion.m_nIteration = 0;
 		return false;
+	}
+
+	{
+		CVehicle *pExpVeh = (explodingEntity && explodingEntity->IsVehicle()) ? (CVehicle*)explodingEntity : nil;
+		bool bIsAircraftKill = pExpVeh && (pExpVeh->IsJetAircraft() || CVehicle::IsFixedWingAircraft(pExpVeh) ||
+			pExpVeh->IsHeli() || (pExpVeh->pHandling && (pExpVeh->pHandling->Flags & HANDLING_IS_HELI)));
+		if (bIsAircraftKill || type == EXPLOSION_HELI || type == EXPLOSION_HELI2) {
+			CVector velMps = pExpVeh ? (((CPhysical*)pExpVeh)->m_vecMoveSpeed * 50.0f) : CVector(0.0f, 0.0f, 0.0f);
+			float airScale = (type == EXPLOSION_HELI2 || (pExpVeh && pExpVeh->GetModelIndex() == MI_AIRTRAIN)) ? 3.25f : 2.35f;
+			CAirExplosions::Spawn(pos, velMps, airScale, (airScale > 3.0f) ? 3 : 2);
+		} else if (type == EXPLOSION_ROCKET &&
+		           (pos.z > 22.0f || Distance(pos, TheCamera.GetPosition()) > 38.0f)) {
+			CAirExplosions::Spawn(pos, CVector(0.0f, 0.0f, 0.0f), 1.0f, 0);
+		}
 	}
 
 	if (explosion.m_fPower != 0.0f && explosion.m_nParticlesExpireTime == 0)
