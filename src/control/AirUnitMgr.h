@@ -60,7 +60,7 @@ struct CAirUnitProfile
 	float m_fAltOffset;
 	uint32 m_nRespawnMs;
 	bool m_bNoRespawn;
-	const char *m_szHudTag;
+	char m_szHudTag[8];
 };
 
 struct CAirUnitSlot
@@ -90,6 +90,10 @@ struct CAirUnitSlot
 	CVector m_vecCustomSpawnPos;
 	CVector m_vecCustomSpawnFwd;
 	bool m_bEventForceDisengage;
+	bool m_bPendingDespawn;
+	int32 m_nSavedVehRef;
+	int32 m_nSavedPilotRef;
+	RwObject *m_pGearHiddenRwObj;
 };
 
 class CAirUnitMgr
@@ -113,6 +117,7 @@ public:
 
 	static bool ProcessManagedBoatFlight(CBoat *pBoat);
 	static bool ProcessManagedFighterFlight(CAutomobile *pJet);
+	static bool IsPendingDespawn(const CVehicle *pVeh);
 	static void SetWantedDogfightEnabled(bool bEnabled);
 	static bool IsWantedDogfightEnabled(void);
 	static void SetAmbientPatrolEnabled(bool bEnabled);

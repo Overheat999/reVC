@@ -281,7 +281,7 @@ public:
 	void  PlayJetFlareDispenseAudio(void);
 	void  StopJetRwrAudio(void);
 	bool  PlayGuardCommsAudio(const char *wavPath, bool allowInterrupt);
-	void  UpdateGuardCommsAudio(bool isPausedOrInvalid, bool rwrPriorityActive);
+	void  UpdateGuardCommsAudio(bool isPaused, bool isInvalid, bool rwrPriorityActive);
 	bool  IsGuardCommsPlaying(void);
 	bool  IsGuardCommsRwrBusy(void);
 	void  StopGuardCommsAudio(void);
@@ -297,7 +297,7 @@ public:
 	inline void PlayJetFlareDispenseAudio(void) {}
 	inline void StopJetRwrAudio(void) {}
 	inline bool PlayGuardCommsAudio(const char *, bool) { return false; }
-	inline void UpdateGuardCommsAudio(bool, bool) {}
+	inline void UpdateGuardCommsAudio(bool, bool, bool) {}
 	inline bool IsGuardCommsPlaying(void) { return false; }
 	inline bool IsGuardCommsRwrBusy(void) { return false; }
 	inline void StopGuardCommsAudio(void) {}

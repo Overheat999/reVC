@@ -345,7 +345,7 @@ ApplyAirspaceSoftBoundary(CVehicle *pVeh)
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 enum {
 	MAX_AIRCRAFT_SPECS = 32,
-	MAX_ACE_RUNTIME_SLOTS = 16
+	MAX_ACE_RUNTIME_SLOTS = 48
 };
 
 struct CAceRuntimeSlot
@@ -954,42 +954,6 @@ CVehicle::GetAircraftSpec(const CVehicle *pVeh)
 }
 
 bool
-CVehicle::IsJetAircraft(const CVehicle *pVeh)
-{
-	if(!pVeh)
-		return false;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
-	const CAircraftSpec *pSpec = GetAircraftSpec(pVeh);
-	if(pSpec)
-		return pSpec->bIsJet;
-#endif
-#ifdef FIGHTER_PLANE
-	int16 mi = pVeh->GetModelIndex();
-	return (mi == MI_FIGHTER || mi == MI_F18);
-#else
-	return false;
-#endif
-}
-
-bool
-CVehicle::IsFixedWingAircraft(const CVehicle *pVeh)
-{
-	if(!pVeh || pVeh->GetStatus() == STATUS_WRECKED || pVeh->bIsDrowning)
-		return false;
-	int16 mi = pVeh->GetModelIndex();
-	if(mi == MI_RCBARON)
-		return false;
-	if(pVeh->m_vehType == VEHICLE_TYPE_HELI ||
-	   (pVeh->m_vehType == VEHICLE_TYPE_CAR && ((CAutomobile*)pVeh)->IsRealHeli()))
-		return false;
-	if(IsJetAircraft(pVeh))
-		return true;
-	if(mi == MI_SKIMMER || mi == MI_DODO || ((CVehicle*)pVeh)->IsRealPlane())
-		return true;
-	return GetAircraftSpec(pVeh) != nil;
-}
-
-bool
 CVehicle::IsAirborneAceCombatVehicle(const CVehicle *pVeh)
 {
 	if(!pVeh)
@@ -1119,8 +1083,9 @@ GetOrAllocAceRuntimeSlot(CVehicle *pVeh, float fDefaultThrottle)
 		return nil;
 
 	uint32 curFrame = CTimer::GetFrameCounter();
+	CVehicle *pPlayerVeh = FindPlayerVehicle();
 	int32 emptyIdx = -1;
-	int32 oldestIdx = 0;
+	int32 oldestIdx = -1;
 	uint32 oldestFrame = 0xFFFFFFFF;
 
 	for(int32 i = 0; i < MAX_ACE_RUNTIME_SLOTS; i++){
@@ -1142,13 +1107,15 @@ GetOrAllocAceRuntimeSlot(CVehicle *pVeh, float fDefaultThrottle)
 		if(s_aAceRuntimeSlots[i].pVeh == nil){
 			if(emptyIdx < 0)
 				emptyIdx = i;
-		}else if(s_aAceRuntimeSlots[i].nLastAccessFrame < oldestFrame){
+		}else if(s_aAceRuntimeSlots[i].pVeh != pPlayerVeh &&
+		         s_aAceRuntimeSlots[i].nLastAccessFrame < oldestFrame){
 			oldestFrame = s_aAceRuntimeSlots[i].nLastAccessFrame;
 			oldestIdx = i;
 		}
 	}
 
-	int32 targetIdx = (emptyIdx >= 0) ? emptyIdx : oldestIdx;
+	int32 fallbackIdx = (s_aAceRuntimeSlots[0].pVeh == pPlayerVeh) ? 1 : 0;
+	int32 targetIdx = (emptyIdx >= 0) ? emptyIdx : ((oldestIdx >= 0) ? oldestIdx : fallbackIdx);
 	SetAceSlotVehicle(s_aAceRuntimeSlots[targetIdx], pVeh);
 	s_aAceRuntimeSlots[targetIdx].fThrottle = fDefaultThrottle;
 	s_aAceRuntimeSlots[targetIdx].fAirbrakeDeploy = 0.0f;
@@ -1466,6 +1433,46 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 #endif
 }
 #endif
+
+bool
+CVehicle::IsJetAircraft(const CVehicle *pVeh)
+{
+	if(!pVeh)
+		return false;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	const CAircraftSpec *pSpec = GetAircraftSpec(pVeh);
+	if(pSpec)
+		return pSpec->bIsJet;
+#endif
+#ifdef FIGHTER_PLANE
+	int16 mi = pVeh->GetModelIndex();
+	return (mi == MI_FIGHTER || mi == MI_F18);
+#else
+	return false;
+#endif
+}
+
+bool
+CVehicle::IsFixedWingAircraft(const CVehicle *pVeh)
+{
+	if(!pVeh || pVeh->GetStatus() == STATUS_WRECKED || pVeh->bIsDrowning)
+		return false;
+	int16 mi = pVeh->GetModelIndex();
+	if(mi == MI_RCBARON)
+		return false;
+	if(pVeh->m_vehType == VEHICLE_TYPE_HELI ||
+	   (pVeh->m_vehType == VEHICLE_TYPE_CAR && pVeh->pHandling != nil && ((CAutomobile*)pVeh)->IsRealHeli()))
+		return false;
+	if(IsJetAircraft(pVeh))
+		return true;
+	if(mi == MI_SKIMMER || mi == MI_DODO || (pVeh->pHandling != nil && ((CVehicle*)pVeh)->IsRealPlane()))
+		return true;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	return GetAircraftSpec(pVeh) != nil;
+#else
+	return false;
+#endif
+}
 
 void
 CVehicle::FlyingControl(eFlightModel flightModel)

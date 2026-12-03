@@ -8,7 +8,9 @@
 #include "Camera.h"
 #include "CarCtrl.h"
 #include "CopPed.h"
+#include "CutsceneMgr.h"
 #include "Directory.h"
+#include "DMAudio.h"
 #include "Font.h"
 #include "General.h"
 #include "Messages.h"
@@ -54,7 +56,7 @@ static bool          s_bWaveCooldownSynced    = false;
 static uint32        s_nLastGlobalEnemyMslMs  = 0;
 static CVector       s_vecSharedPairAnchor(0.0f, 0.0f, 340.0f);
 static CVector       s_vecSharedPairFwd(0.0f, 1.0f, 0.0f);
-static uint32        s_nSharedPairAnchorFrame = 0;
+static uint32        s_nSharedPairAnchorMs = 0;
 
 enum eGuardCommsPool
 {
@@ -175,11 +177,13 @@ PickRandomGuardClipIndex(eGuardCommsPool pool)
 	if(nMatches <= 0)
 		return -1;
 	int32 lastIdx = s_aGuardLastIdx[(int32)pool];
-	int32 slot = Clamp((int32)CGeneral::GetRandomNumberInRange(0, nMatches), 0, nMatches - 1);
+	int32 rawIdx = CGeneral::GetRandomNumberInRange(0, nMatches);
+	int32 slot = Clamp(rawIdx, 0, nMatches - 1);
 	int32 pick = matches[slot];
 	if(nMatches > 1 && pick == lastIdx){
 		for(int32 retry = 0; retry < 4 && pick == lastIdx; retry++){
-			slot = Clamp((int32)CGeneral::GetRandomNumberInRange(0, nMatches), 0, nMatches - 1);
+			rawIdx = CGeneral::GetRandomNumberInRange(0, nMatches);
+			slot = Clamp(rawIdx, 0, nMatches - 1);
 			pick = matches[slot];
 		}
 		if(pick == lastIdx){
@@ -298,6 +302,14 @@ static int32 s_nLoopPathNodes = 0;
 static float s_fLoopPathTotalLen = 0.0f;
 
 static void
+SetProfileHudTag(CAirUnitProfile &profile, const char *szTag)
+{
+	memset(profile.m_szHudTag, 0, sizeof(profile.m_szHudTag));
+	const char *src = (szTag && szTag[0] != '\0') ? szTag : "AIR";
+	strncpy(profile.m_szHudTag, src, sizeof(profile.m_szHudTag) - 1);
+}
+
+static void
 ConfigureDefaultSlots(CAirUnitSlot *aSlots)
 {
 	for(int32 i = 0; i < MAX_AIR_UNITS; i++){
@@ -313,7 +325,7 @@ ConfigureDefaultSlots(CAirUnitSlot *aSlots)
 		aSlots[i].m_profile.m_fAltOffset = 40.0f;
 		aSlots[i].m_profile.m_nRespawnMs = 120000;
 		aSlots[i].m_profile.m_bNoRespawn = false;
-		aSlots[i].m_profile.m_szHudTag = "TGT";
+		SetProfileHudTag(aSlots[i].m_profile, "TGT");
 	}
 
 	// Slot 0: Permanent ambient two-island patrol MI_SKIMMER
@@ -328,7 +340,7 @@ ConfigureDefaultSlots(CAirUnitSlot *aSlots)
 	aSlots[0].m_profile.m_fAltOffset = AIR_UNIT_SKIMMER_ALT_OFFSET;
 	aSlots[0].m_profile.m_nRespawnMs = AIR_UNIT_SKIMMER_RESPAWN_MS;
 	aSlots[0].m_profile.m_bNoRespawn = false;
-	aSlots[0].m_profile.m_szHudTag = "SKM";
+	SetProfileHudTag(aSlots[0].m_profile, "SKM");
 	aSlots[0].m_nWingIndex = 0;
 
 	// Slots 1..2: 6-Star dual F/A-18 interceptor pair (woken by UpdateWantedF18Director)
@@ -346,7 +358,7 @@ ConfigureDefaultSlots(CAirUnitSlot *aSlots)
 		aSlots[s].m_profile.m_fAltOffset = 320.0f;
 		aSlots[s].m_profile.m_nRespawnMs = ACE_F18_SINGLE_RESPAWN_MS;
 		aSlots[s].m_profile.m_bNoRespawn = false;
-		aSlots[s].m_profile.m_szHudTag = "F18";
+		SetProfileHudTag(aSlots[s].m_profile, "F18");
 		aSlots[s].m_nWingIndex = s - 1;
 	}
 #endif
@@ -395,6 +407,10 @@ CAirUnitMgr::ResetSlotRuntime(CAirUnitSlot &slot)
 	slot.m_vecCustomSpawnPos = CVector(0.0f, 0.0f, 0.0f);
 	slot.m_vecCustomSpawnFwd = CVector(0.0f, 1.0f, 0.0f);
 	slot.m_bEventForceDisengage = false;
+	slot.m_bPendingDespawn = false;
+	slot.m_nSavedVehRef = -1;
+	slot.m_nSavedPilotRef = -1;
+	slot.m_pGearHiddenRwObj = nil;
 }
 
 void
@@ -406,6 +422,9 @@ CAirUnitMgr::CleanupSlotEntities(CAirUnitSlot &slot)
 	bool bPilotValid = (pPilot != nil && pPilot->IsPointerValid());
 	SetAirUnitEntityRef(slot.m_pVehicle, (CVehicle*)nil);
 	SetAirUnitEntityRef(slot.m_pPilot, (CPed*)nil);
+	slot.m_nSavedVehRef = -1;
+	slot.m_nSavedPilotRef = -1;
+	slot.m_pGearHiddenRwObj = nil;
 
 	if(bPilotValid){
 		if(bVehValid && pVeh->pDriver == pPilot)
@@ -578,8 +597,9 @@ ComputeF18PairSpawnTransform(int32 wingIdx, CVector &outPos, CVector &outFwd)
 	CVehicle *pPlayerVeh = FindPlayerVehicle();
 	CVector playerPos = pPlayerVeh ? pPlayerVeh->GetPosition() : FindPlayerCoors();
 
-	if(s_nSharedPairAnchorFrame != CTimer::GetFrameCounter()){
-		s_nSharedPairAnchorFrame = CTimer::GetFrameCounter();
+	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+	if(s_nSharedPairAnchorMs == 0 || nowMs < s_nSharedPairAnchorMs || (nowMs - s_nSharedPairAnchorMs) > 1500u){
+		s_nSharedPairAnchorMs = nowMs;
 
 		CVector baxterPos(ACE_FORT_BAXTER_X, ACE_FORT_BAXTER_Y, 0.0f);
 		CVector baxterToPlayer = playerPos - baxterPos;
@@ -657,29 +677,30 @@ UpdateWantedF18Director(CAirUnitSlot *aSlots, uint32 nowMs, float dtSec)
 
 	bool bValidPlayerAlive = (pPlayer && pPlayer->GetPedState() != PED_DEAD && pPlayer->GetPedState() != PED_ARRESTED);
 	bool bInFixedWing = bValidPlayerAlive && pPlayerVeh && CVehicle::IsFixedWingAircraft(pPlayerVeh);
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	bool bHasAceSpec = (pPlayerVeh && CVehicle::GetAircraftSpec(pPlayerVeh) != nil);
 	bool bAirborneNow = bInFixedWing &&
-		(CVehicle::IsAirborneAceCombatVehicle(pPlayerVeh) || pPlayerVeh->GetPosition().z > 24.0f);
+		(bHasAceSpec ? CVehicle::IsAirborneAceCombatVehicle(pPlayerVeh) : (pPlayerVeh->GetPosition().z > 24.0f));
+#else
+	bool bAirborneNow = bInFixedWing && (pPlayerVeh->GetPosition().z > 24.0f);
+#endif
 
-	if(!s_bWantedDogfightEnabled){
+	if(!s_bWantedDogfightEnabled || wantedLv < 6 || !bValidPlayerAlive){
+		if(s_bScrambleEngaged)
+			ResetGuardCommsState(true);
 		s_bScrambleEngaged = false;
 		s_nAirborneQualifiedMs = 0;
+	}else if(bAirborneNow){
+		s_nLastFixedWingActiveMs = nowMs;
+		s_nAirborneQualifiedMs += (uint32)(dtSec * 1000.0f + 0.5f);
+		if(s_nAirborneQualifiedMs >= ACE_F18_AIRBORNE_ARM_MS)
+			s_bScrambleEngaged = true;
 	}else{
-		if(wantedLv < 6 || !bValidPlayerAlive){
+		s_nAirborneQualifiedMs = 0;
+		if(s_bScrambleEngaged &&
+		   nowMs >= s_nLastFixedWingActiveMs &&
+		   (nowMs - s_nLastFixedWingActiveMs > ACE_F18_TOUCHDOWN_GRACE_MS)){
 			s_bScrambleEngaged = false;
-			s_nAirborneQualifiedMs = 0;
-		}else if(bInFixedWing){
-			s_nLastFixedWingActiveMs = nowMs;
-			if(bAirborneNow){
-				s_nAirborneQualifiedMs += (uint32)(dtSec * 1000.0f + 0.5f);
-				if(s_nAirborneQualifiedMs >= ACE_F18_AIRBORNE_ARM_MS)
-					s_bScrambleEngaged = true;
-			}else if(!s_bScrambleEngaged){
-				s_nAirborneQualifiedMs = 0;
-			}
-		}else{
-			s_nAirborneQualifiedMs = 0;
-			if(s_bScrambleEngaged && (nowMs - s_nLastFixedWingActiveMs > ACE_F18_TOUCHDOWN_GRACE_MS))
-				s_bScrambleEngaged = false;
 		}
 	}
 
@@ -790,15 +811,21 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 
 	bool bPilotLoaded = false;
 	if(pilotModel == MI_SPECIAL21){
-		uint32 fsfaOff = 0, fsfaSz = 0;
-		if(CStreaming::ms_pExtraObjectsDir && CStreaming::ms_pExtraObjectsDir->FindItem("FSfa", fsfaOff, fsfaSz)){
-			CBaseModelInfo *pSpecMi = CModelInfo::GetModelInfo(MI_SPECIAL21);
-			bool bNameReady = (pSpecMi && !CGeneral::faststricmp(pSpecMi->GetModelName(), "FSfa"));
-			if(bNameReady && CStreaming::HasModelLoaded(MI_SPECIAL21)){
+		static int8 s_nFsfaInDir = -1;
+		if(s_nFsfaInDir < 0){
+			uint32 fsfaOff = 0, fsfaSz = 0;
+			s_nFsfaInDir = (CStreaming::ms_pExtraObjectsDir &&
+			                CStreaming::ms_pExtraObjectsDir->FindItem("FSfa", fsfaOff, fsfaSz)) ? 1 : 0;
+		}
+		CBaseModelInfo *pSpecMi = CModelInfo::GetModelInfo(MI_SPECIAL21);
+		bool bSlotOwnedByOther = (pSpecMi && pSpecMi->GetModelName()[0] != '\0' &&
+		                          CGeneral::faststricmp(pSpecMi->GetModelName(), "FSfa") != 0 &&
+		                          pSpecMi->GetNumRefs() > 0);
+		if(s_nFsfaInDir == 1 && !CCutsceneMgr::IsRunning() && !bSlotOwnedByOther){
+			if(pSpecMi && !CGeneral::faststricmp(pSpecMi->GetModelName(), "FSfa") && CStreaming::HasModelLoaded(MI_SPECIAL21))
 				bPilotLoaded = true;
-			}else{
+			else
 				CStreaming::RequestSpecialModel(MI_SPECIAL21, "FSfa", 0);
-			}
 		}else{
 			pilotModel = MI_SWAT;
 			bPilotLoaded = CStreaming::HasModelLoaded(pilotModel);
@@ -873,7 +900,9 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 			return false;
 		pAuto->m_nDoorLock = CARLOCK_LOCKED;
 		HideAiF18LandingGear(pAuto);
+#ifdef ACE_COMBAT_FLIGHT_MODEL
 		CVehicle::SetAceCombatThrottle(pAuto, 0.92f);
+#endif
 		pVeh = pAuto;
 	}else{
 		return false;
@@ -897,10 +926,7 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	pVeh->GetMatrix().UpdateRW();
 	pVeh->UpdateRwFrame();
 	CWorld::Add(pVeh);
-	// Register with CCarCtrl vehicle accounting: ~CVehicle calls
-	// UpdateCarCount(this, true) and would decrement NumMissionCars on every
-	// cleanup/hijack, so we must increment once here to keep the ledger balanced.
-	CCarCtrl::UpdateCarCount(pVeh, false);
+	// Note: CVehicle::CVehicle(MISSION_VEHICLE) already incremented NumMissionCars once.
 
 	ePedType pedTypeToSpawn = (ePedType)slot.m_profile.m_nPilotPedType;
 	int32 addPedArg = pilotModel;
@@ -939,6 +965,9 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 
 	SetAirUnitEntityRef(slot.m_pVehicle, pVeh);
 	SetAirUnitEntityRef(slot.m_pPilot, pPilot);
+	slot.m_nSavedVehRef = CPools::GetVehicleRef(pVeh);
+	slot.m_nSavedPilotRef = CPools::GetPedRef(pPilot);
+	slot.m_pGearHiddenRwObj = bIsFighterJet ? pVeh->m_rwObject : nil;
 	slot.m_fPathDist = startPathDist;
 	slot.m_nCurPathNode = nodeHint;
 	slot.m_fCurrentBank = 0.0f;
@@ -950,7 +979,8 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	slot.m_eTactic = AI_TAC_INTERCEPT;
 	slot.m_nTacticEndMs = nowSpawnMs + 2500;
 	slot.m_fLockOnPlayerSec = 0.0f;
-	slot.m_nLastMissileFireMs = (nowSpawnMs > 5000u) ? (nowSpawnMs - 5000u + (uint32)(slot.m_nWingIndex * 2200)) : 0u;
+	uint32 initBackoff = (uint32)Min(5000, Max(0, 5000 - slot.m_nWingIndex * 1500));
+	slot.m_nLastMissileFireMs = (nowSpawnMs > initBackoff) ? (nowSpawnMs - initBackoff) : 1u;
 	slot.m_nLastFlareMs = 0;
 	slot.m_nAiFlarePairsLeft = 0;
 	slot.m_nNextAiFlareMs = 0;
@@ -989,7 +1019,7 @@ CAirUnitMgr::Init(void)
 	s_bScrambleEngaged = false;
 	s_bWaveCooldownSynced = false;
 	s_nLastGlobalEnemyMslMs = 0;
-	s_nSharedPairAnchorFrame = 0;
+	s_nSharedPairAnchorMs = 0;
 	ResetGuardCommsState(false);
 	s_bInitialised = true;
 }
@@ -1040,7 +1070,8 @@ CAirUnitMgr::SpawnEventFighter(int32 vehModelId, eFighterAiDifficulty diff, int3
 	const char *szHudTag, int32 pilotModelId, uint32 respawnMs,
 	const CVector *pSpawnPos, const CVector *pSpawnFwd)
 {
-	if(!s_bInitialised || vehModelId < 0)
+	if(!s_bInitialised || vehModelId < 0 || vehModelId >= MODELINFOSIZE ||
+	   !CModelInfo::GetModelInfo(vehModelId) || !CModelInfo::IsCarModel(vehModelId))
 		return -1;
 	for(int32 s = AIR_EVENT_SLOT_BEGIN; s < MAX_AIR_UNITS; s++){
 		CAirUnitSlot &slot = s_aSlots[s];
@@ -1058,14 +1089,13 @@ CAirUnitMgr::SpawnEventFighter(int32 vehModelId, eFighterAiDifficulty diff, int3
 		slot.m_profile.m_fAltOffset = 320.0f;
 		slot.m_profile.m_nRespawnMs = respawnMs;
 		slot.m_profile.m_bNoRespawn = bNoRespawn;
-		slot.m_profile.m_szHudTag = szHudTag ? szHudTag : "FTR";
+		SetProfileHudTag(slot.m_profile, szHudTag ? szHudTag : "FTR");
 		slot.m_nWingIndex = Max(0, wingIdx);
 		ResetSlotRuntime(slot);
 		if(pSpawnPos){
 			slot.m_bHasCustomSpawn = true;
 			slot.m_vecCustomSpawnPos = *pSpawnPos;
-			if(pSpawnFwd)
-				slot.m_vecCustomSpawnFwd = *pSpawnFwd;
+			slot.m_vecCustomSpawnFwd = pSpawnFwd ? *pSpawnFwd : CVector(0.0f, 0.0f, 0.0f);
 		}
 		slot.m_eState = AIRSLOT_REQUESTING;
 		return s;
@@ -1089,7 +1119,7 @@ CAirUnitMgr::ClearEventFighters(bool bImmediate)
 			slot.m_eState = AIRSLOT_EMPTY;
 			slot.m_nRespawnReadyMs = 0;
 			slot.m_bEventForceDisengage = false;
-		}else{
+		}else if(!slot.m_bEventForceDisengage){
 			slot.m_profile.m_bNoRespawn = true;
 			slot.m_bEventForceDisengage = true;
 			slot.m_eTactic = AI_TAC_DISENGAGE;
@@ -1148,6 +1178,32 @@ CAirUnitMgr::Update(void)
 			break;
 
 		case AIRSLOT_ACTIVE: {
+			if(slot.m_bPendingDespawn){
+				CleanupSlotEntities(slot);
+				if(slot.m_profile.m_bNoRespawn || slot.m_bEventForceDisengage)
+					slot.m_bConfigured = false;
+				slot.m_bEventForceDisengage = false;
+				slot.m_bPendingDespawn = false;
+				slot.m_eState = AIRSLOT_EMPTY;
+				break;
+			}
+			// Rebind managed vehicle & pilot after instant replay pool restore
+			if((!slot.m_pVehicle || !IsVehiclePointerValid(slot.m_pVehicle)) && slot.m_nSavedVehRef != -1){
+				CVehicle *pReboundVeh = CPools::GetVehicle(slot.m_nSavedVehRef);
+				if(pReboundVeh && pReboundVeh->GetModelIndex() == slot.m_profile.m_nVehModelId){
+					SetAirUnitEntityRef(slot.m_pVehicle, pReboundVeh);
+					if(IsFighterJetRole(slot.m_profile.m_eRole)){
+						HideAiF18LandingGear((CAutomobile*)pReboundVeh);
+						slot.m_pGearHiddenRwObj = pReboundVeh->m_rwObject;
+					}
+					CPed *pReboundPilot = (slot.m_nSavedPilotRef != -1) ? CPools::GetPed(slot.m_nSavedPilotRef) : pReboundVeh->pDriver;
+					if(pReboundPilot && pReboundPilot->IsPointerValid())
+						SetAirUnitEntityRef(slot.m_pPilot, pReboundPilot);
+				}else{
+					slot.m_nSavedVehRef = -1;
+					slot.m_nSavedPilotRef = -1;
+				}
+			}
 			if(!slot.m_pVehicle || !IsVehiclePointerValid(slot.m_pVehicle)){
 				SetAirUnitEntityRef(slot.m_pVehicle, (CVehicle*)nil);
 				CleanupSlotEntities(slot);
@@ -1173,6 +1229,9 @@ CAirUnitMgr::Update(void)
 					slot.m_pPilot->CharCreatedBy = RANDOM_CHAR;
 				SetAirUnitEntityRef(slot.m_pVehicle, (CVehicle*)nil);
 				SetAirUnitEntityRef(slot.m_pPilot, (CPed*)nil);
+				slot.m_nSavedVehRef = -1;
+				slot.m_nSavedPilotRef = -1;
+				slot.m_pGearHiddenRwObj = nil;
 				slot.m_eState = AIRSLOT_COOLDOWN;
 				slot.m_nRespawnReadyMs = now + slot.m_profile.m_nRespawnMs;
 				break;
@@ -1398,10 +1457,13 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 	if(dtSec <= 0.0f)
 		return true;
 
-	HideAiF18LandingGear(pJet);
+	if(pJet->m_rwObject && pJet->m_rwObject != pSlot->m_pGearHiddenRwObj){
+		HideAiF18LandingGear(pJet);
+		pSlot->m_pGearHiddenRwObj = pJet->m_rwObject;
+	}
 
 	const CFighterDifficultyTuning &cfg = GetFighterDifficultyTuning(pSlot->m_profile.m_eAiDifficulty);
-	bool bCrippled = (pJet->m_fHealth < 250.0f);
+	bool bCrippled = (pJet->m_fHealth < 250.0f || pJet->m_nBombTimer != 0);
 	uint32 nowMs = CTimer::GetTimeInMilliseconds();
 
 	CVehicle *pPlayerVeh = FindPlayerVehicle();
@@ -1424,17 +1486,16 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 		float camDistSq = (myPos - TheCamera.GetPosition()).MagnitudeSqr();
 		bool bBehindCam = DotProduct(myPos - TheCamera.GetPosition(), TheCamera.GetForward()) < 0.0f;
 		if(camDistSq > SQR(1850.0f) || (bBehindCam && camDistSq > SQR(850.0f)) || nowMs >= pSlot->m_nTacticEndMs){
-			CleanupSlotEntities(*pSlot);
-			if(pSlot->m_profile.m_bNoRespawn || pSlot->m_bEventForceDisengage)
-				pSlot->m_bConfigured = false;
-			pSlot->m_bEventForceDisengage = false;
-			pSlot->m_eState = AIRSLOT_EMPTY;
+			pSlot->m_bPendingDespawn = true;
 			return true;
 		}
 	}
 
-	bool bThreatened = CFighterMissiles::IsTargetThreatenedByPlayer(pJet);
-	if(pSlot->m_eTactic != AI_TAC_DISENGAGE && bThreatened && pSlot->m_eTactic != AI_TAC_EVADE){
+	bool bThreatened = false;
+#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+	bThreatened = CFighterMissiles::IsTargetThreatenedByPlayer(pJet);
+#endif
+	if(pSlot->m_eTactic != AI_TAC_DISENGAGE && !bCrippled && bThreatened && pSlot->m_eTactic != AI_TAC_EVADE){
 		pSlot->m_eTactic = AI_TAC_EVADE;
 		pSlot->m_nTacticEndMs = nowMs + (uint32)CGeneral::GetRandomNumberInRange((int32)cfg.evadeMinMs, (int32)cfg.evadeMaxMs);
 		pSlot->m_nEvadeSign = -pSlot->m_nEvadeSign;
@@ -1447,11 +1508,13 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 		}
 	}
 
-	if(pSlot->m_nAiFlarePairsLeft > 0 && nowMs >= pSlot->m_nNextAiFlareMs){
+#ifdef FIGHTER_MISSILES
+	if(!bCrippled && pSlot->m_nAiFlarePairsLeft > 0 && nowMs >= pSlot->m_nNextAiFlareMs){
 		CFighterFlares::SpawnAiBurst(pJet);
 		pSlot->m_nAiFlarePairsLeft--;
 		pSlot->m_nNextAiFlareMs = nowMs + 280;
 	}
+#endif
 
 	if(pSlot->m_eTactic != AI_TAC_DISENGAGE){
 		if(pSlot->m_eTactic == AI_TAC_EVADE){
@@ -1545,7 +1608,11 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 
 	if(bCrippled){
 		targetMps *= 0.85f;
-		aiThrottle = Min(aiThrottle, 0.65f);
+		aiThrottle = Min(aiThrottle, 0.55f);
+		pSlot->m_fBurnPitchOffset = Min(pSlot->m_fBurnPitchOffset + dtSec * 0.42f, 0.60f);
+		desiredDir.z -= pSlot->m_fBurnPitchOffset;
+	}else{
+		pSlot->m_fBurnPitchOffset = 0.0f;
 	}
 
 	if(desiredDir.MagnitudeSqr() > 0.001f)
@@ -1621,12 +1688,16 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 
 	// 95m hard floor terrain/sea avoidance
 	float waterZ = 0.0f, floorZ = 0.0f;
-	if(Abs(myPos.x) < 2000.0f && Abs(myPos.y) < 2000.0f)
-		floorZ = Max(0.0f, CWorld::FindGroundZForCoord(myPos.x + myFwd.x * 90.0f, myPos.y + myFwd.y * 90.0f));
-	else if(CWaterLevel::GetOpenSeaLevelNoWaves(myPos.x, myPos.y, myPos.z, &waterZ))
+	float probeX = myPos.x + myFwd.x * 90.0f;
+	float probeY = myPos.y + myFwd.y * 90.0f;
+	if(probeX > WORLD_MIN_X && probeX < WORLD_MAX_X && probeY > WORLD_MIN_Y && probeY < WORLD_MAX_Y){
+		float gz = CWorld::FindGroundZForCoord(probeX, probeY);
+		floorZ = Max(0.0f, gz);
+	}else if(CWaterLevel::GetOpenSeaLevelNoWaves(myPos.x, myPos.y, myPos.z, &waterZ)){
 		floorZ = waterZ;
+	}
 
-	if(myPos.z < floorZ + 95.0f){
+	if(!bCrippled && myPos.z < floorZ + 95.0f){
 		float pullUp = Clamp((floorZ + 95.0f - myPos.z) / 55.0f, 0.0f, 1.0f);
 		desiredDir = desiredDir * (1.0f - pullUp) + CVector(myFwd.x * 0.5f, myFwd.y * 0.5f, 0.85f) * pullUp;
 		desiredDir.Normalise();
@@ -1652,7 +1723,10 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 
 	CVector turnCross = CrossProduct(myFwd, desiredDir);
 	float desiredBank = Clamp(turnCross.z * 2.9f, -1.28f, 1.28f);
-	pSlot->m_fCurrentBank += (desiredBank - pSlot->m_fCurrentBank) * Min(1.0f, dtSec * 4.2f);
+	if(bCrippled)
+		pSlot->m_fCurrentBank += dtSec * 2.8f * (float)pSlot->m_nEvadeSign;
+	else
+		pSlot->m_fCurrentBank += (desiredBank - pSlot->m_fCurrentBank) * Min(1.0f, dtSec * 4.2f);
 
 	CVector flatRight = CrossProduct(newFwd, CVector(0.0f, 0.0f, 1.0f));
 	if(flatRight.MagnitudeSqr() > 0.0001f) flatRight.Normalise(); else flatRight = CVector(1.0f, 0.0f, 0.0f);
@@ -1674,7 +1748,9 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 	pJet->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 	pJet->bEngineOn = true;
 	pJet->bIsInSafePosition = true;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
 	CVehicle::SetAceCombatThrottle(pJet, aiThrottle);
+#endif
 
 	pJet->bHasContacted = false;
 	pJet->bWasPostponed = false;
@@ -1697,7 +1773,13 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 	}
 
 	// Radar lock + IR/Radar missile launch (enemy cannon disabled on all difficulties)
-	bool bInLockWindow = !bCrippled && bPlayerFixedWing && pSlot->m_eTactic == AI_TAC_ATTACK &&
+#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	bool bPlayerAirborneOrFast = (pPlayerVeh && (CVehicle::IsAirborneAceCombatVehicle(pPlayerVeh) || playerSpeedMps > 18.0f));
+#else
+	bool bPlayerAirborneOrFast = (pPlayerVeh && (pPlayerVeh->GetPosition().z > 24.0f || playerSpeedMps > 18.0f));
+#endif
+	bool bInLockWindow = !bCrippled && bPlayerFixedWing && bPlayerAirborneOrFast && pSlot->m_eTactic == AI_TAC_ATTACK &&
 		distToPlayer >= cfg.fireMinDist && distToPlayer <= cfg.fireMaxDist;
 	if(bInLockWindow){
 		float aimDot = DotProduct(newFwd, dirToPlayer);
@@ -1707,27 +1789,33 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 			float lockProg = Clamp(pSlot->m_fLockOnPlayerSec / Max(cfg.lockTimeSec, 0.1f), 0.0f, 1.0f);
 			CFighterRWR::NotifyEnemyRadarLock(pJet, lockProg);
 
-			bool bUnitReady = (pSlot->m_nLastMissileFireMs == 0 || nowMs - pSlot->m_nLastMissileFireMs >= cfg.missileCooldownMs);
-			bool bPairStaggerReady = (s_nLastGlobalEnemyMslMs == 0 || nowMs - s_nLastGlobalEnemyMslMs >= cfg.globalStaggerMs);
+			bool bUnitReady = (pSlot->m_nLastMissileFireMs == 0 ||
+				(nowMs >= pSlot->m_nLastMissileFireMs && nowMs - pSlot->m_nLastMissileFireMs >= cfg.missileCooldownMs));
+			bool bPairStaggerReady = (s_nLastGlobalEnemyMslMs == 0 ||
+				(nowMs >= s_nLastGlobalEnemyMslMs && nowMs - s_nLastGlobalEnemyMslMs >= cfg.globalStaggerMs));
 			if(pSlot->m_fLockOnPlayerSec >= cfg.lockTimeSec && bUnitReady && bPairStaggerReady){
-				const CAircraftSpec *pF18Spec = CVehicle::GetAircraftSpec(pJet);
-				int32 pylonSide = ((int32)(nowMs / 1000) + pSlot->m_nWingIndex) & 1;
 				CMatrix mslMat = pJet->GetMatrix();
 				RpAtomic *pMslAtom = nil;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+				const CAircraftSpec *pF18Spec = CVehicle::GetAircraftSpec(pJet);
+				int32 pylonSide = ((int32)(nowMs / 1000) + pSlot->m_nWingIndex) & 1;
 				if(pF18Spec){
 					int32 nodeIdx = (int32)pF18Spec->aPylonNodes[pylonSide];
 					RwFrame *pWingNode = (nodeIdx >= 0 && nodeIdx < NUM_CAR_NODES) ? pJet->m_aCarNodes[nodeIdx] : nil;
-					if(pWingNode){
+					if(pWingNode)
 						RwFrameForAllObjects(pWingNode, GetFirstAtomicObjectCB, &pMslAtom);
+					if(pWingNode && pMslAtom)
 						mslMat = CMatrix(RwFrameGetLTM(pWingNode));
-					}else{
+					else
 						mslMat.GetPosition() = pJet->GetMatrix() * pF18Spec->aPylonOffsets[pylonSide];
-					}
 				}
+#endif
 				mslMat.GetPosition() += newFwd * 1.6f;
 				float fwdUnits = DotProduct(pJet->m_vecMoveSpeed, newFwd);
 				CFighterMissiles::Spawn(pMslAtom, mslMat, newFwd, fwdUnits, pJet, pSlot->m_pPilot,
 					pPlayerVeh, cfg.missileSpeed, cfg.missileTurnDegS, cfg.missileFovDeg);
+				if(pJet->m_audioEntityId >= 0)
+					DMAudio.PlayOneShot(pJet->m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 1.0f);
 				pSlot->m_nLastMissileFireMs = nowMs;
 				s_nLastGlobalEnemyMslMs = nowMs;
 				pSlot->m_fLockOnPlayerSec = 0.0f;
@@ -1740,6 +1828,12 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 	}else{
 		pSlot->m_fLockOnPlayerSec = Max(0.0f, pSlot->m_fLockOnPlayerSec - dtSec * 1.8f);
 	}
+#else
+	(void)bPlayerFixedWing;
+	(void)playerSpeedMps;
+	(void)dirToPlayer;
+	(void)bCrippled;
+#endif
 
 	return true;
 }
@@ -1759,6 +1853,13 @@ CAirUnitMgr::GetRenderableAirUnit(int32 slotIdx)
 		return nil;
 
 	return pVeh;
+}
+
+bool
+CAirUnitMgr::IsPendingDespawn(const CVehicle *pVeh)
+{
+	CAirUnitSlot *pSlot = FindSlotByVehicle(pVeh);
+	return pSlot && pSlot->m_bPendingDespawn;
 }
 
 bool
@@ -1832,7 +1933,7 @@ FindClosestAirUnitAlongSegment(const CVector &p0, const CVector &p1, float radiu
 		CAirUnitSlot &slot = slots[i];
 		if(!IsSlotTargetableDirect(slot))
 			continue;
-		if(bEnemyFighterShot && IsFighterJetRole(slot.m_profile.m_eRole))
+		if(bEnemyFighterShot)
 			continue;
 		CVehicle *pVeh = slot.m_pVehicle;
 		if(pVeh == pIgnore || pVeh->IsPlane())
@@ -1896,7 +1997,7 @@ const char *
 CAirUnitMgr::GetHudTagForVehicle(const CVehicle *pVeh)
 {
 	CAirUnitSlot *pSlot = FindSlotByVehicle(pVeh);
-	if(pSlot && pSlot->m_profile.m_szHudTag)
+	if(pSlot && pSlot->m_profile.m_szHudTag[0] != '\0')
 		return pSlot->m_profile.m_szHudTag;
 	return "AIR";
 }

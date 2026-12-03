@@ -110,9 +110,9 @@ static bool
 ShouldExcludeDistantRoadPoint(const CVector &pt)
 {
 	if(CZone *infoZone = CTheZones::FindInformationZoneForPosition(&pt)){
-		if(strncmp(infoZone->name, "Golf", 4) == 0 && pt.z < 16.0f)
+		if(strncmp(infoZone->name, "GOLF", 4) == 0 && pt.z < 16.0f)
 			return true;
-		if(strcmp(infoZone->name, "Airport") == 0)
+		if(strcmp(infoZone->name, "AIRPORT") == 0)
 			return true;
 	}
 	// GOLFC and A_PORT use ZONE_DEFAULT (0), so include default zones in lookup.

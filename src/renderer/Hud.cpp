@@ -1536,7 +1536,7 @@ void CHud::Draw()
 				}
 #endif
 
-#ifdef FIGHTER_MISSILES
+#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_FLIGHT_MODEL)
 				if (pHudSpec && pHudSpec->bHasRwr) {
 					CVector rwrPos(0.0f, 0.0f, 0.0f);
 					float rwrDist = 0.0f, rwrUrgency = 0.0f;
@@ -1582,25 +1582,39 @@ void CHud::Draw()
 						RwV3d mScreen;
 						float mw = 0.0f, mh = 0.0f;
 						bool bFront = CSprite::CalcScreenCoors(rwrPos, &mScreen, &mw, &mh, false);
-						if (rwrLv == FIGHTER_RWR_MISSILE && bFront &&
+						if (bFront &&
 						    mScreen.x > SCREEN_SCALE_X(28.0f) && mScreen.x < SCREEN_WIDTH - SCREEN_SCALE_X(28.0f) &&
 						    mScreen.y > SCREEN_SCALE_Y(28.0f) && mScreen.y < SCREEN_HEIGHT - SCREEN_SCALE_Y(28.0f)) {
-							float dR = SCREEN_SCALE_X(9.0f);
-							CSprite2d::Draw2DPolygon(mScreen.x, mScreen.y - dR, mScreen.x + dR, mScreen.y,
-								mScreen.x - dR, mScreen.y, mScreen.x, mScreen.y + dR, CRGBA(255, 40, 35, bBlinkOn ? 220 : 95));
+							float dR = SCREEN_SCALE_X(rwrLv == FIGHTER_RWR_MISSILE ? 9.0f : 7.5f);
+							CRGBA diaCol = (rwrLv == FIGHTER_RWR_MISSILE)
+								? CRGBA(255, 40, 35, bBlinkOn ? 220 : 95)
+								: CRGBA(255, 195, 45, bBlinkOn ? 205 : 90);
+							CSprite2d::Draw2DPolygon(
+								mScreen.x - dR, mScreen.y,
+								mScreen.x,      mScreen.y + dR,
+								mScreen.x,      mScreen.y - dR,
+								mScreen.x + dR, mScreen.y, diaCol);
 						} else {
-							CVector rel = rwrPos - TheCamera.GetPosition();
-							float dx = DotProduct(rel, TheCamera.GetRight());
-							float dy = -DotProduct(rel, TheCamera.GetUp());
-							float dLen = Max(0.001f, Sqrt(dx * dx + dy * dy));
-							float ux = dx / dLen, uy = dy / dLen;
+							float cyScreen = SCREEN_HEIGHT * 0.5f;
+							float dx = 0.0f, dy = 0.0f;
+							if (bFront) {
+								dx = mScreen.x - cx;
+								dy = mScreen.y - cyScreen;
+							} else {
+								CVector rel = rwrPos - TheCamera.GetPosition();
+								dx = DotProduct(rel, TheCamera.GetRight());
+								dy = -DotProduct(rel, TheCamera.GetUp());
+							}
+							float dLen = Sqrt(dx * dx + dy * dy);
+							float ux = (dLen > 0.001f) ? (dx / dLen) : 0.0f;
+							float uy = (dLen > 0.001f) ? (dy / dLen) : -1.0f;
 							float px = -uy, py = ux;
 							float ax = cx + ux * (SCREEN_WIDTH * 0.24f);
-							float ay = (SCREEN_HEIGHT * 0.5f) + uy * (SCREEN_HEIGHT * 0.24f);
+							float ay = cyScreen + uy * (SCREEN_HEIGHT * 0.24f);
 							float tip = SCREEN_SCALE_X(12.0f), back = SCREEN_SCALE_X(8.0f), hw = SCREEN_SCALE_X(8.5f);
 							CSprite2d::Draw2DPolygon(
 								ax - ux * back - px * hw, ay - uy * back - py * hw,
-								ax - ux * SCREEN_SCALE_X(3.0f), ay - uy * SCREEN_SCALE_X(3.0f),
+								ax - ux * SCREEN_SCALE_X(3.0f), ay - uy * SCREEN_SCALE_Y(3.0f),
 								ax + ux * tip, ay + uy * tip,
 								ax - ux * back + px * hw, ay - uy * back + py * hw, alertCol);
 						}

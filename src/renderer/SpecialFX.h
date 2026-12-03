@@ -250,7 +250,7 @@ public:
 };
 
 #ifdef JET_EXHAUST_FX
-#define MAX_JET_EXHAUSTS 16
+#define MAX_JET_EXHAUSTS 64
 
 struct CJetExhaustEntry
 {
@@ -282,7 +282,7 @@ public:
 #endif
 
 #ifdef FIGHTER_MISSILES
-#define MAX_FIGHTER_MISSILES 16
+#define MAX_FIGHTER_MISSILES 24
 
 class CVehicle;
 class CPed;
@@ -356,6 +356,7 @@ struct CFighterMissile
 	float m_fMaxTurnRateDegS;
 	uint32 m_nBreakLockMs;
 	bool m_bDecoyed;
+	CVehicle *m_pDecoyOwnerVeh;
 	CVector m_vecDecoyPos;
 	uint32 m_nNextFlareCheckMs;
 	bool m_bAllowPlayerTarget;
@@ -394,7 +395,8 @@ public:
 		float overrideMissileSpeed = 0.0f, float overrideTurnRateDegS = 0.0f, float overrideSeekerFovDeg = 0.0f);
 #else
 	static void Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
-		float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed);
+		float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed,
+		float overrideMissileSpeed = 0.0f, float overrideTurnRateDegS = 0.0f, float overrideSeekerFovDeg = 0.0f);
 #endif
 	static void Update(void);
 	static void Render(void);

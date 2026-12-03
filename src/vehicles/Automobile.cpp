@@ -714,11 +714,14 @@ CAutomobile::ProcessControl(void)
 
 #ifdef AIR_UNIT_MANAGER
 	if(CAirUnitMgr::ProcessManagedFighterFlight(this)){
+		if(CAirUnitMgr::IsPendingDespawn(this))
+			return;
 		if(m_fHealth < 250.0f && GetStatus() != STATUS_WRECKED){
-			CVector firePos = GetPosition();
-			CParticle::AddParticle(PARTICLE_CARFLAME, firePos,
-				CVector(0.0f, 0.0f, CGeneral::GetRandomNumberInRange(0.01125f, 0.09f)), nil, 0.63f);
-			CParticle::AddParticle(PARTICLE_CARFLAME_SMOKE, firePos, CVector(0.0f, 0.0f, 0.0f));
+			CVector tailPos = GetPosition() - GetForward() * 6.5f;
+			CParticle::AddParticle(PARTICLE_CARFLAME, tailPos, m_vecMoveSpeed * 0.5f, nil, 0.95f);
+			RwRGBA burnCol = { 48, 44, 42, 195 };
+			CParticle::AddParticle(PARTICLE_ROCKET_SMOKE, tailPos,
+				CVector(0.0f, 0.0f, 0.04f), nil, 1.85f, burnCol, 0, 0, 0, 2800);
 			m_fFireBlowUpTimer += CTimer::GetTimeStepInMilliseconds();
 			if(m_fFireBlowUpTimer > 5000.0f)
 				BlowUpCar(m_pSetOnFireEntity);

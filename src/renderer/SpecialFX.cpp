@@ -34,9 +34,10 @@
 #include "Explosion.h"
 #include "WaterLevel.h"
 #include "Automobile.h"
-#ifdef ACE_COMBAT_MISSILE_FCS
+#if defined(FIGHTER_MISSILES) || defined(ACE_COMBAT_MISSILE_FCS)
 #include "Pools.h"
 #include "CutsceneMgr.h"
+#include "Replay.h"
 #endif
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
@@ -185,14 +186,16 @@ CSpecialFX::Update(void)
 {
 	CMotionBlurStreaks::Update();
 	CBulletTraces::Update();
+	if (!CReplay::IsPlayingBack()) {
 #ifdef FIGHTER_MISSILES
-	CFighterMissiles::Update();
-	CFighterFlares::Update();
-	CFighterRWR::Update();
+		CFighterMissiles::Update();
+		CFighterFlares::Update();
+		CFighterRWR::Update();
 #endif
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-	CFighterVulcanTracers::Update();
+		CFighterVulcanTracers::Update();
 #endif
+	}
 }
 
 void
@@ -1898,6 +1901,7 @@ DestroyFighterMissileSlot(CFighterMissile &m)
 	SetFighterEntityRef(m.m_pOwnerPed, (CPed*)nil);
 #ifdef ACE_COMBAT_MISSILE_FCS
 	SetFighterEntityRef(m.m_pTarget, (CVehicle*)nil);
+	SetFighterEntityRef(m.m_pDecoyOwnerVeh, (CVehicle*)nil);
 	m.m_bHoming = false;
 	m.m_bHasPrevSeeker = false;
 	m.m_fSmoothLatG = 0.0f;
@@ -1928,6 +1932,7 @@ CFighterMissiles::Init(void)
 		aMissiles[i].m_pOwnerPed = nil;
 #ifdef ACE_COMBAT_MISSILE_FCS
 		aMissiles[i].m_pTarget = nil;
+		aMissiles[i].m_pDecoyOwnerVeh = nil;
 		aMissiles[i].m_bHoming = false;
 		aMissiles[i].m_bHasPrevSeeker = false;
 		aMissiles[i].m_fSmoothLatG = 0.0f;
@@ -2775,6 +2780,7 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 		m.m_fMinDistToTarget = 100000.0f;
 	}
 	m.m_bHasPrevSeeker = false;
+	SetFighterEntityRef(m.m_pDecoyOwnerVeh, (CVehicle*)nil);
 	m.m_vecPrevLosDir = m.m_fwd;
 	m.m_vecPrevTargetVel = CVector(0.0f, 0.0f, 0.0f);
 	m.m_fSmoothLatG = 0.0f;
@@ -2848,6 +2854,10 @@ CFighterMissiles::Update(void)
 			SetFighterEntityRef(m.m_pOwnerVeh, (CVehicle*)nil);
 		if(m.m_pOwnerPed && !m.m_pOwnerPed->IsPointerValid())
 			SetFighterEntityRef(m.m_pOwnerPed, (CPed*)nil);
+#ifdef ACE_COMBAT_MISSILE_FCS
+		if(m.m_pDecoyOwnerVeh && !IsVehiclePointerValid(m.m_pDecoyOwnerVeh))
+			SetFighterEntityRef(m.m_pDecoyOwnerVeh, (CVehicle*)nil);
+#endif
 
 		uint32 elapsed = now - m.m_nLaunchTimeMs;
 		float targetSpeed = Max(m.m_fTargetSpeed, m.m_fSpeed);
@@ -2872,6 +2882,7 @@ CFighterMissiles::Update(void)
 					if(CFighterFlares::TrySeduceMissile(m.m_pTarget, m.m_pos, m.m_fwd, m.m_fSeekerFovDeg, ab01, m.m_fSmoothLatG, &decoyPos)){
 						m.m_bDecoyed = true;
 						m.m_vecDecoyPos = decoyPos;
+						SetFighterEntityRef(m.m_pDecoyOwnerVeh, m.m_pTarget);
 						SetFighterEntityRef(m.m_pTarget, (CVehicle*)nil);
 						SteerMissileTowardPoint(m, m.m_vecDecoyPos, dtSec);
 					}
@@ -2992,6 +3003,11 @@ CFighterMissiles::Update(void)
 		}
 
 		if(canCollide){
+#ifdef ACE_COMBAT_MISSILE_FCS
+			const bool bIsAiMissile = m.m_bAllowPlayerTarget;
+#else
+			const bool bIsAiMissile = false;
+#endif
 			bool bHit = false;
 			CVector hitPos = m.m_pos;
 			CColPoint colPoint;
@@ -3000,8 +3016,13 @@ CFighterMissiles::Update(void)
 			CWorld::pIgnoreEntity = m.m_pOwnerVeh;
 			if(CWorld::ProcessLineOfSight(m.m_prevPos, m.m_pos, colPoint, pHitEntity,
 			   true, true, true, true, false, false, false)){
-				hitPos = colPoint.point;
-				bHit = true;
+#ifdef AIR_UNIT_MANAGER
+				if(!(bIsAiMissile && pHitEntity && pHitEntity->IsVehicle() && CAirUnitMgr::IsManagedVehicle((CVehicle*)pHitEntity)))
+#endif
+				{
+					hitPos = colPoint.point;
+					bHit = true;
+				}
 			}
 			CWorld::pIgnoreEntity = nil;
 
@@ -3019,7 +3040,7 @@ CFighterMissiles::Update(void)
 #endif
 			}
 
-			if(!bHit){
+			if(!bHit && !bIsAiMissile){
 #ifdef AERIAL_TARGETS_EXPANDED
 				CVector aerialHit = m.m_pos;
 				if(CPlane::TestRocketSegmentCollision(m.m_prevPos, m.m_pos, &aerialHit)){
@@ -3054,7 +3075,11 @@ CFighterMissiles::Update(void)
 			}
 
 #ifdef AIR_UNIT_MANAGER
-			if(!bHit){
+#ifdef ACE_COMBAT_MISSILE_FCS
+			if(!bHit && !bIsAiMissile && !m.m_bDecoyed){
+#else
+			if(!bHit && !bIsAiMissile){
+#endif
 				CVector airUnitHit = m.m_pos;
 				if(CAirUnitMgr::TestRocketSegmentCollision(m.m_prevPos, m.m_pos, FIGHTER_MISSILE_PROX_RADIUS, &airUnitHit, m.m_pOwnerVeh)){
 					hitPos = airUnitHit;
@@ -3063,9 +3088,11 @@ CFighterMissiles::Update(void)
 			}
 #endif
 #ifdef ACE_COMBAT_MISSILE_FCS
-			// Mid-air proximity fuse against decoyed IR flare
+			// Mid-air proximity fuse against decoyed IR flare (clear 14m safety zone around decoy owner)
 			if(!bHit && m.m_bHoming && m.m_bDecoyed){
-				if(CFighterFlares::TestMissileSegmentNearFlare(m.m_prevPos, m.m_pos, m.m_vecDecoyPos, 6.5f)){
+				bool bSafeFromDecoyOwner = (!m.m_pDecoyOwnerVeh || !IsVehiclePointerValid(m.m_pDecoyOwnerVeh) ||
+					(m.m_vecDecoyPos - m.m_pDecoyOwnerVeh->GetPosition()).MagnitudeSqr() > SQR(14.0f));
+				if(bSafeFromDecoyOwner && CFighterFlares::TestMissileSegmentNearFlare(m.m_prevPos, m.m_pos, m.m_vecDecoyPos, 6.5f)){
 					hitPos = m.m_vecDecoyPos;
 					bHit = true;
 				}
@@ -3086,7 +3113,7 @@ CFighterMissiles::Update(void)
 #endif
 
 			if(bHit){
-				CPed *pShooter = m.m_pOwnerPed ? m.m_pOwnerPed : FindPlayerPed();
+				CPed *pShooter = bIsAiMissile ? m.m_pOwnerPed : (m.m_pOwnerPed ? m.m_pOwnerPed : FindPlayerPed());
 				CExplosion::AddExplosion(nil, pShooter, EXPLOSION_ROCKET, hitPos, 0);
 				DestroyFighterMissileSlot(m);
 			}
@@ -3707,10 +3734,8 @@ CFighterRWR::NotifyEnemyRadarLock(CVehicle *pAttacker, float lockProgress01)
 	if (s_rwrState.m_nPendingLockFrame == curFrame && s_rwrState.m_pLockAttackerPending &&
 	    IsVehiclePointerValid(s_rwrState.m_pLockAttackerPending)) {
 		float curDistSq = (s_rwrState.m_pLockAttackerPending->GetPosition() - plyPos).MagnitudeSqr();
-		if (newDistSq >= curDistSq) {
-			s_rwrState.m_fPendingLockProg = Max(s_rwrState.m_fPendingLockProg, Clamp(lockProgress01, 0.0f, 1.0f));
+		if (newDistSq >= curDistSq)
 			return;
-		}
 	}
 	SetFighterEntityRef(s_rwrState.m_pLockAttackerPending, pAttacker);
 	s_rwrState.m_fPendingLockProg  = Clamp(lockProgress01, 0.0f, 1.0f);

@@ -598,7 +598,14 @@ GenericLoad()
 	ReadDataFromBlock("Loading Car Generators \n", CTheCarGenerators::LoadAllCarGenerators);
 	CParticle::ReloadConfig();
 	LoadSaveDataBlock();
-	ReadDataFromBlock("Loading Particles \n", CParticleObject::LoadParticle);
+	debug("Loading Particles \n");
+	ReadDataFromBufferPointer(buf, size);
+	if (!CParticleObject::LoadParticle(buf, size)) {
+		CloseFile(file);
+		return false;
+	}
+	size = align4bytes(size);
+	buf += size;
 	LoadSaveDataBlock();
 	ReadDataFromBlock("Loading AudioScript Objects \n", cAudioScriptObject::LoadAllAudioScriptObjects);
 	LoadSaveDataBlock();

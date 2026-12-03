@@ -806,7 +806,9 @@ CBoat::ProcessControl(void)
 				m_fMovingSpeed += 0.001f*CTimer::GetTimeStep();
 			FlyingControl(FLIGHT_MODEL_SEAPLANE);
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-			ProcessPlayerAircraftGun(CVehicle::GetAircraftSpec(this));
+			const CAircraftSpec *pBoatSpec = CVehicle::GetAircraftSpec(this);
+			ProcessPlayerAircraftGun(pBoatSpec);
+			ProcessPlayerAircraftFlares(pBoatSpec);
 #endif
 		}else{
 #ifdef ACE_COMBAT_FLIGHT_MODEL

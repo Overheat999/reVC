@@ -430,13 +430,13 @@ public:
 
 	static bool IsJetAircraft(const CVehicle *pVeh);
 	bool IsJetAircraft(void) const { return IsJetAircraft(this); }
+	static bool IsFixedWingAircraft(const CVehicle *pVeh);
 	void FlyingControl(eFlightModel flightModel);
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	static void InitAircraftSpecs(void);
 	static bool ReloadAircraftSpecs(void);
 	static const CAircraftSpec *GetAircraftSpec(const CVehicle *pVeh);
 	static const CAircraftSpec *GetAircraftSpecByModel(int32 modelId);
-	static bool IsFixedWingAircraft(const CVehicle *pVeh);
 	static bool IsAirborneAceCombatVehicle(const CVehicle *pVeh);
 	static float GetAceCombatThrottle(const CVehicle *pVeh);
 	static void SetAceCombatThrottle(CVehicle *pVeh, float throttle, float airbrake = 0.0f);

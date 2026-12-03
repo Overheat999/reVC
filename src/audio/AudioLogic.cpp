@@ -157,11 +157,12 @@ cAudioManager::ServiceJetRwrAudio()
 {
 #if defined(JET_ENGINE_SFX) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_FLIGHT_MODEL)
 	CVehicle *pPlayerVeh = FindVehicleOfPlayer();
-	bool bInFixedWing = (!m_bIsPaused && pPlayerVeh && CVehicle::IsFixedWingAircraft(pPlayerVeh));
+	bool bPaused = (m_bIsPaused || CReplay::IsPlayingBack());
+	bool bValidFixedWing = (pPlayerVeh && CVehicle::IsFixedWingAircraft(pPlayerVeh));
 	const CAircraftSpec *pSpec = pPlayerVeh ? CVehicle::GetAircraftSpec(pPlayerVeh) : nil;
-	if (!bInFixedWing || !pSpec || !pSpec->bHasRwr) {
+	if (bPaused || !bValidFixedWing || !pSpec || !pSpec->bHasRwr) {
 		SampleManager.StopJetRwrAudio();
-		SampleManager.UpdateGuardCommsAudio(!bInFixedWing, false);
+		SampleManager.UpdateGuardCommsAudio(bPaused, !bValidFixedWing, false);
 		return;
 	}
 	SampleManager.SetJetRwrAudioPaths(pSpec->szRwrLockWav, pSpec->szRwrMissileWav,
@@ -171,7 +172,7 @@ cAudioManager::ServiceJetRwrAudio()
 	bool bVoiceLock = false, bVoiceMsl = false;
 	CFighterRWR::ConsumeAudioTriggers(&rwrLv, &urg01, &bVoiceLock, &bVoiceMsl);
 	SampleManager.UpdateJetRwrAudio(rwrLv, urg01, bVoiceLock, bVoiceMsl);
-	SampleManager.UpdateGuardCommsAudio(false, (rwrLv >= 2) || bVoiceLock || bVoiceMsl);
+	SampleManager.UpdateGuardCommsAudio(false, false, (rwrLv >= 2) || bVoiceLock || bVoiceMsl);
 #endif
 }
 #endif

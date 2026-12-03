@@ -2917,7 +2917,7 @@ cSampleManager::IsGuardCommsPlaying(void)
 		return false;
 	ALint st = AL_STOPPED;
 	alGetSourcei(s_alGuardCommsSrc, AL_SOURCE_STATE, &st);
-	return st == AL_PLAYING;
+	return (st == AL_PLAYING || st == AL_PAUSED);
 }
 
 void
@@ -2956,16 +2956,25 @@ cSampleManager::PlayGuardCommsAudio(const char *wavPath, bool allowInterrupt)
 }
 
 void
-cSampleManager::UpdateGuardCommsAudio(bool isPausedOrInvalid, bool rwrPriorityActive)
+cSampleManager::UpdateGuardCommsAudio(bool isPaused, bool isInvalid, bool rwrPriorityActive)
 {
 	if (!s_bGuardCommsReady || s_alGuardCommsSrc == AL_NONE)
 		return;
-	if (isPausedOrInvalid) {
+	if (isInvalid) {
 		StopGuardCommsAudio();
 		return;
 	}
 	ALint st = AL_STOPPED;
 	alGetSourcei(s_alGuardCommsSrc, AL_SOURCE_STATE, &st);
+	if (isPaused) {
+		if (st == AL_PLAYING)
+			alSourcePause(s_alGuardCommsSrc);
+		return;
+	}
+	if (st == AL_PAUSED) {
+		alSourcePlay(s_alGuardCommsSrc);
+		st = AL_PLAYING;
+	}
 	if (st != AL_PLAYING)
 		return;
 
