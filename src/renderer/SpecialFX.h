@@ -543,7 +543,7 @@ class CAirExplosions
 public:
 	static void Init(void);
 	static void Shutdown(void);
-	static void Spawn(const CVector &pos, const CVector &inheritVelMps, float scale, int32 subBursts = 0);
+	static void Spawn(const CVector &pos, const CVector &inheritVelMps, float scale, int32 subBursts = 0, const void *ownerKey = nil);
 	static void Update(void);
 	static void Render(void);
 };

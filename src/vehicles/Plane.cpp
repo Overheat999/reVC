@@ -270,7 +270,7 @@ CPlane::ProcessControl(void)
 				static int nFrameGen;
 				CRGBA colors[8];
 
-				CExplosion::AddExplosion(nil, FindPlayerPed(), EXPLOSION_HELI, GetMatrix() * CVector(0.0f, 0.0f, 0.0f), 0);
+				CExplosion::AddExplosion(this, FindPlayerPed(), EXPLOSION_HELI, GetMatrix() * CVector(0.0f, 0.0f, 0.0f), 0);
 
 				colors[0] = CRGBA(0, 0, 0, 255);
 				colors[1] = CRGBA(224, 230, 238, 255);
@@ -307,7 +307,7 @@ CPlane::ProcessControl(void)
 					pos.y = 40 - frm;
 					pos = GetMatrix() * pos;
 				}
-				CExplosion::AddExplosion(nil, FindPlayerPed(), EXPLOSION_HELI, pos, 0);
+				CExplosion::AddExplosion(this, FindPlayerPed(), EXPLOSION_HELI, pos, 0);
 			}
 			if(frm == 60)
 				bRenderScorched = true;
@@ -325,7 +325,7 @@ CPlane::ProcessControl(void)
 				static int nFrameGen;
 				CRGBA colors[8];
 
-				CExplosion::AddExplosion(nil, FindPlayerPed(), EXPLOSION_HELI, GetMatrix() * CVector(0.0f, 0.0f, 0.0f), 0);
+				CExplosion::AddExplosion(this, FindPlayerPed(), EXPLOSION_HELI, GetMatrix() * CVector(0.0f, 0.0f, 0.0f), 0);
 
 				colors[0] = CRGBA(0, 0, 0, 255);
 				colors[1] = CRGBA(224, 230, 238, 255);
@@ -362,7 +362,7 @@ CPlane::ProcessControl(void)
 					pos.y = (40 - frm)*0.3f;
 					pos = GetMatrix() * pos;
 				}
-				CExplosion::AddExplosion(nil, FindPlayerPed(), EXPLOSION_HELI, pos, 0);
+				CExplosion::AddExplosion(this, FindPlayerPed(), EXPLOSION_HELI, pos, 0);
 			}
 			if(frm == 30)
 				bRenderScorched = true;

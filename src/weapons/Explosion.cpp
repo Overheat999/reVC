@@ -355,15 +355,23 @@ CExplosion::AddExplosion(CEntity *explodingEntity, CEntity *culprit, eExplosionT
 
 	{
 		CVehicle *pExpVeh = (explodingEntity && explodingEntity->IsVehicle()) ? (CVehicle*)explodingEntity : nil;
-		bool bIsAircraftKill = pExpVeh && (pExpVeh->IsJetAircraft() || CVehicle::IsFixedWingAircraft(pExpVeh) ||
+		int16 expMi = pExpVeh ? pExpVeh->GetModelIndex() : -1;
+		bool bIsFixedWingModel = pExpVeh && expMi != MI_RCBARON &&
+			(expMi == MI_SKIMMER || expMi == MI_DODO ||
+			 (pExpVeh->pHandling && (pExpVeh->pHandling->Flags & HANDLING_IS_PLANE))
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+			 || CVehicle::GetAircraftSpec(pExpVeh) != nil
+#endif
+			);
+		bool bIsAircraftKill = pExpVeh && (pExpVeh->IsJetAircraft() || bIsFixedWingModel ||
 			pExpVeh->IsHeli() || (pExpVeh->pHandling && (pExpVeh->pHandling->Flags & HANDLING_IS_HELI)));
 		if (bIsAircraftKill || type == EXPLOSION_HELI || type == EXPLOSION_HELI2) {
 			CVector velMps = pExpVeh ? (((CPhysical*)pExpVeh)->m_vecMoveSpeed * 50.0f) : CVector(0.0f, 0.0f, 0.0f);
-			float airScale = (type == EXPLOSION_HELI2 || (pExpVeh && pExpVeh->GetModelIndex() == MI_AIRTRAIN)) ? 3.25f : 2.35f;
-			CAirExplosions::Spawn(pos, velMps, airScale, (airScale > 3.0f) ? 3 : 2);
+			float airScale = (type == EXPLOSION_HELI2 || expMi == MI_AIRTRAIN) ? 3.25f : 2.35f;
+			CAirExplosions::Spawn(pos, velMps, airScale, (airScale > 3.0f) ? 3 : 2, explodingEntity);
 		} else if (type == EXPLOSION_ROCKET &&
 		           (pos.z > 22.0f || Distance(pos, TheCamera.GetPosition()) > 38.0f)) {
-			CAirExplosions::Spawn(pos, CVector(0.0f, 0.0f, 0.0f), 1.0f, 0);
+			CAirExplosions::Spawn(pos, CVector(0.0f, 0.0f, 0.0f), 1.0f, 0, nil);
 		}
 	}
 

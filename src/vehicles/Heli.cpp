@@ -892,7 +892,7 @@ CHeli::UpdateHelis(void)
 					colors[nFrameGen&7], rotSpeed, 0, f, 0);
 			}
 
-			CExplosion::AddExplosion(nil, nil, EXPLOSION_HELI, pos, 0);
+			CExplosion::AddExplosion(pHelis[i], nil, EXPLOSION_HELI, pos, 0);
 
 			pHelis[i]->SpawnFlyingComponent(HELI_SKID_LEFT);
 			pHelis[i]->SpawnFlyingComponent(HELI_SKID_RIGHT);
@@ -926,7 +926,7 @@ CHeli::UpdateHelis(void)
 				TheCamera.CamShake(0.4f, pHelis[i]->GetPosition().x, pHelis[i]->GetPosition().y, pHelis[i]->GetPosition().z);
 
 				CVector pos = pHelis[i]->GetPosition() - 2.5f*pHelis[i]->GetForward();
-				CExplosion::AddExplosion(nil, nil, EXPLOSION_HELI2, pos, 0);
+				CExplosion::AddExplosion(pHelis[i], nil, EXPLOSION_HELI2, pos, 0);
 			}else
 				pHelis[i]->m_fAngularSpeed *= 1.03f;
 		}

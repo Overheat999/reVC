@@ -241,20 +241,24 @@ CSpecialFX::Render(void)
 	if(!(gbNewRenderer && FredIsInFirstPersonCam()))
 #endif
 	C3dMarkers::Render();
+	if (!CReplay::IsPlayingBack()) {
 #ifdef FIGHTER_MISSILES
-	CFighterMissiles::Render();
-	CFighterFlares::Render();
+		CFighterMissiles::Render();
+		CFighterFlares::Render();
 #endif
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-	CFighterVulcanTracers::Render();
+		CFighterVulcanTracers::Render();
 #endif
+	}
 #ifdef JET_EXHAUST_FX
 	CJetExhausts::Render();
 #endif
+	if (!CReplay::IsPlayingBack()) {
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-	CWingtipVortices::Render();
+		CWingtipVortices::Render();
 #endif
-	CAirExplosions::Render();
+		CAirExplosions::Render();
+	}
 	POP_RENDERGROUP();
 }
 
@@ -1573,7 +1577,6 @@ CSpecialParticleStuff::UpdateBoatFoamAnimation(CMatrix* pMatrix)
 	}
 }
 
-#if defined(JET_EXHAUST_FX) || defined(FIGHTER_MISSILES) || defined(ACE_COMBAT_FLIGHT_MODEL)
 static void
 SetExhaustVertex(RwIm3DVertex *pVert, const CVector &pos, uint8 r, uint8 g, uint8 b, uint8 a)
 {
@@ -1582,7 +1585,6 @@ SetExhaustVertex(RwIm3DVertex *pVert, const CVector &pos, uint8 r, uint8 g, uint
 	RwIm3DVertexSetU(pVert, 0.0f);
 	RwIm3DVertexSetV(pVert, 0.0f);
 }
-#endif
 
 #ifdef JET_EXHAUST_FX
 int CJetExhausts::NumExhausts;
@@ -3315,7 +3317,8 @@ CFighterFlares::EmitFlarePair(CVehicle *pVeh, bool bPlayAudio)
 		fp.m_prevPos      = worldStart;
 		fp.m_vel          = ejectVelMps;
 		fp.m_trail[0]     = worldStart;
-		fp.m_nTrailCount  = 1;
+		fp.m_trail[1]     = worldStart;
+		fp.m_nTrailCount  = 2;
 		fp.m_nSpawnMs     = nowMs;
 		fp.m_nLifeMs      = (uint32)CGeneral::GetRandomNumberInRange(2550, 3050);
 		fp.m_nLastTrailMs = nowMs;
@@ -3497,12 +3500,13 @@ CFighterFlares::Update(void)
 
 		bool bStepTrail = (nowMs < fp.m_nLastTrailMs || (nowMs - fp.m_nLastTrailMs) >= 24);
 		if (bStepTrail) {
-			CVector prevTrailHead = fp.m_trail[0];
-			for (int32 t = Min(fp.m_nTrailCount, FLARE_TRAIL_PTS - 1); t > 0; t--)
+			CVector prevAnchor = (fp.m_nTrailCount >= 2) ? fp.m_trail[1] : fp.m_trail[0];
+			int32 newCnt = Min(fp.m_nTrailCount + 1, FLARE_TRAIL_PTS);
+			for (int32 t = newCnt - 1; t >= 2; t--)
 				fp.m_trail[t] = fp.m_trail[t - 1];
+			fp.m_trail[1] = fp.m_pos;
 			fp.m_trail[0] = fp.m_pos;
-			if (fp.m_nTrailCount < FLARE_TRAIL_PTS)
-				fp.m_nTrailCount++;
+			fp.m_nTrailCount = newCnt;
 			fp.m_nLastTrailMs = nowMs;
 
 			if (u < 0.82f) {
@@ -3510,7 +3514,7 @@ CFighterFlares::Update(void)
 				CVector drift(CGeneral::GetRandomNumberInRange(-0.02f, 0.02f),
 				              CGeneral::GetRandomNumberInRange(-0.02f, 0.02f),
 				              CGeneral::GetRandomNumberInRange(0.01f, 0.04f));
-				CParticle::AddParticlesAlongLine(PARTICLE_ROCKET_SMOKE, prevTrailHead, fp.m_pos,
+				CParticle::AddParticlesAlongLine(PARTICLE_ROCKET_SMOKE, prevAnchor, fp.m_pos,
 					drift, 0.95f + 0.65f * u, nil, 0.0f, mgoCol, 0, 0, 0, 3100);
 			}
 			if (u > 0.18f && u < 0.85f && ((CGeneral::GetRandomNumber() & 1) == 0)) {
@@ -4345,7 +4349,7 @@ static bool        s_bWasEmittingVortex  = false;
 static uint32      s_nLastVortexSampleMs = 0;
 static uint32      s_nLastSeaSprayMs     = 0;
 
-enum { MAX_WINGTIP_CACHE = 8 };
+enum { MAX_WINGTIP_CACHE = 32 };
 struct CWingtipModelCache
 {
 	int32   modelId;
@@ -4353,20 +4357,22 @@ struct CWingtipModelCache
 	CVector rightTip;
 };
 static CWingtipModelCache s_aWingtipCache[MAX_WINGTIP_CACHE];
-static int32              s_nWingtipCacheCount = 0;
+static int32              s_nWingtipCacheCount    = 0;
+static int32              s_nWingtipCacheWriteIdx = 0;
 
 void
 CWingtipVortices::Init(void)
 {
-	s_nWingVortexCount[0] = 0;
-	s_nWingVortexCount[1] = 0;
-	s_pVortexTrackVeh     = nil;
-	s_vecPrevJetVelMps    = CVector(0.0f, 0.0f, 0.0f);
-	s_fSmoothWingG        = 1.0f;
-	s_bWasEmittingVortex  = false;
-	s_nLastVortexSampleMs = 0;
-	s_nLastSeaSprayMs     = 0;
-	s_nWingtipCacheCount  = 0;
+	s_nWingVortexCount[0]   = 0;
+	s_nWingVortexCount[1]   = 0;
+	s_pVortexTrackVeh       = nil;
+	s_vecPrevJetVelMps      = CVector(0.0f, 0.0f, 0.0f);
+	s_fSmoothWingG          = 1.0f;
+	s_bWasEmittingVortex    = false;
+	s_nLastVortexSampleMs   = 0;
+	s_nLastSeaSprayMs       = 0;
+	s_nWingtipCacheCount    = 0;
+	s_nWingtipCacheWriteIdx = 0;
 }
 
 void
@@ -4495,12 +4501,13 @@ ComputeJetWingtipLocalOffsets(CVehicle *pVeh, const CAircraftSpec *pSpec, CVecto
 				if (ctx.leftCnt > 0 && ctx.rightCnt > 0) {
 					outLeft  = ctx.leftSum * (1.0f / (float)ctx.leftCnt);
 					outRight = ctx.rightSum * (1.0f / (float)ctx.rightCnt);
-					if (s_nWingtipCacheCount < MAX_WINGTIP_CACHE) {
-						s_aWingtipCache[s_nWingtipCacheCount].modelId  = modelId;
-						s_aWingtipCache[s_nWingtipCacheCount].leftTip  = outLeft;
-						s_aWingtipCache[s_nWingtipCacheCount].rightTip = outRight;
+					int32 dstSlot = s_nWingtipCacheWriteIdx;
+					s_aWingtipCache[dstSlot].modelId  = modelId;
+					s_aWingtipCache[dstSlot].leftTip  = outLeft;
+					s_aWingtipCache[dstSlot].rightTip = outRight;
+					s_nWingtipCacheWriteIdx = (s_nWingtipCacheWriteIdx + 1) % MAX_WINGTIP_CACHE;
+					if (s_nWingtipCacheCount < MAX_WINGTIP_CACHE)
 						s_nWingtipCacheCount++;
-					}
 					return;
 				}
 			}
@@ -4652,12 +4659,13 @@ CWingtipVortices::Render(void)
 		return;
 
 	void *prevZWrite = nil, *prevZTest = nil, *prevVtxAlpha = nil;
-	void *prevFogEnable = nil, *prevSrcBlend = nil, *prevDestBlend = nil;
-	void *prevTexRaster = nil, *prevCullMode = nil;
+	void *prevFogEnable = nil, *prevFogColor = nil, *prevSrcBlend = nil;
+	void *prevDestBlend = nil, *prevTexRaster = nil, *prevCullMode = nil;
 	RwRenderStateGet(rwRENDERSTATEZWRITEENABLE, &prevZWrite);
 	RwRenderStateGet(rwRENDERSTATEZTESTENABLE, &prevZTest);
 	RwRenderStateGet(rwRENDERSTATEVERTEXALPHAENABLE, &prevVtxAlpha);
 	RwRenderStateGet(rwRENDERSTATEFOGENABLE, &prevFogEnable);
+	RwRenderStateGet(rwRENDERSTATEFOGCOLOR, &prevFogColor);
 	RwRenderStateGet(rwRENDERSTATESRCBLEND, &prevSrcBlend);
 	RwRenderStateGet(rwRENDERSTATEDESTBLEND, &prevDestBlend);
 	RwRenderStateGet(rwRENDERSTATETEXTURERASTER, &prevTexRaster);
@@ -4667,6 +4675,8 @@ CWingtipVortices::Render(void)
 	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)TRUE);
 	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
 	RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEFOGCOLOR,
+		(void*)(uintptr)RWRGBALONG(CTimeCycle::GetFogRed(), CTimeCycle::GetFogGreen(), CTimeCycle::GetFogBlue(), 255));
 	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
 	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
 	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
@@ -4724,6 +4734,7 @@ CWingtipVortices::Render(void)
 	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, prevTexRaster);
 	RwRenderStateSet(rwRENDERSTATEDESTBLEND, prevDestBlend);
 	RwRenderStateSet(rwRENDERSTATESRCBLEND, prevSrcBlend);
+	RwRenderStateSet(rwRENDERSTATEFOGCOLOR, prevFogColor);
 	RwRenderStateSet(rwRENDERSTATEFOGENABLE, prevFogEnable);
 	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, prevVtxAlpha);
 	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, prevZTest);
@@ -4758,6 +4769,7 @@ struct CAirExpDebris
 	CVector vel;
 	CVector trail[AIR_EXP_DEBRIS_TRAIL];
 	int32   trailCount;
+	uint32  spawnMs;
 	uint32  lifeMs;
 	float   phase;
 };
@@ -4765,6 +4777,7 @@ struct CAirExpDebris
 struct CAirExplosionSlot
 {
 	bool          bActive;
+	const void   *ownerKey;
 	CVector       origin;
 	CVector       cloudCenter;
 	CVector       driftVel;
@@ -4780,6 +4793,7 @@ struct CAirExplosionSlot
 	uint32        nextSubBurstMs;
 	int32         numPuffs;
 	int32         numDebris;
+	int32         nextDebrisIdx;
 	CAirExpPuff   puffs[AIR_EXP_PUFF_COUNT];
 	CAirExpDebris debris[AIR_EXP_DEBRIS_COUNT];
 };
@@ -4830,8 +4844,9 @@ EvalDetonationFireColor(float u, uint8 &outR, uint8 &outG, uint8 &outB, uint8 &o
 static void
 EmitDebrisArcPair(CAirExplosionSlot &ex, const CVector &burstPos, float scale, int32 startIdx, int32 count)
 {
-	for (int32 i = 0; i < count && (startIdx + i) < AIR_EXP_DEBRIS_COUNT; i++) {
-		CAirExpDebris &db = ex.debris[startIdx + i];
+	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+	for (int32 i = 0; i < count && i < AIR_EXP_DEBRIS_COUNT; i++) {
+		CAirExpDebris &db = ex.debris[(startIdx + i) % AIR_EXP_DEBRIS_COUNT];
 		float az = CGeneral::GetRandomNumberInRange(0.0f, TWOPI);
 		float el = CGeneral::GetRandomNumberInRange(-0.28f, 0.68f);
 		float spd = CGeneral::GetRandomNumberInRange(22.0f, 52.0f) * (0.65f + 0.35f * scale);
@@ -4841,7 +4856,9 @@ EmitDebrisArcPair(CAirExplosionSlot &ex, const CVector &burstPos, float scale, i
 		db.pos        = burstPos + radial * (1.2f * scale);
 		db.vel        = ex.driftVel * 0.75f + radial * spd;
 		db.trail[0]   = db.pos;
-		db.trailCount = 1;
+		db.trail[1]   = db.pos;
+		db.trailCount = 2;
+		db.spawnMs    = nowMs;
 		db.lifeMs     = (uint32)(CGeneral::GetRandomNumberInRange(850, 1450) * Clamp(scale, 0.85f, 2.5f));
 		db.phase      = CGeneral::GetRandomNumberInRange(0.0f, 6.28f);
 	}
@@ -4861,20 +4878,28 @@ CAirExplosions::Shutdown(void)
 }
 
 void
-CAirExplosions::Spawn(const CVector &pos, const CVector &inheritVelMps, float scale, int32 subBursts)
+CAirExplosions::Spawn(const CVector &pos, const CVector &inheritVelMps, float scale, int32 subBursts, const void *ownerKey)
 {
 	uint32 nowMs = CTimer::GetTimeInMilliseconds();
 	scale = Clamp(scale, 0.75f, 3.60f);
 
-	// Coalesce multi-stage airliner/aircraft chain-explosions within 48m into an active slot's secondary boilover
+	// Coalesce multi-stage explosions for the same entity (60m), or anonymous nil-owner chain hits (16m), never across distinct aircraft
 	if (scale >= 1.8f) {
 		for (int32 i = 0; i < MAX_AIR_EXPLOSIONS; i++) {
 			CAirExplosionSlot &cur = s_aAirExplosions[i];
-			if (cur.bActive && nowMs >= cur.spawnMs && (nowMs - cur.spawnMs) < 1950u &&
-			    (cur.cloudCenter - pos).MagnitudeSqr() < SQR(48.0f)) {
+			if (!cur.bActive || nowMs < cur.spawnMs || (nowMs - cur.spawnMs) >= 1950u)
+				continue;
+			bool bSameEntity    = (ownerKey != nil && cur.ownerKey == ownerKey);
+			bool bBothAnonymous = (ownerKey == nil && cur.ownerKey == nil);
+			if (!bSameEntity && !bBothAnonymous)
+				continue;
+			float mergeRad = bSameEntity ? 60.0f : 16.0f;
+			if ((cur.cloudCenter - pos).MagnitudeSqr() < SQR(mergeRad)) {
 				cur.reFlashMs = nowMs;
+				cur.cloudCenter = cur.cloudCenter * 0.65f + pos * 0.35f;
 				cur.scale = Max(cur.scale, scale);
-				EmitDebrisArcPair(cur, pos, cur.scale, cur.numDebris % (AIR_EXP_DEBRIS_COUNT - 1), 2);
+				EmitDebrisArcPair(cur, pos, cur.scale, cur.nextDebrisIdx, 2);
+				cur.nextDebrisIdx = (cur.nextDebrisIdx + 2) % AIR_EXP_DEBRIS_COUNT;
 				return;
 			}
 		}
@@ -4892,6 +4917,7 @@ CAirExplosions::Spawn(const CVector &pos, const CVector &inheritVelMps, float sc
 
 	CAirExplosionSlot &ex = s_aAirExplosions[slot];
 	ex.bActive         = true;
+	ex.ownerKey        = ownerKey;
 	ex.origin          = pos;
 	ex.cloudCenter     = pos;
 	ex.driftVel        = inheritVelMps * ((scale >= 1.8f) ? 0.55f : 0.35f);
@@ -4945,6 +4971,7 @@ CAirExplosions::Spawn(const CVector &pos, const CVector &inheritVelMps, float sc
 		ex.debris[d].bActive = false;
 	ex.numDebris = (scale >= 1.8f) ? AIR_EXP_DEBRIS_COUNT : 6;
 	EmitDebrisArcPair(ex, pos, scale, 0, ex.numDebris);
+	ex.nextDebrisIdx = ex.numDebris % AIR_EXP_DEBRIS_COUNT;
 }
 
 void
@@ -4989,7 +5016,8 @@ CAirExplosions::Update(void)
 				CGeneral::GetRandomNumberInRange(-3.5f, 3.5f) * ex.scale,
 				CGeneral::GetRandomNumberInRange(-3.5f, 3.5f) * ex.scale,
 				CGeneral::GetRandomNumberInRange(-1.5f, 2.5f) * ex.scale);
-			EmitDebrisArcPair(ex, subPos, ex.scale * 0.85f, (ex.subBurstsLeft * 2) % (AIR_EXP_DEBRIS_COUNT - 1), 2);
+			EmitDebrisArcPair(ex, subPos, ex.scale * 0.85f, ex.nextDebrisIdx, 2);
+			ex.nextDebrisIdx = (ex.nextDebrisIdx + 2) % AIR_EXP_DEBRIS_COUNT;
 		}
 
 		bool bStepTrail = (nowMs < ex.lastTrailStepMs || (nowMs - ex.lastTrailStepMs) >= 28);
@@ -5002,7 +5030,8 @@ CAirExplosions::Update(void)
 			CAirExpDebris &db = ex.debris[d];
 			if (!db.bActive)
 				continue;
-			if (ageMs >= db.lifeMs) {
+			uint32 debAgeMs = (nowMs >= db.spawnMs) ? (nowMs - db.spawnMs) : db.lifeMs;
+			if (debAgeMs >= db.lifeMs) {
 				db.bActive = false;
 				continue;
 			}
@@ -5012,11 +5041,12 @@ CAirExplosions::Update(void)
 			db.pos += db.vel * dtSec;
 
 			if (bStepTrail) {
-				for (int32 t = Min(db.trailCount, (int32)AIR_EXP_DEBRIS_TRAIL - 1); t > 0; t--)
+				int32 newCnt = Min(db.trailCount + 1, (int32)AIR_EXP_DEBRIS_TRAIL);
+				for (int32 t = newCnt - 1; t >= 2; t--)
 					db.trail[t] = db.trail[t - 1];
+				db.trail[1] = db.pos;
 				db.trail[0] = db.pos;
-				if (db.trailCount < AIR_EXP_DEBRIS_TRAIL)
-					db.trailCount++;
+				db.trailCount = newCnt;
 			} else {
 				db.trail[0] = db.pos;
 			}
@@ -5123,7 +5153,8 @@ CAirExplosions::Render(void)
 			const CAirExpDebris &db = ex.debris[d];
 			if (!db.bActive || db.trailCount < 2)
 				continue;
-			float lifeLeft = 1.0f - Clamp((float)ageMs / (float)Max(1u, db.lifeMs), 0.0f, 1.0f);
+			uint32 debAgeMs = (nowMs >= db.spawnMs) ? (nowMs - db.spawnMs) : db.lifeMs;
+			float lifeLeft = 1.0f - Clamp((float)debAgeMs / (float)Max(1u, db.lifeMs), 0.0f, 1.0f);
 			int32 nPts = db.trailCount;
 			RwImVertexIndex *pIdx = nil;
 			RwIm3DVertex *pVert = nil;
@@ -5247,7 +5278,8 @@ CAirExplosions::Render(void)
 			const CAirExpDebris &db = ex.debris[d];
 			if (!db.bActive)
 				continue;
-			float uDeb = Clamp((float)ageMs / (float)Max(1u, db.lifeMs), 0.0f, 1.0f);
+			uint32 debAgeMs = (nowMs >= db.spawnMs) ? (nowMs - db.spawnMs) : db.lifeMs;
+			float uDeb = Clamp((float)debAgeMs / (float)Max(1u, db.lifeMs), 0.0f, 1.0f);
 			float flk  = 0.75f + 0.25f * Sin(db.phase + (float)nowMs * 0.045f);
 			uint8 eR, eG, eB, eA;
 			EvalDetonationFireColor(uDeb * 0.85f, eR, eG, eB, eA);

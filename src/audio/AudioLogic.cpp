@@ -8388,7 +8388,7 @@ cAudioManager::ProcessExplosions(int32 id)
 			distSquared = GetDistanceSquared(m_sQueueSample.m_vecPos);
 			uint8 emitVol = MAX_VOLUME;
 			if (m_sQueueSample.m_vecPos.z > 25.0f && type != EXPLOSION_MOLOTOV) {
-				bool bHeavyAirKill = (type == EXPLOSION_CAR || type == EXPLOSION_HELI || type == EXPLOSION_HELI2);
+				bool bHeavyAirKill = (type == EXPLOSION_CAR || type == EXPLOSION_BOAT || type == EXPLOSION_HELI || type == EXPLOSION_HELI2);
 				m_sQueueSample.m_MaxDistance = bHeavyAirKill ? 1850.0f : 1450.0f;
 				float d = Sqrt(distSquared);
 				float farT = Clamp((d - 120.0f) / (m_sQueueSample.m_MaxDistance - 120.0f), 0.0f, 1.0f);
