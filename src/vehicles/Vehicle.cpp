@@ -1042,8 +1042,8 @@ void
 CVehicle::ProcessPlayerAircraftFlares(const CAircraftSpec *pSpec)
 {
 #ifdef FIGHTER_MISSILES
-	// Keep flares available on ground/water too (intentional for runway/surface testing; gate on IsAirborneAceCombatVehicle if airborne-only desired)
-	if(!pSpec || !pSpec->bHasFlares || (GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE))
+	if(!pSpec || !pSpec->bHasFlares || (GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE) ||
+	   !IsAirborneAceCombatVehicle(this))
 		return;
 	CPad *pad = CPad::GetPad(0);
 	if(!pad->ArePlayerControlsDisabled() &&
