@@ -48,6 +48,8 @@ public:
 	static Glyph Cache[HASH_SIZE];
 	static int NumUsed;
 	static bool Initialised;
+	static RwUInt32 *ShadowAtlas;
+	static bool AtlasDirty;
 
 	static void Initialise()
 	{
@@ -55,6 +57,11 @@ public:
 			return;
 		memset(Cache, 0, sizeof(Cache));
 		NumUsed = 0;
+		AtlasDirty = false;
+		if (!ShadowAtlas)
+			ShadowAtlas = (RwUInt32 *)calloc((size_t)ATLAS_SIZE * ATLAS_SIZE, sizeof(RwUInt32));
+		else
+			memset(ShadowAtlas, 0, (size_t)ATLAS_SIZE * ATLAS_SIZE * sizeof(RwUInt32));
 
 		Hdc = CreateCompatibleDC(NULL);
 		if (Hdc) {
@@ -88,6 +95,11 @@ public:
 			DeleteDC(Hdc);
 			Hdc = NULL;
 		}
+		if (ShadowAtlas) {
+			free(ShadowAtlas);
+			ShadowAtlas = nil;
+		}
+		AtlasDirty = false;
 		memset(Cache, 0, sizeof(Cache));
 		NumUsed = 0;
 		Initialised = false;
@@ -104,7 +116,7 @@ public:
 		if (!raster)
 			return false;
 
-		RwUInt8 *pixels = RwRasterLock(raster, 0, rwRASTERLOCKWRITE);
+		RwUInt8 *pixels = RwRasterLock(raster, 0, rwRASTERLOCKWRITE | rwRASTERLOCKNOFETCH);
 		if (pixels) {
 			memset(pixels, 0, (size_t)raster->stride * ATLAS_SIZE);
 			RwRasterUnlock(raster);
@@ -122,20 +134,31 @@ public:
 	{
 		memset(Cache, 0, sizeof(Cache));
 		NumUsed = 0;
-		if (Sprite.m_pTexture && Sprite.m_pTexture->raster) {
-			RwUInt8 *pixels = RwRasterLock(Sprite.m_pTexture->raster, 0, rwRASTERLOCKWRITE);
-			if (pixels) {
-				memset(pixels, 0, (size_t)Sprite.m_pTexture->raster->stride * ATLAS_SIZE);
-				RwRasterUnlock(Sprite.m_pTexture->raster);
-			}
+		if (ShadowAtlas)
+			memset(ShadowAtlas, 0, (size_t)ATLAS_SIZE * ATLAS_SIZE * sizeof(RwUInt32));
+		AtlasDirty = true;
+	}
+
+	static void FlushAtlas()
+	{
+		if (!AtlasDirty || !ShadowAtlas || !EnsureAtlasTexture() || !Sprite.m_pTexture || !Sprite.m_pTexture->raster)
+			return;
+		RwRaster *raster = Sprite.m_pTexture->raster;
+		RwUInt8 *dstBase = RwRasterLock(raster, 0, rwRASTERLOCKWRITE | rwRASTERLOCKNOFETCH);
+		if (dstBase) {
+			const size_t rowBytes = (size_t)ATLAS_SIZE * sizeof(RwUInt32);
+			for (int row = 0; row < ATLAS_SIZE; row++)
+				memcpy(dstBase + (size_t)row * raster->stride, ShadowAtlas + (size_t)row * ATLAS_SIZE, rowBytes);
+			RwRasterUnlock(raster);
 		}
+		AtlasDirty = false;
 	}
 
 	static const Glyph *GetGlyph(wchar ch, bool flushIfMissing = false, bool *wasReset = nil)
 	{
 		if (wasReset)
 			*wasReset = false;
-		if (!EnsureAtlasTexture() || !Hdc || !HFont)
+		if (!EnsureAtlasTexture() || !Hdc || !HFont || !ShadowAtlas)
 			return nil;
 
 		uint32 idx = (uint32)ch & (HASH_SIZE - 1);
@@ -148,11 +171,9 @@ public:
 			idx = (idx + 1) & (HASH_SIZE - 1);
 		}
 
-		// Flush pending quads that reference the atlas before writing or resetting it
-		if (flushIfMissing)
-			CSprite2d::RenderVertexBuffer();
-
 		if (NumUsed >= MAX_GLYPHS) {
+			if (flushIfMissing)
+				CSprite2d::RenderVertexBuffer();
 			ResetAtlas();
 			if (wasReset)
 				*wasReset = true;
@@ -181,53 +202,49 @@ public:
 		if (boxH > innerMax)
 			boxH = innerMax;
 
-		RwRaster *raster = Sprite.m_pTexture->raster;
-		RwUInt8 *dstBase = RwRasterLock(raster, 0, rwRASTERLOCKWRITE);
-		if (dstBase) {
-			for (int row = 0; row < CELL_SIZE; row++) {
-				RwUInt32 *dstRow = (RwUInt32 *)(dstBase + (cellY + row) * raster->stride) + cellX;
-				for (int col = 0; col < CELL_SIZE; col++)
-					dstRow[col] = 0x00FFFFFFu;
+		for (int row = 0; row < CELL_SIZE; row++) {
+			RwUInt32 *dstRow = ShadowAtlas + (size_t)(cellY + row) * ATLAS_SIZE + cellX;
+			for (int col = 0; col < CELL_SIZE; col++)
+				dstRow[col] = 0x00FFFFFFu;
+		}
+
+		if (bufSize != GDI_ERROR && bufSize > 0) {
+			static BYTE grayBuf[4096];
+			BYTE *buf = grayBuf;
+			bool heapBuf = false;
+			if (bufSize > sizeof(grayBuf)) {
+				buf = (BYTE *)malloc(bufSize);
+				heapBuf = true;
 			}
+			if (buf) {
+				if (GetGlyphOutlineW(Hdc, (UINT)ch, GGO_GRAY8_BITMAP, &gm, bufSize, buf, &mat) != GDI_ERROR) {
+					int srcPitch = (int)((gm.gmBlackBoxX + 3) & ~3);
+					int gx0 = CELL_PAD + gm.gmptGlyphOrigin.x;
+					int gy0 = CELL_PAD + (int)TextMetric.tmAscent - gm.gmptGlyphOrigin.y;
 
-			if (bufSize != GDI_ERROR && bufSize > 0) {
-				static BYTE grayBuf[4096];
-				BYTE *buf = grayBuf;
-				bool heapBuf = false;
-				if (bufSize > sizeof(grayBuf)) {
-					buf = (BYTE *)malloc(bufSize);
-					heapBuf = true;
-				}
-				if (buf) {
-					if (GetGlyphOutlineW(Hdc, (UINT)ch, GGO_GRAY8_BITMAP, &gm, bufSize, buf, &mat) != GDI_ERROR) {
-						int srcPitch = (int)((gm.gmBlackBoxX + 3) & ~3);
-						int gx0 = CELL_PAD + gm.gmptGlyphOrigin.x;
-						int gy0 = CELL_PAD + (int)TextMetric.tmAscent - gm.gmptGlyphOrigin.y;
-
-						for (UINT by = 0; by < gm.gmBlackBoxY; by++) {
-							int dy = gy0 + (int)by;
-							if (dy < CELL_PAD || dy >= CELL_SIZE - CELL_PAD)
+					for (UINT by = 0; by < gm.gmBlackBoxY; by++) {
+						int dy = gy0 + (int)by;
+						if (dy < CELL_PAD || dy >= CELL_SIZE - CELL_PAD)
+							continue;
+						RwUInt32 *dstRow = ShadowAtlas + (size_t)(cellY + dy) * ATLAS_SIZE + cellX;
+						const BYTE *srcRow = buf + by * srcPitch;
+						for (UINT bx = 0; bx < gm.gmBlackBoxX; bx++) {
+							int dx = gx0 + (int)bx;
+							if (dx < CELL_PAD || dx >= CELL_SIZE - CELL_PAD)
 								continue;
-							RwUInt32 *dstRow = (RwUInt32 *)(dstBase + (cellY + dy) * raster->stride) + cellX;
-							const BYTE *srcRow = buf + by * srcPitch;
-							for (UINT bx = 0; bx < gm.gmBlackBoxX; bx++) {
-								int dx = gx0 + (int)bx;
-								if (dx < CELL_PAD || dx >= CELL_SIZE - CELL_PAD)
-									continue;
-								BYTE v = srcRow[bx];
-								if (v > 0) {
-									RwUInt32 a = (v >= 64) ? 255u : ((RwUInt32)v << 2);
-									dstRow[dx] = (a << 24) | 0x00FFFFFFu;
-								}
+							BYTE v = srcRow[bx];
+							if (v > 0) {
+								RwUInt32 a = (v >= 64) ? 255u : ((RwUInt32)v << 2);
+								dstRow[dx] = (a << 24) | 0x00FFFFFFu;
 							}
 						}
 					}
-					if (heapBuf)
-						free(buf);
 				}
+				if (heapBuf)
+					free(buf);
 			}
-			RwRasterUnlock(raster);
 		}
+		AtlasDirty = true;
 
 		Glyph &g = Cache[idx];
 		g.ch = ch;
@@ -257,6 +274,8 @@ public:
 	{
 		if (!g || x < -64.0f || x > SCREEN_WIDTH || y < -64.0f || y > SCREEN_HEIGHT)
 			return;
+		if (AtlasDirty)
+			FlushAtlas();
 
 		float w = (style == 2)
 			? g->advanceBase * (26.0f / (float)FONT_PX) * scaleX

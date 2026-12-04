@@ -20,7 +20,7 @@
 #include "Fire.h"
 #include "PointLights.h"
 #include "Pools.h"
-#ifdef FIX_BUGS
+#if defined(FIX_BUGS) || defined(AIRPORT_SAFEHOUSE)
 #include "Replay.h"
 #endif
 #include "SaveBuf.h"
@@ -38,7 +38,9 @@
 #ifdef AIRPORT_SAFEHOUSE
 #include "CarGen.h"
 #include "Frontend.h"
+#include "ModelInfo.h"
 #include "Radar.h"
+#include "Sprite2d.h"
 #include "Stats.h"
 #include "Text.h"
 #endif
@@ -65,20 +67,389 @@ CVehicle *CPickups::pPlayerVehicle;
 static const CVector AIRPORT_SAFEHOUSE_POS(-1776.0f, -890.0f, 15.0f);
 static const CVector AIRPORT_HANGAR_JET_POS(-1792.0f, -935.0f, 16.0f);
 static const float AIRPORT_HANGAR_JET_ANGLE = 270.0f; // Facing East (+X) out of ap_hangar1_01 north bay
+static const CVector AIRPORT_HANGAR_MENU_POS(-1775.0f, -921.0f, 15.0f); // Pink mission circle outside north bay door
+static const uint32 AIRPORT_HANGAR_MARKER_ID = 0x484E4752u; // 'HNGR'
 static const uint32 AIRPORT_SAFEHOUSE_PRICE = 100000;
+
+struct HangarAircraftEntry {
+	int32 modelId;          // Vehicle ModelIndex (e.g. MI_FIGHTER, MI_F18, MI_HUNTER...)
+	uint8 unlockBit;        // Persistent bit index [0..31] stored in ACEE save block
+	bool  bDefaultUnlocked; // true = unlocked with hangar purchase; false = requires UnlockHangarAircraft()
+	const char *roleTag;    // Compact right-column code/tag
+};
+
+// Manual aircraft table: add new aircraft here anytime; set bDefaultUnlocked = false for mission rewards.
+static const HangarAircraftEntry s_aHangarAircraft[] = {
+	{ MI_FIGHTER, 0, true,  "F-16C"   },
+	{ MI_F18,     1, true,  "F/A-18C" },
+	// Example for future mission-unlocked aircraft:
+	// { MI_HUNTER, 2, false, "AH-64D" },
+};
+static const int32 NUM_HANGAR_AIRCRAFT = (int32)(sizeof(s_aHangarAircraft) / sizeof(s_aHangarAircraft[0]));
+
 static bool s_bWaitAirportSaveStepOut = false;
 static bool s_bAirportEnsuredThisSession = false;
 
-static void
+static int32 s_hangarSelectedModel = MI_F18;
+static uint32 s_hangarUnlockedMask = 0;
+static bool s_bWaitHangarMenuStepOut = false;
+static bool s_bHangarMenuActive = false;
+static bool s_bHangarShowcaseHold = false;
+static uint32 s_hangarShowcaseEndMs = 0;
+static bool s_bHangarCamOwned = false;
+static bool s_bWasFrontendBusyForHangar = false;
+static float s_fHangarMarkerGroundZ = 0.0f;
+static bool s_bHangarMarkerGroundZValid = false;
+static int32 s_hangarMenuCursor = 0;
+
+static CVector
+GetHangarMarkerPos()
+{
+	CVector pos = AIRPORT_HANGAR_MENU_POS;
+	if (!s_bHangarMarkerGroundZValid) {
+		bool bFound = false;
+		float gz = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, pos.z + 3.0f, &bFound);
+		if (bFound && gz > 1.0f && Abs(gz - pos.z) < 6.0f) {
+			s_fHangarMarkerGroundZ = gz;
+			s_bHangarMarkerGroundZValid = true;
+		}
+	}
+	if (s_bHangarMarkerGroundZValid)
+		pos.z = s_fHangarMarkerGroundZ;
+	return pos;
+}
+
+static int32
+FindHangarAircraftIndex(int32 modelId)
+{
+	for (int32 i = 0; i < NUM_HANGAR_AIRCRAFT; i++) {
+		if (s_aHangarAircraft[i].modelId == modelId)
+			return i;
+	}
+	return -1;
+}
+
+static bool
+IsHangarEntryUnlocked(int32 idx)
+{
+	if (idx < 0 || idx >= NUM_HANGAR_AIRCRAFT)
+		return false;
+	const HangarAircraftEntry &e = s_aHangarAircraft[idx];
+	if (e.bDefaultUnlocked)
+		return true;
+	return (e.unlockBit < 32) && ((s_hangarUnlockedMask & (1u << e.unlockBit)) != 0);
+}
+
+static int32
+GetValidSelectedHangarModel()
+{
+	int32 idx = FindHangarAircraftIndex(s_hangarSelectedModel);
+	if (idx >= 0 && IsHangarEntryUnlocked(idx))
+		return s_hangarSelectedModel;
+	for (int32 i = 0; i < NUM_HANGAR_AIRCRAFT; i++) {
+		if (IsHangarEntryUnlocked(i))
+			return s_aHangarAircraft[i].modelId;
+	}
+	return MI_F18;
+}
+
+static int32
 EnsureAirportHangarCarGen(bool owned)
 {
-	CTheCarGenerators::EnsureCarGenerator(
+	s_hangarSelectedModel = GetValidSelectedHangarModel();
+	return CTheCarGenerators::EnsureCarGenerator(
 		AIRPORT_HANGAR_JET_POS.x,
 		AIRPORT_HANGAR_JET_POS.y,
 		AIRPORT_HANGAR_JET_POS.z,
 		AIRPORT_HANGAR_JET_ANGLE,
-		MI_F18,
+		s_hangarSelectedModel,
 		owned);
+}
+
+static void
+CloseAirportHangarMenu(bool restoreCamNow)
+{
+	bool bWasUiOwned = s_bHangarMenuActive || s_bHangarShowcaseHold || s_bHangarCamOwned;
+	s_bHangarMenuActive = false;
+	if (restoreCamNow && bWasUiOwned) {
+		s_bHangarShowcaseHold = false;
+		if (s_bHangarCamOwned) {
+			TheCamera.RestoreWithJumpCut();
+			s_bHangarCamOwned = false;
+		}
+		CPad::GetPad(0)->SetEnablePlayerControls(PLAYERCONTROL_CUTSCENE);
+	} else if (restoreCamNow) {
+		s_bHangarShowcaseHold = false;
+	}
+}
+
+static void
+ActivateHangarShowcaseCamera()
+{
+	CVector lookAt(-1791.5f, -935.0f, 15.8f);
+	CVector camPos(-1774.5f, -930.0f, 16.8f);
+	if (!CWorld::GetIsLineOfSightClear(camPos, lookAt, true, false, false, false, false, false, false))
+		camPos = CVector(-1773.5f, -934.8f, 16.5f);
+
+	TheCamera.SetCamPositionForFixedMode(camPos, CVector(0.0f, 0.0f, 0.0f));
+	TheCamera.TakeControlNoEntity(lookAt, JUMP_CUT, CAMCONTROL_SCRIPT);
+	s_bHangarCamOwned = true;
+}
+
+static bool
+IsHangarUiChinese()
+{
+	wchar *s = TheText.Get("FIGHTER");
+	if (s) {
+		for (int32 i = 0; s[i] != 0; i++) {
+			if (s[i] >= 0x4E00)
+				return true;
+		}
+	}
+	return false;
+}
+
+static const wchar *
+GetHangarEntryDisplayName(int32 idx, wchar *fallbackBuf)
+{
+	const HangarAircraftEntry &e = s_aHangarAircraft[idx];
+	CBaseModelInfo *pBase = CModelInfo::GetModelInfo(e.modelId);
+	if (pBase && pBase->GetModelType() == MITYPE_VEHICLE) {
+		CVehicleModelInfo *pVehInfo = (CVehicleModelInfo *)pBase;
+		if (pVehInfo->m_gameName[0] != '\0') {
+			wchar *gxtName = TheText.Get(pVehInfo->m_gameName);
+			if (gxtName && gxtName[0] != '\0')
+				return gxtName;
+		}
+	}
+	AsciiToUnicode(e.roleTag ? e.roleTag : "AIRCRAFT", fallbackBuf);
+	return fallbackBuf;
+}
+
+void
+CPickups::UnlockHangarAircraft(int32 modelId)
+{
+	int32 idx = FindHangarAircraftIndex(modelId);
+	if (idx >= 0 && s_aHangarAircraft[idx].unlockBit < 32)
+		s_hangarUnlockedMask |= (1u << s_aHangarAircraft[idx].unlockBit);
+}
+
+void
+CPickups::LockHangarAircraft(int32 modelId)
+{
+	int32 idx = FindHangarAircraftIndex(modelId);
+	if (idx >= 0 && s_aHangarAircraft[idx].unlockBit < 32) {
+		s_hangarUnlockedMask &= ~(1u << s_aHangarAircraft[idx].unlockBit);
+		s_hangarSelectedModel = GetValidSelectedHangarModel();
+	}
+}
+
+bool
+CPickups::IsHangarAircraftUnlocked(int32 modelId)
+{
+	return IsHangarEntryUnlocked(FindHangarAircraftIndex(modelId));
+}
+
+int32
+CPickups::GetSelectedHangarAircraftModel()
+{
+	return GetValidSelectedHangarModel();
+}
+
+bool
+CPickups::SetSelectedHangarAircraft(int32 modelId, bool spawnNow)
+{
+	int32 idx = FindHangarAircraftIndex(modelId);
+	if (idx < 0 || !IsHangarEntryUnlocked(idx))
+		return false;
+	s_hangarSelectedModel = modelId;
+	if (IsAirportSafehouseOwned()) {
+		int32 genIdx = EnsureAirportHangarCarGen(true);
+		if (spawnNow && genIdx >= 0)
+			CTheCarGenerators::SpawnOrReplaceAtCarGenerator(genIdx);
+	}
+	return true;
+}
+
+void
+CPickups::GetHangarSaveState(int32 *outSelectedModel, uint32 *outUnlockMask)
+{
+	if (outSelectedModel) *outSelectedModel = GetValidSelectedHangarModel();
+	if (outUnlockMask) *outUnlockMask = s_hangarUnlockedMask;
+}
+
+void
+CPickups::RestoreHangarSaveState(int32 selectedModel, uint32 unlockMask)
+{
+	s_hangarUnlockedMask = unlockMask;
+	s_hangarSelectedModel = selectedModel;
+	s_hangarSelectedModel = GetValidSelectedHangarModel();
+	if (s_bAirportEnsuredThisSession)
+		EnsureAirportHangarCarGen(IsAirportSafehouseOwned());
+}
+
+bool
+CPickups::IsAirportHangarMenuActive()
+{
+	return s_bHangarMenuActive;
+}
+
+void
+CPickups::DrawAirportHangarMenu()
+{
+	if (!s_bHangarMenuActive || NUM_HANGAR_AIRCRAFT <= 0 || FrontEndMenuManager.m_bMenuActive || CReplay::IsPlayingBack())
+		return;
+
+	const bool bZh = IsHangarUiChinese();
+	// Pure UTF-16 hex constants keep source 100% ASCII-clean across MSVC locales
+	static const wchar s_titleZh[] = { 0x57C3, 0x65AF, 0x79D1, 0x5DF4, 0x673A, 0x5E93, 0 }; // Escobar Hangar
+	static const wchar s_titleEn[] = { 'E','S','C','O','B','A','R',' ','H','A','N','G','A','R', 0 };
+	static const wchar s_helpZh[] = {
+		'W','/','S',':',' ', 0x4E0A,0x4E0B,0x9009,0x62E9, ' ',' ',' ',
+		'E','N','T','E','R',':',' ', 0x786E,0x8BA4,0x8C03,0x914D, ' ',' ',' ',
+		'B','A','C','K','S','P','A','C','E','/','F',':',' ', 0x9000,0x51FA, 0
+	};
+	static const wchar s_helpEn[] = {
+		'W','/','S',':',' ','S','e','l','e','c','t',' ',' ',' ',
+		'E','N','T','E','R',':',' ','C','o','n','f','i','r','m',' ',' ',' ',
+		'B','A','C','K','S','P','A','C','E','/','F',':',' ','E','x','i','t', 0
+	};
+	static const wchar s_activeZh[] = { '[', 0x5F53, 0x524D, 0x9A7B, 0x573A, ']', 0 }; // [Active]
+	static const wchar s_activeEn[] = { '[','A','C','T','I','V','E',']', 0 };
+	static const wchar s_lockedZh[] = { '[', 0x672A, 0x89E3, 0x9501, ']', 0 }; // [Locked]
+	static const wchar s_lockedEn[] = { '[','L','O','C','K','E','D',']', 0 };
+
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
+
+	// 1. Top-left vanilla black HelpBox prompt
+	CSprite2d::DrawRect(CRect(
+		SCREEN_SCALE_X(26.0f), SCREEN_SCALE_Y(24.0f),
+		SCREEN_SCALE_X(475.0f), SCREEN_SCALE_Y(52.0f)),
+		CRGBA(0, 0, 0, 205));
+
+	CFont::SetBackgroundOff();
+	CFont::SetBackGroundOnlyTextOff();
+	CFont::SetPropOn();
+	CFont::SetCentreOff();
+	CFont::SetJustifyOff();
+	CFont::SetRightJustifyOff();
+	CFont::SetWrapx(SCREEN_SCALE_X(620.0f));
+	CFont::SetFontStyle(FONT_STANDARD);
+	CFont::SetScale(SCREEN_SCALE_X(0.48f), SCREEN_SCALE_Y(0.92f));
+	CFont::SetDropShadowPosition(1);
+	CFont::SetDropColor(CRGBA(0, 0, 0, 255));
+	CFont::SetColor(CRGBA(205, 205, 205, 255));
+	CFont::PrintString(SCREEN_SCALE_X(34.0f), SCREEN_SCALE_Y(29.0f), (wchar *)(bZh ? s_helpZh : s_helpEn));
+
+	// 2. Left-side authentic Vice City tilted trapezoid menu panel (max 8 visible rows with auto-scroll)
+	const int32 maxVisRows = 8;
+	const int32 visRows = Min(NUM_HANGAR_AIRCRAFT, maxVisRows);
+	int32 firstRow = 0;
+	if (NUM_HANGAR_AIRCRAFT > maxVisRows)
+		firstRow = Clamp(s_hangarMenuCursor - maxVisRows / 2, 0, NUM_HANGAR_AIRCRAFT - maxVisRows);
+
+	const float panelLeft   = 30.0f;
+	const float panelRight  = 286.0f;
+	const float panelTop    = 112.0f;
+	const float rowStartY   = 152.0f;
+	const float rowStepY    = 28.0f;
+	const float panelBottom = rowStartY + visRows * rowStepY + 18.0f;
+	const float sh = 5.0f;
+
+	// Drop shadow + Vice City tropical blue trapezoid backdrop (Frontend.cpp LIST_BACKGROUND_COLOR)
+	CSprite2d::Draw2DPolygon(
+		SCREEN_SCALE_X(panelLeft + 4.0f + sh),  SCREEN_SCALE_Y(panelTop + sh),
+		SCREEN_SCALE_X(panelRight + sh),        SCREEN_SCALE_Y(panelTop - 6.0f + sh),
+		SCREEN_SCALE_X(panelLeft + sh),         SCREEN_SCALE_Y(panelBottom + sh),
+		SCREEN_SCALE_X(panelRight - 5.0f + sh), SCREEN_SCALE_Y(panelBottom + 6.0f + sh),
+		CRGBA(0, 0, 0, 155));
+
+	CSprite2d::Draw2DPolygon(
+		SCREEN_SCALE_X(panelLeft + 4.0f),  SCREEN_SCALE_Y(panelTop),
+		SCREEN_SCALE_X(panelRight),        SCREEN_SCALE_Y(panelTop - 6.0f),
+		SCREEN_SCALE_X(panelLeft),         SCREEN_SCALE_Y(panelBottom),
+		SCREEN_SCALE_X(panelRight - 5.0f), SCREEN_SCALE_Y(panelBottom + 6.0f),
+		CRGBA(49, 101, 148, 185));
+
+	// Highlight bar behind selected row (Frontend.cpp SELECTIONBORDER_COLOR teal trapezoid)
+	int32 relSel = s_hangarMenuCursor - firstRow;
+	if (relSel >= 0 && relSel < visRows) {
+		float hy0 = rowStartY + relSel * rowStepY - 2.0f;
+		float hy1 = hy0 + 24.0f;
+		CSprite2d::Draw2DPolygon(
+			SCREEN_SCALE_X(panelLeft + 8.0f),   SCREEN_SCALE_Y(hy0),
+			SCREEN_SCALE_X(panelRight - 8.0f),  SCREEN_SCALE_Y(hy0 - 2.0f),
+			SCREEN_SCALE_X(panelLeft + 6.0f),   SCREEN_SCALE_Y(hy1),
+			SCREEN_SCALE_X(panelRight - 10.0f), SCREEN_SCALE_Y(hy1 + 2.0f),
+			CRGBA(25, 130, 70, 230));
+	}
+
+	// 3. Header title (Vice City Neon Pink HEADER_COLOR + dark offset shadow)
+	CFont::SetFontStyle(bZh ? FONT_STANDARD : FONT_HEADING);
+	CFont::SetScale(SCREEN_SCALE_X(bZh ? 0.72f : 0.78f), SCREEN_SCALE_Y(1.28f));
+	CFont::SetDropShadowPosition(2);
+	CFont::SetDropColor(CRGBA(20, 20, 20, 255));
+	CFont::SetColor(CRGBA(255, 150, 225, 255));
+	CFont::PrintString(SCREEN_SCALE_X(panelLeft + 14.0f), SCREEN_SCALE_Y(panelTop + 8.0f), (wchar *)(bZh ? s_titleZh : s_titleEn));
+
+	// 4. Aircraft list rows
+	const int32 activeModel = GetValidSelectedHangarModel();
+	for (int32 v = 0; v < visRows; v++) {
+		int32 idx = firstRow + v;
+		const HangarAircraftEntry &entry = s_aHangarAircraft[idx];
+		const bool bSelected = (idx == s_hangarMenuCursor);
+		const bool bUnlocked = IsHangarEntryUnlocked(idx);
+		const bool bStationed = bUnlocked && (entry.modelId == activeModel);
+		const float ry = rowStartY + v * rowStepY;
+
+		wchar nameFallback[32];
+		const wchar *dispName = GetHangarEntryDisplayName(idx, nameFallback);
+
+		CRGBA leftCol;
+		if (!bUnlocked)
+			leftCol = bSelected ? CRGBA(190, 190, 190, 240) : CRGBA(135, 135, 135, 205);
+		else if (bSelected)
+			leftCol = CRGBA(255, 235, 250, 255);
+		else
+			leftCol = CRGBA(255, 150, 225, 235);
+
+		CFont::SetRightJustifyOff();
+		CFont::SetWrapx(SCREEN_SCALE_X(panelRight - 10.0f));
+		CFont::SetFontStyle(FONT_STANDARD);
+		CFont::SetScale(SCREEN_SCALE_X(0.56f), SCREEN_SCALE_Y(1.05f));
+		CFont::SetDropShadowPosition(2);
+		CFont::SetDropColor(CRGBA(0, 0, 0, 255));
+		CFont::SetColor(leftCol);
+		CFont::PrintString(SCREEN_SCALE_X(panelLeft + 16.0f), SCREEN_SCALE_Y(ry), (wchar *)dispName);
+
+		// Right status badge: [ACTIVE] / roleTag / [LOCKED]
+		wchar tagBuf[24];
+		const wchar *rightBadge = nil;
+		CRGBA rightCol;
+		if (!bUnlocked) {
+			rightBadge = bZh ? s_lockedZh : s_lockedEn;
+			rightCol = CRGBA(155, 155, 155, 215);
+		} else if (bStationed) {
+			rightBadge = bZh ? s_activeZh : s_activeEn;
+			rightCol = CRGBA(97, 194, 247, 255); // Vice City SLIDERON_COLOR cyan
+		} else {
+			AsciiToUnicode(entry.roleTag ? entry.roleTag : "", tagBuf);
+			rightBadge = tagBuf;
+			rightCol = bSelected ? CRGBA(255, 235, 250, 245) : CRGBA(195, 90, 165, 225);
+		}
+
+		CFont::SetRightJustifyOn();
+		CFont::SetRightJustifyWrap(SCREEN_SCALE_X(panelLeft + 10.0f));
+		CFont::SetScale(SCREEN_SCALE_X(0.46f), SCREEN_SCALE_Y(0.92f));
+		CFont::SetColor(rightCol);
+		CFont::PrintString(SCREEN_SCALE_X(panelRight - 14.0f), SCREEN_SCALE_Y(ry + 2.0f), (wchar *)rightBadge);
+	}
+
+	CFont::SetRightJustifyOff();
+	CFont::SetDropShadowPosition(0);
 }
 
 static void
@@ -160,14 +531,22 @@ CPickups::EnsureAirportSafehouse()
 
 	EnsureAirportSafehouseBlip(blipPos, owned);
 
+	s_bHangarMarkerGroundZValid = false;
+	CVector hangarPos = GetHangarMarkerPos();
 	CPlayerPed *pPed = FindPlayerPed();
 	if (pPed) {
 		float dx = pPed->GetPosition().x - blipPos.x;
 		float dy = pPed->GetPosition().y - blipPos.y;
 		s_bWaitAirportSaveStepOut = (dx * dx + dy * dy < 2.2f * 2.2f);
+
+		float hdx = pPed->GetPosition().x - hangarPos.x;
+		float hdy = pPed->GetPosition().y - hangarPos.y;
+		s_bWaitHangarMenuStepOut = (hdx * hdx + hdy * hdy < 2.35f * 2.35f);
 	} else {
 		s_bWaitAirportSaveStepOut = false;
+		s_bWaitHangarMenuStepOut = false;
 	}
+	CloseAirportHangarMenu(true);
 	s_bAirportEnsuredThisSession = true;
 	EnsureAirportHangarCarGen(owned);
 }
@@ -902,6 +1281,13 @@ CPickups::Init(void)
 #ifdef AIRPORT_SAFEHOUSE
 	s_bWaitAirportSaveStepOut = false;
 	s_bAirportEnsuredThisSession = false;
+	s_bWaitHangarMenuStepOut = false;
+	s_bWasFrontendBusyForHangar = false;
+	s_bHangarMarkerGroundZValid = false;
+	s_hangarSelectedModel = MI_F18;
+	s_hangarUnlockedMask = 0;
+	s_hangarMenuCursor = 0;
+	CloseAirportHangarMenu(true);
 #endif
 }
 
@@ -1206,6 +1592,105 @@ CPickups::Update()
 			float dy = pPed->GetPosition().y - AIRPORT_SAFEHOUSE_POS.y;
 			if (dx * dx + dy * dy > 2.2f * 2.2f)
 				s_bWaitAirportSaveStepOut = false;
+		}
+	}
+
+	// Hangar aircraft selector circle + menu state machine (unlocked after buying safehouse)
+	if (IsAirportSafehouseOwned()) {
+		CPlayerPed *pPed = FindPlayerPed();
+		CPad *pad = CPad::GetPad(0);
+		const bool bFrontendBusy = FrontEndMenuManager.m_bMenuActive || FrontEndMenuManager.m_bActivateSaveMenu;
+		const bool bSuppressFrontendEdge = s_bWasFrontendBusyForHangar;
+		s_bWasFrontendBusyForHangar = bFrontendBusy;
+
+		// Safety bail-out if player died, got busted, or entered a vehicle
+		if ((s_bHangarMenuActive || s_bHangarShowcaseHold) &&
+		    (!pPed || pPed->bInVehicle || pPed->DyingOrDead() || pPed->GetPedState() == PED_ARRESTED)) {
+			CloseAirportHangarMenu(true);
+		} else if (s_bHangarShowcaseHold && !bFrontendBusy) {
+			// Post-confirm 0.9s showcase hold on newly spawned aircraft (any key skips early)
+			bool bSkip = !bSuppressFrontendEdge && (
+			             pad->GetEnterJustDown() || pad->GetBackspaceJustDown() ||
+			             pad->GetCharJustDown('F') || pad->GetCharJustDown('f') ||
+			             pad->GetCharJustDown('W') || pad->GetCharJustDown('w') ||
+			             pad->GetCharJustDown('S') || pad->GetCharJustDown('s') ||
+			             pad->GetRightMouseJustDown() || pad->GetCrossJustDown() || pad->GetTriangleJustDown());
+			if (bSkip || CTimer::GetTimeInMilliseconds() >= s_hangarShowcaseEndMs)
+				CloseAirportHangarMenu(true);
+		} else if (s_bHangarMenuActive && !bFrontendBusy) {
+			if (pPed) {
+				pPed->SetMoveSpeed(0.0f, 0.0f, 0.0f);
+				pPed->SetTurnSpeed(0.0f, 0.0f, 0.0f);
+			}
+
+			if (!bSuppressFrontendEdge) {
+				const bool bUp = pad->GetCharJustDown('W') || pad->GetCharJustDown('w') ||
+				                 pad->GetUpJustDown() || pad->GetDPadUpJustDown() || pad->GetMouseWheelUpJustDown();
+				const bool bDown = pad->GetCharJustDown('S') || pad->GetCharJustDown('s') ||
+				                   pad->GetDownJustDown() || pad->GetDPadDownJustDown() || pad->GetMouseWheelDownJustDown();
+				const bool bConfirm = pad->GetEnterJustDown() || pad->GetCrossJustDown();
+				const bool bCancel = pad->GetBackspaceJustDown() || pad->GetCharJustDown('F') || pad->GetCharJustDown('f') ||
+				                     pad->GetRightMouseJustDown() || pad->GetTriangleJustDown();
+
+				if (bUp && NUM_HANGAR_AIRCRAFT > 1) {
+					s_hangarMenuCursor = (s_hangarMenuCursor - 1 + NUM_HANGAR_AIRCRAFT) % NUM_HANGAR_AIRCRAFT;
+					DMAudio.PlayFrontEndSound(SOUND_FRONTEND_HIGHLIGHT_OPTION, 0);
+				} else if (bDown && NUM_HANGAR_AIRCRAFT > 1) {
+					s_hangarMenuCursor = (s_hangarMenuCursor + 1) % NUM_HANGAR_AIRCRAFT;
+					DMAudio.PlayFrontEndSound(SOUND_FRONTEND_HIGHLIGHT_OPTION, 0);
+				} else if (bConfirm) {
+					if (IsHangarEntryUnlocked(s_hangarMenuCursor)) {
+						DMAudio.PlayFrontEndSound(SOUND_FRONTEND_ENTER_OR_ADJUST, 0);
+						SetSelectedHangarAircraft(s_aHangarAircraft[s_hangarMenuCursor].modelId, true);
+
+						wchar nameFallback[32];
+						CHud::SetVehicleName((wchar *)GetHangarEntryDisplayName(s_hangarMenuCursor, nameFallback));
+
+						// Close UI immediately, hold camera 900ms on the freshly spawned aircraft inside the bay
+						s_bHangarMenuActive = false;
+						s_bHangarShowcaseHold = true;
+						s_hangarShowcaseEndMs = CTimer::GetTimeInMilliseconds() + 900;
+					} else {
+						DMAudio.PlayFrontEndSound(SOUND_FRONTEND_FAIL, 0);
+					}
+				} else if (bCancel) {
+					DMAudio.PlayFrontEndSound(SOUND_FRONTEND_BACK, 0);
+					CloseAirportHangarMenu(true);
+				}
+			}
+		} else if (!bFrontendBusy) {
+			// Render vanilla Vice City pulsing pink mission cylinder when menu is closed
+			CVector markerPos = GetHangarMarkerPos();
+			C3dMarkers::PlaceMarkerSet(
+				AIRPORT_HANGAR_MARKER_ID, MARKERTYPE_CYLINDER, markerPos, 1.5f,
+				SPHERE_MARKER_R, SPHERE_MARKER_G, SPHERE_MARKER_B, SPHERE_MARKER_A,
+				SPHERE_MARKER_PULSE_PERIOD, SPHERE_MARKER_PULSE_FRACTION, 0);
+
+			if (pPed && !pPed->bInVehicle && !pPed->DyingOrDead() && pPed->GetPedState() != PED_ARRESTED) {
+				float dx = pPed->GetPosition().x - markerPos.x;
+				float dy = pPed->GetPosition().y - markerPos.y;
+				float dz = Abs(pPed->GetPosition().z - markerPos.z);
+				float distSq = dx * dx + dy * dy;
+
+				if (s_bWaitHangarMenuStepOut) {
+					if (distSq > 2.35f * 2.35f)
+						s_bWaitHangarMenuStepOut = false;
+				} else if (distSq < 1.65f * 1.65f && dz < 3.0f && !pad->ArePlayerControlsDisabled()) {
+					s_bWaitHangarMenuStepOut = true;
+					s_bHangarMenuActive = true;
+					s_bHangarShowcaseHold = false;
+
+					int32 curIdx = FindHangarAircraftIndex(GetValidSelectedHangarModel());
+					s_hangarMenuCursor = (curIdx >= 0) ? curIdx : 0;
+
+					pPed->SetMoveSpeed(0.0f, 0.0f, 0.0f);
+					pPed->SetTurnSpeed(0.0f, 0.0f, 0.0f);
+					pad->SetDisablePlayerControls(PLAYERCONTROL_CUTSCENE);
+					CHud::SetHelpMessage(nil, true);
+					ActivateHangarShowcaseCamera();
+					DMAudio.PlayFrontEndSound(SOUND_FRONTEND_MENU_STARTING, 0);
+				}
+			}
 		}
 	}
 #endif

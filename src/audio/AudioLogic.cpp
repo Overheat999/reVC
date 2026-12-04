@@ -51,9 +51,18 @@
 #endif
 
 #ifdef JET_ENGINE_SFX
-static CVehicle *s_pActiveJetVeh = nil;
-static float s_fActiveJetDistSq = 1e12f;
-static bool s_bActiveJetIsPlayer = false;
+#define MAX_JET_AUDIO_CANDIDATES 4
+
+struct JetEngineCandidate
+{
+	CVehicle *veh;
+	float     distSq;
+	bool      isPlayer;
+};
+
+static JetEngineCandidate s_aJetCandidates[MAX_JET_AUDIO_CANDIDATES];
+static int32              s_nNumJetCandidates = 0;
+static CVehicle          *s_apBoundJetSlotVeh[MAX_JET_AUDIO_CANDIDATES] = { nil, nil, nil, nil };
 
 static void
 RegisterJetEngineCandidate(CVehicle *veh, bool isPlayer)
@@ -64,92 +73,177 @@ RegisterJetEngineCandidate(CVehicle *veh, bool isPlayer)
 	const float maxRangeSq = 350.0f * 350.0f;
 	if (!isPlayer && distSq > maxRangeSq)
 		return;
-	if (isPlayer) {
-		s_pActiveJetVeh = veh;
-		s_bActiveJetIsPlayer = true;
-		s_fActiveJetDistSq = distSq;
-	} else if (!s_bActiveJetIsPlayer && distSq < s_fActiveJetDistSq) {
-		s_pActiveJetVeh = veh;
-		s_fActiveJetDistSq = distSq;
+
+	for (int32 i = 0; i < s_nNumJetCandidates; i++) {
+		if (s_aJetCandidates[i].veh == veh) {
+			if (isPlayer)
+				s_aJetCandidates[i].isPlayer = true;
+			s_aJetCandidates[i].distSq = distSq;
+			return;
+		}
+	}
+
+	if (s_nNumJetCandidates < MAX_JET_AUDIO_CANDIDATES) {
+		JetEngineCandidate &c = s_aJetCandidates[s_nNumJetCandidates++];
+		c.veh = veh;
+		c.distSq = distSq;
+		c.isPlayer = isPlayer;
+		return;
+	}
+
+	int32 worstIdx = -1;
+	float worstDist = isPlayer ? -1.0f : distSq;
+	for (int32 i = 0; i < MAX_JET_AUDIO_CANDIDATES; i++) {
+		if (s_aJetCandidates[i].isPlayer)
+			continue;
+		if (s_aJetCandidates[i].distSq > worstDist) {
+			worstDist = s_aJetCandidates[i].distSq;
+			worstIdx = i;
+		}
+	}
+	if (worstIdx >= 0) {
+		s_aJetCandidates[worstIdx].veh = veh;
+		s_aJetCandidates[worstIdx].distSq = distSq;
+		s_aJetCandidates[worstIdx].isPlayer = isPlayer;
 	}
 }
 
 void
 cAudioManager::ResetJetEngineCandidate()
 {
-	s_pActiveJetVeh = nil;
-	s_fActiveJetDistSq = 1e12f;
-	s_bActiveJetIsPlayer = false;
+	s_nNumJetCandidates = 0;
 }
 
 void
 cAudioManager::ServiceJetEngineAudio()
 {
-#ifdef ACE_COMBAT_FLIGHT_MODEL
-	const CAircraftSpec *pJetSpec = s_pActiveJetVeh ? CVehicle::GetAircraftSpec(s_pActiveJetVeh) : nil;
-	if (m_bIsPaused || !s_pActiveJetVeh || !(pJetSpec && pJetSpec->bHasJetAudio) ||
-	    !s_pActiveJetVeh->bEngineOn || s_pActiveJetVeh->GetStatus() == STATUS_WRECKED) {
-#else
-	if (m_bIsPaused || !s_pActiveJetVeh || !s_pActiveJetVeh->IsJetAircraft() ||
-	    !s_pActiveJetVeh->bEngineOn || s_pActiveJetVeh->GetStatus() == STATUS_WRECKED) {
-#endif
+	if (m_bIsPaused || s_nNumJetCandidates == 0) {
+		for (int32 k = 0; k < MAX_JET_AUDIO_CANDIDATES; k++)
+			s_apBoundJetSlotVeh[k] = nil;
 		SampleManager.StopJetEngineAudio();
 		SampleManager.StopJetCannonAudio(false);
 		return;
 	}
 
-	CVehicle *jet = s_pActiveJetVeh;
+	// Unbind hardware slots whose vehicles left range / wrecked / were deleted
+	for (int32 k = 0; k < MAX_JET_AUDIO_CANDIDATES; k++) {
+		CVehicle *bound = s_apBoundJetSlotVeh[k];
+		if (!bound)
+			continue;
+		bool bKeep = false;
+		for (int32 c = 0; c < s_nNumJetCandidates; c++) {
+			if (s_aJetCandidates[c].veh == bound) {
+				bKeep = true;
+				break;
+			}
+		}
+		if (!bKeep) {
+			s_apBoundJetSlotVeh[k] = nil;
+			SampleManager.StopJetEngineAudio(k);
+		}
+	}
+
+	// Assign new candidates into free slots (preferring player candidate first)
+	for (int32 pass = 0; pass < 2; pass++) {
+		bool wantPlayer = (pass == 0);
+		for (int32 c = 0; c < s_nNumJetCandidates; c++) {
+			if (s_aJetCandidates[c].isPlayer != wantPlayer)
+				continue;
+			CVehicle *candVeh = s_aJetCandidates[c].veh;
+			bool bAlreadyBound = false;
+			int32 freeSlot = -1;
+			for (int32 k = 0; k < MAX_JET_AUDIO_CANDIDATES; k++) {
+				if (s_apBoundJetSlotVeh[k] == candVeh) {
+					bAlreadyBound = true;
+					break;
+				}
+				if (freeSlot < 0 && s_apBoundJetSlotVeh[k] == nil)
+					freeSlot = k;
+			}
+			if (!bAlreadyBound && freeSlot >= 0)
+				s_apBoundJetSlotVeh[freeSlot] = candVeh;
+		}
+	}
+
+	CVehicle *pPlayerVeh = FindVehicleOfPlayer();
+	bool bPlayerCannonServiced = false;
+
+	for (int32 k = 0; k < MAX_JET_AUDIO_CANDIDATES; k++) {
+		CVehicle *jet = s_apBoundJetSlotVeh[k];
+		if (!jet)
+			continue;
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-	float fAbThresh = Clamp(pJetSpec->fAbThreshold, 0.10f, 0.98f);
-	float fVfxMaxSpd = Max(pJetSpec->fVfxMaxSpeed, 0.2f);
+		const CAircraftSpec *pJetSpec = CVehicle::GetAircraftSpec(jet);
+		if (!(pJetSpec && pJetSpec->bHasJetAudio) || !jet->bEngineOn || jet->GetStatus() == STATUS_WRECKED) {
 #else
-	float fAbThresh = 0.65f;
-	float fVfxMaxSpd = 2.45f;
+		if (!jet->IsJetAircraft() || !jet->bEngineOn || jet->GetStatus() == STATUS_WRECKED) {
 #endif
-	float fThrottle = jet->pDriver ? Clamp(CVehicle::GetAceCombatThrottle(jet), 0.0f, 1.0f) : 0.12f;
-	float fCruiseRatio = Clamp(fThrottle / fAbThresh, 0.0f, 1.0f);
-	float fAbRatio = Clamp((fThrottle - fAbThresh) / (1.0f - fAbThresh), 0.0f, 1.0f);
-	float fSpeed = jet->m_vecMoveSpeed.Magnitude();
-	float fSpeedNorm = Clamp(fSpeed / fVfxMaxSpd, 0.0f, 1.0f);
+			s_apBoundJetSlotVeh[k] = nil;
+			SampleManager.StopJetEngineAudio(k);
+			continue;
+		}
 
-	CVector exhaustPos = jet->GetPosition() - jet->GetForward() * 4.5f;
-	CVector camRelPos(0.0f, 0.0f, 0.0f);
-	TranslateEntity(&exhaustPos, &camRelPos);
-
-	float camDistSq = (jet->GetPosition() - TheCamera.GetPosition()).MagnitudeSqr();
-	bool isInterior = (jet == FindVehicleOfPlayer()) && (camDistSq < 20.25f);
-	if (isInterior)
-		camRelPos *= 0.25f;
-
-	float waterDamp = jet->bIsDrowning ? 0.25f : 1.0f;
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-	SampleManager.SetJetEngineAudioPaths(pJetSpec->szCruiseAudioWav, pJetSpec->szAfterburnerAudioWav);
-	SampleManager.SetJetCannonAudioPaths(pJetSpec->szGunLoopAudioWav, pJetSpec->szGunEndAudioWav);
-	CVector gunWorldPos = jet->GetMatrix() * pJetSpec->vecGunOffset;
-	CVector gunCamRelPos(0.0f, 0.0f, 0.0f);
-	TranslateEntity(&gunWorldPos, &gunCamRelPos);
-	if (isInterior)
-		gunCamRelPos *= 0.25f;
-	bool isFiringGun = (jet == FindVehicleOfPlayer()) && CFighterVulcanTracers::IsFiringActive(jet);
-	SampleManager.UpdateJetCannonAudio(
-		isFiringGun,
-		fSpeedNorm,
-		gunCamRelPos.x,
-		gunCamRelPos.y,
-		gunCamRelPos.z,
-		isInterior,
-		waterDamp);
+		float fAbThresh = Clamp(pJetSpec->fAbThreshold, 0.10f, 0.98f);
+		float fVfxMaxSpd = Max(pJetSpec->fVfxMaxSpeed, 0.2f);
+#else
+		float fAbThresh = 0.65f;
+		float fVfxMaxSpd = 2.45f;
 #endif
-	SampleManager.UpdateJetEngineAudio(
-		fThrottle,
-		fCruiseRatio,
-		fAbRatio,
-		fSpeedNorm,
-		camRelPos.x,
-		camRelPos.y,
-		camRelPos.z,
-		isInterior,
-		waterDamp);
+		float fThrottle = jet->pDriver ? Clamp(CVehicle::GetAceCombatThrottle(jet), 0.0f, 1.0f) : 0.12f;
+		float fCruiseRatio = Clamp(fThrottle / fAbThresh, 0.0f, 1.0f);
+		float fAbRatio = Clamp((fThrottle - fAbThresh) / (1.0f - fAbThresh), 0.0f, 1.0f);
+		float fSpeed = jet->m_vecMoveSpeed.Magnitude();
+		float fSpeedNorm = Clamp(fSpeed / fVfxMaxSpd, 0.0f, 1.0f);
+
+		CVector exhaustPos = jet->GetPosition() - jet->GetForward() * 4.5f;
+		CVector camRelPos(0.0f, 0.0f, 0.0f);
+		TranslateEntity(&exhaustPos, &camRelPos);
+
+		float camDistSq = (jet->GetPosition() - TheCamera.GetPosition()).MagnitudeSqr();
+		bool isPlayerJet = (jet == pPlayerVeh);
+		bool isInterior = isPlayerJet && (camDistSq < 20.25f);
+		if (isInterior)
+			camRelPos *= 0.25f;
+
+		float waterDamp = jet->bIsDrowning ? 0.25f : 1.0f;
+		float mixScale = isPlayerJet ? waterDamp : (waterDamp * 0.85f);
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		SampleManager.SetJetEngineAudioPaths(k, pJetSpec->szCruiseAudioWav, pJetSpec->szAfterburnerAudioWav);
+		if (isPlayerJet) {
+			SampleManager.SetJetCannonAudioPaths(pJetSpec->szGunLoopAudioWav, pJetSpec->szGunEndAudioWav);
+			CVector gunWorldPos = jet->GetMatrix() * pJetSpec->vecGunOffset;
+			CVector gunCamRelPos(0.0f, 0.0f, 0.0f);
+			TranslateEntity(&gunWorldPos, &gunCamRelPos);
+			if (isInterior)
+				gunCamRelPos *= 0.25f;
+			bool isFiringGun = CFighterVulcanTracers::IsFiringActive(jet);
+			SampleManager.UpdateJetCannonAudio(
+				isFiringGun,
+				fSpeedNorm,
+				gunCamRelPos.x,
+				gunCamRelPos.y,
+				gunCamRelPos.z,
+				isInterior,
+				waterDamp);
+			bPlayerCannonServiced = true;
+		}
+#endif
+		SampleManager.UpdateJetEngineAudio(
+			k,
+			fThrottle,
+			fCruiseRatio,
+			fAbRatio,
+			fSpeedNorm,
+			camRelPos.x,
+			camRelPos.y,
+			camRelPos.z,
+			isInterior,
+			mixScale);
+	}
+
+	if (!bPlayerCannonServiced)
+		SampleManager.StopJetCannonAudio(false);
 }
 
 void
@@ -160,9 +254,14 @@ cAudioManager::ServiceJetRwrAudio()
 	bool bPaused = (m_bIsPaused || CReplay::IsPlayingBack());
 	bool bValidFixedWing = (pPlayerVeh && CVehicle::IsFixedWingAircraft(pPlayerVeh));
 	const CAircraftSpec *pSpec = pPlayerVeh ? CVehicle::GetAircraftSpec(pPlayerVeh) : nil;
-	if (bPaused || !bValidFixedWing || !pSpec || !pSpec->bHasRwr) {
-		SampleManager.StopJetRwrAudio();
+	if (!bValidFixedWing || !pSpec || !pSpec->bHasRwr) {
+		SampleManager.StopJetRwrAudio(false);
 		SampleManager.UpdateGuardCommsAudio(bPaused, !bValidFixedWing, false);
+		return;
+	}
+	if (bPaused) {
+		SampleManager.StopJetRwrAudio(true);
+		SampleManager.UpdateGuardCommsAudio(true, false, false);
 		return;
 	}
 	SampleManager.SetJetRwrAudioPaths(pSpec->szRwrLockWav, pSpec->szRwrMissileWav,

@@ -68,10 +68,15 @@
 #endif
 
 #ifdef PED_CAR_DENSITY_SLIDERS
-	// 0.2f - 3.4f makes it possible to have 1.0f somewhere inbetween
+	#ifdef EXTENDED_RENDER_DISTANCE
+		#define DENSITY_SLIDER_MAX 2.5f
+	#else
+		#define DENSITY_SLIDER_MAX 3.4f
+	#endif
+	// Keep scaled traffic & peds comfortably below NUMVEHICLES / NUMPEDS pool capacity
 	#define DENSITY_SLIDERS \
-		MENUACTION_CFO_SLIDER, "FEM_PED", { new CCFOSlider(&CIniFile::PedNumberMultiplier, "Display", "PedDensity", 0.2f, 3.4f, PedDensityChange) }, 0, 0, MENUALIGN_LEFT, \
-		MENUACTION_CFO_SLIDER, "FEM_CAR", { new CCFOSlider(&CIniFile::CarNumberMultiplier, "Display", "CarDensity", 0.2f, 3.4f, CarDensityChange) }, 0, 0, MENUALIGN_LEFT, 
+		MENUACTION_CFO_SLIDER, "FEM_PED", { new CCFOSlider(&CIniFile::PedNumberMultiplier, "Display", "PedDensity", 0.2f, DENSITY_SLIDER_MAX, PedDensityChange) }, 0, 0, MENUALIGN_LEFT, \
+		MENUACTION_CFO_SLIDER, "FEM_CAR", { new CCFOSlider(&CIniFile::CarNumberMultiplier, "Display", "CarDensity", 0.2f, DENSITY_SLIDER_MAX, CarDensityChange) }, 0, 0, MENUALIGN_LEFT, 
 #else
 	#define DENSITY_SLIDERS 
 #endif
@@ -204,12 +209,12 @@ void IslandLoadingAfterChange(int8 before, int8 after) {
 
 #ifdef PED_CAR_DENSITY_SLIDERS
 void PedDensityChange(float before, float after) {
-	CPopulation::MaxNumberOfPedsInUse = DEFAULT_MAX_NUMBER_OF_PEDS * after;
-	CPopulation::MaxNumberOfPedsInUseInterior = DEFAULT_MAX_NUMBER_OF_PEDS_INTERIOR * after;
+	CPopulation::MaxNumberOfPedsInUse = Min((int32)(DEFAULT_MAX_NUMBER_OF_PEDS * after), (int32)((NUMPEDS * 2) / 3));
+	CPopulation::MaxNumberOfPedsInUseInterior = Min((int32)(DEFAULT_MAX_NUMBER_OF_PEDS_INTERIOR * after), (int32)((NUMPEDS * 2) / 3));
 }
 
 void CarDensityChange(float before, float after) {
-	CCarCtrl::MaxNumberOfCarsInUse = DEFAULT_MAX_NUMBER_OF_CARS * after;
+	CCarCtrl::MaxNumberOfCarsInUse = Min((int32)(DEFAULT_MAX_NUMBER_OF_CARS * after), (int32)(NUMVEHICLES - 24));
 }
 #endif
 

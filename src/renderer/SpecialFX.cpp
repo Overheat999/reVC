@@ -1826,6 +1826,30 @@ CJetExhausts::Render(void)
 }
 #endif
 
+#if (defined(FIGHTER_MISSILES) || defined(ACE_COMBAT_FLIGHT_MODEL)) && defined(GTA_REPLAY)
+static int32
+GetSafeReplayVehRef(CVehicle *pVeh)
+{
+	CVehiclePool *pPool = CPools::GetVehiclePool();
+	if(pVeh && pPool && pPool->GetJustIndex_NoFreeAssert(pVeh) >= 0)
+		return CPools::GetVehicleRef(pVeh);
+	return -1;
+}
+
+static void
+RebindReplayVehRef(CVehicle *&slotPtr, int32 ref)
+{
+	CVehicle *pVeh = (ref >= 0 && CPools::GetVehiclePool()) ? CPools::GetVehicle(ref) : nil;
+	if(pVeh && IsVehiclePointerValid(pVeh)){
+		pVeh->CleanUpOldReference((CEntity**)&slotPtr);
+		slotPtr = pVeh;
+		pVeh->RegisterReference((CEntity**)&slotPtr);
+	}else{
+		slotPtr = nil;
+	}
+}
+#endif
+
 #ifdef FIGHTER_MISSILES
 CFighterMissile CFighterMissiles::aMissiles[MAX_FIGHTER_MISSILES];
 CFighterLauncherSlot CFighterMissiles::aLaunchers[MAX_FIGHTER_LAUNCHERS];
@@ -2667,11 +2691,16 @@ CFighterMissiles::IsTargetThreatenedByPlayer(const CVehicle *pTargetVeh)
 {
 	if(!pTargetVeh)
 		return false;
-	if(s_fcs.m_pTarget == pTargetVeh && s_fcs.m_eState >= FIGHTER_LOCK_ACQUIRING)
+	CVehicle *pPlayerVeh = FindPlayerVehicle();
+	CPed *pPlayerPed = FindPlayerPed();
+	if(pPlayerVeh && s_fcs.m_pOwnerVeh == pPlayerVeh &&
+	   CTimer::GetFrameCounter() <= s_fcs.m_nLastUpdateFrame + 2 &&
+	   s_fcs.m_pTarget == pTargetVeh && s_fcs.m_eState >= FIGHTER_LOCK_ACQUIRING)
 		return true;
 	for(int32 i = 0; i < MAX_FIGHTER_MISSILES; i++){
 		const CFighterMissile &m = aMissiles[i];
-		if(m.m_bActive && m.m_bHoming && !m.m_bDecoyed && m.m_pTarget == pTargetVeh)
+		if(m.m_bActive && m.m_bHoming && !m.m_bDecoyed && m.m_pTarget == pTargetVeh &&
+		   ((pPlayerPed && m.m_pOwnerPed == pPlayerPed) || (pPlayerVeh && m.m_pOwnerVeh == pPlayerVeh)))
 			return true;
 	}
 	return false;
@@ -3164,6 +3193,81 @@ CFighterMissiles::Render(void)
 	}
 }
 
+#ifdef GTA_REPLAY
+struct CFighterMissilesReplayBackup
+{
+	bool  bValid;
+	int32 aLauncherVehRefs[MAX_FIGHTER_LAUNCHERS];
+	int32 aMissileOwnerVehRefs[MAX_FIGHTER_MISSILES];
+	int32 aMissileOwnerPedRefs[MAX_FIGHTER_MISSILES];
+#ifdef ACE_COMBAT_MISSILE_FCS
+	int32 aMissileTargetVehRefs[MAX_FIGHTER_MISSILES];
+	int32 aMissileDecoyVehRefs[MAX_FIGHTER_MISSILES];
+	int32 fcsOwnerVehRef;
+	int32 fcsTargetVehRef;
+#endif
+};
+
+static CFighterMissilesReplayBackup s_missilesReplayBackup;
+
+void
+CFighterMissiles::SaveForReplay(void)
+{
+	CPedPool *pPedPool = CPools::GetPedPool();
+	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++)
+		s_missilesReplayBackup.aLauncherVehRefs[i] = GetSafeReplayVehRef(aLaunchers[i].m_pVeh);
+
+	for(int32 i = 0; i < MAX_FIGHTER_MISSILES; i++){
+		s_missilesReplayBackup.aMissileOwnerVehRefs[i] = GetSafeReplayVehRef(aMissiles[i].m_pOwnerVeh);
+		int32 pedRef = -1;
+		if(aMissiles[i].m_pOwnerPed && pPedPool && pPedPool->GetJustIndex_NoFreeAssert(aMissiles[i].m_pOwnerPed) >= 0)
+			pedRef = CPools::GetPedRef(aMissiles[i].m_pOwnerPed);
+		s_missilesReplayBackup.aMissileOwnerPedRefs[i] = pedRef;
+#ifdef ACE_COMBAT_MISSILE_FCS
+		s_missilesReplayBackup.aMissileTargetVehRefs[i] = GetSafeReplayVehRef(aMissiles[i].m_pTarget);
+		s_missilesReplayBackup.aMissileDecoyVehRefs[i]  = GetSafeReplayVehRef(aMissiles[i].m_pDecoyOwnerVeh);
+#endif
+	}
+#ifdef ACE_COMBAT_MISSILE_FCS
+	s_missilesReplayBackup.fcsOwnerVehRef  = GetSafeReplayVehRef(s_fcs.m_pOwnerVeh);
+	s_missilesReplayBackup.fcsTargetVehRef = GetSafeReplayVehRef(s_fcs.m_pTarget);
+#endif
+	s_missilesReplayBackup.bValid = true;
+}
+
+void
+CFighterMissiles::RestoreAfterReplay(void)
+{
+	if(!s_missilesReplayBackup.bValid)
+		return;
+	s_missilesReplayBackup.bValid = false;
+
+	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++)
+		RebindReplayVehRef(aLaunchers[i].m_pVeh, s_missilesReplayBackup.aLauncherVehRefs[i]);
+
+	for(int32 i = 0; i < MAX_FIGHTER_MISSILES; i++){
+		RebindReplayVehRef(aMissiles[i].m_pOwnerVeh, s_missilesReplayBackup.aMissileOwnerVehRefs[i]);
+		int32 pedRef = s_missilesReplayBackup.aMissileOwnerPedRefs[i];
+		CPed *pPed = (pedRef >= 0 && CPools::GetPedPool()) ? CPools::GetPed(pedRef) : nil;
+		if(pPed && pPed->IsPointerValid()){
+			pPed->CleanUpOldReference((CEntity**)&aMissiles[i].m_pOwnerPed);
+			aMissiles[i].m_pOwnerPed = pPed;
+			pPed->RegisterReference((CEntity**)&aMissiles[i].m_pOwnerPed);
+		}else{
+			aMissiles[i].m_pOwnerPed = nil;
+		}
+#ifdef ACE_COMBAT_MISSILE_FCS
+		RebindReplayVehRef(aMissiles[i].m_pTarget, s_missilesReplayBackup.aMissileTargetVehRefs[i]);
+		RebindReplayVehRef(aMissiles[i].m_pDecoyOwnerVeh, s_missilesReplayBackup.aMissileDecoyVehRefs[i]);
+#endif
+	}
+#ifdef ACE_COMBAT_MISSILE_FCS
+	RebindReplayVehRef(s_fcs.m_pOwnerVeh, s_missilesReplayBackup.fcsOwnerVehRef);
+	RebindReplayVehRef(s_fcs.m_pTarget, s_missilesReplayBackup.fcsTargetVehRef);
+#endif
+}
+#endif
+
 CFighterFlarePellet    CFighterFlares::aPellets[MAX_ACTIVE_FLARES];
 CFighterFlareDispenser CFighterFlares::aDispensers[MAX_FLARE_DISPENSERS];
 
@@ -3481,15 +3585,16 @@ CFighterFlares::Update(void)
 
 		float waterZ = 0.0f;
 		bool bWaterHit = false;
-		if (fp.m_pos.z <= 2.0f &&
-		    CWaterLevel::GetWaterLevelNoWaves(fp.m_pos.x, fp.m_pos.y, fp.m_pos.z, &waterZ) &&
+		if (CWaterLevel::GetWaterLevelNoWaves(fp.m_pos.x, fp.m_pos.y, fp.m_pos.z, &waterZ) &&
 		    fp.m_pos.z <= waterZ) {
 			bWaterHit = true;
-		} else if (fp.m_pos.z <= 1.0f &&
-		           CWaterLevel::GetOpenSeaLevelNoWaves(fp.m_pos.x, fp.m_pos.y, fp.m_pos.z, &waterZ) &&
-		           fp.m_pos.z <= waterZ) {
+		}
+#ifdef EXTENDED_AIRSPACE
+		else if (CWaterLevel::GetOpenSeaLevelNoWaves(fp.m_pos.x, fp.m_pos.y, fp.m_pos.z, &waterZ) &&
+		         fp.m_pos.z <= waterZ) {
 			bWaterHit = true;
 		}
+#endif
 		if (bWaterHit) {
 			fp.m_pos.z = waterZ;
 			CParticle::AddParticle(PARTICLE_BOAT_SPLASH, fp.m_pos, CVector(0.0f, 0.0f, 0.14f), nil, 0.45f);
@@ -3499,6 +3604,17 @@ CFighterFlares::Update(void)
 		}
 
 		bool bStepTrail = (nowMs < fp.m_nLastTrailMs || (nowMs - fp.m_nLastTrailMs) >= 24);
+		if (bStepTrail && fp.m_pos.z < 90.0f) {
+			bool bGroundHit = false;
+			float groundZ = CWorld::FindGroundZFor3DCoord(fp.m_pos.x, fp.m_pos.y, fp.m_pos.z + 2.5f, &bGroundHit);
+			if (bGroundHit && fp.m_pos.z <= groundZ + 0.15f) {
+				fp.m_pos.z = groundZ + 0.15f;
+				CParticle::AddParticle(PARTICLE_SPARK, fp.m_pos, CVector(0.0f, 0.0f, 0.12f));
+				SetFighterEntityRef(fp.m_pOwnerVeh, (CVehicle*)nil);
+				fp.m_bActive = false;
+				continue;
+			}
+		}
 		if (bStepTrail) {
 			CVector prevAnchor = (fp.m_nTrailCount >= 2) ? fp.m_trail[1] : fp.m_trail[0];
 			int32 newCnt = Min(fp.m_nTrailCount + 1, FLARE_TRAIL_PTS);
@@ -3509,13 +3625,13 @@ CFighterFlares::Update(void)
 			fp.m_nTrailCount = newCnt;
 			fp.m_nLastTrailMs = nowMs;
 
-			if (u < 0.82f) {
-				RwRGBA mgoCol = { 238, 234, 226, (uint8)Clamp(185.0f * (1.0f - u * 0.7f), 40.0f, 200.0f) };
+			if (u < 0.55f) {
+				RwRGBA mgoCol = { 238, 234, 226, (uint8)Clamp(185.0f * (1.0f - u * 0.9f), 40.0f, 200.0f) };
 				CVector drift(CGeneral::GetRandomNumberInRange(-0.02f, 0.02f),
 				              CGeneral::GetRandomNumberInRange(-0.02f, 0.02f),
 				              CGeneral::GetRandomNumberInRange(0.01f, 0.04f));
 				CParticle::AddParticlesAlongLine(PARTICLE_ROCKET_SMOKE, prevAnchor, fp.m_pos,
-					drift, 0.95f + 0.65f * u, nil, 0.0f, mgoCol, 0, 0, 0, 3100);
+					drift, 0.90f + 0.55f * u, nil, 0.0f, mgoCol, 0, 0, 0, 1600);
 			}
 			if (u > 0.18f && u < 0.85f && ((CGeneral::GetRandomNumber() & 1) == 0)) {
 				CParticle::AddParticle(PARTICLE_SPARK, fp.m_pos,
@@ -3676,6 +3792,34 @@ CFighterFlares::Render(void)
 	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, prevZTest);
 	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, prevZWrite);
 }
+
+#ifdef GTA_REPLAY
+static int32 s_aFlareDispenserReplayVehRefs[MAX_FLARE_DISPENSERS];
+static int32 s_aFlarePelletReplayVehRefs[MAX_ACTIVE_FLARES];
+static bool  s_bFlaresReplayBackupValid = false;
+
+void
+CFighterFlares::SaveForReplay(void)
+{
+	for(int32 i = 0; i < MAX_FLARE_DISPENSERS; i++)
+		s_aFlareDispenserReplayVehRefs[i] = GetSafeReplayVehRef(aDispensers[i].m_pVeh);
+	for(int32 i = 0; i < MAX_ACTIVE_FLARES; i++)
+		s_aFlarePelletReplayVehRefs[i] = GetSafeReplayVehRef(aPellets[i].m_pOwnerVeh);
+	s_bFlaresReplayBackupValid = true;
+}
+
+void
+CFighterFlares::RestoreAfterReplay(void)
+{
+	if(!s_bFlaresReplayBackupValid)
+		return;
+	s_bFlaresReplayBackupValid = false;
+	for(int32 i = 0; i < MAX_FLARE_DISPENSERS; i++)
+		RebindReplayVehRef(aDispensers[i].m_pVeh, s_aFlareDispenserReplayVehRefs[i]);
+	for(int32 i = 0; i < MAX_ACTIVE_FLARES; i++)
+		RebindReplayVehRef(aPellets[i].m_pOwnerVeh, s_aFlarePelletReplayVehRefs[i]);
+}
+#endif
 
 bool
 CFighterFlares::TrySeduceMissile(CVehicle *pTargetVeh, const CVector &mslPos, const CVector &mslFwd,
@@ -3971,23 +4115,83 @@ CFighterRWR::ConsumeAudioTriggers(int32 *pOutLevel, float *pOutUrgency01,
 
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 CFighterVulcanTracer CFighterVulcanTracers::aTracers[MAX_VULCAN_TRACERS];
-CFighterGunState     CFighterVulcanTracers::s_gunState;
+CFighterGunState     CFighterVulcanTracers::aGunStates[MAX_FIGHTER_GUN_SLOTS];
+
+static void
+ResetGunSlot(CFighterGunState &slot, CVehicle *pVeh, int32 maxAmmo, uint32 reloadMs, uint32 curFrame)
+{
+	if(slot.m_pVeh != pVeh){
+		if(slot.m_pVeh)
+			slot.m_pVeh->CleanUpOldReference((CEntity**)&slot.m_pVeh);
+		slot.m_pVeh = pVeh;
+		if(slot.m_pVeh)
+			slot.m_pVeh->RegisterReference((CEntity**)&slot.m_pVeh);
+	}
+	slot.m_nMaxAmmo = Max(1, maxAmmo);
+	slot.m_nReloadMs = Max(500u, reloadMs);
+	slot.m_nAmmo = slot.m_nMaxAmmo;
+	slot.m_bReloading = false;
+	slot.m_nReloadStartMs = 0;
+	slot.m_bFiringNow = false;
+	slot.m_nLastAccessFrame = curFrame;
+}
+
+CFighterGunState *
+CFighterVulcanTracers::FindGunSlot(const CVehicle *pVeh)
+{
+	if(!pVeh)
+		return nil;
+	for(int32 i = 0; i < MAX_FIGHTER_GUN_SLOTS; i++){
+		if(aGunStates[i].m_pVeh == pVeh)
+			return &aGunStates[i];
+	}
+	return nil;
+}
+
+CFighterGunState *
+CFighterVulcanTracers::GetOrAllocGunSlot(CVehicle *pVeh, int32 maxAmmo, uint32 reloadMs)
+{
+	if(!pVeh)
+		return nil;
+	uint32 curFrame = CTimer::GetFrameCounter();
+	CVehicle *pPlayerVeh = FindPlayerVehicle();
+	int32 emptyIdx = -1;
+	int32 oldestIdx = -1;
+	uint32 oldestFrame = 0xFFFFFFFF;
+
+	for(int32 i = 0; i < MAX_FIGHTER_GUN_SLOTS; i++){
+		CFighterGunState &s = aGunStates[i];
+		if(s.m_pVeh && s.m_pVeh != pVeh){
+			if(!IsVehiclePointerValid(s.m_pVeh) || s.m_pVeh->GetStatus() == STATUS_WRECKED)
+				ResetGunSlot(s, nil, 500, 6000, 0);
+		}
+		if(s.m_pVeh == pVeh){
+			s.m_nMaxAmmo = Max(1, maxAmmo);
+			s.m_nReloadMs = Max(500u, reloadMs);
+			s.m_nLastAccessFrame = curFrame;
+			return &s;
+		}
+		if(s.m_pVeh == nil){
+			if(emptyIdx < 0)
+				emptyIdx = i;
+		}else if(s.m_pVeh != pPlayerVeh && s.m_nLastAccessFrame < oldestFrame){
+			oldestFrame = s.m_nLastAccessFrame;
+			oldestIdx = i;
+		}
+	}
+
+	int32 fallbackIdx = (aGunStates[0].m_pVeh == pPlayerVeh && MAX_FIGHTER_GUN_SLOTS > 1) ? 1 : 0;
+	int32 idx = (emptyIdx >= 0) ? emptyIdx : ((oldestIdx >= 0) ? oldestIdx : fallbackIdx);
+	ResetGunSlot(aGunStates[idx], pVeh, maxAmmo, reloadMs, curFrame);
+	return &aGunStates[idx];
+}
 
 void
 CFighterVulcanTracers::Init(void)
 {
 	memset(aTracers, 0, sizeof(aTracers));
-#ifdef FIGHTER_MISSILES
-	SetFighterEntityRef(s_gunState.m_pVeh, (CVehicle*)nil);
-#else
-	if(s_gunState.m_pVeh)
-		s_gunState.m_pVeh->CleanUpOldReference((CEntity**)&s_gunState.m_pVeh);
-	s_gunState.m_pVeh = nil;
-#endif
-	s_gunState.m_nAmmo = 500;
-	s_gunState.m_bReloading = false;
-	s_gunState.m_nReloadStartMs = 0;
-	s_gunState.m_bFiringNow = false;
+	for(int32 i = 0; i < MAX_FIGHTER_GUN_SLOTS; i++)
+		ResetGunSlot(aGunStates[i], nil, 500, 6000, 0);
 }
 
 void
@@ -4004,45 +4208,34 @@ CFighterVulcanTracers::SyncAndConsumeRound(CVehicle *pVeh, int32 maxAmmo, uint32
 	maxAmmo  = Max(1, maxAmmo);
 	reloadMs = Max(500u, reloadMs);
 
-	if(s_gunState.m_pVeh != pVeh){
-#ifdef FIGHTER_MISSILES
-		SetFighterEntityRef(s_gunState.m_pVeh, pVeh);
-#else
-		if(s_gunState.m_pVeh)
-			s_gunState.m_pVeh->CleanUpOldReference((CEntity**)&s_gunState.m_pVeh);
-		s_gunState.m_pVeh = pVeh;
-		pVeh->RegisterReference((CEntity**)&s_gunState.m_pVeh);
-#endif
-		s_gunState.m_nAmmo = maxAmmo;
-		s_gunState.m_bReloading = false;
-		s_gunState.m_nReloadStartMs = 0;
-		s_gunState.m_bFiringNow = false;
-	}
+	CFighterGunState *pSlot = GetOrAllocGunSlot(pVeh, maxAmmo, reloadMs);
+	if(!pSlot)
+		return false;
 
 	uint32 nowMs = CTimer::GetTimeInMilliseconds();
-	if(s_gunState.m_bReloading){
-		if(nowMs < s_gunState.m_nReloadStartMs || (nowMs - s_gunState.m_nReloadStartMs) >= reloadMs){
-			s_gunState.m_bReloading = false;
-			s_gunState.m_nAmmo = maxAmmo;
+	if(pSlot->m_bReloading){
+		if(nowMs < pSlot->m_nReloadStartMs || (nowMs - pSlot->m_nReloadStartMs) >= reloadMs){
+			pSlot->m_bReloading = false;
+			pSlot->m_nAmmo = maxAmmo;
 		}else{
 			return false;
 		}
 	}
-	s_gunState.m_nAmmo = Min(s_gunState.m_nAmmo, maxAmmo);
+	pSlot->m_nAmmo = Min(pSlot->m_nAmmo, maxAmmo);
 
 	if(!wantConsume)
-		return (s_gunState.m_nAmmo > 0);
-	if(s_gunState.m_nAmmo <= 0){
-		s_gunState.m_bReloading = true;
-		s_gunState.m_nReloadStartMs = nowMs;
+		return (pSlot->m_nAmmo > 0);
+	if(pSlot->m_nAmmo <= 0){
+		pSlot->m_bReloading = true;
+		pSlot->m_nReloadStartMs = nowMs;
 		return false;
 	}
 
-	s_gunState.m_nAmmo--;
-	if(s_gunState.m_nAmmo <= 0){
-		s_gunState.m_nAmmo = 0;
-		s_gunState.m_bReloading = true;
-		s_gunState.m_nReloadStartMs = nowMs;
+	pSlot->m_nAmmo--;
+	if(pSlot->m_nAmmo <= 0){
+		pSlot->m_nAmmo = 0;
+		pSlot->m_bReloading = true;
+		pSlot->m_nReloadStartMs = nowMs;
 	}
 	return true;
 }
@@ -4050,14 +4243,18 @@ CFighterVulcanTracers::SyncAndConsumeRound(CVehicle *pVeh, int32 maxAmmo, uint32
 void
 CFighterVulcanTracers::SetFiringActive(CVehicle *pVeh, bool active)
 {
-	if(s_gunState.m_pVeh == pVeh)
-		s_gunState.m_bFiringNow = active;
+	CFighterGunState *pSlot = active ? GetOrAllocGunSlot(pVeh, 500, 6000) : FindGunSlot(pVeh);
+	if(pSlot){
+		pSlot->m_bFiringNow = active;
+		pSlot->m_nLastAccessFrame = CTimer::GetFrameCounter();
+	}
 }
 
 bool
 CFighterVulcanTracers::IsFiringActive(const CVehicle *pVeh)
 {
-	return (pVeh && s_gunState.m_pVeh == pVeh && s_gunState.m_bFiringNow);
+	const CFighterGunState *pSlot = FindGunSlot(pVeh);
+	return (pSlot != nil && pSlot->m_bFiringNow);
 }
 
 void
@@ -4071,12 +4268,13 @@ CFighterVulcanTracers::GetGunHudStatus(CVehicle *pVeh, int32 maxAmmo, uint32 rel
 	bool reloading = false;
 	float prog = 1.0f;
 
-	if(pVeh && s_gunState.m_pVeh == pVeh){
+	CFighterGunState *pSlot = FindGunSlot(pVeh);
+	if(pSlot){
 		uint32 nowMs = CTimer::GetTimeInMilliseconds();
-		if(s_gunState.m_bReloading){
-			if(nowMs >= s_gunState.m_nReloadStartMs && (nowMs - s_gunState.m_nReloadStartMs) < reloadMs){
+		if(pSlot->m_bReloading){
+			if(nowMs >= pSlot->m_nReloadStartMs && (nowMs - pSlot->m_nReloadStartMs) < reloadMs){
 				reloading = true;
-				prog = Clamp((float)(nowMs - s_gunState.m_nReloadStartMs) / (float)reloadMs, 0.0f, 1.0f);
+				prog = Clamp((float)(nowMs - pSlot->m_nReloadStartMs) / (float)reloadMs, 0.0f, 1.0f);
 				ammo = 0;
 			}else{
 				reloading = false;
@@ -4084,7 +4282,7 @@ CFighterVulcanTracers::GetGunHudStatus(CVehicle *pVeh, int32 maxAmmo, uint32 rel
 				ammo = maxAmmo;
 			}
 		}else{
-			ammo = Clamp(s_gunState.m_nAmmo, 0, maxAmmo);
+			ammo = Clamp(pSlot->m_nAmmo, 0, maxAmmo);
 		}
 	}
 	if(pOutAmmo)       *pOutAmmo      = ammo;
@@ -4096,17 +4294,35 @@ CFighterVulcanTracers::GetGunHudStatus(CVehicle *pVeh, int32 maxAmmo, uint32 rel
 void
 CFighterVulcanTracers::GetGunSaveState(int32 *pOutVehRef, int32 *pOutAmmo, bool *pOutReloading, uint32 *pOutElapsedReloadMs)
 {
-	int32 vehRef = -1;
-	if(s_gunState.m_pVeh && CPools::GetVehiclePool()){
-		int32 idx = CPools::GetVehiclePool()->GetJustIndex_NoFreeAssert(s_gunState.m_pVeh);
-		if(idx >= 0)
-			vehRef = CPools::GetVehicleRef(s_gunState.m_pVeh);
+	CFighterGunState *pSaveSlot = FindGunSlot(FindPlayerVehicle());
+	if(!pSaveSlot){
+		uint32 bestFrame = 0;
+		for(int32 i = 0; i < MAX_FIGHTER_GUN_SLOTS; i++){
+			if(aGunStates[i].m_pVeh && aGunStates[i].m_nLastAccessFrame >= bestFrame){
+				bestFrame = aGunStates[i].m_nLastAccessFrame;
+				pSaveSlot = &aGunStates[i];
+			}
+		}
 	}
-	uint32 nowMs = CTimer::GetTimeInMilliseconds();
-	uint32 elapsedMs = (s_gunState.m_bReloading && nowMs >= s_gunState.m_nReloadStartMs) ? (nowMs - s_gunState.m_nReloadStartMs) : 0;
+
+	int32 vehRef = -1;
+	int32 ammo = 500;
+	bool reloading = false;
+	uint32 elapsedMs = 0;
+	if(pSaveSlot){
+		if(pSaveSlot->m_pVeh && CPools::GetVehiclePool()){
+			int32 idx = CPools::GetVehiclePool()->GetJustIndex_NoFreeAssert(pSaveSlot->m_pVeh);
+			if(idx >= 0)
+				vehRef = CPools::GetVehicleRef(pSaveSlot->m_pVeh);
+		}
+		uint32 nowMs = CTimer::GetTimeInMilliseconds();
+		ammo = pSaveSlot->m_nAmmo;
+		reloading = pSaveSlot->m_bReloading;
+		elapsedMs = (reloading && nowMs >= pSaveSlot->m_nReloadStartMs) ? (nowMs - pSaveSlot->m_nReloadStartMs) : 0;
+	}
 	if(pOutVehRef)          *pOutVehRef          = vehRef;
-	if(pOutAmmo)            *pOutAmmo            = s_gunState.m_nAmmo;
-	if(pOutReloading)       *pOutReloading       = s_gunState.m_bReloading;
+	if(pOutAmmo)            *pOutAmmo            = ammo;
+	if(pOutReloading)       *pOutReloading       = reloading;
 	if(pOutElapsedReloadMs) *pOutElapsedReloadMs = elapsedMs;
 }
 
@@ -4119,17 +4335,35 @@ CFighterVulcanTracers::RestoreGunSaveState(int32 vehRef, int32 ammo, bool reload
 	CVehicle *pVeh = CPools::GetVehicle(vehRef);
 	if(!pVeh)
 		return;
-#ifdef FIGHTER_MISSILES
-	SetFighterEntityRef(s_gunState.m_pVeh, pVeh);
-#else
-	s_gunState.m_pVeh = pVeh;
-	pVeh->RegisterReference((CEntity**)&s_gunState.m_pVeh);
-#endif
 	uint32 nowMs = CTimer::GetTimeInMilliseconds();
-	s_gunState.m_nAmmo = Max(0, ammo);
-	s_gunState.m_bReloading = reloading;
-	s_gunState.m_nReloadStartMs = (reloading && nowMs >= elapsedReloadMs) ? (nowMs - elapsedReloadMs) : 0;
-	s_gunState.m_bFiringNow = false;
+	ResetGunSlot(aGunStates[0], pVeh, Max(1, ammo), 6000, CTimer::GetFrameCounter());
+	aGunStates[0].m_nAmmo = Max(0, ammo);
+	aGunStates[0].m_bReloading = reloading;
+	aGunStates[0].m_nReloadStartMs = (reloading && nowMs >= elapsedReloadMs) ? (nowMs - elapsedReloadMs) : 0;
+	aGunStates[0].m_bFiringNow = false;
+}
+#endif
+
+#ifdef GTA_REPLAY
+static int32 s_aGunReplayVehRefs[MAX_FIGHTER_GUN_SLOTS];
+static bool  s_bGunReplayBackupValid = false;
+
+void
+CFighterVulcanTracers::SaveForReplay(void)
+{
+	for(int32 i = 0; i < MAX_FIGHTER_GUN_SLOTS; i++)
+		s_aGunReplayVehRefs[i] = GetSafeReplayVehRef(aGunStates[i].m_pVeh);
+	s_bGunReplayBackupValid = true;
+}
+
+void
+CFighterVulcanTracers::RestoreAfterReplay(void)
+{
+	if(!s_bGunReplayBackupValid)
+		return;
+	s_bGunReplayBackupValid = false;
+	for(int32 i = 0; i < MAX_FIGHTER_GUN_SLOTS; i++)
+		RebindReplayVehRef(aGunStates[i].m_pVeh, s_aGunReplayVehRefs[i]);
 }
 #endif
 
@@ -4172,8 +4406,18 @@ CFighterVulcanTracers::Spawn(const CVector &startPos, const CVector &endPos, con
 void
 CFighterVulcanTracers::Update(void)
 {
-	if(s_gunState.m_bFiringNow && (!FindPlayerVehicle() || FindPlayerVehicle() != s_gunState.m_pVeh))
-		s_gunState.m_bFiringNow = false;
+	CVehicle *pPlayerVeh = FindPlayerVehicle();
+	uint32 curFrame = CTimer::GetFrameCounter();
+	for(int32 i = 0; i < MAX_FIGHTER_GUN_SLOTS; i++){
+		CFighterGunState &s = aGunStates[i];
+		if(!s.m_bFiringNow)
+			continue;
+		if(!s.m_pVeh || !IsVehiclePointerValid(s.m_pVeh) || s.m_pVeh->GetStatus() == STATUS_WRECKED)
+			s.m_bFiringNow = false;
+		else if(s.m_pVeh != pPlayerVeh &&
+		        (!s.m_pVeh->pDriver || s.m_pVeh->pDriver->IsPlayer() || curFrame > s.m_nLastAccessFrame + 2))
+			s.m_bFiringNow = false;
+	}
 
 	float dt = CTimer::GetTimeStep();
 	if(dt <= 0.0f)
@@ -4618,7 +4862,7 @@ CWingtipVortices::Update(void)
 
 	// 2. Low-Altitude Supersonic Sea-Skimming Spray Wake (< 15m ASL, > 220 km/h = 61 m/s)
 	CVector jetPos = pVeh->GetPosition();
-	if (jetPos.z > 0.2f && jetPos.z < 18.0f && speedMps > 61.0f &&
+	if (jetPos.z > CWaterLevel::GetOpenSeaBaseZ() - 2.0f && jetPos.z < CWaterLevel::GetOpenSeaBaseZ() + 18.0f && speedMps > 61.0f &&
 	    (s_nLastSeaSprayMs == 0 || nowMs < s_nLastSeaSprayMs || (nowMs - s_nLastSeaSprayMs) >= 28)) {
 		float waterZ = 0.0f;
 		bool bOverWater = CWaterLevel::GetWaterLevelNoWaves(jetPos.x, jetPos.y, jetPos.z, &waterZ);
@@ -5287,7 +5531,8 @@ CAirExplosions::Render(void)
 			if (eA < 8)
 				continue;
 
-			CVector tailEnd = (db.trailCount >= 2) ? db.trail[1] : (db.pos - db.vel * 0.035f);
+			CVector tailEnd = (db.trailCount >= 2 && (db.pos - db.trail[1]).MagnitudeSqr() > 0.04f)
+				? db.trail[1] : ((db.trailCount >= 3) ? db.trail[2] : (db.pos - db.vel * 0.035f));
 			CVector seg = db.pos - tailEnd;
 			CVector side = CrossProduct(seg, camPos - db.pos);
 			if (side.MagnitudeSqr() > 0.0001f) side.Normalise(); else side = camRight;

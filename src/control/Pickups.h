@@ -87,6 +87,17 @@ public:
 #ifdef AIRPORT_SAFEHOUSE
 	static void EnsureAirportSafehouse();
 	static bool IsAirportSafehouseOwned();
+	static void DrawAirportHangarMenu();
+	static bool IsAirportHangarMenuActive();
+
+	// Hangar aircraft selection & future mission-unlock API
+	static void UnlockHangarAircraft(int32 modelId);
+	static void LockHangarAircraft(int32 modelId);
+	static bool IsHangarAircraftUnlocked(int32 modelId);
+	static int32 GetSelectedHangarAircraftModel();
+	static bool SetSelectedHangarAircraft(int32 modelId, bool spawnNow);
+	static void GetHangarSaveState(int32 *outSelectedModel, uint32 *outUnlockMask);
+	static void RestoreHangarSaveState(int32 selectedModel, uint32 unlockMask);
 #endif
 	static void RenderPickUpText();
 	static void DoCollectableEffects(CEntity *ent);

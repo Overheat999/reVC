@@ -442,6 +442,10 @@ public:
 	static void SetAceCombatThrottle(CVehicle *pVeh, float throttle, float airbrake = 0.0f);
 	static float GetAceCombatAirbrake(const CVehicle *pVeh);
 	static void ResetAceCombatState(void);
+#ifdef GTA_REPLAY
+	static void SaveAceRuntimeForReplay(void);
+	static void RestoreAceRuntimeAfterReplay(void);
+#endif
 	void ProcessPlayerAircraftGun(const CAircraftSpec *pSpec);
 	void ProcessPlayerAircraftFlares(const CAircraftSpec *pSpec);
 #endif

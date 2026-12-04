@@ -717,12 +717,17 @@ CAutomobile::ProcessControl(void)
 		if(CAirUnitMgr::IsPendingDespawn(this))
 			return;
 		if(m_fHealth < 250.0f && GetStatus() != STATUS_WRECKED){
-			CVector tailPos = GetPosition() - GetForward() * 6.5f;
-			CParticle::AddParticle(PARTICLE_CARFLAME, tailPos, m_vecMoveSpeed * 0.5f, nil, 0.95f);
-			RwRGBA burnCol = { 48, 44, 42, 195 };
-			CParticle::AddParticle(PARTICLE_ROCKET_SMOKE, tailPos,
-				CVector(0.0f, 0.0f, 0.04f), nil, 1.85f, burnCol, 0, 0, 0, 2800);
+			uint32 prevBurnTick = (uint32)(m_fFireBlowUpTimer / 55.0f);
 			m_fFireBlowUpTimer += CTimer::GetTimeStepInMilliseconds();
+			uint32 curBurnTick = (uint32)(m_fFireBlowUpTimer / 55.0f);
+			if(curBurnTick != prevBurnTick || prevBurnTick == 0){
+				const CAircraftSpec *pBurnSpec = CVehicle::GetAircraftSpec(this);
+				CVector tailPos = pBurnSpec ? (GetMatrix() * pBurnSpec->vecExhaustOffset) : (GetPosition() - GetForward() * 6.5f);
+				CParticle::AddParticle(PARTICLE_CARFLAME, tailPos, m_vecMoveSpeed * 0.5f, nil, 0.95f);
+				RwRGBA burnCol = { 48, 44, 42, 195 };
+				CParticle::AddParticle(PARTICLE_ROCKET_SMOKE, tailPos,
+					CVector(0.0f, 0.0f, 0.04f), nil, 1.85f, burnCol, 0, 0, 0, 2200);
+			}
 			if(m_fFireBlowUpTimer > 5000.0f)
 				BlowUpCar(m_pSetOnFireEntity);
 		}else{

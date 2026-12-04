@@ -259,14 +259,11 @@ int32 CTheCarGenerators::CreateCarGenerator(float x, float y, float z, float ang
 int32 CTheCarGenerators::EnsureCarGenerator(float x, float y, float z, float angle, int32 mi, bool switchOn)
 {
 	int32 foundIdx = -1;
-	bool bIsFighterReq = (mi == MI_FIGHTER || mi == MI_F18);
 	for (uint32 i = 0; i < NumOfCarGenerators; i++) {
 		CCarGenerator &gen = CarGeneratorArray[i];
 		float dx = gen.m_vecPos.x - x;
 		float dy = gen.m_vecPos.y - y;
-		bool bModelMatch = (gen.m_nModelIndex == mi) ||
-		                   (bIsFighterReq && (gen.m_nModelIndex == MI_FIGHTER || gen.m_nModelIndex == MI_F18));
-		if (dx * dx + dy * dy < 4.0f && bModelMatch) {
+		if (dx * dx + dy * dy < 4.0f) {
 			foundIdx = (int32)i;
 			break;
 		}
@@ -278,6 +275,7 @@ int32 CTheCarGenerators::EnsureCarGenerator(float x, float y, float z, float ang
 	}
 	if (foundIdx >= 0) {
 		CCarGenerator &gen = CarGeneratorArray[foundIdx];
+		gen.m_fAngle = angle;
 		if (gen.m_nModelIndex != mi) {
 			if (gen.m_nVehicleHandle != -1) {
 				CVehicle *pOldVeh = CPools::GetVehiclePool()->GetAt(gen.m_nVehicleHandle);
@@ -303,6 +301,102 @@ int32 CTheCarGenerators::EnsureCarGenerator(float x, float y, float z, float ang
 		}
 	}
 	return foundIdx;
+}
+
+CVehicle *CTheCarGenerators::SpawnOrReplaceAtCarGenerator(int32 genIdx)
+{
+	if (genIdx < 0 || (uint32)genIdx >= NumOfCarGenerators)
+		return nil;
+
+	CCarGenerator &gen = CarGeneratorArray[genIdx];
+	int32 mi = gen.m_nModelIndex;
+	if (mi < 0 || !CModelInfo::GetModelInfo(mi))
+		return nil;
+
+	// 1. Remove tracked old vehicle if unoccupied
+	if (gen.m_nVehicleHandle != -1) {
+		CVehicle *pTracked = CPools::GetVehiclePool()->GetAt(gen.m_nVehicleHandle);
+		if (pTracked && pTracked->pDriver == nil && pTracked != FindPlayerVehicle()) {
+			CWorld::Remove(pTracked);
+			delete pTracked;
+		}
+		gen.m_nVehicleHandle = -1;
+	}
+
+	// 2. Sweep any stray driverless non-mission vehicle left inside the hangar bay (8.5m radius)
+	int32 poolSz = CPools::GetVehiclePool()->GetSize();
+	for (int32 i = 0; i < poolSz; i++) {
+		CVehicle *pVeh = CPools::GetVehiclePool()->GetSlot(i);
+		if (!pVeh || pVeh == FindPlayerVehicle() || pVeh->pDriver != nil)
+			continue;
+		if (pVeh->VehicleCreatedBy == MISSION_VEHICLE)
+			continue;
+		float dx = pVeh->GetPosition().x - gen.m_vecPos.x;
+		float dy = pVeh->GetPosition().y - gen.m_vecPos.y;
+		float dz = Abs(pVeh->GetPosition().z - gen.m_vecPos.z);
+		if (dx * dx + dy * dy < 8.5f * 8.5f && dz < 6.0f) {
+			CWorld::Remove(pVeh);
+			delete pVeh;
+		}
+	}
+
+	// 3. Ensure target aircraft model is loaded synchronously
+	if (!CStreaming::HasModelLoaded(mi)) {
+		CStreaming::RequestModel(mi, STREAMFLAGS_DEPENDENCY);
+		CStreaming::LoadAllRequestedModels(false);
+	}
+	if (!CStreaming::HasModelLoaded(mi))
+		return nil;
+
+	if (CPools::GetVehiclePool()->GetNoOfFreeSpaces() == 0)
+		return nil;
+
+	// 4. Spawn directly into bay (bypasses NumParkedCars >= 10 cap and keeps full 255 alpha for camera showcase)
+	CVehicle *pVehicle = nil;
+	CVector pos = gen.m_vecPos;
+	if (CModelInfo::IsBoatModel(mi)) {
+		CBoat *pBoat = new CBoat(mi, PARKED_VEHICLE);
+		if (!pBoat)
+			return nil;
+		if (pos.z <= -100.0f)
+			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
+		pBoat->bExtendedRange = true;
+		pVehicle = pBoat;
+	} else {
+		bool groundFound = false;
+		float gz = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, pos.z + 2.0f, &groundFound);
+		if (groundFound)
+			pos.z = gz;
+		if (((CVehicleModelInfo *)CModelInfo::GetModelInfo(mi))->m_vehicleType == VEHICLE_TYPE_BIKE) {
+			CBike *pBike = new CBike(mi, PARKED_VEHICLE);
+			if (!pBike)
+				return nil;
+			pBike->bIsStanding = true;
+			pVehicle = pBike;
+		} else {
+			pVehicle = new CAutomobile(mi, PARKED_VEHICLE);
+			if (!pVehicle)
+				return nil;
+		}
+		pVehicle->bLightsOn = false;
+	}
+
+	pVehicle->bIsStatic = false;
+	pVehicle->bEngineOn = false;
+	pos.z += pVehicle->GetDistanceFromCentreOfMassToBaseOfModel();
+	pVehicle->SetPosition(pos);
+	pVehicle->SetOrientation(0.0f, 0.0f, DEGTORAD(gen.m_fAngle));
+	pVehicle->SetStatus(STATUS_ABANDONED);
+	pVehicle->m_nDoorLock = CARLOCK_UNLOCKED;
+	CWorld::Add(pVehicle);
+
+	gen.m_nVehicleHandle = CPools::GetVehiclePool()->GetIndex(pVehicle);
+	gen.m_nTimer = gen.CalcNextGen();
+	gen.m_bIsBlocking = false;
+	if (gen.m_nUsesRemaining == 0)
+		gen.SwitchOn();
+
+	return pVehicle;
 }
 #endif
 

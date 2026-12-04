@@ -397,6 +397,7 @@ CAirUnitMgr::ResetSlotRuntime(CAirUnitSlot &slot)
 	slot.m_bPilotLost = false;
 	slot.m_eTactic = AI_TAC_INTERCEPT;
 	slot.m_nTacticEndMs = 0;
+	slot.m_nEvadeCooldownEndMs = 0;
 	slot.m_fLockOnPlayerSec = 0.0f;
 	slot.m_nLastMissileFireMs = 0;
 	slot.m_nLastFlareMs = 0;
@@ -757,7 +758,8 @@ UpdateWantedF18Director(CAirUnitSlot *aSlots, uint32 nowMs, float dtSec)
 				continue;
 			bAnyWantedActiveAlive = true;
 			if(wSlot.m_eTactic == AI_TAC_ATTACK &&
-			   (wSlot.m_pVehicle->GetPosition() - playerPos).MagnitudeSqr() <= SQR(800.0f))
+			   (wSlot.m_pVehicle->GetPosition() - playerPos).MagnitudeSqr() <=
+			   SQR(GetFighterDifficultyTuning(wSlot.m_profile.m_eAiDifficulty).fireMaxDist))
 				bAnyWantedEngaging = true;
 		}
 
@@ -1172,6 +1174,28 @@ CAirUnitMgr::Update(void)
 		if(!slot.m_bConfigured)
 			continue;
 
+		// Rebind managed vehicle & pilot after instant replay pool restore
+		if((slot.m_eState == AIRSLOT_ACTIVE || slot.m_eState == AIRSLOT_WRECKED) &&
+		   (!slot.m_pVehicle || !IsVehiclePointerValid(slot.m_pVehicle)) && slot.m_nSavedVehRef != -1){
+			CVehicle *pReboundVeh = CPools::GetVehicle(slot.m_nSavedVehRef);
+			if(pReboundVeh && pReboundVeh->GetModelIndex() == slot.m_profile.m_nVehModelId){
+				pReboundVeh->CleanUpOldReference((CEntity**)&slot.m_pVehicle);
+				SetAirUnitEntityRef(slot.m_pVehicle, pReboundVeh);
+				if(IsFighterJetRole(slot.m_profile.m_eRole)){
+					HideAiF18LandingGear((CAutomobile*)pReboundVeh);
+					slot.m_pGearHiddenRwObj = pReboundVeh->m_rwObject;
+				}
+				CPed *pReboundPilot = (slot.m_nSavedPilotRef != -1) ? CPools::GetPed(slot.m_nSavedPilotRef) : pReboundVeh->pDriver;
+				if(pReboundPilot && pReboundPilot->IsPointerValid()){
+					pReboundPilot->CleanUpOldReference((CEntity**)&slot.m_pPilot);
+					SetAirUnitEntityRef(slot.m_pPilot, pReboundPilot);
+				}
+			}else{
+				slot.m_nSavedVehRef = -1;
+				slot.m_nSavedPilotRef = -1;
+			}
+		}
+
 		switch(slot.m_eState){
 		case AIRSLOT_REQUESTING:
 			SpawnSlotUnit(slot);
@@ -1186,23 +1210,6 @@ CAirUnitMgr::Update(void)
 				slot.m_bPendingDespawn = false;
 				slot.m_eState = AIRSLOT_EMPTY;
 				break;
-			}
-			// Rebind managed vehicle & pilot after instant replay pool restore
-			if((!slot.m_pVehicle || !IsVehiclePointerValid(slot.m_pVehicle)) && slot.m_nSavedVehRef != -1){
-				CVehicle *pReboundVeh = CPools::GetVehicle(slot.m_nSavedVehRef);
-				if(pReboundVeh && pReboundVeh->GetModelIndex() == slot.m_profile.m_nVehModelId){
-					SetAirUnitEntityRef(slot.m_pVehicle, pReboundVeh);
-					if(IsFighterJetRole(slot.m_profile.m_eRole)){
-						HideAiF18LandingGear((CAutomobile*)pReboundVeh);
-						slot.m_pGearHiddenRwObj = pReboundVeh->m_rwObject;
-					}
-					CPed *pReboundPilot = (slot.m_nSavedPilotRef != -1) ? CPools::GetPed(slot.m_nSavedPilotRef) : pReboundVeh->pDriver;
-					if(pReboundPilot && pReboundPilot->IsPointerValid())
-						SetAirUnitEntityRef(slot.m_pPilot, pReboundPilot);
-				}else{
-					slot.m_nSavedVehRef = -1;
-					slot.m_nSavedPilotRef = -1;
-				}
 			}
 			if(!slot.m_pVehicle || !IsVehiclePointerValid(slot.m_pVehicle)){
 				SetAirUnitEntityRef(slot.m_pVehicle, (CVehicle*)nil);
@@ -1495,7 +1502,8 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 #if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
 	bThreatened = CFighterMissiles::IsTargetThreatenedByPlayer(pJet);
 #endif
-	if(pSlot->m_eTactic != AI_TAC_DISENGAGE && !bCrippled && bThreatened && pSlot->m_eTactic != AI_TAC_EVADE){
+	if(pSlot->m_eTactic != AI_TAC_DISENGAGE && !bCrippled && bThreatened && pSlot->m_eTactic != AI_TAC_EVADE &&
+	   (pSlot->m_nEvadeCooldownEndMs == 0 || nowMs >= pSlot->m_nEvadeCooldownEndMs)){
 		pSlot->m_eTactic = AI_TAC_EVADE;
 		pSlot->m_nTacticEndMs = nowMs + (uint32)CGeneral::GetRandomNumberInRange((int32)cfg.evadeMinMs, (int32)cfg.evadeMaxMs);
 		pSlot->m_nEvadeSign = -pSlot->m_nEvadeSign;
@@ -1517,19 +1525,22 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 #endif
 
 	if(pSlot->m_eTactic != AI_TAC_DISENGAGE){
+		float enterAttackDist = Max(cfg.fireMaxDist * 0.90f, cfg.fireMinDist + 100.0f);
 		if(pSlot->m_eTactic == AI_TAC_EVADE){
 			if(nowMs >= pSlot->m_nTacticEndMs && !bThreatened){
-				pSlot->m_eTactic = (distToPlayer > 700.0f) ? AI_TAC_INTERCEPT : AI_TAC_ATTACK;
+				pSlot->m_eTactic = (distToPlayer > enterAttackDist) ? AI_TAC_INTERCEPT : AI_TAC_ATTACK;
+				pSlot->m_nEvadeCooldownEndMs = nowMs + 1800;
 			}else if(nowMs >= pSlot->m_nTacticEndMs + 1200){
 				pSlot->m_eTactic = (distToPlayer < cfg.fireMinDist) ? AI_TAC_EXTEND : AI_TAC_INTERCEPT;
 				if(pSlot->m_eTactic == AI_TAC_EXTEND)
 					pSlot->m_nTacticEndMs = nowMs + 3200;
+				pSlot->m_nEvadeCooldownEndMs = nowMs + 1800;
 			}
 		}else if(pSlot->m_eTactic == AI_TAC_EXTEND){
 			if((nowMs >= pSlot->m_nTacticEndMs && distToPlayer > cfg.fireMinDist * 1.45f) ||
 			   nowMs >= pSlot->m_nTacticEndMs + 4000 ||
-			   distToPlayer > 850.0f){
-				pSlot->m_eTactic = (distToPlayer > 700.0f) ? AI_TAC_INTERCEPT : AI_TAC_ATTACK;
+			   distToPlayer > Max(850.0f, cfg.fireMaxDist * 0.65f)){
+				pSlot->m_eTactic = (distToPlayer > enterAttackDist) ? AI_TAC_INTERCEPT : AI_TAC_ATTACK;
 			}
 		}else{
 			if(distToPlayer < cfg.fireMinDist * 0.72f){
@@ -1537,7 +1548,8 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 				pSlot->m_nTacticEndMs = nowMs + 3500;
 				pSlot->m_fLockOnPlayerSec = 0.0f;
 			}else{
-				pSlot->m_eTactic = (distToPlayer > 700.0f) ? AI_TAC_INTERCEPT : AI_TAC_ATTACK;
+				float switchDist = (pSlot->m_eTactic == AI_TAC_ATTACK) ? (cfg.fireMaxDist + 80.0f) : enterAttackDist;
+				pSlot->m_eTactic = (distToPlayer > switchDist) ? AI_TAC_INTERCEPT : AI_TAC_ATTACK;
 			}
 		}
 	}

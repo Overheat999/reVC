@@ -28,6 +28,9 @@ constexpr int32 kMaxDistantCars = 1024;
 constexpr float kMinSegmentLen = 8.0f;
 constexpr float kNodeEndMargin = 3.2f;
 constexpr float kBoxMaxDrawDist = 920.0f;
+constexpr float kGridCellSize = 256.0f;
+constexpr float kGridOrigin = -3072.0f;
+constexpr int32 kGridDim = 24;
 
 struct DistantRoadSegment
 {
@@ -60,7 +63,15 @@ struct DistantCarInstance
 
 static std::vector<DistantRoadSegment> s_roadSegments;
 static std::vector<DistantCarInstance> s_visibleCars;
+static std::vector<uint32> s_roadGridCells[kGridDim * kGridDim];
+static float s_fMaxSegRadius = 64.0f;
 static bool s_bRoadCacheBuilt = false;
+
+static inline int32
+CoordToGridCell(float v)
+{
+	return Clamp((int32)Floor((v - kGridOrigin) / kGridCellSize), 0, kGridDim - 1);
+}
 
 static const uint8 kCarPalette[10][3] = {
 	{ 168,  46,  42 }, // coral red
@@ -132,6 +143,9 @@ static void
 BuildRoadSegmentCache(void)
 {
 	s_roadSegments.clear();
+	for(int32 g = 0; g < kGridDim * kGridDim; g++)
+		s_roadGridCells[g].clear();
+	s_fMaxSegRadius = 64.0f;
 	if(ThePaths.m_numCarPathNodes <= 0)
 		return;
 
@@ -207,7 +221,12 @@ BuildRoadSegmentCache(void)
 			seg.numRightLanes = (uint8)Min((int)rightLanes, 3);
 			seg.dividerHalfW = Clamp(divHalfW, 0.0f, 6.0f);
 
+			uint32 segIdx = (uint32)s_roadSegments.size();
 			s_roadSegments.push_back(seg);
+			int32 gx = CoordToGridCell(seg.center.x);
+			int32 gy = CoordToGridCell(seg.center.y);
+			s_roadGridCells[gy * kGridDim + gx].push_back(segIdx);
+			s_fMaxSegRadius = Max(s_fMaxSegRadius, seg.radius);
 		}
 	}
 	s_bRoadCacheBuilt = true;
@@ -217,18 +236,18 @@ static float
 ComputeNightLightIntensity(void)
 {
 	float hour = (float)CClock::GetHours() + (float)CClock::GetMinutes() / 60.0f;
-	float timeFactor = 0.14f;
+	float timeFactor = 0.0f;
 	if(hour >= 19.5f || hour < 5.5f)
 		timeFactor = 1.0f;
 	else if(hour >= 17.5f)
-		timeFactor = 0.14f + 0.86f * ((hour - 17.5f) / 2.0f);
+		timeFactor = (hour - 17.5f) / 2.0f;
 	else if(hour < 7.0f)
-		timeFactor = 1.0f - 0.86f * ((hour - 5.5f) / 1.5f);
+		timeFactor = 1.0f - (hour - 5.5f) / 1.5f;
 
 	float ambLum = (CTimeCycle::GetAmbientRed() + CTimeCycle::GetAmbientGreen() + CTimeCycle::GetAmbientBlue()) / 3.0f;
 	float darkBoost = Clamp((0.45f - ambLum) * 2.0f, 0.0f, 1.0f);
 	float rainBoost = Clamp(CWeather::Rain * 0.45f, 0.0f, 0.45f);
-	return Clamp(Max(timeFactor, Max(darkBoost, rainBoost)), 0.14f, 1.0f);
+	return Clamp(Max(timeFactor, Max(darkBoost, rainBoost)), 0.0f, 1.0f);
 }
 
 static void
@@ -342,6 +361,9 @@ CDistantCars::Init(void)
 {
 	s_roadSegments.clear();
 	s_visibleCars.clear();
+	for(int32 g = 0; g < kGridDim * kGridDim; g++)
+		s_roadGridCells[g].clear();
+	s_fMaxSegRadius = 64.0f;
 	s_bRoadCacheBuilt = false;
 }
 
@@ -350,6 +372,9 @@ CDistantCars::Shutdown(void)
 {
 	s_roadSegments.clear();
 	s_visibleCars.clear();
+	for(int32 g = 0; g < kGridDim * kGridDim; g++)
+		s_roadGridCells[g].clear();
+	s_fMaxSegRadius = 64.0f;
 	s_bRoadCacheBuilt = false;
 }
 
@@ -391,20 +416,31 @@ CDistantCars::Render(void)
 	if((int32)s_visibleCars.capacity() < kMaxDistantCars)
 		s_visibleCars.reserve(kMaxDistantCars);
 
-	size_t segCount = s_roadSegments.size();
-	size_t stride = 997u % segCount;
+	float queryMargin = maxDrawDist + s_fMaxSegRadius;
+	int32 minGx = CoordToGridCell(camPos.x - queryMargin);
+	int32 maxGx = CoordToGridCell(camPos.x + queryMargin);
+	int32 minGy = CoordToGridCell(camPos.y - queryMargin);
+	int32 maxGy = CoordToGridCell(camPos.y + queryMargin);
+	int32 spanX = maxGx - minGx + 1;
+	int32 spanY = maxGy - minGy + 1;
+	size_t cellCount = (size_t)spanX * (size_t)spanY;
+	size_t stride = 97u % cellCount;
 	if(stride == 0)
 		stride = 1;
 	auto gcdSize = [](size_t a, size_t b) {
 		while(b != 0) { size_t t = a % b; a = b; b = t; }
 		return a;
 	};
-	while(gcdSize(stride, segCount) != 1)
+	while(gcdSize(stride, cellCount) != 1)
 		stride++;
 
-	for(size_t step = 0; step < segCount && (int32)s_visibleCars.size() < kMaxDistantCars; step++){
-		size_t si = (step * stride) % segCount;
-		const DistantRoadSegment &seg = s_roadSegments[si];
+	for(size_t cellStep = 0; cellStep < cellCount && (int32)s_visibleCars.size() < kMaxDistantCars; cellStep++){
+		size_t localCell = (cellStep * stride) % cellCount;
+		int32 gx = minGx + (int32)(localCell % (size_t)spanX);
+		int32 gy = minGy + (int32)(localCell / (size_t)spanX);
+		const std::vector<uint32> &cellSegs = s_roadGridCells[gy * kGridDim + gx];
+		for(size_t segItem = 0; segItem < cellSegs.size() && (int32)s_visibleCars.size() < kMaxDistantCars; segItem++){
+			const DistantRoadSegment &seg = s_roadSegments[cellSegs[segItem]];
 		if(ThePaths.m_pathNodes[seg.nodeA].bDisabled || ThePaths.m_pathNodes[seg.nodeB].bDisabled)
 			continue;
 
@@ -467,13 +503,18 @@ CDistantCars::Render(void)
 					if(alpha <= 0.02f)
 						continue;
 
+					float bodyAlpha = alpha * ((d > kBoxMaxDrawDist) ? 0.0f : Clamp((kBoxMaxDrawDist - d) / 140.0f, 0.0f, 1.0f));
+					float lightAlpha = alpha * nightLight;
+					if(bodyAlpha <= 0.03f && lightAlpha <= 0.03f)
+						continue;
+
 					DistantCarInstance inst;
 					inst.pos = pos;
 					inst.fwd = laneFwd;
 					inst.right = (dirSign > 0) ? seg.right : -seg.right;
 					inst.distCam = d;
-					inst.bodyAlpha = alpha * ((d > kBoxMaxDrawDist) ? 0.0f : Clamp((kBoxMaxDrawDist - d) / 140.0f, 0.0f, 1.0f));
-					inst.lightAlpha = alpha * nightLight;
+					inst.bodyAlpha = bodyAlpha;
+					inst.lightAlpha = lightAlpha;
 					inst.paintIdx = (uint8)((carHash >> 24) % 10);
 					s_visibleCars.push_back(inst);
 				}
@@ -482,6 +523,7 @@ CDistantCars::Render(void)
 
 		emitLane(1, seg.numRightLanes);
 		emitLane(-1, seg.numLeftLanes);
+		}
 	}
 
 	if(s_visibleCars.empty())

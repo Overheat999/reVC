@@ -185,8 +185,8 @@ CExplosion::AddExplosion(CEntity *explodingEntity, CEntity *culprit, eExplosionT
 		if (found)
 			posGround.z = tmp;
 
-		float waterLevel;
-		if (CWaterLevel::GetWaterLevelNoWaves(posGround.x, posGround.y, posGround.z, &waterLevel)
+		float waterLevel = 0.0f;
+		if (CWaterLevel::GetOpenSeaLevelNoWaves(posGround.x, posGround.y, posGround.z, &waterLevel)
 			&& posGround.z < waterLevel && waterLevel - 6.0f < posGround.z) { // some subway/tunnels check?
 			bDontExplode = true;
 		} else if (found) {
@@ -356,16 +356,17 @@ CExplosion::AddExplosion(CEntity *explodingEntity, CEntity *culprit, eExplosionT
 	{
 		CVehicle *pExpVeh = (explodingEntity && explodingEntity->IsVehicle()) ? (CVehicle*)explodingEntity : nil;
 		int16 expMi = pExpVeh ? pExpVeh->GetModelIndex() : -1;
-		bool bIsFixedWingModel = pExpVeh && expMi != MI_RCBARON &&
+		bool bIsRcModel = (expMi == MI_RCBANDIT || expMi == MI_RCBARON || expMi == MI_RCRAIDER || expMi == MI_RCGOBLIN);
+		bool bIsFixedWingModel = pExpVeh && !bIsRcModel &&
 			(expMi == MI_SKIMMER || expMi == MI_DODO ||
 			 (pExpVeh->pHandling && (pExpVeh->pHandling->Flags & HANDLING_IS_PLANE))
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 			 || CVehicle::GetAircraftSpec(pExpVeh) != nil
 #endif
 			);
-		bool bIsAircraftKill = pExpVeh && (pExpVeh->IsJetAircraft() || bIsFixedWingModel ||
+		bool bIsAircraftKill = pExpVeh && !bIsRcModel && (pExpVeh->IsJetAircraft() || bIsFixedWingModel ||
 			pExpVeh->IsHeli() || (pExpVeh->pHandling && (pExpVeh->pHandling->Flags & HANDLING_IS_HELI)));
-		if (bIsAircraftKill || type == EXPLOSION_HELI || type == EXPLOSION_HELI2) {
+		if (!bIsRcModel && (bIsAircraftKill || type == EXPLOSION_HELI || type == EXPLOSION_HELI2)) {
 			CVector velMps = pExpVeh ? (((CPhysical*)pExpVeh)->m_vecMoveSpeed * 50.0f) : CVector(0.0f, 0.0f, 0.0f);
 			float airScale = (type == EXPLOSION_HELI2 || expMi == MI_AIRTRAIN) ? 3.25f : 2.35f;
 			CAirExplosions::Spawn(pos, velMps, airScale, (airScale > 3.0f) ? 3 : 2, explodingEntity);

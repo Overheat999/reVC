@@ -270,22 +270,30 @@ public:
 	uint8 GetMusicVolume() const { return m_nMusicVolume;  }
 #ifdef JET_ENGINE_SFX
 #ifdef AUDIO_OAL
-	void  SetJetEngineAudioPaths(const char *cruiseWav, const char *abWav);
-	void  UpdateJetEngineAudio(float throttle, float cruiseRatio, float abRatio, float speedNorm, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp);
+	void  SetJetEngineAudioPaths(int32 slot, const char *cruiseWav, const char *abWav);
+	void  UpdateJetEngineAudio(int32 slot, float throttle, float cruiseRatio, float abRatio, float speedNorm, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp);
+	void  StopJetEngineAudio(int32 slot);
 	void  StopJetEngineAudio(void);
+	inline void SetJetEngineAudioPaths(const char *cruiseWav, const char *abWav) { SetJetEngineAudioPaths(0, cruiseWav, abWav); }
+	inline void UpdateJetEngineAudio(float throttle, float cruiseRatio, float abRatio, float speedNorm, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp) {
+		UpdateJetEngineAudio(0, throttle, cruiseRatio, abRatio, speedNorm, camRelX, camRelY, camRelZ, isInteriorView, waterDamp);
+	}
 	void  SetJetCannonAudioPaths(const char *loopWav, const char *endWav);
 	void  UpdateJetCannonAudio(bool isFiring, float speedNorm, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp);
 	void  StopJetCannonAudio(bool playSpinDown);
 	void  SetJetRwrAudioPaths(const char *lockWav, const char *missileWav, const char *voiceLockWav, const char *voiceMissileWav, const char *flareWav);
 	void  UpdateJetRwrAudio(int32 threatLevel, float missileUrgency01, bool triggerLockVoice, bool triggerMissileVoice);
 	void  PlayJetFlareDispenseAudio(void);
-	void  StopJetRwrAudio(void);
+	void  StopJetRwrAudio(bool bPauseOnly = false);
 	bool  PlayGuardCommsAudio(const char *wavPath, bool allowInterrupt);
 	void  UpdateGuardCommsAudio(bool isPaused, bool isInvalid, bool rwrPriorityActive);
 	bool  IsGuardCommsPlaying(void);
 	bool  IsGuardCommsRwrBusy(void);
 	void  StopGuardCommsAudio(void);
 #else
+	inline void SetJetEngineAudioPaths(int32, const char *, const char *) {}
+	inline void UpdateJetEngineAudio(int32, float, float, float, float, float, float, float, bool, float) {}
+	inline void StopJetEngineAudio(int32) {}
 	inline void SetJetEngineAudioPaths(const char *, const char *) {}
 	inline void UpdateJetEngineAudio(float, float, float, float, float, float, float, bool, float) {}
 	inline void StopJetEngineAudio(void) {}
@@ -295,7 +303,7 @@ public:
 	inline void SetJetRwrAudioPaths(const char *, const char *, const char *, const char *, const char *) {}
 	inline void UpdateJetRwrAudio(int32, float, bool, bool) {}
 	inline void PlayJetFlareDispenseAudio(void) {}
-	inline void StopJetRwrAudio(void) {}
+	inline void StopJetRwrAudio(bool = false) {}
 	inline bool PlayGuardCommsAudio(const char *, bool) { return false; }
 	inline void UpdateGuardCommsAudio(bool, bool, bool) {}
 	inline bool IsGuardCommsPlaying(void) { return false; }

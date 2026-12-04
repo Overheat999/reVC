@@ -406,6 +406,8 @@ CCarCtrl::GenerateOneRandomCar()
 				return;
 		}
 	}
+	if (CPools::GetVehiclePool()->GetNoOfFreeSpaces() < 2)
+		return;
 	CVehicle* pVehicle;
 	if (CModelInfo::IsBoatModel(carModel))
 		pVehicle = new CBoat(carModel, RANDOM_VEHICLE);
@@ -413,6 +415,8 @@ CCarCtrl::GenerateOneRandomCar()
 		pVehicle = new CBike(carModel, RANDOM_VEHICLE);
 	else
 		pVehicle = new CAutomobile(carModel, RANDOM_VEHICLE);
+	if (!pVehicle)
+		return;
 	pVehicle->AutoPilot.m_nPrevRouteNode = 0;
 	pVehicle->AutoPilot.m_nCurrentRouteNode = curNodeId;
 	pVehicle->AutoPilot.m_nNextRouteNode = nextNodeId;
@@ -3331,7 +3335,11 @@ bool CCarCtrl::GenerateOneEmergencyServicesCar(uint32 mi, CVector vecPos)
 	}
 	if (attempts >= 5)
 		return false;
+	if (CPools::GetVehiclePool()->GetNoOfFreeSpaces() < 2)
+		return false;
 	CAutomobile* pVehicle = new CAutomobile(mi, RANDOM_VEHICLE);
+	if (!pVehicle)
+		return false;
 	pVehicle->AutoPilot.m_vecDestinationCoors = vecPos;
 	pVehicle->SetPosition(spawnPos);
 	pVehicle->AutoPilot.m_nCarMission = (JoinCarWithRoadSystemGotoCoors(pVehicle, vecPos, false)) ? MISSION_GOTOCOORDS_STRAIGHT : MISSION_GOTOCOORDS;

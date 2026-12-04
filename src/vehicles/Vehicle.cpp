@@ -42,6 +42,9 @@
 #if defined(FIGHTER_MISSILES) || defined(ACE_COMBAT_FLIGHT_MODEL)
 #include "SpecialFX.h"
 #endif
+#ifdef GTA_REPLAY
+#include "Replay.h"
+#endif
 #include "Weapon.h"
 
 #ifdef ACE_COMBAT_FLIGHT_MODEL
@@ -226,12 +229,17 @@ CVehicle::~CVehicle()
 		CCarCtrl::NumFiretrucksOnDuty--;
 		bIsFireTruckOnDuty = false;
 	}
+#ifdef GTA_REPLAY
+	if (!CReplay::IsPlayingBack())
+#endif
+	{
 #ifdef FIGHTER_MISSILES
-	CFighterMissiles::ClearLauncher(this);
+		CFighterMissiles::ClearLauncher(this);
 #endif
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-	ClearAceRuntimeSlot(this);
+		ClearAceRuntimeSlot(this);
 #endif
+	}
 }
 
 void
@@ -358,6 +366,7 @@ struct CAceRuntimeSlot
 
 static CAircraftSpec s_aAircraftSpecs[MAX_AIRCRAFT_SPECS];
 static int32 s_nNumAircraftSpecs = 0;
+static int16 s_aSpecIdxByModel[MODELINFOSIZE];
 static bool s_bAircraftSpecsInitialised = false;
 static CAceRuntimeSlot s_aAceRuntimeSlots[MAX_ACE_RUNTIME_SLOTS];
 
@@ -865,6 +874,25 @@ ApplyAircraftSpecKeyValue(CAircraftSpec *s, const char *key, const char *val)
 	else if(CGeneral::faststricmp(key, "fCamSpeedPullback") == 0) s->fCamSpeedPullback = fVal;
 }
 
+static void
+RebuildAircraftSpecLookupTable(void)
+{
+	for(int32 i = 0; i < MODELINFOSIZE; i++)
+		s_aSpecIdxByModel[i] = -1;
+
+	// Iterate in reverse so custom aircraft.cfg sections override built-in fallback specs
+	for(int32 i = s_nNumAircraftSpecs - 1; i >= 0; i--){
+		if(s_aAircraftSpecs[i].nModelId == -1){
+			s_aAircraftSpecs[i].nModelId = ResolveAircraftModelIdByName(s_aAircraftSpecs[i].szName);
+			if(s_aAircraftSpecs[i].nModelId < 0)
+				debug("[AircraftSpec] Unresolved aircraft section/model '%s'\n", s_aAircraftSpecs[i].szName);
+		}
+		int32 modelId = s_aAircraftSpecs[i].nModelId;
+		if(modelId >= 0 && modelId < MODELINFOSIZE && s_aSpecIdxByModel[modelId] < 0)
+			s_aSpecIdxByModel[modelId] = (int16)i;
+	}
+}
+
 bool
 CVehicle::ReloadAircraftSpecs(void)
 {
@@ -874,8 +902,10 @@ CVehicle::ReloadAircraftSpecs(void)
 	CFileMgr::SetDir("DATA");
 	int fd = CFileMgr::OpenFile("aircraft.cfg", "r");
 	CFileMgr::SetDir("");
-	if(fd <= 0)
+	if(fd <= 0){
+		RebuildAircraftSpecLookupTable();
 		return false;
+	}
 
 	char lineBuf[256];
 	CAircraftSpec *pCurrentSpec = nil;
@@ -912,6 +942,7 @@ CVehicle::ReloadAircraftSpecs(void)
 		}
 	}
 	CFileMgr::CloseFile(fd);
+	RebuildAircraftSpecLookupTable();
 	return true;
 }
 
@@ -926,21 +957,9 @@ CVehicle::GetAircraftSpecByModel(int32 modelId)
 {
 	if(!s_bAircraftSpecsInitialised)
 		ReloadAircraftSpecs();
-	if(modelId == -1 || modelId < MI_DODO)
-		return nil;
-
-	// Iterate in reverse so custom aircraft.cfg sections override built-in fallback specs
-	for(int32 i = s_nNumAircraftSpecs - 1; i >= 0; i--){
-		if(s_aAircraftSpecs[i].nModelId == modelId)
-			return &s_aAircraftSpecs[i];
-	}
-	// Resolve any custom aircraft sections whose model names were loaded after CModelInfo init
-	for(int32 i = s_nNumAircraftSpecs - 1; i >= 0; i--){
-		if(s_aAircraftSpecs[i].nModelId < 0){
-			s_aAircraftSpecs[i].nModelId = ResolveAircraftModelIdByName(s_aAircraftSpecs[i].szName);
-			if(s_aAircraftSpecs[i].nModelId == modelId)
-				return &s_aAircraftSpecs[i];
-		}
+	if(modelId >= 0 && modelId < MODELINFOSIZE){
+		int16 specIdx = s_aSpecIdxByModel[modelId];
+		return (specIdx >= 0) ? &s_aAircraftSpecs[specIdx] : nil;
 	}
 	return nil;
 }
@@ -1165,6 +1184,44 @@ CVehicle::ResetAceCombatState(void)
 		SetAceSlotVehicle(s_aAceRuntimeSlots[i], nil);
 	memset(s_aAceRuntimeSlots, 0, sizeof(s_aAceRuntimeSlots));
 }
+
+#ifdef GTA_REPLAY
+static int32 s_aAceReplayVehRefs[MAX_ACE_RUNTIME_SLOTS];
+static bool s_bAceReplayBackupValid = false;
+
+void
+CVehicle::SaveAceRuntimeForReplay(void)
+{
+	CVehiclePool *pPool = CPools::GetVehiclePool();
+	for(int32 i = 0; i < MAX_ACE_RUNTIME_SLOTS; i++){
+		int32 ref = -1;
+		CVehicle *pVeh = s_aAceRuntimeSlots[i].pVeh;
+		if(pVeh && pPool && pPool->GetJustIndex_NoFreeAssert(pVeh) >= 0)
+			ref = CPools::GetVehicleRef(pVeh);
+		s_aAceReplayVehRefs[i] = ref;
+	}
+	s_bAceReplayBackupValid = true;
+}
+
+void
+CVehicle::RestoreAceRuntimeAfterReplay(void)
+{
+	if(!s_bAceReplayBackupValid)
+		return;
+	s_bAceReplayBackupValid = false;
+	for(int32 i = 0; i < MAX_ACE_RUNTIME_SLOTS; i++){
+		int32 ref = s_aAceReplayVehRefs[i];
+		CVehicle *pVeh = (ref >= 0 && CPools::GetVehiclePool()) ? CPools::GetVehicle(ref) : nil;
+		if(pVeh && IsVehiclePointerValid(pVeh)){
+			pVeh->CleanUpOldReference((CEntity**)&s_aAceRuntimeSlots[i].pVeh);
+			s_aAceRuntimeSlots[i].pVeh = pVeh;
+			pVeh->RegisterReference((CEntity**)&s_aAceRuntimeSlots[i].pVeh);
+		}else{
+			s_aAceRuntimeSlots[i].pVeh = nil;
+		}
+	}
+}
+#endif
 
 static void
 AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)

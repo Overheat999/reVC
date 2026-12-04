@@ -44,6 +44,7 @@ float _TEXTURE_WAKE_ADDV;
 
 int32 CWaterLevel::ms_nNoOfWaterLevels;
 float CWaterLevel::ms_aWaterZs[48];
+float CWaterLevel::ms_fOpenSeaLevel = 6.0f;
 CRect CWaterLevel::ms_aWaterRects[48];
 int8 CWaterLevel::aWaterBlockList[MAX_LARGE_SECTORS][MAX_LARGE_SECTORS];
 int8 CWaterLevel::aWaterFineBlockList[MAX_SMALL_SECTORS][MAX_SMALL_SECTORS];
@@ -301,8 +302,15 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 	CTxdStore::PopCurrentTxd();
 
 	CreateWavyAtomic();
+
+	ms_fOpenSeaLevel = 6.0f;
+	{
+		int8 cornerBlock = aWaterFineBlockList[0][0];
+		if ( cornerBlock >= 0 && cornerBlock < 48 )
+			ms_fOpenSeaLevel = ms_aWaterZs[cornerBlock];
+	}
 	
-	printf("Done Initing waterlevels\n");
+	printf("Done Initing waterlevels (openSeaZ=%.2f)\n", ms_fOpenSeaLevel);
 }
 
 void
@@ -727,7 +735,7 @@ GetWaterLevelInternal(float fX, float fY, float fZ, float *pfOutLevel, bool bDon
 		if ( bOpenSea && Abs(fX) <= EXTENDED_AIRSPACE_WATER_LIMIT && Abs(fY) <= EXTENDED_AIRSPACE_WATER_LIMIT )
 		{
 			ASSERT( pfOutLevel != nil );
-			*pfOutLevel = 0.0f;
+			*pfOutLevel = CWaterLevel::ms_fOpenSeaLevel;
 		}
 		else
 #endif
@@ -790,7 +798,7 @@ GetWaterLevelNoWavesInternal(float fX, float fY, float fZ, float *pfOutLevel, bo
 	if ( bOpenSea && Abs(fX) <= EXTENDED_AIRSPACE_WATER_LIMIT && Abs(fY) <= EXTENDED_AIRSPACE_WATER_LIMIT )
 	{
 		ASSERT( pfOutLevel != nil );
-		*pfOutLevel = 0.0f;
+		*pfOutLevel = CWaterLevel::ms_fOpenSeaLevel;
 		return true;
 	}
 #endif
@@ -1200,12 +1208,12 @@ CWaterLevel::RenderWater()
 			if ( fDistSqr > fMaxTileDrawDistSqr )
 				continue;
 
-			if ( !TheCamera.IsSphereVisible(CVector(vecSuperCentre.x, vecSuperCentre.y, 0.0f), SectorRadius(OUTER_OCEAN_SUPER_SIZE)) )
+			if ( !TheCamera.IsSphereVisible(CVector(vecSuperCentre.x, vecSuperCentre.y, ms_fOpenSeaLevel), SectorRadius(OUTER_OCEAN_SUPER_SIZE)) )
 				continue;
 
 			if ( fDistSqr > SQR(1500.0f) )
 			{
-				_RenderOneFlatOceanTile(fTileX, fTileY, OUTER_OCEAN_SUPER_SIZE, 0.0f, color);
+				_RenderOneFlatOceanTile(fTileX, fTileY, OUTER_OCEAN_SUPER_SIZE, ms_fOpenSeaLevel, color);
 			}
 			else
 			{
@@ -1218,12 +1226,12 @@ CWaterLevel::RenderWater()
 						CVector2D vecSubCentre(fSubX + EXTRAHUGE_SECTOR_SIZE * 0.5f, fSubY + EXTRAHUGE_SECTOR_SIZE * 0.5f);
 						float fSubDistSqr = (camPos - vecSubCentre).MagnitudeSqr();
 
-						if ( !TheCamera.IsSphereVisible(CVector(vecSubCentre.x, vecSubCentre.y, 0.0f), SectorRadius(EXTRAHUGE_SECTOR_SIZE)) )
+						if ( !TheCamera.IsSphereVisible(CVector(vecSubCentre.x, vecSubCentre.y, ms_fOpenSeaLevel), SectorRadius(EXTRAHUGE_SECTOR_SIZE)) )
 							continue;
 
 						if ( fSubDistSqr >= SQR(700.0f) )
 						{
-							RenderOneFlatExtraHugeWaterPoly(fSubX, fSubY, 0.0f, color);
+							RenderOneFlatExtraHugeWaterPoly(fSubX, fSubY, ms_fOpenSeaLevel, color);
 						}
 						else
 						{
@@ -1237,9 +1245,9 @@ CWaterLevel::RenderWater()
 									float fHugeDistSqr = (camPos - vecHugeCentre).MagnitudeSqr();
 
 									if ( fHugeDistSqr >= SQR(500.0f) &&
-									     TheCamera.IsSphereVisible(CVector(vecHugeCentre.x, vecHugeCentre.y, 0.0f), SectorRadius(HUGE_SECTOR_SIZE)) )
+									     TheCamera.IsSphereVisible(CVector(vecHugeCentre.x, vecHugeCentre.y, ms_fOpenSeaLevel), SectorRadius(HUGE_SECTOR_SIZE)) )
 									{
-										RenderOneFlatHugeWaterPoly(fHugeX, fHugeY, 0.0f, color);
+										RenderOneFlatHugeWaterPoly(fHugeX, fHugeY, ms_fOpenSeaLevel, color);
 									}
 								}
 							}
@@ -1625,7 +1633,7 @@ CWaterLevel::RenderTransparentWater(void)
 			if ( fHugeSectorDistToCamSqr >= SQR(500.0f) )
 				continue;
 
-			if ( !TheCamera.IsSphereVisible(CVector(vecHugeSectorCentre.x, vecHugeSectorCentre.y, 0.0f), SectorRadius(HUGE_SECTOR_SIZE)) )
+			if ( !TheCamera.IsSphereVisible(CVector(vecHugeSectorCentre.x, vecHugeSectorCentre.y, ms_fOpenSeaLevel), SectorRadius(HUGE_SECTOR_SIZE)) )
 				continue;
 
 			for ( int32 lx = 0; lx < 2; lx++ )
@@ -1637,7 +1645,7 @@ CWaterLevel::RenderTransparentWater(void)
 					CVector2D vecLargeSectorCentre(fLargeX + LARGE_SECTOR_SIZE * 0.5f, fLargeY + LARGE_SECTOR_SIZE * 0.5f);
 					float fLargeSectorDistToCamSqr = (camPos - vecLargeSectorCentre).MagnitudeSqr();
 
-					if ( !TheCamera.IsSphereVisible(CVector(vecLargeSectorCentre.x, vecLargeSectorCentre.y, 0.0f), SectorRadius(LARGE_SECTOR_SIZE)) )
+					if ( !TheCamera.IsSphereVisible(CVector(vecLargeSectorCentre.x, vecLargeSectorCentre.y, ms_fOpenSeaLevel), SectorRadius(LARGE_SECTOR_SIZE)) )
 						continue;
 
 					float fLargeSectorDrawDistSqr = SQR((fWaterDrawDistLarge + 16.0f));
@@ -1654,15 +1662,15 @@ CWaterLevel::RenderTransparentWater(void)
 								float fSmallSectorDistToCamSqr = (camPos - vecSmallSectorCentre).MagnitudeSqr();
 
 								if ( fSmallSectorDistToCamSqr < fWavySectorMaxRenderDistSqr )
-									RenderOneWavySector(fSmallX, fSmallY, 0.0f, colorTrans);
+									RenderOneWavySector(fSmallX, fSmallY, ms_fOpenSeaLevel, colorTrans);
 								else
-									RenderOneFlatSmallWaterPolyBlended(fSmallX, fSmallY, 0.0f, camPos.x, camPos.y, color, colorTrans, fWaterDrawDist);
+									RenderOneFlatSmallWaterPolyBlended(fSmallX, fSmallY, ms_fOpenSeaLevel, camPos.x, camPos.y, color, colorTrans, fWaterDrawDist);
 							}
 						}
 					}
 					else
 					{
-						RenderOneFlatLargeWaterPoly(fLargeX, fLargeY, 0.0f, color);
+						RenderOneFlatLargeWaterPoly(fLargeX, fLargeY, ms_fOpenSeaLevel, color);
 					}
 				}
 			}
@@ -1735,7 +1743,7 @@ CWaterLevel::RenderTransparentWater(void)
 		else if ( Abs(fCamX) <= EXTENDED_AIRSPACE_WATER_LIMIT && Abs(fCamY) <= EXTENDED_AIRSPACE_WATER_LIMIT )
 		{
 			bHasMaskWater = true;
-			fWaterZ = 0.0f;
+			fWaterZ = ms_fOpenSeaLevel;
 			fSectorX = Floor((fCamX + WATER_X_OFFSET) / SMALL_SECTOR_SIZE) * SMALL_SECTOR_SIZE - WATER_X_OFFSET;
 			fSectorY = Floor(fCamY / SMALL_SECTOR_SIZE) * SMALL_SECTOR_SIZE;
 		}
@@ -2481,12 +2489,12 @@ CWaterLevel::PreCalcWaterGeometry(void)
 		float fSectorX = Floor((fCamX + WATER_X_OFFSET) / SMALL_SECTOR_SIZE) * SMALL_SECTOR_SIZE - WATER_X_OFFSET;
 		float fSectorY = Floor(fCamY / SMALL_SECTOR_SIZE) * SMALL_SECTOR_SIZE;
 
-		if ( PreCalcWavyMask( fMaskX, fMaskY, 0.0f,
+		if ( PreCalcWavyMask( fMaskX, fMaskY, ms_fOpenSeaLevel,
 				fSectorX, fSectorY, fCamX, fCamY, CamFwdDir.x, CamFwdDir.y, color ) )
 		{
 			PreCalculatedMaskPosn.x = fMaskX;
 			PreCalculatedMaskPosn.y = fMaskY;
-			PreCalculatedMaskPosn.z = 0.05f;
+			PreCalculatedMaskPosn.z = ms_fOpenSeaLevel + 0.05f;
 
 			MaskCalculatedThisFrame = true;
 		}

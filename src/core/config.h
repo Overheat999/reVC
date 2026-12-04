@@ -10,6 +10,13 @@
 #define EXTENDED_RENDER_DISTANCE
 #endif
 
+#define COMPATIBLE_SAVES // keep field-by-field serialization instead of raw pointer memcpy
+#define FORK_VERSIONED_SAVES // drop legacy GTA VC save compatibility for versioned extensible chunks
+#ifndef FORK_VERSIONED_SAVES
+#define FIX_INCOMPATIBLE_SAVES // try to fix incompatible saves, requires COMPATIBLE_SAVES
+#endif
+#define AIRPORT_SAFEHOUSE // Purchasable $100,000 safehouse + save pickup at (-1776, -890, 15)
+
 enum Config {
 	NUMPLAYERS = 1,
 
@@ -129,7 +136,7 @@ enum Config {
 	NUMPACMANPICKUPS = 256,
 	NUMEVENTS = 64,
 
-#if defined(AIRPORT_SAFEHOUSE) || defined(FORK_VERSIONED_SAVES)
+#if defined(FORK_VERSIONED_SAVES)
 	NUM_CARGENS = 512,
 #else
 	NUM_CARGENS = 185,
@@ -321,11 +328,6 @@ enum Config {
 
 #define FIX_BUGS		// fixes bugs that we've came across during reversing. You can undefine this only on release builds.
 #define MORE_LANGUAGES		// Add more translations to the game
-#define COMPATIBLE_SAVES // keep field-by-field serialization instead of raw pointer memcpy
-#define FORK_VERSIONED_SAVES // drop legacy GTA VC save compatibility for versioned extensible chunks
-#ifndef FORK_VERSIONED_SAVES
-#define FIX_INCOMPATIBLE_SAVES // try to fix incompatible saves, requires COMPATIBLE_SAVES
-#endif
 #define LOAD_INI_SETTINGS // as the name suggests. fundamental for CUSTOM_FRONTEND_OPTIONS
 
 #define NO_MOVIES	// add option to disable intro videos
@@ -555,7 +557,6 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #define FREE_CAM		// Rotating cam
 
 // Audio
-#define AIRPORT_SAFEHOUSE // Purchasable $100,000 safehouse + save pickup at (-1776, -890, 15)
 #define JET_ENGINE_SFX // Dual-layer cruise + afterburner jet engine audio for MI_FIGHTER
 #define EXTERNAL_3D_SOUND // use external engine to simulate 3d audio spatialization. OpenAL would not work without it (because it works in a 3d space
                           // originally and making it work in 2d only requires more resource). Will not work on PS2

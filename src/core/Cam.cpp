@@ -2037,6 +2037,19 @@ CCam::Process_AceCombatPlane(const CVector &CameraTarget, float TargetOrientatio
 	CVector OrigSource = Source;
 	TheCamera.AvoidTheGeometry(OrigSource, vecPlanePos, Source, FOV);
 
+	{
+		float seaZ = 0.0f;
+		bool bSeaValid = CWaterLevel::GetWaterLevelNoWaves(Source.x, Source.y, Source.z, &seaZ);
+#ifdef EXTENDED_AIRSPACE
+		if(!bSeaValid)
+			bSeaValid = CWaterLevel::GetOpenSeaLevelNoWaves(Source.x, Source.y, Source.z, &seaZ);
+#endif
+		if(bSeaValid && Source.z < seaZ + 1.1f){
+			Source.z = seaZ + 1.1f;
+			s_vecCamOffset.z = Max(s_vecCamOffset.z, Source.z - vecPlanePos.z);
+		}
+	}
+
 	Front = TargetCoors - Source;
 	Front.Normalise();
 
@@ -3905,7 +3918,7 @@ CCam::Process_Fixed(const CVector &CameraTarget, float, float, float)
 		FOV = TheCamera.m_fFovForTrain;
 
 	float WaterZ = 0.0f;
-	if(CWaterLevel::GetWaterLevel(Source, &WaterZ, true) && Source.z < WaterZ){
+	if(CWaterLevel::GetOpenSeaLevel(Source, &WaterZ, true) && Source.z < WaterZ){
 		float WaterLum = Sqrt(SQR(CTimeCycle::GetWaterRed()) + SQR(CTimeCycle::GetWaterGreen()) + SQR(CTimeCycle::GetWaterBlue()));
 		if(WaterLum > BOAT_UNDERWATER_CAM_COLORMAG_LIMIT){
 			float f = BOAT_UNDERWATER_CAM_COLORMAG_LIMIT/WaterLum;
@@ -5537,7 +5550,7 @@ CCam::Process_FollowCar_SA(const CVector& CameraTarget, float TargetOrientation,
 	if (CameraTarget.z >= -2.0f) {
 		float level = -6000.0;
 
-		if (CWaterLevel::GetWaterLevelNoWaves(Source.x, Source.y, Source.z, &level)) {
+		if (CWaterLevel::GetOpenSeaLevelNoWaves(Source.x, Source.y, Source.z, &level)) {
 			if (Source.z < level)
 				Source.z = level;
 		}

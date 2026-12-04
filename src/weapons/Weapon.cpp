@@ -1269,8 +1269,9 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 		case WEAPONTYPE_HELICANNON:
 		{
 			static uint8 counter = 0;
+			bool bIsAceGun = (fAceCustomDmg > 0.0f);
 
-			if ( info->m_nFiringRate >= 50 || !(++counter & 1) )
+			if ( !bIsAceGun && (info->m_nFiringRate >= 50 || !(++counter & 1)) )
 			{
 #ifdef FIX_BUGS
 				AddGunFlashBigGuns(*fireSource, target);

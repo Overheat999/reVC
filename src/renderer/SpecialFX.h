@@ -400,6 +400,10 @@ public:
 #endif
 	static void Update(void);
 	static void Render(void);
+#ifdef GTA_REPLAY
+	static void SaveForReplay(void);
+	static void RestoreAfterReplay(void);
+#endif
 };
 
 #define MAX_ACTIVE_FLARES    64
@@ -457,6 +461,10 @@ public:
 		float seekerFovDeg, float targetAfterburner01, float targetLatG, CVector *pOutDecoyPos);
 	static void UpdateTrackedDecoy(CVector &inOutDecoyPos);
 	static bool TestMissileSegmentNearFlare(const CVector &p0, const CVector &p1, const CVector &decoyPos, float fuseRadius);
+#ifdef GTA_REPLAY
+	static void SaveForReplay(void);
+	static void RestoreAfterReplay(void);
+#endif
 };
 
 enum eFighterRwrLevel
@@ -496,19 +504,26 @@ struct CFighterVulcanTracer
 	uint8   m_warmTint;
 };
 
+#define MAX_FIGHTER_GUN_SLOTS 8
+
 struct CFighterGunState
 {
 	CVehicle *m_pVeh;
 	int32     m_nAmmo;
+	int32     m_nMaxAmmo;
+	uint32    m_nReloadMs;
 	bool      m_bReloading;
 	uint32    m_nReloadStartMs;
 	bool      m_bFiringNow;
+	uint32    m_nLastAccessFrame;
 };
 
 class CFighterVulcanTracers
 {
 	static CFighterVulcanTracer aTracers[MAX_VULCAN_TRACERS];
-	static CFighterGunState     s_gunState;
+	static CFighterGunState     aGunStates[MAX_FIGHTER_GUN_SLOTS];
+	static CFighterGunState    *FindGunSlot(const CVehicle *pVeh);
+	static CFighterGunState    *GetOrAllocGunSlot(CVehicle *pVeh, int32 maxAmmo, uint32 reloadMs);
 public:
 	static void Init(void);
 	static void Shutdown(void);
@@ -524,6 +539,10 @@ public:
 	static void GetGunSaveState(int32 *pOutVehRef, int32 *pOutAmmo, bool *pOutReloading, uint32 *pOutElapsedReloadMs);
 	static void RestoreGunSaveState(int32 vehRef, int32 ammo, bool reloading, uint32 elapsedReloadMs);
 #endif
+#ifdef GTA_REPLAY
+	static void SaveForReplay(void);
+	static void RestoreAfterReplay(void);
+#endif
 };
 #endif
 
@@ -535,6 +554,10 @@ public:
 	static void Shutdown(void);
 	static void Update(void);
 	static void Render(void);
+#ifdef GTA_REPLAY
+	static void SaveForReplay(void);
+	static void RestoreAfterReplay(void);
+#endif
 };
 #endif
 
@@ -546,6 +569,10 @@ public:
 	static void Spawn(const CVector &pos, const CVector &inheritVelMps, float scale, int32 subBursts = 0, const void *ownerKey = nil);
 	static void Update(void);
 	static void Render(void);
+#ifdef GTA_REPLAY
+	static void SaveForReplay(void);
+	static void RestoreAfterReplay(void);
+#endif
 };
 
 #endif // __GTA_SPECIALFX_H__

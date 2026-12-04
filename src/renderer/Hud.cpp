@@ -25,6 +25,9 @@
 #include "main.h"
 #include "General.h"
 #include "VarConsole.h"
+#ifdef AIRPORT_SAFEHOUSE
+#include "Pickups.h"
+#endif
 #ifdef ACE_COMBAT_FLIGHT_HUD
 #include "Draw.h"
 #include "ModelIndices.h"
@@ -2220,6 +2223,9 @@ void CHud::DrawAfterFade()
 	} else {
 		BigMessageInUse[1] = 0.0f;
 	}
+#ifdef AIRPORT_SAFEHOUSE
+	CPickups::DrawAirportHangarMenu();
+#endif
 }
 
 void CHud::GetRidOfAllHudMessages()

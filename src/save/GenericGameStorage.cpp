@@ -140,6 +140,14 @@ SaveAceExtensions(uint8 *buf, uint32 *size)
 	*buf++ = gunReloadFlag;
 	memcpy(buf, &gunElapsedReloadMs, sizeof(gunElapsedReloadMs)); buf += sizeof(gunElapsedReloadMs);
 
+	int32 hangarSelectedModel = -1;
+	uint32 hangarUnlockedMask = 0;
+#ifdef AIRPORT_SAFEHOUSE
+	CPickups::GetHangarSaveState(&hangarSelectedModel, &hangarUnlockedMask);
+#endif
+	memcpy(buf, &hangarSelectedModel, sizeof(hangarSelectedModel)); buf += sizeof(hangarSelectedModel);
+	memcpy(buf, &hangarUnlockedMask, sizeof(hangarUnlockedMask)); buf += sizeof(hangarUnlockedMask);
+
 	*size = (uint32)(buf - bufStart);
 }
 
@@ -167,7 +175,8 @@ LoadAceExtensions(uint8 *buf, uint32 size)
 		(void)distantCars;
 #endif
 	}
-	if (remaining >= sizeof(int32) + sizeof(int32) + 1 + sizeof(uint32)) {
+	const uint32 gunBlockBytes = sizeof(int32) + sizeof(int32) + 1 + sizeof(uint32);
+	if (remaining >= gunBlockBytes) {
 		int32 gunVehRef = -1;
 		int32 gunAmmo = 0;
 		memcpy(&gunVehRef, buf, sizeof(gunVehRef)); buf += sizeof(gunVehRef);
@@ -175,10 +184,23 @@ LoadAceExtensions(uint8 *buf, uint32 size)
 		bool gunReloading = (*buf++ != 0);
 		uint32 gunElapsedReloadMs = 0;
 		memcpy(&gunElapsedReloadMs, buf, sizeof(gunElapsedReloadMs)); buf += sizeof(gunElapsedReloadMs);
+		remaining -= gunBlockBytes;
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 		CFighterVulcanTracers::RestoreGunSaveState(gunVehRef, gunAmmo, gunReloading, gunElapsedReloadMs);
 #else
 		(void)gunVehRef; (void)gunAmmo; (void)gunReloading; (void)gunElapsedReloadMs;
+#endif
+	}
+	if (remaining >= sizeof(int32) + sizeof(uint32)) {
+		int32 hangarSelectedModel = -1;
+		uint32 hangarUnlockedMask = 0;
+		memcpy(&hangarSelectedModel, buf, sizeof(hangarSelectedModel)); buf += sizeof(hangarSelectedModel);
+		memcpy(&hangarUnlockedMask, buf, sizeof(hangarUnlockedMask)); buf += sizeof(hangarUnlockedMask);
+		remaining -= (sizeof(int32) + sizeof(uint32));
+#ifdef AIRPORT_SAFEHOUSE
+		CPickups::RestoreHangarSaveState(hangarSelectedModel, hangarUnlockedMask);
+#else
+		(void)hangarSelectedModel; (void)hangarUnlockedMask;
 #endif
 	}
 }
@@ -190,12 +212,13 @@ do {\
 	if (!ReadDataFromFile(file, (uint8 *)&size, 4))\
 		return false;\
 	size = align4bytes(size);\
-	if (size > 16 * 1024 * 1024) {\
+	if (size < 4 || size > 16 * 1024 * 1024) {\
 		CloseFile(file);\
 		return false;\
 	}\
-	buf = EnsureSaveIoBuffer(size > 0 ? size : 4);\
-	if (size > 0 && !ReadDataFromFile(file, buf, size))\
+	outerBlockSize = size;\
+	buf = EnsureSaveIoBuffer(size);\
+	if (!ReadDataFromFile(file, buf, size))\
 		return false;\
 } while (0)
 #else
@@ -206,6 +229,11 @@ do {\
 	if (!ReadDataFromFile(file, (uint8 *) &size, 4))\
 		return false;\
 	size = align4bytes(size);\
+	if (size < 4 || size > sizeof(work_buff)) {\
+		CloseFile(file);\
+		return false;\
+	}\
+	outerBlockSize = size;\
 	if (!ReadDataFromFile(file, work_buff, size))\
 		return false;\
 	buf = work_buff;\
@@ -216,6 +244,10 @@ do {\
 do {\
 	debug(msg);\
 	ReadDataFromBufferPointer(buf, size);\
+	if (outerBlockSize < 4 || size > outerBlockSize - 4 || (uint32)align4bytes(size) > outerBlockSize - 4) {\
+		CloseFile(file);\
+		return false;\
+	}\
 	load_func(buf, size);\
 	size = align4bytes(size);\
 	buf += size;\
@@ -430,6 +462,7 @@ GenericLoad()
 	uint8 *buf;
 	int32 file;
 	uint32 size;
+	uint32 outerBlockSize = 0;
 #ifdef MISSION_REPLAY
 	int8 qs;
 #endif
@@ -482,6 +515,7 @@ GenericLoad()
 #endif
 	}
 #else
+	uint32 block0Total = size;
 	ReadDataFromFile(file, work_buff, size);
 	buf = (work_buff + 0x40);
 	ReadDataFromBufferPointer(buf, saveSize);
@@ -562,6 +596,9 @@ GenericLoad()
 			return false;
 		}
 	}
+	outerBlockSize = (buf < block0End) ? (uint32)(block0End - buf) : 0;
+#else
+	outerBlockSize = (buf < work_buff + block0Total) ? (uint32)((work_buff + block0Total) - buf) : 0;
 #endif
 	ReadDataFromBlock("Loading Scripts \n", CTheScripts::LoadAllScripts);
 
@@ -600,7 +637,8 @@ GenericLoad()
 	LoadSaveDataBlock();
 	debug("Loading Particles \n");
 	ReadDataFromBufferPointer(buf, size);
-	if (!CParticleObject::LoadParticle(buf, size)) {
+	if (outerBlockSize < 4 || size > outerBlockSize - 4 || (uint32)align4bytes(size) > outerBlockSize - 4 ||
+	    !CParticleObject::LoadParticle(buf, size)) {
 		CloseFile(file);
 		return false;
 	}

@@ -252,12 +252,12 @@ CObject::Render(void)
 
 			CVector pos = scaleMax * this->GetForward() + 2.25f * this->GetRight() + this->GetPosition();
 
-			float fWaterLevel;
-			CWaterLevel::GetWaterLevel(pos.x, pos.y, pos.z, &fWaterLevel, true);
-			pos.z = fWaterLevel + 0.75f;
-
-			CParticle::AddParticle(PARTICLE_BOAT_SPLASH, pos, dir, nil, 1.2f * moveSpeedMagnitude, color,
-				CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f), 0, 0);
+			float fWaterLevel = 0.0f;
+			if (CWaterLevel::GetOpenSeaLevel(pos.x, pos.y, pos.z, &fWaterLevel, true)) {
+				pos.z = fWaterLevel + 0.75f;
+				CParticle::AddParticle(PARTICLE_BOAT_SPLASH, pos, dir, nil, 1.2f * moveSpeedMagnitude, color,
+					CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f), 0, 0);
+			}
 
 			float scaleMin = GetColModel()->boundingBox.min.y;
 
@@ -266,27 +266,27 @@ CObject::Render(void)
 
 			pos = scaleMin * this->GetForward() + 4.5f * this->GetRight() + this->GetPosition();
 
-			CWaterLevel::GetWaterLevel(pos.x, pos.y, pos.z, &fWaterLevel, true);
-			pos.z = fWaterLevel + 0.55f;
-
-			CParticle::AddParticle(PARTICLE_BOAT_SPLASH, pos, dir, nil, 0.9f, color,
-				CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f), 0, 0);
+			if (CWaterLevel::GetOpenSeaLevel(pos.x, pos.y, pos.z, &fWaterLevel, true)) {
+				pos.z = fWaterLevel + 0.55f;
+				CParticle::AddParticle(PARTICLE_BOAT_SPLASH, pos, dir, nil, 0.9f, color,
+					CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f), 0, 0);
+			}
 
 			pos = scaleMin * 1.1f * this->GetForward() + 2.25f * this->GetRight() + this->GetPosition();
 
-			CWaterLevel::GetWaterLevel(pos.x, pos.y, pos.z, &fWaterLevel, true);
-			pos.z = fWaterLevel + 0.55f;
-
-			CParticle::AddParticle(PARTICLE_BOAT_SPLASH, pos, dir, nil, 0.9f, color,
-				CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f), 0, 0);
+			if (CWaterLevel::GetOpenSeaLevel(pos.x, pos.y, pos.z, &fWaterLevel, true)) {
+				pos.z = fWaterLevel + 0.55f;
+				CParticle::AddParticle(PARTICLE_BOAT_SPLASH, pos, dir, nil, 0.9f, color,
+					CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f), 0, 0);
+			}
 
 			pos = scaleMin * 1.1f * this->GetForward() - 0.05f * this->GetRight() + this->GetPosition();
 
-			CWaterLevel::GetWaterLevel(pos.x, pos.y, pos.z, &fWaterLevel, true);
-			pos.z = fWaterLevel + 0.55f;
-
-			CParticle::AddParticle(PARTICLE_BOAT_SPLASH, pos, dir, nil, 0.9f, color,
-				CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f), 0, 0);
+			if (CWaterLevel::GetOpenSeaLevel(pos.x, pos.y, pos.z, &fWaterLevel, true)) {
+				pos.z = fWaterLevel + 0.55f;
+				CParticle::AddParticle(PARTICLE_BOAT_SPLASH, pos, dir, nil, 0.9f, color,
+					CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f), 0, 0);
+			}
 		}
 	}
 
@@ -300,12 +300,12 @@ CObject::Render(void)
 
 			CVector pos = scaleMax * this->GetForward() - 2.25f * this->GetRight() + this->GetPosition();
 
-			float fWaterLevel;
-			CWaterLevel::GetWaterLevel(pos.x, pos.y, pos.z, &fWaterLevel, true);
-			pos.z = fWaterLevel + 0.75f;
-
-			CParticle::AddParticle(PARTICLE_BOAT_SPLASH, pos, dir, nil, 1.2f * moveSpeedMagnitude, color,
-				CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f), 0, 0);
+			float fWaterLevel = 0.0f;
+			if (CWaterLevel::GetOpenSeaLevel(pos.x, pos.y, pos.z, &fWaterLevel, true)) {
+				pos.z = fWaterLevel + 0.75f;
+				CParticle::AddParticle(PARTICLE_BOAT_SPLASH, pos, dir, nil, 1.2f * moveSpeedMagnitude, color,
+					CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f), 0, 0);
+			}
 
 			float scaleMin = GetColModel()->boundingBox.min.y;
 
@@ -314,19 +314,19 @@ CObject::Render(void)
 
 			pos = scaleMin * this->GetForward() - 4.5f * this->GetRight() + this->GetPosition();
 
-			CWaterLevel::GetWaterLevel(pos.x, pos.y, pos.z, &fWaterLevel, true);
-			pos.z = fWaterLevel + 0.55f;
-
-			CParticle::AddParticle(PARTICLE_BOAT_SPLASH, pos, dir, nil, 0.9f, color,
-				CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f), 0, 0);
+			if (CWaterLevel::GetOpenSeaLevel(pos.x, pos.y, pos.z, &fWaterLevel, true)) {
+				pos.z = fWaterLevel + 0.55f;
+				CParticle::AddParticle(PARTICLE_BOAT_SPLASH, pos, dir, nil, 0.9f, color,
+					CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f), 0, 0);
+			}
 
 			pos = scaleMin * 1.1f * this->GetForward() - 2.25f * this->GetRight() + this->GetPosition();
 
-			CWaterLevel::GetWaterLevel(pos.x, pos.y, pos.z, &fWaterLevel, true);
-			pos.z = fWaterLevel + 0.55f;
-
-			CParticle::AddParticle(PARTICLE_BOAT_SPLASH, pos, dir, nil, 0.9f, color,
-				CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f), 0, 0);
+			if (CWaterLevel::GetOpenSeaLevel(pos.x, pos.y, pos.z, &fWaterLevel, true)) {
+				pos.z = fWaterLevel + 0.55f;
+				CParticle::AddParticle(PARTICLE_BOAT_SPLASH, pos, dir, nil, 0.9f, color,
+					CGeneral::GetRandomNumberInRange(0.0f, 0.4f), CGeneral::GetRandomNumberInRange(0.0f, 45.0f), 0, 0);
+			}
 		}
 	}
 

@@ -344,10 +344,14 @@ CBoat::ProcessControl(void)
 
 #ifdef AIR_UNIT_MANAGER
 		if(bManagedAir){
-			if((CTimer::GetFrameCounter() + m_randomSeed) & 1)
+			bool bEmitSmokeTick = (CTimer::GetTimeStepInMilliseconds() < 20.0f) ?
+				(((CTimer::GetFrameCounter() + m_randomSeed) & 3) == 0) :
+				(((CTimer::GetFrameCounter() + m_randomSeed) & 1) != 0);
+			if(bEmitSmokeTick){
 				CParticle::AddParticle(PARTICLE_ENGINE_STEAM, smokePos, smokeDir);
-			if(m_fHealth <= 450.0f)
-				CParticle::AddParticle(PARTICLE_ENGINE_SMOKE, smokePos, smokeDir);
+				if(m_fHealth <= 450.0f)
+					CParticle::AddParticle(PARTICLE_ENGINE_SMOKE, smokePos, smokeDir);
+			}
 		}else
 #endif
 		{
@@ -458,9 +462,8 @@ CBoat::ProcessControl(void)
 
 			float steerSin = Sin(-m_fSteerAngle * steerFactor);
 			float steerCos = Cos(-m_fSteerAngle * steerFactor);
-			float waterLevel;
-			CWaterLevel::GetWaterLevel(propellerWorld, &waterLevel, true);
-			if(propellerWorld.z-0.5f < waterLevel){
+			float waterLevel = 0.0f;
+			if(CWaterLevel::GetOpenSeaLevel(propellerWorld, &waterLevel, true) && propellerWorld.z-0.5f < waterLevel){
 				float propellerDepth = waterLevel - (propellerWorld.z - 0.5f);
 				if(propellerDepth > 1.0f)
 					propellerDepth = 1.0f;
@@ -617,7 +620,7 @@ CBoat::ProcessControl(void)
 		if(speed > 0.05f && GetUp().x > 0.0f && !TheCamera.GetLookingForwardFirstPerson() && IsVisible() &&
 		   (AutoPilot.m_nCarMission != MISSION_CRUISE || (CTimer::GetFrameCounter()&2) == 0)){
 			CVector splashPos, splashDir;
-			float splashSize, front, waterLevel;
+			float splashSize = 0.0f, front = 0.0f, waterLevel = 0.0f;
 
 			switch(GetModelIndex()){
 			case MI_RIO:
@@ -679,8 +682,8 @@ CBoat::ProcessControl(void)
 			static float lifeMult = 1000.0f;
 			static float lifeBase = 300.0f;
 			splashDir.z += 0.0003f*m_nDeltaVolumeUnderWater;
-			CWaterLevel::GetWaterLevel(splashPos, &waterLevel, true);
-			if(splashPos.z-waterLevel < 3.0f &&
+			if(CWaterLevel::GetOpenSeaLevel(splashPos, &waterLevel, true) &&
+			   splashPos.z-waterLevel < 3.0f &&
 			   CVisibilityPlugins::GetDistanceSquaredFromCamera(&splashPos) < SQR(70.0f * TheCamera.GenerationDistMultiplier)){
 				splashPos.z = waterLevel + 0.1f;
 				CParticle::AddParticle(PARTICLE_CAR_SPLASH, splashPos, 0.75f*splashDir, nil, splashSize+0.1f,  splashColor,
@@ -736,8 +739,8 @@ CBoat::ProcessControl(void)
 			if(AutoPilot.m_nCarMission == MISSION_CRUISE)
 				splashDir *= 1.5f;
 			splashDir.z += 0.0003f*m_nDeltaVolumeUnderWater;
-			CWaterLevel::GetWaterLevel(splashPos, &waterLevel, true);
-			if(splashPos.z-waterLevel < 3.0f &&
+			if(CWaterLevel::GetOpenSeaLevel(splashPos, &waterLevel, true) &&
+			   splashPos.z-waterLevel < 3.0f &&
 			   CVisibilityPlugins::GetDistanceSquaredFromCamera(&splashPos) < SQR(70.0f * TheCamera.GenerationDistMultiplier)){
 				splashPos.z = waterLevel + 0.1f;
 				CParticle::AddParticle(PARTICLE_CAR_SPLASH, splashPos, 0.75f*splashDir, nil, splashSize+0.1f,  splashColor,
@@ -785,10 +788,11 @@ CBoat::ProcessControl(void)
 		if(m_fPrevVolumeUnderWater == 0.0f && m_fVolumeUnderWater > 0.0f && GetModelIndex() == MI_SKIMMER){
 			CVector splashDir(0.0f, 0.0f, 0.25f*speed);
 			CVector splashPos = GetPosition();
-			float level;
-			CWaterLevel::GetWaterLevel(splashPos, &level, true);
-			splashPos.z = level;
-			CParticleObject::AddObject(POBJECT_CAR_WATER_SPLASH, splashPos, splashDir, 0.0f, 65, splashColor, true);
+			float level = splashPos.z;
+			if(CWaterLevel::GetOpenSeaLevel(splashPos, &level, true)){
+				splashPos.z = level;
+				CParticleObject::AddObject(POBJECT_CAR_WATER_SPLASH, splashPos, splashDir, 0.0f, 65, splashColor, true);
+			}
 		}
 
 		m_fPrevVolumeUnderWater = m_fVolumeUnderWater;

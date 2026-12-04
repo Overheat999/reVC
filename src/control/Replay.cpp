@@ -1411,6 +1411,14 @@ void CReplay::StoreStuffInMem(void)
 	paProjectiles = new uint8[sizeof(CProjectileInfo::ms_apProjectile)];
 	memcpy(paProjectiles, CProjectileInfo::ms_apProjectile, sizeof(CProjectileInfo::ms_apProjectile));
 	CScriptPaths::Save_ForReplay();
+#ifdef FIGHTER_MISSILES
+	CFighterMissiles::SaveForReplay();
+	CFighterFlares::SaveForReplay();
+#endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	CFighterVulcanTracers::SaveForReplay();
+	CVehicle::SaveAceRuntimeForReplay();
+#endif
 }
 
 void CReplay::RestoreStuffFromMem(void)
@@ -1631,6 +1639,14 @@ void CReplay::RestoreStuffFromMem(void)
 	delete[] paProjectiles;
 	paProjectiles = nil;
 	CScriptPaths::Load_ForReplay();
+#ifdef FIGHTER_MISSILES
+	CFighterMissiles::RestoreAfterReplay();
+	CFighterFlares::RestoreAfterReplay();
+#endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	CFighterVulcanTracers::RestoreAfterReplay();
+	CVehicle::RestoreAceRuntimeAfterReplay();
+#endif
 	CExplosion::ClearAllExplosions();
 	DMAudio.ChangeMusicMode(MUSICMODE_FRONTEND);
 	DMAudio.SetRadioInCar(OldRadioStation);

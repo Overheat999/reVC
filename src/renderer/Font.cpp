@@ -18,6 +18,8 @@ TEXTMETRICW CCjkFont::TextMetric;
 CCjkFont::Glyph CCjkFont::Cache[CCjkFont::HASH_SIZE];
 int CCjkFont::NumUsed = 0;
 bool CCjkFont::Initialised = false;
+RwUInt32 *CCjkFont::ShadowAtlas = nil;
+bool CCjkFont::AtlasDirty = false;
 #endif
 
 void
@@ -660,6 +662,28 @@ CFont::RenderFontBuffer()
 	bool bBold = false;
 	bool bFlash = false;
 	bool usingCjkTex = false;
+
+#ifdef _WIN32
+	{
+		tFontRenderStatePointer prePtr;
+		prePtr.pRenderState = (CFontRenderState*)&FontRenderStateBuf[0];
+		for (++prePtr.pRenderState; prePtr.pStr < FontRenderStatePointer.pStr; prePtr.pStr++) {
+			if (*prePtr.pStr == '\0') {
+				tFontRenderStatePointer tmpPtr = prePtr;
+				tmpPtr.pStr++;
+				tmpPtr.Align();
+				if (tmpPtr.pStr >= FontRenderStatePointer.pStr)
+					break;
+				++tmpPtr.pRenderState;
+				prePtr = tmpPtr;
+			}
+			wchar preChar = *prePtr.pStr;
+			if (preChar > 0xFF)
+				CCjkFont::GetGlyph(preChar, false, nil);
+		}
+		CCjkFont::FlushAtlas();
+	}
+#endif
 
 	Sprite[RenderState.style].SetRenderState();
 	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);

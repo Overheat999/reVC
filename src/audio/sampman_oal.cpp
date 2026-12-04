@@ -2102,16 +2102,47 @@ cSampleManager::SetStreamedFileLoopFlag(bool8 nLoopFlag, uint8 nChannel)
 }
 
 #ifdef JET_ENGINE_SFX
-static ALuint s_alJetCruiseBuf = AL_NONE;
-static ALuint s_alJetCruiseSrc = AL_NONE;
-static ALuint s_alJetAbBuf = AL_NONE;
-static ALuint s_alJetAbSrc = AL_NONE;
-static bool8 s_bJetAudioTriedInit = FALSE;
-static bool8 s_bJetAudioReady = FALSE;
-static float s_fJetSmoothCruiseGain = 0.0f;
-static float s_fJetSmoothAbGain = 0.0f;
-static float s_fJetSmoothCruisePitch = 0.72f;
-static float s_fJetSmoothAbPitch = 0.90f;
+#define MAX_JET_AUDIO_SLOTS 4
+
+struct JetEngineAudioSlot
+{
+	ALuint alCruiseBuf;
+	ALuint alCruiseSrc;
+	ALuint alAbBuf;
+	ALuint alAbSrc;
+	bool8  bStructInit;
+	bool8  bTriedInit;
+	bool8  bReady;
+	bool8  bActiveSources;
+	float  fSmoothCruiseGain;
+	float  fSmoothAbGain;
+	float  fSmoothCruisePitch;
+	float  fSmoothAbPitch;
+	char   szCruiseWav[64];
+	char   szAbWav[64];
+};
+
+static JetEngineAudioSlot s_jetSlots[MAX_JET_AUDIO_SLOTS];
+
+static JetEngineAudioSlot &
+GetJetAudioSlot(int32 slotIdx)
+{
+	int32 idx = Clamp(slotIdx, 0, MAX_JET_AUDIO_SLOTS - 1);
+	JetEngineAudioSlot &s = s_jetSlots[idx];
+	if (!s.bStructInit) {
+		memset(&s, 0, sizeof(s));
+		s.alCruiseBuf = AL_NONE;
+		s.alCruiseSrc = AL_NONE;
+		s.alAbBuf = AL_NONE;
+		s.alAbSrc = AL_NONE;
+		s.bStructInit = TRUE;
+		s.fSmoothCruisePitch = 0.72f;
+		s.fSmoothAbPitch = 0.90f;
+		strncpy(s.szCruiseWav, "audio/jet_cruise.wav", sizeof(s.szCruiseWav) - 1);
+		strncpy(s.szAbWav, "audio/jet_afterburner.wav", sizeof(s.szAbWav) - 1);
+	}
+	return s;
+}
 
 static bool8
 LoadPcmWavToALBuffer(const char *path, ALuint *outBuf)
@@ -2242,44 +2273,44 @@ LoadPcmWavToALBuffer(const char *path, ALuint *outBuf)
 	return TRUE;
 }
 
-static char s_szJetCruiseWav[64] = "audio/jet_cruise.wav";
-static char s_szJetAbWav[64] = "audio/jet_afterburner.wav";
+static void DestroyJetEngineAudioSlot(int32 slotIdx, bool resetTriedInit);
 
 static bool8
-InitJetEngineAudio(void)
+InitJetEngineAudioSlot(int32 slotIdx)
 {
-	if (s_bJetAudioTriedInit)
-		return s_bJetAudioReady;
-	s_bJetAudioTriedInit = TRUE;
+	JetEngineAudioSlot &s = GetJetAudioSlot(slotIdx);
+	if (s.bTriedInit)
+		return s.bReady;
+	s.bTriedInit = TRUE;
 
 	if (!_bSampmanInitialised || !ALDevice || !ALContext)
 		return FALSE;
 
-	if (!LoadPcmWavToALBuffer(s_szJetCruiseWav, &s_alJetCruiseBuf)) {
-		if (strcmp(s_szJetCruiseWav, "audio/jet_cruise.wav") == 0 ||
-		    !LoadPcmWavToALBuffer("audio/jet_cruise.wav", &s_alJetCruiseBuf)) {
-			DestroyJetEngineAudio(false);
+	if (!LoadPcmWavToALBuffer(s.szCruiseWav, &s.alCruiseBuf)) {
+		if (strcmp(s.szCruiseWav, "audio/jet_cruise.wav") == 0 ||
+		    !LoadPcmWavToALBuffer("audio/jet_cruise.wav", &s.alCruiseBuf)) {
+			DestroyJetEngineAudioSlot(slotIdx, false);
 			return FALSE;
 		}
 	}
-	if (!LoadPcmWavToALBuffer(s_szJetAbWav, &s_alJetAbBuf)) {
-		if (strcmp(s_szJetAbWav, "audio/jet_afterburner.wav") == 0 ||
-		    !LoadPcmWavToALBuffer("audio/jet_afterburner.wav", &s_alJetAbBuf)) {
-			DestroyJetEngineAudio(false);
+	if (!LoadPcmWavToALBuffer(s.szAbWav, &s.alAbBuf)) {
+		if (strcmp(s.szAbWav, "audio/jet_afterburner.wav") == 0 ||
+		    !LoadPcmWavToALBuffer("audio/jet_afterburner.wav", &s.alAbBuf)) {
+			DestroyJetEngineAudioSlot(slotIdx, false);
 			return FALSE;
 		}
 	}
 
 	alGetError();
-	alGenSources(1, &s_alJetCruiseSrc);
-	alGenSources(1, &s_alJetAbSrc);
-	if (alGetError() != AL_NO_ERROR || s_alJetCruiseSrc == AL_NONE || s_alJetAbSrc == AL_NONE) {
-		DestroyJetEngineAudio(false);
+	alGenSources(1, &s.alCruiseSrc);
+	alGenSources(1, &s.alAbSrc);
+	if (alGetError() != AL_NO_ERROR || s.alCruiseSrc == AL_NONE || s.alAbSrc == AL_NONE) {
+		DestroyJetEngineAudioSlot(slotIdx, false);
 		return FALSE;
 	}
 
-	ALuint srcs[2] = { s_alJetCruiseSrc, s_alJetAbSrc };
-	ALuint bufs[2] = { s_alJetCruiseBuf, s_alJetAbBuf };
+	ALuint srcs[2] = { s.alCruiseSrc, s.alAbSrc };
+	ALuint bufs[2] = { s.alCruiseBuf, s.alAbBuf };
 	for (int32 i = 0; i < 2; i++) {
 		alSourcei(srcs[i], AL_BUFFER, (ALint)bufs[i]);
 		alSourcei(srcs[i], AL_LOOPING, AL_TRUE);
@@ -2293,7 +2324,7 @@ InitJetEngineAudio(void)
 		alSourcef(srcs[i], AL_PITCH, 1.0f);
 	}
 
-	s_bJetAudioReady = TRUE;
+	s.bReady = TRUE;
 	return TRUE;
 }
 
@@ -2328,15 +2359,24 @@ ConfigureJetRelativeSource(ALuint src, ALuint buf, bool looping, float refDist)
 }
 
 static void
+DestroyJetEngineAudioSlot(int32 slotIdx, bool resetTriedInit)
+{
+	JetEngineAudioSlot &s = GetJetAudioSlot(slotIdx);
+	ReleaseJetAudioPair(s.alCruiseSrc, s.alCruiseBuf);
+	ReleaseJetAudioPair(s.alAbSrc, s.alAbBuf);
+	s.bReady = FALSE;
+	s.bActiveSources = FALSE;
+	if (resetTriedInit)
+		s.bTriedInit = FALSE;
+	s.fSmoothCruiseGain = 0.0f;
+	s.fSmoothAbGain = 0.0f;
+}
+
+static void
 DestroyJetEngineAudio(bool resetTriedInit)
 {
-	ReleaseJetAudioPair(s_alJetCruiseSrc, s_alJetCruiseBuf);
-	ReleaseJetAudioPair(s_alJetAbSrc, s_alJetAbBuf);
-	s_bJetAudioReady = FALSE;
-	if (resetTriedInit)
-		s_bJetAudioTriedInit = FALSE;
-	s_fJetSmoothCruiseGain = 0.0f;
-	s_fJetSmoothAbGain = 0.0f;
+	for (int32 i = 0; i < MAX_JET_AUDIO_SLOTS; i++)
+		DestroyJetEngineAudioSlot(i, resetTriedInit);
 }
 
 static void
@@ -2360,36 +2400,47 @@ ApplyJetSourceParams(ALuint src, float gain, float pitch, float x, float y, floa
 }
 
 void
-cSampleManager::StopJetEngineAudio(void)
+cSampleManager::StopJetEngineAudio(int32 slotIdx)
 {
-	s_fJetSmoothCruiseGain = 0.0f;
-	s_fJetSmoothAbGain = 0.0f;
-	if (!s_bJetAudioReady)
+	JetEngineAudioSlot &s = GetJetAudioSlot(slotIdx);
+	s.fSmoothCruiseGain = 0.0f;
+	s.fSmoothAbGain = 0.0f;
+	if (!s.bReady || !s.bActiveSources)
 		return;
-	ApplyJetSourceParams(s_alJetCruiseSrc, 0.0f, s_fJetSmoothCruisePitch, 0.0f, 0.0f, 0.0f, false);
-	ApplyJetSourceParams(s_alJetAbSrc, 0.0f, s_fJetSmoothAbPitch, 0.0f, 0.0f, 0.0f, false);
+	ApplyJetSourceParams(s.alCruiseSrc, 0.0f, s.fSmoothCruisePitch, 0.0f, 0.0f, 0.0f, false);
+	ApplyJetSourceParams(s.alAbSrc, 0.0f, s.fSmoothAbPitch, 0.0f, 0.0f, 0.0f, false);
+	s.bActiveSources = FALSE;
 }
 
 void
-cSampleManager::SetJetEngineAudioPaths(const char *cruiseWav, const char *abWav)
+cSampleManager::StopJetEngineAudio(void)
 {
+	for (int32 i = 0; i < MAX_JET_AUDIO_SLOTS; i++)
+		StopJetEngineAudio(i);
+}
+
+void
+cSampleManager::SetJetEngineAudioPaths(int32 slotIdx, const char *cruiseWav, const char *abWav)
+{
+	JetEngineAudioSlot &s = GetJetAudioSlot(slotIdx);
 	const char *wantCruise = (cruiseWav && cruiseWav[0]) ? cruiseWav : "audio/jet_cruise.wav";
 	const char *wantAb = (abWav && abWav[0]) ? abWav : "audio/jet_afterburner.wav";
-	if (strcmp(s_szJetCruiseWav, wantCruise) != 0 || strcmp(s_szJetAbWav, wantAb) != 0) {
-		DestroyJetEngineAudio(true);
-		memset(s_szJetCruiseWav, 0, sizeof(s_szJetCruiseWav));
-		memset(s_szJetAbWav, 0, sizeof(s_szJetAbWav));
-		strncpy(s_szJetCruiseWav, wantCruise, sizeof(s_szJetCruiseWav) - 1);
-		strncpy(s_szJetAbWav, wantAb, sizeof(s_szJetAbWav) - 1);
+	if (strcmp(s.szCruiseWav, wantCruise) != 0 || strcmp(s.szAbWav, wantAb) != 0) {
+		DestroyJetEngineAudioSlot(slotIdx, true);
+		memset(s.szCruiseWav, 0, sizeof(s.szCruiseWav));
+		memset(s.szAbWav, 0, sizeof(s.szAbWav));
+		strncpy(s.szCruiseWav, wantCruise, sizeof(s.szCruiseWav) - 1);
+		strncpy(s.szAbWav, wantAb, sizeof(s.szAbWav) - 1);
 	}
 }
 
 void
-cSampleManager::UpdateJetEngineAudio(float throttle, float cruiseRatio, float abRatio, float speedNorm, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp)
+cSampleManager::UpdateJetEngineAudio(int32 slotIdx, float throttle, float cruiseRatio, float abRatio, float speedNorm, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp)
 {
-	if (!_bSampmanInitialised || !InitJetEngineAudio())
+	if (!_bSampmanInitialised || !InitJetEngineAudioSlot(slotIdx))
 		return;
 
+	JetEngineAudioSlot &s = GetJetAudioSlot(slotIdx);
 	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
 	if (MusicManager.GetMusicMode() == MUSICMODE_CUTSCENE) {
 		if (MusicManager.GetCurrentTrack() == STREAMED_SOUND_CUTSCENE_FINALE)
@@ -2400,7 +2451,7 @@ cSampleManager::UpdateJetEngineAudio(float throttle, float cruiseRatio, float ab
 	masterScale *= Clamp(waterDamp, 0.0f, 1.0f);
 
 	if (masterScale <= 0.001f) {
-		StopJetEngineAudio();
+		StopJetEngineAudio(slotIdx);
 		return;
 	}
 
@@ -2420,16 +2471,17 @@ cSampleManager::UpdateJetEngineAudio(float throttle, float cruiseRatio, float ab
 	float dt = Clamp(CTimer::GetTimeStep(), 0.0f, 3.0f);
 	float pitchAlpha = 1.0f - Pow(1.0f - 0.16f, dt);
 	float cruiseGainAlpha = 1.0f - Pow(1.0f - 0.18f, dt);
-	float abBaseAlpha = (targetAbGain > s_fJetSmoothAbGain) ? 0.22f : 0.12f;
+	float abBaseAlpha = (targetAbGain > s.fSmoothAbGain) ? 0.22f : 0.12f;
 	float abGainAlpha = 1.0f - Pow(1.0f - abBaseAlpha, dt);
 
-	s_fJetSmoothCruisePitch += (targetCruisePitch - s_fJetSmoothCruisePitch) * pitchAlpha;
-	s_fJetSmoothAbPitch += (targetAbPitch - s_fJetSmoothAbPitch) * pitchAlpha;
-	s_fJetSmoothCruiseGain += (targetCruiseGain - s_fJetSmoothCruiseGain) * cruiseGainAlpha;
-	s_fJetSmoothAbGain += (targetAbGain - s_fJetSmoothAbGain) * abGainAlpha;
+	s.fSmoothCruisePitch += (targetCruisePitch - s.fSmoothCruisePitch) * pitchAlpha;
+	s.fSmoothAbPitch += (targetAbPitch - s.fSmoothAbPitch) * pitchAlpha;
+	s.fSmoothCruiseGain += (targetCruiseGain - s.fSmoothCruiseGain) * cruiseGainAlpha;
+	s.fSmoothAbGain += (targetAbGain - s.fSmoothAbGain) * abGainAlpha;
 
-	ApplyJetSourceParams(s_alJetCruiseSrc, s_fJetSmoothCruiseGain, s_fJetSmoothCruisePitch, camRelX, camRelY, camRelZ, true);
-	ApplyJetSourceParams(s_alJetAbSrc, s_fJetSmoothAbGain, s_fJetSmoothAbPitch, camRelX, camRelY, camRelZ, s_fJetSmoothAbGain > 0.003f);
+	ApplyJetSourceParams(s.alCruiseSrc, s.fSmoothCruiseGain, s.fSmoothCruisePitch, camRelX, camRelY, camRelZ, true);
+	ApplyJetSourceParams(s.alAbSrc, s.fSmoothAbGain, s.fSmoothAbPitch, camRelX, camRelY, camRelZ, s.fSmoothAbGain > 0.003f);
+	s.bActiveSources = TRUE;
 }
 
 static ALuint s_alVulcanLoopBuf = AL_NONE;
@@ -2440,6 +2492,7 @@ static bool8  s_bVulcanTriedInit = FALSE;
 static bool8  s_bVulcanReady     = FALSE;
 static bool8  s_bVulcanWasFiring = FALSE;
 static bool8  s_bVulcanTailInterior = FALSE;
+static bool8  s_bVulcanEndActive = FALSE;
 static float  s_fVulcanTailWaterDamp = 1.0f;
 static char   s_szVulcanLoopWav[64] = "audio/jet_vulcan_loop.wav";
 static char   s_szVulcanEndWav[64]  = "audio/jet_vulcan_end.wav";
@@ -2451,6 +2504,7 @@ DestroyJetCannonAudio(bool resetTriedInit)
 	ReleaseJetAudioPair(s_alVulcanEndSrc, s_alVulcanEndBuf);
 	s_bVulcanReady = FALSE;
 	s_bVulcanWasFiring = FALSE;
+	s_bVulcanEndActive = FALSE;
 	if (resetTriedInit)
 		s_bVulcanTriedInit = FALSE;
 }
@@ -2513,8 +2567,10 @@ void
 cSampleManager::StopJetCannonAudio(bool playSpinDown)
 {
 	if (!s_bVulcanReady || !s_bVulcanWasFiring) {
-		if (!playSpinDown && s_bVulcanReady && s_alVulcanEndSrc != AL_NONE)
+		if (!playSpinDown && s_bVulcanReady && s_bVulcanEndActive && s_alVulcanEndSrc != AL_NONE) {
 			alSourceStop(s_alVulcanEndSrc);
+			s_bVulcanEndActive = FALSE;
+		}
 		s_bVulcanWasFiring = FALSE;
 		return;
 	}
@@ -2532,9 +2588,11 @@ cSampleManager::StopJetCannonAudio(bool playSpinDown)
 			alSourcef(s_alVulcanEndSrc, AL_PITCH, 1.0f);
 			alSourceRewind(s_alVulcanEndSrc);
 			alSourcePlay(s_alVulcanEndSrc);
+			s_bVulcanEndActive = TRUE;
 		}
-	} else if (!playSpinDown && s_alVulcanEndSrc != AL_NONE) {
+	} else if (!playSpinDown && s_alVulcanEndSrc != AL_NONE && s_bVulcanEndActive) {
 		alSourceStop(s_alVulcanEndSrc);
+		s_bVulcanEndActive = FALSE;
 	}
 	s_bVulcanWasFiring = FALSE;
 }
@@ -2556,8 +2614,10 @@ cSampleManager::UpdateJetCannonAudio(bool isFiring, float speedNorm, float camRe
 		return;
 	}
 
-	if (s_alVulcanEndSrc != AL_NONE && !s_bVulcanWasFiring)
+	if (s_alVulcanEndSrc != AL_NONE && !s_bVulcanWasFiring && s_bVulcanEndActive) {
 		alSourceStop(s_alVulcanEndSrc);
+		s_bVulcanEndActive = FALSE;
+	}
 
 	float gain  = (isInteriorView ? 0.82f : 0.96f) * masterScale;
 	float pitch = 0.99f + 0.04f * Clamp(speedNorm, 0.0f, 1.0f);
@@ -2589,6 +2649,8 @@ static ALuint s_alRwrVoiceSrc     = AL_NONE;
 static ALuint s_alFlareDispSrc    = AL_NONE;
 static bool8  s_bRwrAudioTried    = FALSE;
 static bool8  s_bRwrAudioReady    = FALSE;
+static bool8  s_bRwrAnyActive     = FALSE;
+static bool8  s_bRwrSourcesPaused = FALSE;
 static int32  s_nCurRwrToneMode   = 0; // 0 = off, 1 = lock loop, 2 = missile loop
 
 static char s_szRwrLockWav[64]         = "audio/rwr_lock_loop.wav";
@@ -2622,6 +2684,8 @@ DestroyJetRwrAudio(bool resetTriedInit)
 		}
 	}
 	s_bRwrAudioReady  = FALSE;
+	s_bRwrAnyActive   = FALSE;
+	s_bRwrSourcesPaused = FALSE;
 	s_nCurRwrToneMode = 0;
 	if (resetTriedInit)
 		s_bRwrAudioTried = FALSE;
@@ -2702,16 +2766,38 @@ cSampleManager::SetJetRwrAudioPaths(const char *lockWav, const char *missileWav,
 	}
 }
 
-void
-cSampleManager::StopJetRwrAudio(void)
+static void
+StopOrPauseALSource(ALuint src, bool bPauseOnly)
 {
-	if (!s_bRwrAudioReady)
+	if (src == AL_NONE)
 		return;
-	if (s_alRwrToneSrc != AL_NONE)
-		alSourceStop(s_alRwrToneSrc);
-	if (s_alRwrVoiceSrc != AL_NONE)
-		alSourceStop(s_alRwrVoiceSrc);
-	s_nCurRwrToneMode = 0;
+	if (bPauseOnly) {
+		ALint st = AL_STOPPED;
+		alGetSourcei(src, AL_SOURCE_STATE, &st);
+		if (st == AL_PLAYING)
+			alSourcePause(src);
+	} else {
+		alSourceStop(src);
+	}
+}
+
+void
+cSampleManager::StopJetRwrAudio(bool bPauseOnly)
+{
+	if (!s_bRwrAudioReady || !s_bRwrAnyActive)
+		return;
+	if (bPauseOnly && s_bRwrSourcesPaused)
+		return;
+	StopOrPauseALSource(s_alRwrToneSrc, bPauseOnly);
+	StopOrPauseALSource(s_alRwrVoiceSrc, bPauseOnly);
+	StopOrPauseALSource(s_alFlareDispSrc, bPauseOnly);
+	if (bPauseOnly) {
+		s_bRwrSourcesPaused = TRUE;
+	} else {
+		s_bRwrAnyActive = FALSE;
+		s_bRwrSourcesPaused = FALSE;
+		s_nCurRwrToneMode = 0;
+	}
 }
 
 void
@@ -2728,28 +2814,48 @@ cSampleManager::PlayJetFlareDispenseAudio(void)
 	alSourcef(s_alFlareDispSrc, AL_GAIN, 0.90f * masterScale);
 	alSourcef(s_alFlareDispSrc, AL_PITCH, CGeneral::GetRandomNumberInRange(0.96f, 1.04f));
 	alSourcePlay(s_alFlareDispSrc);
+	s_bRwrAnyActive = TRUE;
+	s_bRwrSourcesPaused = FALSE;
 }
 
 void
 cSampleManager::UpdateJetRwrAudio(int32 threatLevel, float missileUrgency01, bool triggerLockVoice, bool triggerMissileVoice)
 {
-	if (threatLevel <= 0 && !triggerLockVoice && !triggerMissileVoice && s_nCurRwrToneMode == 0)
+	if (s_bRwrAudioReady && s_alFlareDispSrc != AL_NONE && s_bRwrSourcesPaused) {
+		ALint flareSt = AL_STOPPED;
+		alGetSourcei(s_alFlareDispSrc, AL_SOURCE_STATE, &flareSt);
+		if (flareSt == AL_PAUSED)
+			alSourcePlay(s_alFlareDispSrc);
+	}
+	s_bRwrSourcesPaused = FALSE;
+	ALint initVoiceSt = AL_STOPPED;
+	if (s_bRwrAudioReady && s_alRwrVoiceSrc != AL_NONE && s_bRwrAnyActive)
+		alGetSourcei(s_alRwrVoiceSrc, AL_SOURCE_STATE, &initVoiceSt);
+	if (threatLevel <= 0 && !triggerLockVoice && !triggerMissileVoice && s_nCurRwrToneMode == 0 && initVoiceSt != AL_PAUSED)
 		return;
 	if (!_bSampmanInitialised || !InitJetRwrAudio())
 		return;
+	s_bRwrAnyActive = TRUE;
 
 	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
 	if (masterScale <= 0.002f || threatLevel <= 0) {
 		if (s_alRwrToneSrc != AL_NONE && s_nCurRwrToneMode != 0)
 			alSourceStop(s_alRwrToneSrc);
 		s_nCurRwrToneMode = 0;
-		if (masterScale <= 0.002f)
+		if (masterScale <= 0.002f) {
+			if (s_alRwrVoiceSrc != AL_NONE && initVoiceSt == AL_PAUSED)
+				alSourceStop(s_alRwrVoiceSrc);
 			return;
+		}
 	}
 
 	ALint voiceState = AL_STOPPED;
 	if (s_alRwrVoiceSrc != AL_NONE)
 		alGetSourcei(s_alRwrVoiceSrc, AL_SOURCE_STATE, &voiceState);
+	if (!triggerMissileVoice && voiceState == AL_PAUSED) {
+		alSourcePlay(s_alRwrVoiceSrc);
+		voiceState = AL_PLAYING;
+	}
 
 	if (triggerMissileVoice && s_alVoiceMissileBuf != AL_NONE && s_alRwrVoiceSrc != AL_NONE) {
 		alSourceStop(s_alRwrVoiceSrc);
@@ -2917,7 +3023,7 @@ cSampleManager::IsGuardCommsPlaying(void)
 		return false;
 	ALint st = AL_STOPPED;
 	alGetSourcei(s_alGuardCommsSrc, AL_SOURCE_STATE, &st);
-	return (st == AL_PLAYING || st == AL_PAUSED);
+	return (st == AL_PLAYING);
 }
 
 void

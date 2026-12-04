@@ -4389,6 +4389,8 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 			PositionPedOutOfCollision();
 			teleportNeeded = true;
 		}
+		bool bRestoreAirborneEject = false;
+		CVector ejectVel(0.0f, 0.0f, 0.0f);
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 		if (!teleportNeeded && CVehicle::GetAircraftSpec(veh) && CVehicle::GetAircraftSpec(veh)->bInstantEntry) {
 			m_vehDoor = optedDoorNode;
@@ -4399,8 +4401,10 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 				CWorld::Remove(this);
 				SetPosition(ejectPos);
 				CWorld::Add(this);
-				m_vecMoveSpeed = veh->m_vecMoveSpeed * 0.85f + veh->GetUp() * 0.32f;
+				ejectVel = veh->m_vecMoveSpeed * 0.85f + veh->GetUp() * 0.32f;
+				m_vecMoveSpeed = ejectVel;
 				bIsInTheAir = true;
+				bRestoreAirborneEject = true;
 			} else if (veh->GetUp().z <= -0.8f) {
 				PositionPedOutOfCollision();
 			} else {
@@ -4442,6 +4446,10 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 
 		if (teleportNeeded) {
 			PedSetOutCarCB(nil, this);
+			if (bRestoreAirborneEject) {
+				m_vecMoveSpeed = ejectVel;
+				bIsInTheAir = true;
+			}
 		} else {
 			if (veh->GetUp().z <= -0.8f && !veh->IsBike()) {
 				if (m_vehDoor == CAR_DOOR_RF || m_vehDoor == CAR_DOOR_RR) {

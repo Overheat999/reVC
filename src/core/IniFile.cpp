@@ -17,13 +17,21 @@ void CIniFile::LoadIniFile()
 	if (f){
 		CFileMgr::ReadLine(f, gString, 200);
 		sscanf(gString, "%f", &PedNumberMultiplier);
+#ifdef EXTENDED_RENDER_DISTANCE
+		PedNumberMultiplier = Min(2.5f, Max(0.2f, PedNumberMultiplier));
+#else
 		PedNumberMultiplier = Min(3.0f, Max(0.5f, PedNumberMultiplier));
+#endif
 		CFileMgr::ReadLine(f, gString, 200);
 		sscanf(gString, "%f", &CarNumberMultiplier);
+#ifdef EXTENDED_RENDER_DISTANCE
+		CarNumberMultiplier = Min(2.5f, Max(0.2f, CarNumberMultiplier));
+#else
 		CarNumberMultiplier = Min(3.0f, Max(0.5f, CarNumberMultiplier));
+#endif
 		CFileMgr::CloseFile(f);
 	}
-	CPopulation::MaxNumberOfPedsInUse = DEFAULT_MAX_NUMBER_OF_PEDS * PedNumberMultiplier;
-	CPopulation::MaxNumberOfPedsInUseInterior = DEFAULT_MAX_NUMBER_OF_PEDS_INTERIOR * PedNumberMultiplier;
-	CCarCtrl::MaxNumberOfCarsInUse = DEFAULT_MAX_NUMBER_OF_CARS * CarNumberMultiplier;
+	CPopulation::MaxNumberOfPedsInUse = Min((int32)(DEFAULT_MAX_NUMBER_OF_PEDS * PedNumberMultiplier), (int32)((NUMPEDS * 2) / 3));
+	CPopulation::MaxNumberOfPedsInUseInterior = Min((int32)(DEFAULT_MAX_NUMBER_OF_PEDS_INTERIOR * PedNumberMultiplier), (int32)((NUMPEDS * 2) / 3));
+	CCarCtrl::MaxNumberOfCarsInUse = Min((int32)(DEFAULT_MAX_NUMBER_OF_CARS * CarNumberMultiplier), (int32)(NUMVEHICLES - 24));
 }

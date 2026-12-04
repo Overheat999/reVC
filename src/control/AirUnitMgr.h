@@ -80,6 +80,7 @@ struct CAirUnitSlot
 	int32 m_nWingIndex;
 	eFighterAiTactic m_eTactic;
 	uint32 m_nTacticEndMs;
+	uint32 m_nEvadeCooldownEndMs;
 	float m_fLockOnPlayerSec;
 	uint32 m_nLastMissileFireMs;
 	uint32 m_nLastFlareMs;

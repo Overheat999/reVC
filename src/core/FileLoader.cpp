@@ -257,7 +257,7 @@ CFileLoader::LoadCollisionFileFirstTime(uint8 *buffer, uint32 size, uint8 colSlo
 		uint32 payloadSize = modelsize - 24;
 		uint8 *dynBuf = nil;
 		uint8 *colData = ((uintptr)(buffer + 32) & 3) == 0 ? (buffer + 32) : GetCollisionScratchBuffer(payloadSize, &dynBuf);
-		if(dynBuf)
+		if(colData != buffer + 32)
 			memcpy(colData, buffer+32, payloadSize);
 		memcpy(modelname, buffer+8, 23);
 		modelname[23] = '\0';
@@ -299,7 +299,7 @@ CFileLoader::LoadCollisionFile(uint8 *buffer, uint32 size, uint8 colSlot)
 		uint32 payloadSize = modelsize - 24;
 		uint8 *dynBuf = nil;
 		uint8 *colData = ((uintptr)(buffer + 32) & 3) == 0 ? (buffer + 32) : GetCollisionScratchBuffer(payloadSize, &dynBuf);
-		if(dynBuf)
+		if(colData != buffer + 32)
 			memcpy(colData, buffer+32, payloadSize);
 		memcpy(modelname, buffer+8, 23);
 		modelname[23] = '\0';

@@ -103,6 +103,7 @@ class CWaterLevel
 public:
 	static int32       ms_nNoOfWaterLevels;
 	static float       ms_aWaterZs[48];
+	static float       ms_fOpenSeaLevel;
 	static CRect       ms_aWaterRects[48];
 	static int8        aWaterBlockList[MAX_LARGE_SECTORS][MAX_LARGE_SECTORS];				// 64x64 Large blocks 64x64 each
 	static int8        aWaterFineBlockList[MAX_SMALL_SECTORS][MAX_SMALL_SECTORS];			// 128x128 Small blocks 32x32 each
@@ -132,8 +133,9 @@ public:
 	static bool    GetWaterLevel(CVector coors, float *pfOutLevel, bool bDontCheckZ) { return GetWaterLevel(coors.x, coors.y, coors.z, pfOutLevel, bDontCheckZ); }
 	static bool    GetWaterLevelNoWaves(float fX, float fY, float fZ, float *pfOutLevel);
 	// Open-sea variants: treat out-of-grid positions (within EXTENDED_AIRSPACE_WATER_LIMIT)
-	// as sea level 0.0f for watercraft; the generic queries above keep the vanilla
-	// "outside the water grid = no water" contract.
+	// as unified open-sea level (ms_fOpenSeaLevel, initialized from grid corner ocean level);
+	// the generic queries above keep the vanilla "outside the water grid = no water" contract.
+	static float   GetOpenSeaBaseZ(void) { return ms_fOpenSeaLevel; }
 	static bool    GetOpenSeaLevel(float fX, float fY, float fZ, float *pfOutLevel, bool bDontCheckZ);
 	static bool    GetOpenSeaLevel(CVector coors, float *pfOutLevel, bool bDontCheckZ) { return GetOpenSeaLevel(coors.x, coors.y, coors.z, pfOutLevel, bDontCheckZ); }
 	static bool    GetOpenSeaLevelNoWaves(float fX, float fY, float fZ, float *pfOutLevel);
