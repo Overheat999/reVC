@@ -218,7 +218,7 @@ GetHangarEntryDisplayName(int32 idx, wchar *fallbackBuf)
 		CVehicleModelInfo *pVehInfo = (CVehicleModelInfo *)pBase;
 		if (pVehInfo->m_gameName[0] != '\0') {
 			wchar *gxtName = TheText.Get(pVehInfo->m_gameName);
-			if (gxtName && gxtName[0] != '\0')
+			if (gxtName && gxtName[0] != '\0' && strstr(UnicodeToAscii(gxtName), "missing") == nil)
 				return gxtName;
 		}
 	}
@@ -265,8 +265,8 @@ CPickups::SetSelectedHangarAircraft(int32 modelId, bool spawnNow)
 	s_hangarSelectedModel = modelId;
 	if (IsAirportSafehouseOwned()) {
 		int32 genIdx = EnsureAirportHangarCarGen(true);
-		if (spawnNow && genIdx >= 0)
-			CTheCarGenerators::SpawnOrReplaceAtCarGenerator(genIdx);
+		if (spawnNow)
+			return (genIdx >= 0 && CTheCarGenerators::SpawnOrReplaceAtCarGenerator(genIdx) != nil);
 	}
 	return true;
 }
@@ -1603,9 +1603,9 @@ CPickups::Update()
 		const bool bSuppressFrontendEdge = s_bWasFrontendBusyForHangar;
 		s_bWasFrontendBusyForHangar = bFrontendBusy;
 
-		// Safety bail-out if player died, got busted, or entered a vehicle
+		// Safety bail-out if player died, got busted, entered a vehicle, or started a mission
 		if ((s_bHangarMenuActive || s_bHangarShowcaseHold) &&
-		    (!pPed || pPed->bInVehicle || pPed->DyingOrDead() || pPed->GetPedState() == PED_ARRESTED)) {
+		    (!pPed || pPed->bInVehicle || pPed->DyingOrDead() || pPed->GetPedState() == PED_ARRESTED || CTheScripts::IsPlayerOnAMission())) {
 			CloseAirportHangarMenu(true);
 		} else if (s_bHangarShowcaseHold && !bFrontendBusy) {
 			// Post-confirm 0.9s showcase hold on newly spawned aircraft (any key skips early)
@@ -1615,7 +1615,7 @@ CPickups::Update()
 			             pad->GetCharJustDown('W') || pad->GetCharJustDown('w') ||
 			             pad->GetCharJustDown('S') || pad->GetCharJustDown('s') ||
 			             pad->GetRightMouseJustDown() || pad->GetCrossJustDown() || pad->GetTriangleJustDown());
-			if (bSkip || CTimer::GetTimeInMilliseconds() >= s_hangarShowcaseEndMs)
+			if (bSkip || (int32)(CTimer::GetTimeInMilliseconds() - s_hangarShowcaseEndMs) >= 0)
 				CloseAirportHangarMenu(true);
 		} else if (s_bHangarMenuActive && !bFrontendBusy) {
 			if (pPed) {
@@ -1639,12 +1639,12 @@ CPickups::Update()
 					s_hangarMenuCursor = (s_hangarMenuCursor + 1) % NUM_HANGAR_AIRCRAFT;
 					DMAudio.PlayFrontEndSound(SOUND_FRONTEND_HIGHLIGHT_OPTION, 0);
 				} else if (bConfirm) {
-					if (IsHangarEntryUnlocked(s_hangarMenuCursor)) {
+					if (IsHangarEntryUnlocked(s_hangarMenuCursor) &&
+					    SetSelectedHangarAircraft(s_aHangarAircraft[s_hangarMenuCursor].modelId, true)) {
 						DMAudio.PlayFrontEndSound(SOUND_FRONTEND_ENTER_OR_ADJUST, 0);
-						SetSelectedHangarAircraft(s_aHangarAircraft[s_hangarMenuCursor].modelId, true);
 
-						wchar nameFallback[32];
-						CHud::SetVehicleName((wchar *)GetHangarEntryDisplayName(s_hangarMenuCursor, nameFallback));
+						static wchar s_hangarVehNameFallback[32];
+						CHud::SetVehicleName((wchar *)GetHangarEntryDisplayName(s_hangarMenuCursor, s_hangarVehNameFallback));
 
 						// Close UI immediately, hold camera 900ms on the freshly spawned aircraft inside the bay
 						s_bHangarMenuActive = false;
@@ -1658,7 +1658,7 @@ CPickups::Update()
 					CloseAirportHangarMenu(true);
 				}
 			}
-		} else if (!bFrontendBusy) {
+		} else if (!bFrontendBusy && !CTheScripts::IsPlayerOnAMission()) {
 			// Render vanilla Vice City pulsing pink mission cylinder when menu is closed
 			CVector markerPos = GetHangarMarkerPos();
 			C3dMarkers::PlaceMarkerSet(

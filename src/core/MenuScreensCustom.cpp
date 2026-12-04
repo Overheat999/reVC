@@ -209,8 +209,9 @@ void IslandLoadingAfterChange(int8 before, int8 after) {
 
 #ifdef PED_CAR_DENSITY_SLIDERS
 void PedDensityChange(float before, float after) {
-	CPopulation::MaxNumberOfPedsInUse = Min((int32)(DEFAULT_MAX_NUMBER_OF_PEDS * after), (int32)((NUMPEDS * 2) / 3));
-	CPopulation::MaxNumberOfPedsInUseInterior = Min((int32)(DEFAULT_MAX_NUMBER_OF_PEDS_INTERIOR * after), (int32)((NUMPEDS * 2) / 3));
+	const int32 maxSafePeds = Max((int32)DEFAULT_MAX_NUMBER_OF_PEDS, (int32)(NUMPEDS - NUMVEHICLES - 24));
+	CPopulation::MaxNumberOfPedsInUse = Min((int32)(DEFAULT_MAX_NUMBER_OF_PEDS * after), maxSafePeds);
+	CPopulation::MaxNumberOfPedsInUseInterior = Min((int32)(DEFAULT_MAX_NUMBER_OF_PEDS_INTERIOR * after), maxSafePeds);
 }
 
 void CarDensityChange(float before, float after) {

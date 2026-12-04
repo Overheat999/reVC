@@ -1042,6 +1042,7 @@ void
 CVehicle::ProcessPlayerAircraftFlares(const CAircraftSpec *pSpec)
 {
 #ifdef FIGHTER_MISSILES
+	// Keep flares available on ground/water too (intentional for runway/surface testing; gate on IsAirborneAceCombatVehicle if airborne-only desired)
 	if(!pSpec || !pSpec->bHasFlares || (GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE))
 		return;
 	CPad *pad = CPad::GetPad(0);
@@ -3166,6 +3167,8 @@ CVehicle::SetUpDriver(void)
 		return nil;
 
 	pDriver = CPopulation::AddPedInCar(this, true);
+	if(!pDriver)
+		return nil;
 	pDriver->m_pMyVehicle = this;
 	pDriver->m_pMyVehicle->RegisterReference((CEntity**)&pDriver->m_pMyVehicle);
 	pDriver->bInVehicle = true;
@@ -3187,6 +3190,8 @@ CVehicle::SetupPassenger(int n)
 		pPassengers[0] = nil;
 	else{
 		CPed *passenger = CPopulation::AddPedInCar(this, false);
+		if(!passenger)
+			return nil;
 		pPassengers[n] = passenger;
 		passenger->m_pMyVehicle = this;
 		passenger->m_pMyVehicle->RegisterReference((CEntity**)&pPassengers[n]->m_pMyVehicle);

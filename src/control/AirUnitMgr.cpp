@@ -1503,7 +1503,7 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 	bThreatened = CFighterMissiles::IsTargetThreatenedByPlayer(pJet);
 #endif
 	if(pSlot->m_eTactic != AI_TAC_DISENGAGE && !bCrippled && bThreatened && pSlot->m_eTactic != AI_TAC_EVADE &&
-	   (pSlot->m_nEvadeCooldownEndMs == 0 || nowMs >= pSlot->m_nEvadeCooldownEndMs)){
+	   (pSlot->m_nEvadeCooldownEndMs == 0 || (int32)(nowMs - pSlot->m_nEvadeCooldownEndMs) >= 0)){
 		pSlot->m_eTactic = AI_TAC_EVADE;
 		pSlot->m_nTacticEndMs = nowMs + (uint32)CGeneral::GetRandomNumberInRange((int32)cfg.evadeMinMs, (int32)cfg.evadeMaxMs);
 		pSlot->m_nEvadeSign = -pSlot->m_nEvadeSign;

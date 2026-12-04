@@ -2821,11 +2821,18 @@ cSampleManager::PlayJetFlareDispenseAudio(void)
 void
 cSampleManager::UpdateJetRwrAudio(int32 threatLevel, float missileUrgency01, bool triggerLockVoice, bool triggerMissileVoice)
 {
+	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
 	if (s_bRwrAudioReady && s_alFlareDispSrc != AL_NONE && s_bRwrSourcesPaused) {
 		ALint flareSt = AL_STOPPED;
 		alGetSourcei(s_alFlareDispSrc, AL_SOURCE_STATE, &flareSt);
-		if (flareSt == AL_PAUSED)
-			alSourcePlay(s_alFlareDispSrc);
+		if (flareSt == AL_PAUSED) {
+			if (masterScale <= 0.002f) {
+				alSourceStop(s_alFlareDispSrc);
+			} else {
+				alSourcef(s_alFlareDispSrc, AL_GAIN, 0.90f * masterScale);
+				alSourcePlay(s_alFlareDispSrc);
+			}
+		}
 	}
 	s_bRwrSourcesPaused = FALSE;
 	ALint initVoiceSt = AL_STOPPED;
@@ -2837,7 +2844,6 @@ cSampleManager::UpdateJetRwrAudio(int32 threatLevel, float missileUrgency01, boo
 		return;
 	s_bRwrAnyActive = TRUE;
 
-	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
 	if (masterScale <= 0.002f || threatLevel <= 0) {
 		if (s_alRwrToneSrc != AL_NONE && s_nCurRwrToneMode != 0)
 			alSourceStop(s_alRwrToneSrc);

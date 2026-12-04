@@ -439,7 +439,7 @@ CPopulation::PedCreationDistMultiplier()
 CPed*
 CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, int32 modifier)
 {
-	if (CPools::GetPedPool()->GetNoOfFreeSpaces() < 2)
+	if (CPools::GetPedPool()->GetNoOfFreeSpaces() == 0)
 		return nil;
 	switch (pedType) {
 		case PEDTYPE_CIVMALE:

@@ -4166,8 +4166,8 @@ CFighterVulcanTracers::GetOrAllocGunSlot(CVehicle *pVeh, int32 maxAmmo, uint32 r
 				ResetGunSlot(s, nil, 500, 6000, 0);
 		}
 		if(s.m_pVeh == pVeh){
-			s.m_nMaxAmmo = Max(1, maxAmmo);
-			s.m_nReloadMs = Max(500u, reloadMs);
+			if(maxAmmo > 0)  s.m_nMaxAmmo  = maxAmmo;
+			if(reloadMs > 0) s.m_nReloadMs = Max(500u, reloadMs);
 			s.m_nLastAccessFrame = curFrame;
 			return &s;
 		}
@@ -4243,7 +4243,9 @@ CFighterVulcanTracers::SyncAndConsumeRound(CVehicle *pVeh, int32 maxAmmo, uint32
 void
 CFighterVulcanTracers::SetFiringActive(CVehicle *pVeh, bool active)
 {
-	CFighterGunState *pSlot = active ? GetOrAllocGunSlot(pVeh, 500, 6000) : FindGunSlot(pVeh);
+	CFighterGunState *pSlot = FindGunSlot(pVeh);
+	if(!pSlot && active)
+		pSlot = GetOrAllocGunSlot(pVeh, 500, 15000);
 	if(pSlot){
 		pSlot->m_bFiringNow = active;
 		pSlot->m_nLastAccessFrame = CTimer::GetFrameCounter();
@@ -4336,7 +4338,7 @@ CFighterVulcanTracers::RestoreGunSaveState(int32 vehRef, int32 ammo, bool reload
 	if(!pVeh)
 		return;
 	uint32 nowMs = CTimer::GetTimeInMilliseconds();
-	ResetGunSlot(aGunStates[0], pVeh, Max(1, ammo), 6000, CTimer::GetFrameCounter());
+	ResetGunSlot(aGunStates[0], pVeh, Max(1, ammo), 15000, CTimer::GetFrameCounter());
 	aGunStates[0].m_nAmmo = Max(0, ammo);
 	aGunStates[0].m_bReloading = reloading;
 	aGunStates[0].m_nReloadStartMs = (reloading && nowMs >= elapsedReloadMs) ? (nowMs - elapsedReloadMs) : 0;

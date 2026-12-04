@@ -5,6 +5,7 @@
 #include "ModelIndices.h"
 #include "Streaming.h"
 #include "CopPed.h"
+#include "Pools.h"
 #include "Population.h"
 #include "RenderBuffer.h"
 #include "Camera.h"
@@ -164,9 +165,11 @@ CRopes::CreateRopeWithSwatComingDown(CVector pos)
 {
 	static uint32 ropeId = 0;
 
-	if(!CStreaming::HasModelLoaded(MI_SWAT) || !RegisterRope(ropeId+100, pos, true))
+	if(!CStreaming::HasModelLoaded(MI_SWAT) || CPools::GetPedPool()->GetNoOfFreeSpaces() == 0 || !RegisterRope(ropeId+100, pos, true))
 		return false;
 	CCopPed *swat = (CCopPed*)CPopulation::AddPed(PEDTYPE_COP, COP_HELI_SWAT, pos);
+	if(!swat)
+		return false;
 	swat->bUsesCollision = false;
 	swat->m_pRopeEntity = (CEntity*)1;
 	swat->m_nRopeID = 100 + ropeId;

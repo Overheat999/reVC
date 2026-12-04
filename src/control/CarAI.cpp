@@ -556,9 +556,14 @@ void CCarAI::AddPoliceCarOccupants(CVehicle* pVehicle)
 		return;
 	case MI_VICECHEE:
 	{
-		pVehicle->SetUpDriver()->bMiamiViceCop = true;
-		pVehicle->SetupPassenger(0)->bMiamiViceCop = true;
-		CPopulation::NumMiamiViceCops += 2;
+		if (CPed *pDriver = pVehicle->SetUpDriver()) {
+			pDriver->bMiamiViceCop = true;
+			CPopulation::NumMiamiViceCops++;
+		}
+		if (CPed *pPassenger = pVehicle->SetupPassenger(0)) {
+			pPassenger->bMiamiViceCop = true;
+			CPopulation::NumMiamiViceCops++;
+		}
 		CCarCtrl::MiamiViceCycle = (CCarCtrl::MiamiViceCycle + 1) % 4;
 		CCarCtrl::LastTimeMiamiViceGenerated = CTimer::GetTimeInMilliseconds();
 		return;

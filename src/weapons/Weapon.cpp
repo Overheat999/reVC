@@ -1060,9 +1060,10 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			}
 
 			// Probe open sea without blocking on prior !victim so shallow-angle water impacts before terrain/max range win
-			if (fireSource->z > 0.2f && target.z < fireSource->z) {
-				float waterZ = 0.0f;
-				float estT = Clamp(fireSource->z / Max(fireSource->z - target.z, 0.01f), 0.0f, 1.0f);
+			float baseSeaZ = CWaterLevel::GetOpenSeaBaseZ();
+			if (fireSource->z > baseSeaZ + 0.2f && target.z < fireSource->z) {
+				float waterZ = baseSeaZ;
+				float estT = Clamp((fireSource->z - baseSeaZ) / Max(fireSource->z - target.z, 0.01f), 0.0f, 1.0f);
 				CVector probePt = *fireSource + (target - *fireSource) * estT;
 				if (CWaterLevel::GetOpenSeaLevelNoWaves(probePt.x, probePt.y, probePt.z, &waterZ) &&
 				    fireSource->z > waterZ && target.z <= waterZ) {

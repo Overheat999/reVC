@@ -31,7 +31,8 @@ void CIniFile::LoadIniFile()
 #endif
 		CFileMgr::CloseFile(f);
 	}
-	CPopulation::MaxNumberOfPedsInUse = Min((int32)(DEFAULT_MAX_NUMBER_OF_PEDS * PedNumberMultiplier), (int32)((NUMPEDS * 2) / 3));
-	CPopulation::MaxNumberOfPedsInUseInterior = Min((int32)(DEFAULT_MAX_NUMBER_OF_PEDS_INTERIOR * PedNumberMultiplier), (int32)((NUMPEDS * 2) / 3));
+	const int32 maxSafePeds = Max((int32)DEFAULT_MAX_NUMBER_OF_PEDS, (int32)(NUMPEDS - NUMVEHICLES - 24));
+	CPopulation::MaxNumberOfPedsInUse = Min((int32)(DEFAULT_MAX_NUMBER_OF_PEDS * PedNumberMultiplier), maxSafePeds);
+	CPopulation::MaxNumberOfPedsInUseInterior = Min((int32)(DEFAULT_MAX_NUMBER_OF_PEDS_INTERIOR * PedNumberMultiplier), maxSafePeds);
 	CCarCtrl::MaxNumberOfCarsInUse = Min((int32)(DEFAULT_MAX_NUMBER_OF_CARS * CarNumberMultiplier), (int32)(NUMVEHICLES - 24));
 }

@@ -554,10 +554,6 @@ public:
 	static void Shutdown(void);
 	static void Update(void);
 	static void Render(void);
-#ifdef GTA_REPLAY
-	static void SaveForReplay(void);
-	static void RestoreAfterReplay(void);
-#endif
 };
 #endif
 
@@ -569,10 +565,6 @@ public:
 	static void Spawn(const CVector &pos, const CVector &inheritVelMps, float scale, int32 subBursts = 0, const void *ownerKey = nil);
 	static void Update(void);
 	static void Render(void);
-#ifdef GTA_REPLAY
-	static void SaveForReplay(void);
-	static void RestoreAfterReplay(void);
-#endif
 };
 
 #endif // __GTA_SPECIALFX_H__

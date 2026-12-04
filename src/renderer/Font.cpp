@@ -668,15 +668,19 @@ CFont::RenderFontBuffer()
 		tFontRenderStatePointer prePtr;
 		prePtr.pRenderState = (CFontRenderState*)&FontRenderStateBuf[0];
 		for (++prePtr.pRenderState; prePtr.pStr < FontRenderStatePointer.pStr; prePtr.pStr++) {
-			if (*prePtr.pStr == '\0') {
+			while (prePtr.pStr < FontRenderStatePointer.pStr && *prePtr.pStr == '\0') {
 				tFontRenderStatePointer tmpPtr = prePtr;
 				tmpPtr.pStr++;
 				tmpPtr.Align();
-				if (tmpPtr.pStr >= FontRenderStatePointer.pStr)
+				if (tmpPtr.pStr >= FontRenderStatePointer.pStr) {
+					prePtr = tmpPtr;
 					break;
+				}
 				++tmpPtr.pRenderState;
 				prePtr = tmpPtr;
 			}
+			if (prePtr.pStr >= FontRenderStatePointer.pStr)
+				break;
 			wchar preChar = *prePtr.pStr;
 			if (preChar > 0xFF)
 				CCjkFont::GetGlyph(preChar, false, nil);

@@ -406,7 +406,7 @@ CCarCtrl::GenerateOneRandomCar()
 				return;
 		}
 	}
-	if (CPools::GetVehiclePool()->GetNoOfFreeSpaces() < 2)
+	if (CPools::GetVehiclePool()->GetNoOfFreeSpaces() < 2 || CPools::GetPedPool()->GetNoOfFreeSpaces() < 6)
 		return;
 	CVehicle* pVehicle;
 	if (CModelInfo::IsBoatModel(carModel))
@@ -3335,7 +3335,7 @@ bool CCarCtrl::GenerateOneEmergencyServicesCar(uint32 mi, CVector vecPos)
 	}
 	if (attempts >= 5)
 		return false;
-	if (CPools::GetVehiclePool()->GetNoOfFreeSpaces() < 2)
+	if (CPools::GetVehiclePool()->GetNoOfFreeSpaces() < 2 || CPools::GetPedPool()->GetNoOfFreeSpaces() < 4)
 		return false;
 	CAutomobile* pVehicle = new CAutomobile(mi, RANDOM_VEHICLE);
 	if (!pVehicle)
