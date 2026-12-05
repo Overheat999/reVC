@@ -67,6 +67,26 @@ int g_iLastProcessedModelIndexAutoEnt = 0;
 
 RwObject *GetCurrentAtomicObjectCB(RwObject *object, void *data);
 
+static void
+HideFrameHierarchyAtomics(RwFrame *frame)
+{
+	if(!frame)
+		return;
+	struct Helper {
+		static RwObject *ObjCB(RwObject *obj, void *){
+			if(RwObjectGetType(obj) == rpATOMIC)
+				RpAtomicSetFlags((RpAtomic*)obj, 0);
+			return obj;
+		}
+		static RwFrame *FrameCB(RwFrame *f, void *){
+			RwFrameForAllObjects(f, ObjCB, nil);
+			RwFrameForAllChildren(f, FrameCB, nil);
+			return f;
+		}
+	};
+	Helper::FrameCB(frame, nil);
+}
+
 #ifdef FIGHTER_MISSILES
 static RwObject *
 ShowFighterWingAtomicCB(RwObject *object, void *data)
@@ -238,12 +258,7 @@ CAutomobile::CAutomobile(int32 id, uint8 CreatedBy)
 	m_weaponDoorTimerRight = m_weaponDoorTimerLeft;
 
 	if(GetModelIndex() == MI_DODO){
-		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_LF]), 0);
-		CMatrix mat1;
-		mat1.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_RF]));
-		CMatrix mat2(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_LF]));
-		mat1.GetPosition() += CVector(mat2.GetPosition().x + 0.1f, 0.0f, mat2.GetPosition().z);
-		mat1.UpdateRW();
+		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_LF]);
 	}else if(GetModelIndex() == MI_HUNTER){
 		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_LB]), 0);
 		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_RB]), 0);
@@ -1565,10 +1580,11 @@ CAutomobile::ProcessControl(void)
 					if(bLaunched)
 						DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 1.0f);
 				}
-#ifdef AERIAL_TARGETS_EXPANDED
-				CPlane::TestFighterCollision(this);
-#endif
 			}
+#endif
+#ifdef AERIAL_TARGETS_EXPANDED
+			if(GetStatus() == STATUS_PLAYER && m_nWheelsOnGround == 0 && !bIsInWater)
+				CPlane::TestFighterCollision(this);
 #endif
 			// Optional aircraft autocannon & flare countermeasures (enabled per aircraft in aircraft.cfg)
 			ProcessPlayerAircraftGun(pFlySpec);
@@ -2829,6 +2845,8 @@ CAutomobile::PreRender(void)
 
 	if (IsRealHeli())
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_HELI);
+	else if (GetModelIndex() == MI_DODO)
+		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_DODO);
 	else if (IsJetAircraft())
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);
 	else if ( GetModelIndex() == MI_RCBARON)
@@ -3041,33 +3059,109 @@ CAutomobile::PreRender(void)
 	}
 
 	if(GetModelIndex() == MI_DODO){
-		// Front wheel
-		mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_RF]));
-		pos = mat.GetPosition();
-		pos.z = m_aWheelPosition[CARWHEEL_FRONT_RIGHT];
-		if(Damage.GetWheelStatus(CARWHEEL_FRONT_RIGHT) == WHEEL_STATUS_BURST)
-			mat.SetRotate(m_aWheelRotation[CARWHEEL_FRONT_RIGHT], 0.0f, m_fSteerAngle+0.3f*Sin(m_aWheelRotation[CARWHEEL_FRONT_RIGHT]));
-		else
-			mat.SetRotate(m_aWheelRotation[CARWHEEL_FRONT_RIGHT], 0.0f, m_fSteerAngle);
-		mat.Scale(mi->m_wheelScale);
-		mat.Translate(pos);
-		mat.UpdateRW();
+		// Front nose wheel
+		if(m_aCarNodes[CAR_WHEEL_RF]){
+			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_RF]));
+			pos = mat.GetPosition();
+			pos.z = m_aWheelPosition[CARWHEEL_FRONT_RIGHT];
+			if(Damage.GetWheelStatus(CARWHEEL_FRONT_RIGHT) == WHEEL_STATUS_BURST)
+				mat.SetRotate(m_aWheelRotation[CARWHEEL_FRONT_RIGHT], 0.0f, m_fSteerAngle+0.3f*Sin(m_aWheelRotation[CARWHEEL_FRONT_RIGHT]));
+			else
+				mat.SetRotate(m_aWheelRotation[CARWHEEL_FRONT_RIGHT], 0.0f, m_fSteerAngle);
+			mat.Scale(mi->m_wheelScale);
+			mat.Translate(pos);
+			mat.UpdateRW();
+		}
 
-		// Rotate propeller
-		if(m_aCarNodes[CAR_WINDSCREEN]){
+		// Propeller: spin proportional to engine/throttle & swap static blades / moving blur disc
+		auto setNodeVisible = [](RwFrame *node, bool visible){
+			if(!node)
+				return;
+			RwFrameForAllObjects(node, [](RwObject *obj, void *data) -> RwObject * {
+				RpAtomicSetFlags((RpAtomic*)obj, (data != nil) ? rpATOMICRENDER : 0);
+				return obj;
+			}, (void*)(uintptr)(visible ? 1 : 0));
+		};
+		bool bEngineActive = bEngineOn && GetStatus() != STATUS_WRECKED;
+		float fwdSpeed = Max(0.0f, DotProduct(m_vecMoveSpeed, GetForward()));
+		float throttle = CVehicle::GetAceCombatThrottle(this);
+		bool bPropSpinning = bEngineActive || fwdSpeed > 0.05f;
+		bool bShowBlurProp = bEngineActive && (throttle > 0.28f || fwdSpeed > 0.18f || (m_nWheelsOnGround == 0 && !bIsInWater));
+		if(bPropSpinning){
+			float dtStep = CTimer::GetTimeStep();
+			float rate = bEngineActive
+				? (TWOPI / 18.0f + Clamp(Max(throttle, fwdSpeed * 1.1f), 0.0f, 1.0f) * (TWOPI / 5.0f))
+				: (TWOPI / 32.0f * Clamp(fwdSpeed * 2.0f, 0.0f, 1.0f));
+			m_fPropellerRotation = CGeneral::LimitRadianAngle(m_fPropellerRotation + rate * dtStep);
+		}
+		if(m_aCarNodes[CAR_PROP_STATIC] || m_aCarNodes[CAR_PROP_MOVING]){
+			if(m_aCarNodes[CAR_PROP_STATIC]){
+				bool showStatic = !bShowBlurProp || !m_aCarNodes[CAR_PROP_MOVING];
+				setNodeVisible(m_aCarNodes[CAR_PROP_STATIC], showStatic);
+				if(showStatic){
+					mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_PROP_STATIC]));
+					pos = mat.GetPosition();
+					mat.SetRotateY(m_fPropellerRotation);
+					mat.Translate(pos);
+					mat.UpdateRW();
+				}
+			}
+			if(m_aCarNodes[CAR_PROP_MOVING]){
+				setNodeVisible(m_aCarNodes[CAR_PROP_MOVING], bShowBlurProp);
+				if(bShowBlurProp){
+					mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_PROP_MOVING]));
+					pos = mat.GetPosition();
+					mat.SetRotateY(-m_fPropellerRotation);
+					mat.Translate(pos);
+					mat.UpdateRW();
+				}
+			}
+		}else if(m_aCarNodes[CAR_WINDSCREEN]){
 			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WINDSCREEN]));
 			pos = mat.GetPosition();
 			mat.SetRotateY(m_fPropellerRotation);
 			mat.Translate(pos);
 			mat.UpdateRW();
-
-			m_fPropellerRotation += m_fGasPedal != 0.0f ? TWOPI/13.0f : TWOPI/26.0f;
-			if(m_fPropellerRotation > TWOPI)
-				m_fPropellerRotation -= TWOPI;
 		}
 
-		// Rudder
-		if(Damage.GetDoorStatus(DOOR_BOOT) != DOOR_STATUS_MISSING && m_aCarNodes[CAR_BOOT]){
+		// Flight control surfaces (ailerons, elevators, rudder)
+		float rollCtrl = 0.0f, pitchCtrl = 0.0f, yawCtrl = 0.0f;
+		CVehicle::GetAceControlDeflections(this, &rollCtrl, &pitchCtrl, &yawCtrl);
+		if(m_aCarNodes[CAR_AILERON_L]){
+			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_AILERON_L]));
+			pos = mat.GetPosition();
+			mat.SetRotateX(rollCtrl * DEGTORAD(20.0f));
+			mat.Translate(pos);
+			mat.UpdateRW();
+		}
+		if(m_aCarNodes[CAR_AILERON_R]){
+			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_AILERON_R]));
+			pos = mat.GetPosition();
+			mat.SetRotateX(-rollCtrl * DEGTORAD(20.0f));
+			mat.Translate(pos);
+			mat.UpdateRW();
+		}
+		if(m_aCarNodes[CAR_ELEVATOR_L]){
+			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_ELEVATOR_L]));
+			pos = mat.GetPosition();
+			mat.SetRotateX(-pitchCtrl * DEGTORAD(22.0f));
+			mat.Translate(pos);
+			mat.UpdateRW();
+		}
+		if(m_aCarNodes[CAR_ELEVATOR_R]){
+			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_ELEVATOR_R]));
+			pos = mat.GetPosition();
+			mat.SetRotateX(-pitchCtrl * DEGTORAD(22.0f));
+			mat.Translate(pos);
+			mat.UpdateRW();
+		}
+		if(m_aCarNodes[CAR_RUDDER]){
+			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_RUDDER]));
+			pos = mat.GetPosition();
+			mat.SetRotateZ(yawCtrl * DEGTORAD(24.0f));
+			mat.Translate(pos);
+			mat.UpdateRW();
+		}else if(Damage.GetDoorStatus(DOOR_BOOT) != DOOR_STATUS_MISSING && m_aCarNodes[CAR_BOOT]){
 			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_BOOT]));
 			pos = mat.GetPosition();
 			mat.SetRotate(0.0f, 0.0f, -m_fSteerAngle);
@@ -5804,7 +5898,9 @@ CAutomobile::Fix(void)
 	for(component = 0; component < 4; component++)
 		Damage.SetWheelStatus(component, WHEEL_STATUS_OK);
 
-	if(GetModelIndex() == MI_HUNTER){
+	if(GetModelIndex() == MI_DODO){
+		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_LF]);
+	}else if(GetModelIndex() == MI_HUNTER){
 		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_LB]), 0);
 		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_RB]), 0);
 	}else if(IsRealHeli()){

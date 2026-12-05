@@ -1506,12 +1506,21 @@ void CReplay::RestoreStuffFromMem(void)
 		if (vehicle->IsCar()) {
 			CAutomobile* car = (CAutomobile*)vehicle;
 			if (mi == MI_DODO) {
-				RpAtomicSetFlags((RpAtomic*)GetFirstObject(car->m_aCarNodes[CAR_WHEEL_LF]), 0);
-				CMatrix tmp1;
-				tmp1.Attach(RwFrameGetMatrix(car->m_aCarNodes[CAR_WHEEL_RF]), false);
-				CMatrix tmp2(RwFrameGetMatrix(car->m_aCarNodes[CAR_WHEEL_LF]), false);
-				tmp1.GetPosition() += CVector(tmp2.GetPosition().x + 0.1f, 0.0f, tmp2.GetPosition().z);
-				tmp1.UpdateRW();
+				if (car->m_aCarNodes[CAR_WHEEL_LF]) {
+					struct Helper {
+						static RwObject *ObjCB(RwObject *obj, void *) {
+							if (RwObjectGetType(obj) == rpATOMIC)
+								RpAtomicSetFlags((RpAtomic*)obj, 0);
+							return obj;
+						}
+						static RwFrame *FrameCB(RwFrame *f, void *) {
+							RwFrameForAllObjects(f, ObjCB, nil);
+							RwFrameForAllChildren(f, FrameCB, nil);
+							return f;
+						}
+					};
+					Helper::FrameCB(car->m_aCarNodes[CAR_WHEEL_LF], nil);
+				}
 			}
 			else if (mi == MI_HUNTER) {
 				RpAtomicSetFlags((RpAtomic*)GetFirstObject(car->m_aCarNodes[CAR_WHEEL_LB]), 0);

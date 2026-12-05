@@ -361,6 +361,9 @@ struct CAceRuntimeSlot
 	CVehicle *pVeh;
 	float fThrottle;
 	float fAirbrakeDeploy;
+	float fCtrlRoll;
+	float fCtrlPitch;
+	float fCtrlYaw;
 	uint32 nLastAccessFrame;
 };
 
@@ -492,37 +495,37 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fExplosionDamageScale = 1.0f;
 
 		// Surface (Water Float Step & Rudder)
-		s.fGroundSpoolRate   = 0.0060f;
-		s.fGroundThrust      = 0.0075f; // Measured floatplane water accel (~0.25-1.0G net vs aquaplaning)
-		s.fRotateSpeed       = 0.28f;   // ~50 km/h step unstick
-		s.fTakeoffSpeed      = 0.36f;   // ~65 km/h water liftoff
-		s.fRotatePitchMult   = 1.12f;
+		s.fGroundSpoolRate   = 0.0055f;
+		s.fGroundThrust      = 0.0038f;
+		s.fRotateSpeed       = 0.32f;   // ~58 km/h step unstick
+		s.fTakeoffSpeed      = 0.42f;   // ~76 km/h water liftoff
+		s.fRotatePitchMult   = 1.00f;
 		s.fTaxiSpeedCutoff   = 0.28f;
 		s.fTaxiWheelMult     = 0.40f;
 		s.fMaxReverseSpeed   = 0.045f;
 		s.fReverseWheelMult  = 0.30f;
-		s.fLowSpeedSteerDeg  = 28.0f;
-		s.fHighSpeedSteerDeg = 5.0f;
+		s.fLowSpeedSteerDeg  = 24.0f;
+		s.fHighSpeedSteerDeg = 3.0f;
 		s.fSteerTaperStart   = 0.10f;
 		s.fSteerTaperEnd     = 0.36f;
-		s.fSurfaceYawMult    = 2.6f;    // Dual water rudders
+		s.fSurfaceYawMult    = 1.85f;
 		s.bDisableHandbrake  = false;
 		s.bTwoStageTakeoff   = true;
 
 		// Airborne Aerodynamics & 6-DOF Flight Control
-		s.fMaxAirSpeed       = 1.05f;   // ~189 km/h (~43% of F-16, realistic floatplane drag)
-		s.fThrustAccel       = 0.0036f; // ~0.92 G piston prop thrust
+		s.fMaxAirSpeed       = 0.94f;   // ~169 km/h (twin-float drag penalty)
+		s.fThrustAccel       = 0.0025f; // Heavier floatplane piston climb thrust
 		s.fCruiseSpeed       = 0.48f;   // ~86 km/h full wing lift
 		s.fStallSpeed        = 0.30f;   // ~54 km/h high-lift bush wing stall
-		s.fRollRate          = 0.018f;  // ~52 deg/s docile high-aspect wing roll
-		s.fPitchRate         = 0.0105f; // ~30 deg/s smooth elevator pitch
-		s.fYawRate           = 0.0040f; // ~11.5 deg/s propwash rudder authority
-		s.fRollDamping       = 0.84f;
-		s.fPitchDamping      = 0.82f;
-		s.fYawDamping        = 0.84f;
-		s.fVelAlignRate      = 0.062f;  // Straight wing tracks AoA cleanly
-		s.fInducedDrag       = 0.0060f;
-		s.fClimbPenalty      = 0.0042f; // Cannot sustain steep vertical climb
+		s.fRollRate          = 0.0120f; // ~34 deg/s weighted twin-float roll
+		s.fPitchRate         = 0.0088f; // ~25 deg/s steady elevator pitch
+		s.fYawRate           = 0.0034f; // ~9.8 deg/s propwash rudder authority
+		s.fRollDamping       = 0.72f;
+		s.fPitchDamping      = 0.74f;
+		s.fYawDamping        = 0.76f;
+		s.fVelAlignRate      = 0.115f;
+		s.fInducedDrag       = 0.0072f;
+		s.fClimbPenalty      = 0.0062f;
 		s.fAirbrakeQuad      = 0.0048f;
 		s.fAirbrakeBase      = 0.0014f;
 		s.fIdleThrottle      = 0.13f;   // ~68 km/h level idle approach (v_max * sqrt(0.13))
@@ -575,7 +578,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s.bHasJetAudio       = false;
 		s.szCruiseAudioWav[0] = '\0';
 		s.szAfterburnerAudioWav[0] = '\0';
-		s.fVfxMaxSpeed       = 1.05f;
+		s.fVfxMaxSpeed       = 0.94f;
 		s.fCamRollCoupling   = 0.09f;
 		s.fCamFovMaxAdd      = 8.0f;
 		s.fCamSpeedPullback  = 1.15f;
@@ -588,28 +591,40 @@ PopulateBuiltinAircraftSpecs(void)
 		s_nNumAircraftSpecs++;
 		strncpy(s.szName, "DODO", sizeof(s.szName) - 1);
 		s.nModelId           = MI_DODO;
-		s.fGroundSpoolRate   = 0.018f;
-		s.fGroundThrust      = 0.0050f;
-		s.fRotateSpeed       = 0.34f;   // ~61 km/h
-		s.fTakeoffSpeed      = 0.44f;   // ~79 km/h
-		s.fRotatePitchMult   = 0.90f;
-		s.fLowSpeedSteerDeg  = 30.0f;
-		s.fHighSpeedSteerDeg = 3.5f;
-		s.fSteerTaperStart   = 0.10f;
-		s.fSteerTaperEnd     = 0.42f;
-		s.fSurfaceYawMult    = 2.0f;
+		s.fGroundSpoolRate   = 0.0065f;
+		s.fGroundThrust      = 0.0032f;
+		s.fRotateSpeed       = 0.36f;   // ~65 km/h
+		s.fTakeoffSpeed      = 0.46f;   // ~83 km/h
+		s.fRotatePitchMult   = 0.78f;
+		s.fTaxiSpeedCutoff   = 0.14f;
+		s.fTaxiWheelMult     = 0.18f;
+		s.fMaxReverseSpeed   = 0.045f;
+		s.fReverseWheelMult  = 0.35f;
+		s.fLowSpeedSteerDeg  = 20.0f;
+		s.fHighSpeedSteerDeg = 2.0f;
+		s.fSteerTaperStart   = 0.08f;
+		s.fSteerTaperEnd     = 0.36f;
+		s.fSurfaceYawMult    = 1.25f;
 		s.bDisableHandbrake  = true;
 		s.bTwoStageTakeoff   = true;
-		s.fMaxAirSpeed       = 1.12f;   // ~202 km/h
-		s.fThrustAccel       = 0.0046f; // ~1.17 G light trainer thrust
-		s.fCruiseSpeed       = 0.50f;   // ~90 km/h
+		s.fMaxAirSpeed       = 1.00f;   // ~180 km/h
+		s.fThrustAccel       = 0.0029f;
+		s.fCruiseSpeed       = 0.48f;   // ~86 km/h
 		s.fStallSpeed        = 0.30f;   // ~54 km/h
-		s.fRollRate          = 0.020f;  // ~57 deg/s
-		s.fPitchRate         = 0.0115f; // ~33 deg/s
-		s.fYawRate           = 0.0040f;
-		s.fClimbPenalty      = 0.0048f;
-		s.fIdleThrottle      = 0.12f;   // ~70 km/h level idle approach
-		s.fVfxMaxSpeed       = 1.12f;
+		s.fRollRate          = 0.0130f; // ~37 deg/s
+		s.fPitchRate         = 0.0090f; // ~26 deg/s
+		s.fYawRate           = 0.0034f;
+		s.fRollDamping       = 0.72f;
+		s.fPitchDamping      = 0.74f;
+		s.fYawDamping        = 0.76f;
+		s.fVelAlignRate      = 0.125f;
+		s.fInducedDrag       = 0.0075f;
+		s.fClimbPenalty      = 0.0062f;
+		s.fAirbrakeQuad      = 0.0055f;
+		s.fAirbrakeBase      = 0.0018f;
+		s.fIdleThrottle      = 0.14f;   // ~67 km/h level idle approach
+		s.fIdleDecay         = 0.0090f;
+		s.fVfxMaxSpeed       = 1.00f;
 	}
 
 	// 4. F18 (MI_F18) - F/A-18 Hornet Twin-Engine Carrier Multirole Fighter
@@ -661,6 +676,51 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fVfxMaxSpeed       = 2.30f;
 		s.fCamSpeedPullback  = 2.35f;
 	}
+
+	// 5. SU27 (MI_SU27) - Sukhoi Su-27 Flanker Twin-Engine Air Superiority Fighter (AL-31F)
+	{
+		CAircraftSpec &s = s_aAircraftSpecs[s_nNumAircraftSpecs];
+		s = s_aAircraftSpecs[0]; // Start from FIGHTER benchmark
+		s_nNumAircraftSpecs++;
+		strncpy(s.szName, "SU27", sizeof(s.szName) - 1);
+#ifdef FIGHTER_PLANE
+		s.nModelId           = MI_SU27;
+#else
+		s.nModelId           = -1;
+#endif
+		s.fGroundThrust      = 0.0056f;
+		s.fRotateSpeed       = 0.54f;   // ~97 km/h
+		s.fTakeoffSpeed      = 0.88f;   // ~158 km/h
+		s.fLowSpeedSteerDeg  = 34.0f;
+
+		s.fMaxAirSpeed       = 2.46f;   // ~443 km/h Mach 2+ heavy air superiority speed
+		s.fThrustAccel       = 0.0110f; // Twin AL-31F afterburning thrust
+		s.fCruiseSpeed       = 0.86f;   // ~155 km/h full-authority Flanker LERX handling
+		s.fStallSpeed        = 0.55f;   // ~99 km/h high-alpha edge without TVC
+		s.fRollRate          = 0.029f;  // ~83 deg/s weighted heavy-fighter roll
+		s.fPitchRate         = 0.0185f; // ~53 deg/s crisp high-alpha LERX pitch
+		s.fYawRate           = 0.0045f; // ~12.9 deg/s twin-fin rudder authority
+		s.fRollDamping       = 0.85f;
+		s.fPitchDamping      = 0.82f;
+		s.fYawDamping        = 0.86f;
+		s.fVelAlignRate      = 0.044f;
+		s.fInducedDrag       = 0.0070f;
+		s.fClimbPenalty      = 0.0020f;
+
+		s.bIndependentMissiles = true;
+		s.aPylonOffsets[0]   = CVector(-3.47f, -2.36f, -0.44f);
+		s.aPylonOffsets[1]   = CVector( 3.48f, -2.50f, -0.44f);
+		s.vecGunOffset       = CVector(0.58f, 5.78f, 0.25f);
+
+		s.nExhaustNozzles    = 2;
+		s.fExhaustSpacingX   = 1.158f;
+		s.vecExhaustOffset   = CVector(-0.012f, -7.44f, -0.34f);
+		s.fExhaustRadius     = 0.42f;
+		s.fCruiseFlameLen    = 0.85f;
+		s.fAbFlameLen        = 4.60f;
+		s.fVfxMaxSpeed       = 2.46f;
+		s.fCamSpeedPullback  = 2.40f;
+	}
 }
 
 static char *
@@ -684,6 +744,8 @@ ResolveAircraftModelIdByName(const char *name)
 		return MI_FIGHTER;
 	if(CGeneral::faststricmp(name, "F18") == 0)
 		return MI_F18;
+	if(CGeneral::faststricmp(name, "SU27") == 0)
+		return MI_SU27;
 #endif
 	if(CGeneral::faststricmp(name, "SKIMMER") == 0)
 		return MI_SKIMMER;
@@ -1079,6 +1141,9 @@ ClearAceRuntimeSlot(CVehicle *pVeh)
 			SetAceSlotVehicle(s_aAceRuntimeSlots[i], nil);
 			s_aAceRuntimeSlots[i].fThrottle = 0.0f;
 			s_aAceRuntimeSlots[i].fAirbrakeDeploy = 0.0f;
+			s_aAceRuntimeSlots[i].fCtrlRoll = 0.0f;
+			s_aAceRuntimeSlots[i].fCtrlPitch = 0.0f;
+			s_aAceRuntimeSlots[i].fCtrlYaw = 0.0f;
 			s_aAceRuntimeSlots[i].nLastAccessFrame = 0;
 		}
 	}
@@ -1116,6 +1181,9 @@ GetOrAllocAceRuntimeSlot(CVehicle *pVeh, float fDefaultThrottle)
 				SetAceSlotVehicle(s_aAceRuntimeSlots[i], nil);
 				s_aAceRuntimeSlots[i].fThrottle = 0.0f;
 				s_aAceRuntimeSlots[i].fAirbrakeDeploy = 0.0f;
+				s_aAceRuntimeSlots[i].fCtrlRoll = 0.0f;
+				s_aAceRuntimeSlots[i].fCtrlPitch = 0.0f;
+				s_aAceRuntimeSlots[i].fCtrlYaw = 0.0f;
 				s_aAceRuntimeSlots[i].nLastAccessFrame = 0;
 			}
 		}
@@ -1139,6 +1207,9 @@ GetOrAllocAceRuntimeSlot(CVehicle *pVeh, float fDefaultThrottle)
 	SetAceSlotVehicle(s_aAceRuntimeSlots[targetIdx], pVeh);
 	s_aAceRuntimeSlots[targetIdx].fThrottle = fDefaultThrottle;
 	s_aAceRuntimeSlots[targetIdx].fAirbrakeDeploy = 0.0f;
+	s_aAceRuntimeSlots[targetIdx].fCtrlRoll = 0.0f;
+	s_aAceRuntimeSlots[targetIdx].fCtrlPitch = 0.0f;
+	s_aAceRuntimeSlots[targetIdx].fCtrlYaw = 0.0f;
 	s_aAceRuntimeSlots[targetIdx].nLastAccessFrame = curFrame;
 	return &s_aAceRuntimeSlots[targetIdx];
 }
@@ -1176,6 +1247,23 @@ CVehicle::GetAceCombatAirbrake(const CVehicle *pVeh)
 		return 0.0f;
 	const CAceRuntimeSlot *pSlot = FindAceRuntimeSlot(pVeh);
 	return pSlot ? pSlot->fAirbrakeDeploy : 0.0f;
+}
+
+void
+CVehicle::GetAceControlDeflections(const CVehicle *pVeh, float *pRoll, float *pPitch, float *pYaw)
+{
+	float r = 0.0f, p = 0.0f, y = 0.0f;
+	if(pVeh && pVeh->GetStatus() != STATUS_WRECKED){
+		const CAceRuntimeSlot *pSlot = FindAceRuntimeSlot(pVeh);
+		if(pSlot){
+			r = pSlot->fCtrlRoll;
+			p = pSlot->fCtrlPitch;
+			y = pSlot->fCtrlYaw;
+		}
+	}
+	if(pRoll) *pRoll = r;
+	if(pPitch) *pPitch = p;
+	if(pYaw) *pYaw = y;
 }
 
 void
@@ -1313,6 +1401,12 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 	float fThrustAccel = spec->fThrustAccel;
 
 	if(bOnSurface){
+		float fCtrlAlpha = 1.0f - Pow(0.70f, dt);
+		float fYawSurfaceTarget = Clamp(fYawInput + 0.55f * fRollInput, -1.0f, 1.0f);
+		pSlot->fCtrlRoll  = Clamp(pSlot->fCtrlRoll  + (fRollInput        - pSlot->fCtrlRoll)  * fCtrlAlpha, -1.0f, 1.0f);
+		pSlot->fCtrlPitch = Clamp(pSlot->fCtrlPitch + (fPitchCmd         - pSlot->fCtrlPitch) * fCtrlAlpha, -1.0f, 1.0f);
+		pSlot->fCtrlYaw   = Clamp(pSlot->fCtrlYaw   + (fYawSurfaceTarget - pSlot->fCtrlYaw)   * fCtrlAlpha, -1.0f, 1.0f);
+
 		if(fThrottleInput > 0.01f)
 			fAceThrottle = Min(1.0f, fAceThrottle + spec->fGroundSpoolRate * fThrottleInput * dt);
 		else if(fBrakeInput > 0.01f)
@@ -1374,6 +1468,11 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 #endif
 		return;
 	}
+
+	float fCtrlAlpha = 1.0f - Pow(0.70f, dt);
+	pSlot->fCtrlRoll  = Clamp(pSlot->fCtrlRoll  + (fRollInput - pSlot->fCtrlRoll)  * fCtrlAlpha, -1.0f, 1.0f);
+	pSlot->fCtrlPitch = Clamp(pSlot->fCtrlPitch + (fPitchCmd  - pSlot->fCtrlPitch) * fCtrlAlpha, -1.0f, 1.0f);
+	pSlot->fCtrlYaw   = Clamp(pSlot->fCtrlYaw   + (fYawInput  - pSlot->fCtrlYaw)   * fCtrlAlpha, -1.0f, 1.0f);
 
 	// 3. Airborne Throttle Spool, Thrust & Pure Quadratic Aerodynamic Drag
 	if(fThrottleInput > 0.01f)
@@ -1504,7 +1603,7 @@ CVehicle::IsJetAircraft(const CVehicle *pVeh)
 #endif
 #ifdef FIGHTER_PLANE
 	int16 mi = pVeh->GetModelIndex();
-	return (mi == MI_FIGHTER || mi == MI_F18);
+	return (mi == MI_FIGHTER || mi == MI_F18 || mi == MI_SU27);
 #else
 	return false;
 #endif

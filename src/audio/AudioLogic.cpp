@@ -1295,8 +1295,15 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 						ProcessEngineDamage(params);
 #endif
 					} else {
-						ProcessVehicleEngine(params);
+						ProcessCarHeli(params);
+						if (((CAutomobile*)veh)->m_nWheelsOnGround > 0 && ProcessVehicleRoadNoise(params)) {
+							if (CWeather::WetRoads > 0.0f)
+								ProcessWetRoadNoise(params);
+							ProcessVehicleSkidding(params);
+						}
+						ProcessVehicleFlatTyre(params);
 						ProcessEngineDamage(params);
+						ProcessVehicleDoors(params);
 					}
 				}
 #else
@@ -1405,11 +1412,15 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 
 	float volumeModifier;//TODO find better name
 	bool8 hunterBool;
+	bool8 isPropPlane;
 	CMatrix cameraMatrix;
 
 	boat = nil;
 	automobile = nil;
 	hunterBool = FALSE;
+	isPropPlane = (params.m_pVehicle->GetModelIndex() == MI_SKIMMER) ||
+		(params.m_VehicleType == VEHICLE_TYPE_CAR &&
+		 params.m_pVehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_PLANE);
 
 	static uint32 freqFrontPrev = 14287;
 	static uint32 freqPropellerPrev = 7143;
@@ -1430,7 +1441,32 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 		cameraAngle = (DotProduct(params.m_pVehicle->GetMatrix().GetForward(), cameraMatrix.GetForward()) + 1.0f) / 2.0f;
 		if (params.m_pVehicle->GetModelIndex() == MI_SKIMMER) {
 			boat = (CBoat*)params.m_pVehicle;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+			if (boat->GetStatus() == STATUS_WRECKED) {
+				propellerSpeed = 0.0f;
+			} else if (boat->GetStatus() == STATUS_PLAYER || boat->GetStatus() == STATUS_PLAYER_REMOTE) {
+				float airspeed = params.m_pVehicle->m_vecMoveSpeed.Magnitude();
+				float throttle = CVehicle::GetAceCombatThrottle(params.m_pVehicle);
+				propellerSpeed = Clamp(0.45f + Max(throttle * 0.55f, airspeed * 0.80f), 0.0f, 1.0f);
+				if (accelerateState > 0)
+					propellerSpeed = Max(propellerSpeed, 0.72f);
+			} else {
+				propellerSpeed = boat->m_fMovingSpeed * 50.0f / 11.0f;
+			}
+#else
 			propellerSpeed = boat->m_fMovingSpeed * 50.0f / 11.0f;
+#endif
+		} else if (isPropPlane) {
+			automobile = (CAutomobile*)params.m_pVehicle;
+			if (!automobile->bEngineOn || automobile->GetStatus() == STATUS_WRECKED) {
+				propellerSpeed = 0.0f;
+			} else {
+				float airspeed = params.m_pVehicle->m_vecMoveSpeed.Magnitude();
+				float throttle = CVehicle::GetAceCombatThrottle(params.m_pVehicle);
+				propellerSpeed = Clamp(0.45f + Max(throttle * 0.55f, airspeed * 0.80f), 0.0f, 1.0f);
+				if (accelerateState > 0)
+					propellerSpeed = Max(propellerSpeed, 0.72f);
+			}
 		} else if (params.m_VehicleType == VEHICLE_TYPE_HELI) {
 			propellerSpeed = 1.0f;
 		} else {
@@ -1457,7 +1493,7 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 			m_sQueueSample.m_nVolume = ComputeVolume(Vol, CAR_HELI_MAX_DIST, m_sQueueSample.m_fDistance);
 			if (m_sQueueSample.m_nVolume > 0) {
 				m_sQueueSample.m_nCounter = 88;
-				if (boat != nil) {
+				if (isPropPlane) {
 					m_sQueueSample.m_nSampleIndex = SFX_SEAPLANE_PRO3;
 					m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 					if (accelerateState > 0 || brakeState > 0)
@@ -1500,7 +1536,7 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 				volumeModifier = 0.0f;
 			else
 				volumeModifier = (propellerSpeed - 0.4f) * 5.0f / 3.0f;
-			if (!boat) {
+			if (!isPropPlane) {
 				freq = Min(1300, 7000 * freqModifier);
 				if (FindPlayerVehicle() == params.m_pVehicle && (accelerateState > 0 || brakeState > 0) && freq < 1300)//unnesesary freqModifier alredy <= 1300
 					freq = 1300;
@@ -1510,7 +1546,7 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 
 			//sound from front of helicopter
 			Vol = (1.0f - cameraAngle) * volumeModifier * MAX_VOLUME;
-			if (!boat) {
+			if (!isPropPlane) {
 				if (accelerateState > 0 || brakeState > 0)
 					m_sQueueSample.m_nFrequency = 18000 + Min(1.0f, freqModifier * (Max(accelerateState, brakeState) / 255.0f)) * 2204;
 				else
@@ -1528,7 +1564,7 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 					m_sQueueSample.m_nSampleIndex = SFX_HELI_APACHE_1;
 					m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 					m_sQueueSample.m_nFrequency = (volumeModifier + 1.0f) * 16000 + freq;
-				} else if (boat) {
+				} else if (isPropPlane) {
 					m_sQueueSample.m_nSampleIndex = SFX_SEAPLANE_PRO1;
 					m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 				} else {
@@ -1552,7 +1588,7 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 
 
 			//engine starting sound 
-			if (boat == nil && params.m_VehicleType != VEHICLE_TYPE_HELI && m_sQueueSample.m_fDistance < CAR_HELI_ENGINE_START_MAX_DIST && automobile->bEngineOn && propellerSpeed < 1.0f) { //strange way to check if automobile != nil
+			if (!isPropPlane && params.m_VehicleType != VEHICLE_TYPE_HELI && m_sQueueSample.m_fDistance < CAR_HELI_ENGINE_START_MAX_DIST && automobile->bEngineOn && propellerSpeed < 1.0f) { //strange way to check if automobile != nil
 				Vol = (1.0f - propellerSpeed / 2.0f) * CAR_HELI_ENGINE_START_VOLUME;
 				m_sQueueSample.m_nVolume = ComputeVolume(Vol, CAR_HELI_ENGINE_START_MAX_DIST, m_sQueueSample.m_fDistance);
 				if (m_sQueueSample.m_nVolume > 0) {
@@ -1584,7 +1620,7 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 			//after accel rotor sound
 
 			Vol = ((cameraAngle + 1.0f) * volumeModifier * MAX_VOLUME) / 2.0f;
-			if (boat) {
+			if (isPropPlane) {
 				if (accelerateState > 0 || brakeState > 0)
 					m_sQueueSample.m_nFrequency = 9000 + Min(1.0f, (Max(accelerateState, brakeState) / 255) * freqModifier) * 1102;
 				else
@@ -1603,7 +1639,7 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 					m_sQueueSample.m_nSampleIndex = SFX_HELI_APACHE_2;
 					m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 					m_sQueueSample.m_nFrequency = (volumeModifier + 1) * 16000 + freq;
-				} else if (boat) {
+				} else if (isPropPlane) {
 					m_sQueueSample.m_nSampleIndex = SFX_SEAPLANE_PRO2;
 					m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 				} else {
@@ -1625,7 +1661,7 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 				AddSampleToRequestedQueue();
 			}
 
-			if (boat) {
+			if (isPropPlane) {
 				if (TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_FIXED && m_sQueueSample.m_fDistance < CAR_HELI_SEAPLANE_MAX_DIST && propellerSpeed > 0.0f) {
 					m_sQueueSample.m_nVolume = ComputeVolume(propellerSpeed * CAR_HELI_SEAPLANE_VOLUME, CAR_HELI_SEAPLANE_MAX_DIST, m_sQueueSample.m_fDistance);
 					if (accelerateState > 0 || brakeState > 0)

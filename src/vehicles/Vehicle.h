@@ -42,6 +42,13 @@ enum eCarNodes
 	CAR_BONNET,
 	CAR_BOOT,
 	CAR_WINDSCREEN,
+	CAR_AILERON_L,
+	CAR_AILERON_R,
+	CAR_ELEVATOR_L,
+	CAR_ELEVATOR_R,
+	CAR_RUDDER,
+	CAR_PROP_STATIC,
+	CAR_PROP_MOVING,
 	NUM_CAR_NODES,
 };
 
@@ -441,6 +448,7 @@ public:
 	static float GetAceCombatThrottle(const CVehicle *pVeh);
 	static void SetAceCombatThrottle(CVehicle *pVeh, float throttle, float airbrake = 0.0f);
 	static float GetAceCombatAirbrake(const CVehicle *pVeh);
+	static void GetAceControlDeflections(const CVehicle *pVeh, float *pRoll, float *pPitch, float *pYaw);
 	static void ResetAceCombatState(void);
 #ifdef GTA_REPLAY
 	static void SaveAceRuntimeForReplay(void);

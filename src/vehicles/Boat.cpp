@@ -29,6 +29,9 @@
 #include "Shadows.h"
 #include "Wanted.h"
 #include "SaveBuf.h"
+#ifdef AERIAL_TARGETS_EXPANDED
+#include "Plane.h"
+#endif
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
@@ -805,14 +808,27 @@ CBoat::ProcessControl(void)
 	}
 
 	if(m_modelIndex == MI_SKIMMER && CTimer::GetTimeStep() > 0.0f){
-		if(GetStatus() == STATUS_PLAYER){
+		if(GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE){
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+			float throttle = CVehicle::GetAceCombatThrottle(this);
+			float airspeed = m_vecMoveSpeed.Magnitude();
+			float targetPropSpeed = (GetStatus() != STATUS_WRECKED)
+				? Clamp(0.14f + Max(throttle * 0.28f, airspeed * 0.24f), 0.14f, 0.45f)
+				: 0.0f;
+			m_fMovingSpeed += (targetPropSpeed - m_fMovingSpeed) * Min(1.0f, 0.06f * CTimer::GetTimeStep());
+#else
 			if(m_fMovingSpeed < 0.22f)
 				m_fMovingSpeed += 0.001f*CTimer::GetTimeStep();
+#endif
 			FlyingControl(FLIGHT_MODEL_SEAPLANE);
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 			const CAircraftSpec *pBoatSpec = CVehicle::GetAircraftSpec(this);
 			ProcessPlayerAircraftGun(pBoatSpec);
 			ProcessPlayerAircraftFlares(pBoatSpec);
+#endif
+#ifdef AERIAL_TARGETS_EXPANDED
+			if(GetStatus() == STATUS_PLAYER && !bIsInWater && !bBoatInWater)
+				CPlane::TestFighterCollision(this);
 #endif
 		}else{
 #ifdef ACE_COMBAT_FLIGHT_MODEL
@@ -1025,30 +1041,6 @@ CBoat::PreRender(void)
 		   || CAirUnitMgr::IsManagedVehicle(this)
 #endif
 		  ){
-			if(m_aBoatNodes[BOAT_RUDDER]){
-				float sine = Sin(m_fSteerAngle);
-				matrix.Attach(RwFrameGetMatrix(m_aBoatNodes[BOAT_RUDDER]));
-				pos = matrix.GetPosition();
-				matrix.SetRotate(0.0f, 0.0f, -m_fSteerAngle);
-				matrix.Rotate(0.0f, DEGTORAD(22.0f)*sine, 0.0f);
-				matrix.Translate(pos);
-				matrix.UpdateRW();
-			}
-			if(m_aBoatNodes[BOAT_FLAP_LEFT]){
-				matrix.Attach(RwFrameGetMatrix(m_aBoatNodes[BOAT_FLAP_LEFT]));
-				pos = matrix.GetPosition();
-				matrix.SetRotateX(-m_fSteerAngle);
-				matrix.Translate(pos);
-				matrix.UpdateRW();
-			}
-			if(m_aBoatNodes[BOAT_FLAP_RIGHT]){
-				matrix.Attach(RwFrameGetMatrix(m_aBoatNodes[BOAT_FLAP_RIGHT]));
-				pos = matrix.GetPosition();
-				matrix.SetRotateX(m_fSteerAngle);
-				matrix.Translate(pos);
-				matrix.UpdateRW();
-			}
-			// FIX: Planes can also be controlled with GetCarGunUpDown
 			bool bManagedAi = false;
 #ifdef AIR_UNIT_MANAGER
 			bManagedAi = CAirUnitMgr::IsManagedVehicle(this) &&
@@ -1056,34 +1048,47 @@ CBoat::PreRender(void)
 			             GetStatus() != STATUS_PLAYER_REMOTE &&
 			             GetStatus() != STATUS_PLAYER_PLAYBACKFROMBUFFER;
 #endif
-			float elevAngle = 0.0f;
+			float rollCtrl = -m_fSteerAngle / DEGTORAD(20.0f);
+			float yawCtrl = rollCtrl;
+			float pitchCtrl = 0.0f;
 			if(bManagedAi){
-				elevAngle = Clamp(GetForward().z * 0.6f, -0.45f, 0.45f);
+				pitchCtrl = -Clamp(GetForward().z * 0.6f, -0.45f, 0.45f) / DEGTORAD(22.0f);
 			}else{
-#ifdef FIX_BUGS
-				static float steeringUpDown = 0.0f;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+				CVehicle::GetAceControlDeflections(this, &rollCtrl, &pitchCtrl, &yawCtrl);
+#else
 				float pitchInput = -CPad::GetPad(0)->GetSteeringUpDown()/128.0f;
-#ifdef FREE_CAM
-				if(!CCamera::bFreeCam || (CCamera::bFreeCam && !CPad::IsAffectedByController))
+				if(Abs(CPad::GetPad(0)->GetCarGunUpDown()) > 1.0f)
+					pitchInput = -CPad::GetPad(0)->GetCarGunUpDown()/128.0f;
+				pitchCtrl = -pitchInput;
 #endif
-				{
-					if(Abs(CPad::GetPad(0)->GetCarGunUpDown()) > 1.0f){
-#ifdef INVERT_FLIGHT_PITCH
-						pitchInput = CPad::GetPad(0)->GetCarGunUpDown()/128.0f;
-#else
-						pitchInput = -CPad::GetPad(0)->GetCarGunUpDown()/128.0f;
-#endif
-					}
-					steeringUpDown += (pitchInput - steeringUpDown) * Min(1.f, CTimer::GetTimeStep()/5.f);
-				}
-#ifdef FREE_CAM
-				else
-					steeringUpDown = -CPad::GetPad(0)->GetSteeringUpDown()/128.0f;
-#endif
-				elevAngle = steeringUpDown;
-#else
-				elevAngle = -CPad::GetPad(0)->GetSteeringUpDown()/128.0f;
-#endif
+			}
+			float rudderAngle = Clamp(yawCtrl, -1.0f, 1.0f) * DEGTORAD(24.0f);
+			float aileronAngle = Clamp(rollCtrl, -1.0f, 1.0f) * DEGTORAD(20.0f);
+			float elevAngle = -Clamp(pitchCtrl, -1.0f, 1.0f) * DEGTORAD(22.0f);
+
+			if(m_aBoatNodes[BOAT_RUDDER]){
+				float sine = Sin(rudderAngle);
+				matrix.Attach(RwFrameGetMatrix(m_aBoatNodes[BOAT_RUDDER]));
+				pos = matrix.GetPosition();
+				matrix.SetRotate(0.0f, 0.0f, rudderAngle);
+				matrix.Rotate(0.0f, -DEGTORAD(22.0f)*sine, 0.0f);
+				matrix.Translate(pos);
+				matrix.UpdateRW();
+			}
+			if(m_aBoatNodes[BOAT_FLAP_LEFT]){
+				matrix.Attach(RwFrameGetMatrix(m_aBoatNodes[BOAT_FLAP_LEFT]));
+				pos = matrix.GetPosition();
+				matrix.SetRotateX(aileronAngle);
+				matrix.Translate(pos);
+				matrix.UpdateRW();
+			}
+			if(m_aBoatNodes[BOAT_FLAP_RIGHT]){
+				matrix.Attach(RwFrameGetMatrix(m_aBoatNodes[BOAT_FLAP_RIGHT]));
+				pos = matrix.GetPosition();
+				matrix.SetRotateX(-aileronAngle);
+				matrix.Translate(pos);
+				matrix.UpdateRW();
 			}
 			if(m_aBoatNodes[BOAT_REARFLAP_LEFT]){
 				matrix.Attach(RwFrameGetMatrix(m_aBoatNodes[BOAT_REARFLAP_LEFT]));

@@ -80,10 +80,12 @@ struct HangarAircraftEntry {
 
 // Manual aircraft table: add new aircraft here anytime; set bDefaultUnlocked = false for mission rewards.
 static const HangarAircraftEntry s_aHangarAircraft[] = {
-	{ MI_FIGHTER, 0, true,  "F-16C"   },
-	{ MI_F18,     1, true,  "F/A-18C" },
+	{ MI_FIGHTER, 0, true,  "F-16C"      },
+	{ MI_F18,     1, true,  "F/A-18C"    },
+	{ MI_DODO,    2, true,  "CESSNA 152" },
+	{ MI_SU27,    3, true,  "SU-27"      },
 	// Example for future mission-unlocked aircraft:
-	// { MI_HUNTER, 2, false, "AH-64D" },
+	// { MI_HUNTER, 4, false, "AH-64D" },
 };
 static const int32 NUM_HANGAR_AIRCRAFT = (int32)(sizeof(s_aHangarAircraft) / sizeof(s_aHangarAircraft[0]));
 

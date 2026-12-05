@@ -66,6 +66,13 @@ RwObjectNameIdAssocation carIds[] = {
 	{ "boot_dummy",		CAR_BOOT,	VEHICLE_FLAG_REAR | VEHICLE_FLAG_COLLAPSE },
 	{ "bump_rear_dummy",	CAR_BUMP_REAR,	VEHICLE_FLAG_REAR | VEHICLE_FLAG_COLLAPSE },
 	{ "windscreen_dummy",	CAR_WINDSCREEN,	VEHICLE_FLAG_WINDSCREEN | VEHICLE_FLAG_DRAWLAST | VEHICLE_FLAG_FRONT | VEHICLE_FLAG_COLLAPSE },
+	{ "aileron_l",		CAR_AILERON_L,	VEHICLE_FLAG_LEFT | VEHICLE_FLAG_COLLAPSE },
+	{ "aileron_r",		CAR_AILERON_R,	VEHICLE_FLAG_RIGHT | VEHICLE_FLAG_COLLAPSE },
+	{ "elevator_l",		CAR_ELEVATOR_L,	VEHICLE_FLAG_REAR | VEHICLE_FLAG_LEFT | VEHICLE_FLAG_COLLAPSE },
+	{ "elevator_r",		CAR_ELEVATOR_R,	VEHICLE_FLAG_REAR | VEHICLE_FLAG_RIGHT | VEHICLE_FLAG_COLLAPSE },
+	{ "rudder",		CAR_RUDDER,	VEHICLE_FLAG_REAR | VEHICLE_FLAG_COLLAPSE },
+	{ "static_prop",	CAR_PROP_STATIC, VEHICLE_FLAG_FRONT | VEHICLE_FLAG_COLLAPSE },
+	{ "moving_prop",	CAR_PROP_MOVING, VEHICLE_FLAG_DRAWLAST | VEHICLE_FLAG_FRONT | VEHICLE_FLAG_COLLAPSE },
 
 	{ "ped_frontseat",	CAR_POS_FRONTSEAT,	VEHICLE_FLAG_POS | CLUMP_FLAG_NO_HIERID },
 	{ "ped_backseat",	CAR_POS_BACKSEAT,	VEHICLE_FLAG_POS | CLUMP_FLAG_NO_HIERID },
@@ -527,6 +534,38 @@ GetOkAndDamagedAtomicCB(RwObject *object, void *data)
 	return object;
 }
 
+static RwObject*
+FindFirstAtomicCB(RwObject *object, void *data)
+{
+	if(RwObjectGetType(object) == rpATOMIC){
+		*(bool*)data = true;
+		return nil;
+	}
+	return object;
+}
+
+static RwFrame*
+FindAnyAtomicInChildrenCB(RwFrame *frame, void *data)
+{
+	RwFrameForAllObjects(frame, FindFirstAtomicCB, data);
+	if(*(bool*)data)
+		return nil;
+	RwFrameForAllChildren(frame, FindAnyAtomicInChildrenCB, data);
+	return *(bool*)data ? nil : frame;
+}
+
+static bool
+HasAnyAtomicInFrameHierarchy(RwFrame *frame)
+{
+	if(!frame)
+		return false;
+	bool found = false;
+	RwFrameForAllObjects(frame, FindFirstAtomicCB, &found);
+	if(!found)
+		RwFrameForAllChildren(frame, FindAnyAtomicInChildrenCB, &found);
+	return found;
+}
+
 void
 CVehicleModelInfo::PreprocessHierarchy(void)
 {
@@ -598,9 +637,10 @@ CVehicleModelInfo::PreprocessHierarchy(void)
 		SetVehicleComponentFlags(assoc.frame, desc[i].flags);
 
 		if(desc[i].flags & VEHICLE_FLAG_ADD_WHEEL){
-			if(m_wheelId == -1)
-				RwFrameDestroy(assoc.frame);
-			else{
+			if(m_wheelId == -1){
+				if(!HasAnyAtomicInFrameHierarchy(assoc.frame))
+					RwFrameDestroy(assoc.frame);
+			}else{
 				RwV3d scale;
 				atomic = (RpAtomic*)CModelInfo::GetModelInfo(m_wheelId)->CreateInstance();
 				RwFrameDestroy(RpAtomicGetFrame(atomic));

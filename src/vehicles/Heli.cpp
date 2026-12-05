@@ -19,6 +19,7 @@
 #include "TempColModels.h"
 #include "World.h"
 #include "WaterLevel.h"
+#include "Pools.h"
 #include "Population.h"
 #include "PlayerPed.h"
 #include "CopPed.h"
