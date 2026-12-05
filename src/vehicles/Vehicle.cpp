@@ -411,22 +411,22 @@ PopulateBuiltinAircraftSpecs(void)
 		s.bTwoStageTakeoff   = true;
 
 		// Airborne Aerodynamics & 6-DOF Flight Control (decoupled from CPhysical::ApplyAirResistance)
-		s.fMaxAirSpeed       = 2.42f;   // ~435.6 km/h level full-AB top speed
-		s.fThrustAccel       = 0.0115f; // ~2.93 G full-AB thrust (171->410 km/h in ~4-5s)
+		s.fMaxAirSpeed       = 2.48f;   // ~446 km/h level full-AB top speed
+		s.fThrustAccel       = 0.0118f; // ~3.01 G high energy-retention thrust
 		s.fCruiseSpeed       = 0.95f;   // ~171 km/h
 		s.fStallSpeed        = 0.65f;   // ~117 km/h
-		s.fRollRate          = 0.035f;  // ~100 deg/s
-		s.fPitchRate         = 0.017f;  // ~49 deg/s
+		s.fRollRate          = 0.036f;  // ~103 deg/s crispest roll rate
+		s.fPitchRate         = 0.0172f; // ~49.3 deg/s sustained rate fighter pitch
 		s.fYawRate           = 0.0042f; // ~12.0 deg/s
 		s.fRollDamping       = 0.82f;
 		s.fPitchDamping      = 0.80f;
 		s.fYawDamping        = 0.86f;
-		s.fVelAlignRate      = 0.048f;
-		s.fInducedDrag       = 0.0058f;
-		s.fClimbPenalty      = 0.0023f; // ~141 km/h 90-deg climb, ~264 km/h 45-deg climb
+		s.fVelAlignRate      = 0.050f;
+		s.fInducedDrag       = 0.0042f; // Best energy retention (~250 km/h sustained pull)
+		s.fClimbPenalty      = 0.0020f; // ~174 km/h 90-deg climb
 		s.fAirbrakeQuad      = 0.0032f;
 		s.fAirbrakeBase      = 0.0009f;
-		s.fIdleThrottle      = 0.16f;   // ~174 km/h level idle cruise (v_max * sqrt(0.16))
+		s.fIdleThrottle      = 0.16f;   // ~179 km/h level idle cruise (v_max * sqrt(0.16))
 		s.fIdleDecay         = 0.0060f;
 		s.fMaxAltitude       = 5000.0f;
 
@@ -479,7 +479,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s.bHasJetAudio       = true;
 		strncpy(s.szCruiseAudioWav, "audio/jet_cruise.wav", sizeof(s.szCruiseAudioWav) - 1);
 		strncpy(s.szAfterburnerAudioWav, "audio/jet_afterburner.wav", sizeof(s.szAfterburnerAudioWav) - 1);
-		s.fVfxMaxSpeed       = 2.45f;
+		s.fVfxMaxSpeed       = 2.48f;
 		s.fCamRollCoupling   = 0.18f;
 		s.fCamFovMaxAdd      = 18.0f;
 		s.fCamSpeedPullback  = 2.20f;
@@ -513,22 +513,22 @@ PopulateBuiltinAircraftSpecs(void)
 		s.bTwoStageTakeoff   = true;
 
 		// Airborne Aerodynamics & 6-DOF Flight Control
-		s.fMaxAirSpeed       = 0.94f;   // ~169 km/h (twin-float drag penalty)
-		s.fThrustAccel       = 0.0025f; // Heavier floatplane piston climb thrust
-		s.fCruiseSpeed       = 0.48f;   // ~86 km/h full wing lift
+		s.fMaxAirSpeed       = 0.96f;   // ~173 km/h (twin-float drag penalty)
+		s.fThrustAccel       = 0.0034f; // Restores realistic ~16 deg max climb
+		s.fCruiseSpeed       = 0.46f;   // ~83 km/h full wing lift
 		s.fStallSpeed        = 0.30f;   // ~54 km/h high-lift bush wing stall
-		s.fRollRate          = 0.0120f; // ~34 deg/s weighted twin-float roll
-		s.fPitchRate         = 0.0088f; // ~25 deg/s steady elevator pitch
-		s.fYawRate           = 0.0034f; // ~9.8 deg/s propwash rudder authority
-		s.fRollDamping       = 0.72f;
-		s.fPitchDamping      = 0.74f;
+		s.fRollRate          = 0.0112f; // ~32.1 deg/s calm weighted floatplane roll
+		s.fPitchRate         = 0.0102f; // ~29.2 deg/s steady elevator pitch
+		s.fYawRate           = 0.0036f; // ~10.3 deg/s propwash rudder authority
+		s.fRollDamping       = 0.74f;
+		s.fPitchDamping      = 0.76f;
 		s.fYawDamping        = 0.76f;
 		s.fVelAlignRate      = 0.115f;
-		s.fInducedDrag       = 0.0072f;
-		s.fClimbPenalty      = 0.0062f;
+		s.fInducedDrag       = 0.0065f;
+		s.fClimbPenalty      = 0.0014f;
 		s.fAirbrakeQuad      = 0.0048f;
 		s.fAirbrakeBase      = 0.0014f;
-		s.fIdleThrottle      = 0.13f;   // ~68 km/h level idle approach (v_max * sqrt(0.13))
+		s.fIdleThrottle      = 0.18f;   // ~73.3 km/h gentle approach idle
 		s.fIdleDecay         = 0.0075f;
 		s.fMaxAltitude       = 1600.0f; // Unpressurized piston service ceiling
 
@@ -578,7 +578,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s.bHasJetAudio       = false;
 		s.szCruiseAudioWav[0] = '\0';
 		s.szAfterburnerAudioWav[0] = '\0';
-		s.fVfxMaxSpeed       = 0.94f;
+		s.fVfxMaxSpeed       = 0.96f;
 		s.fCamRollCoupling   = 0.09f;
 		s.fCamFovMaxAdd      = 8.0f;
 		s.fCamSpeedPullback  = 1.15f;
@@ -607,24 +607,24 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fSurfaceYawMult    = 1.25f;
 		s.bDisableHandbrake  = true;
 		s.bTwoStageTakeoff   = true;
-		s.fMaxAirSpeed       = 1.00f;   // ~180 km/h
-		s.fThrustAccel       = 0.0029f;
-		s.fCruiseSpeed       = 0.48f;   // ~86 km/h
+		s.fMaxAirSpeed       = 1.04f;   // ~187 km/h
+		s.fThrustAccel       = 0.0038f;
+		s.fCruiseSpeed       = 0.46f;   // ~83 km/h
 		s.fStallSpeed        = 0.30f;   // ~54 km/h
-		s.fRollRate          = 0.0130f; // ~37 deg/s
-		s.fPitchRate         = 0.0090f; // ~26 deg/s
-		s.fYawRate           = 0.0034f;
-		s.fRollDamping       = 0.72f;
-		s.fPitchDamping      = 0.74f;
+		s.fRollRate          = 0.0120f; // ~34.4 deg/s steady trainer roll
+		s.fPitchRate         = 0.0112f; // ~32.1 deg/s steady climb-capable pitch
+		s.fYawRate           = 0.0036f;
+		s.fRollDamping       = 0.74f;
+		s.fPitchDamping      = 0.76f;
 		s.fYawDamping        = 0.76f;
 		s.fVelAlignRate      = 0.125f;
-		s.fInducedDrag       = 0.0075f;
-		s.fClimbPenalty      = 0.0062f;
+		s.fInducedDrag       = 0.0065f;
+		s.fClimbPenalty      = 0.0012f;
 		s.fAirbrakeQuad      = 0.0055f;
 		s.fAirbrakeBase      = 0.0018f;
-		s.fIdleThrottle      = 0.14f;   // ~67 km/h level idle approach
+		s.fIdleThrottle      = 0.18f;   // ~79.4 km/h gentle landing idle
 		s.fIdleDecay         = 0.0090f;
-		s.fVfxMaxSpeed       = 1.00f;
+		s.fVfxMaxSpeed       = 1.04f;
 	}
 
 	// 4. F18 (MI_F18) - F/A-18 Hornet Twin-Engine Carrier Multirole Fighter
@@ -639,25 +639,25 @@ PopulateBuiltinAircraftSpecs(void)
 		s.nModelId           = -1;
 #endif
 		// Carrier takeoff & low-speed envelope
-		s.fGroundThrust      = 0.0062f; // ~1.58 G carrier deck thrust
-		s.fRotateSpeed       = 0.52f;   // ~94 km/h
-		s.fTakeoffSpeed      = 0.86f;   // ~155 km/h
+		s.fGroundThrust      = 0.0064f;
+		s.fRotateSpeed       = 0.50f;   // ~90 km/h
+		s.fTakeoffSpeed      = 0.84f;   // ~151 km/h
 		s.fLowSpeedSteerDeg  = 36.0f;
 
-		// High-AoA pointing, lower top speed & slightly higher induced bleed than F-16
-		s.fMaxAirSpeed       = 2.28f;   // ~410 km/h
-		s.fThrustAccel       = 0.0105f; // ~2.68 G twin-engine full-AB thrust
-		s.fCruiseSpeed       = 0.86f;   // ~155 km/h
-		s.fStallSpeed        = 0.55f;   // ~99 km/h
+		// High-AoA pointing, tightest sustained radius & lowest stall edge
+		s.fMaxAirSpeed       = 2.32f;   // ~418 km/h
+		s.fThrustAccel       = 0.0108f;
+		s.fCruiseSpeed       = 0.84f;   // ~151 km/h
+		s.fStallSpeed        = 0.52f;   // ~94 km/h
 		s.fRollRate          = 0.031f;  // ~89 deg/s
-		s.fPitchRate         = 0.0180f; // ~51.6 deg/s
-		s.fYawRate           = 0.0048f; // ~13.8 deg/s
+		s.fPitchRate         = 0.0185f; // ~53.0 deg/s
+		s.fYawRate           = 0.0050f; // ~14.3 deg/s
 		s.fRollDamping       = 0.84f;
 		s.fPitchDamping      = 0.81f;
 		s.fYawDamping        = 0.85f;
-		s.fVelAlignRate      = 0.045f;
-		s.fInducedDrag       = 0.0068f;
-		s.fClimbPenalty      = 0.0020f; // ~90 km/h 90-deg climb, ~230 km/h 45-deg climb
+		s.fVelAlignRate      = 0.043f;
+		s.fInducedDrag       = 0.0056f;
+		s.fClimbPenalty      = 0.0020f;
 		s.fAirbrakeQuad      = 0.0036f;
 
 		// Outer underwing missile pylons & upper-nose Vulcan cannon (CAR_WING_LR / CAR_WING_RR)
@@ -673,7 +673,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fExhaustRadius     = 0.23f;
 		s.fCruiseFlameLen    = 0.58f;
 		s.fAbFlameLen        = 3.20f;
-		s.fVfxMaxSpeed       = 2.30f;
+		s.fVfxMaxSpeed       = 2.32f;
 		s.fCamSpeedPullback  = 2.35f;
 	}
 
@@ -688,28 +688,33 @@ PopulateBuiltinAircraftSpecs(void)
 #else
 		s.nModelId           = -1;
 #endif
-		s.fGroundThrust      = 0.0056f;
+		s.fGroundThrust      = 0.0058f;
 		s.fRotateSpeed       = 0.54f;   // ~97 km/h
 		s.fTakeoffSpeed      = 0.88f;   // ~158 km/h
 		s.fLowSpeedSteerDeg  = 34.0f;
 
-		s.fMaxAirSpeed       = 2.46f;   // ~443 km/h Mach 2+ heavy air superiority speed
-		s.fThrustAccel       = 0.0110f; // Twin AL-31F afterburning thrust
+		s.fMaxAirSpeed       = 2.60f;   // ~468 km/h fastest Mach 2.35 air superiority speed
+		s.fThrustAccel       = 0.0118f; // Twin AL-31F afterburning thrust
 		s.fCruiseSpeed       = 0.86f;   // ~155 km/h full-authority Flanker LERX handling
-		s.fStallSpeed        = 0.55f;   // ~99 km/h high-alpha edge without TVC
-		s.fRollRate          = 0.029f;  // ~83 deg/s weighted heavy-fighter roll
-		s.fPitchRate         = 0.0185f; // ~53 deg/s crisp high-alpha LERX pitch
-		s.fYawRate           = 0.0045f; // ~12.9 deg/s twin-fin rudder authority
+		s.fStallSpeed        = 0.54f;   // ~97 km/h high-alpha edge without TVC
+		s.fRollRate          = 0.028f;  // ~80 deg/s weighted heavy-fighter roll
+		s.fPitchRate         = 0.0188f; // ~53.9 deg/s high-alpha LERX pitch
+		s.fYawRate           = 0.0046f; // ~13.2 deg/s twin-fin rudder authority
 		s.fRollDamping       = 0.85f;
 		s.fPitchDamping      = 0.82f;
 		s.fYawDamping        = 0.86f;
-		s.fVelAlignRate      = 0.044f;
-		s.fInducedDrag       = 0.0070f;
-		s.fClimbPenalty      = 0.0020f;
+		s.fVelAlignRate      = 0.040f;  // Signature Flanker ~28 deg nose pointing
+		s.fInducedDrag       = 0.0054f;
+		s.fClimbPenalty      = 0.0018f;
 
 		s.bIndependentMissiles = true;
 		s.aPylonOffsets[0]   = CVector(-3.47f, -2.36f, -0.44f);
 		s.aPylonOffsets[1]   = CVector( 3.48f, -2.50f, -0.44f);
+		s.nGunFireIntervalMs = 45;      // 30mm GSh-30-1 heavy cannon
+		s.fGunRange          = 330.0f;
+		s.fGunDamage         = 215.0f;
+		s.nGunMaxAmmo        = 240;
+		s.nGunReloadMs       = 14000;
 		s.vecGunOffset       = CVector(0.58f, 5.78f, 0.25f);
 
 		s.nExhaustNozzles    = 2;
@@ -718,7 +723,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fExhaustRadius     = 0.42f;
 		s.fCruiseFlameLen    = 0.85f;
 		s.fAbFlameLen        = 4.60f;
-		s.fVfxMaxSpeed       = 2.46f;
+		s.fVfxMaxSpeed       = 2.60f;
 		s.fCamSpeedPullback  = 2.40f;
 	}
 
@@ -733,28 +738,34 @@ PopulateBuiltinAircraftSpecs(void)
 #else
 		s.nModelId           = -1;
 #endif
-		s.fGroundThrust      = 0.0064f; // Snappy twin RD-33 scramble thrust
-		s.fRotateSpeed       = 0.50f;   // ~90 km/h
-		s.fTakeoffSpeed      = 0.82f;   // ~148 km/h
+		s.fGroundThrust      = 0.0066f; // Fastest short-field twin RD-33 scramble thrust
+		s.fRotateSpeed       = 0.48f;   // ~86 km/h
+		s.fTakeoffSpeed      = 0.80f;   // ~144 km/h
 		s.fLowSpeedSteerDeg  = 35.0f;
 
-		s.fMaxAirSpeed       = 2.35f;   // ~423 km/h agile frontline interceptor top speed
-		s.fThrustAccel       = 0.0112f; // Twin RD-33 punchy mid-band acceleration
-		s.fCruiseSpeed       = 0.84f;   // ~151 km/h responsive cornering
-		s.fStallSpeed        = 0.53f;   // ~95 km/h forgiving LERX low-speed handling
-		s.fRollRate          = 0.033f;  // ~95 deg/s compact-span dogfighter roll
-		s.fPitchRate         = 0.0190f; // ~54.5 deg/s crisp high-alpha LERX pitch bite
+		s.fMaxAirSpeed       = 2.52f;   // ~454 km/h Mach 2.25 frontline interceptor speed
+		s.fThrustAccel       = 0.0124f; // Punchiest twin RD-33 acceleration & vertical climb
+		s.fCruiseSpeed       = 0.85f;   // ~153 km/h responsive cornering
+		s.fStallSpeed        = 0.54f;   // ~97 km/h forgiving LERX low-speed handling
+		s.fRollRate          = 0.034f;  // ~97.4 deg/s nimble compact-span roll
+		s.fPitchRate         = 0.0182f; // ~52.1 deg/s agile cornering pitch
 		s.fYawRate           = 0.0046f; // ~13.2 deg/s twin-fin rudder authority
 		s.fRollDamping       = 0.84f;
 		s.fPitchDamping      = 0.81f;
 		s.fYawDamping        = 0.85f;
-		s.fVelAlignRate      = 0.046f;
-		s.fInducedDrag       = 0.0066f;
-		s.fClimbPenalty      = 0.0019f;
+		s.fVelAlignRate      = 0.047f;
+		s.fInducedDrag       = 0.0049f;
+		s.fClimbPenalty      = 0.0018f;
+		s.fIdleThrottle      = 0.15f;   // ~175.7 km/h level idle cruise
 
 		s.bIndependentMissiles = true;
 		s.aPylonOffsets[0]   = CVector(-3.52f, -2.35f, -0.86f);
 		s.aPylonOffsets[1]   = CVector( 3.52f, -2.29f, -0.91f);
+		s.nGunFireIntervalMs = 45;      // 30mm GSh-30-1 heavy cannon
+		s.fGunRange          = 330.0f;
+		s.fGunDamage         = 215.0f;
+		s.nGunMaxAmmo        = 180;
+		s.nGunReloadMs       = 13000;
 		s.vecGunOffset       = CVector(-0.68f, 4.05f, -0.12f); // Port LERX leading-edge 30mm GSh-30-1 cannon
 
 		s.nExhaustNozzles    = 2;
@@ -763,7 +774,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fExhaustRadius     = 0.39f;
 		s.fCruiseFlameLen    = 0.72f;
 		s.fAbFlameLen        = 3.85f;
-		s.fVfxMaxSpeed       = 2.35f;
+		s.fVfxMaxSpeed       = 2.52f;
 		s.fCamSpeedPullback  = 2.25f;
 	}
 }
@@ -1360,6 +1371,15 @@ CVehicle::RestoreAceRuntimeAfterReplay(void)
 #endif
 
 static void
+UpdateAceControlSurfaceSmooth(CAceRuntimeSlot *pSlot, float dt, float rollInput, float pitchCmd, float yawTarget)
+{
+	float fCtrlAlpha = 1.0f - Pow(0.70f, dt);
+	pSlot->fCtrlRoll  = Clamp(pSlot->fCtrlRoll  + (rollInput - pSlot->fCtrlRoll)  * fCtrlAlpha, -1.0f, 1.0f);
+	pSlot->fCtrlPitch = Clamp(pSlot->fCtrlPitch + (pitchCmd  - pSlot->fCtrlPitch) * fCtrlAlpha, -1.0f, 1.0f);
+	pSlot->fCtrlYaw   = Clamp(pSlot->fCtrlYaw   + (yawTarget - pSlot->fCtrlYaw)   * fCtrlAlpha, -1.0f, 1.0f);
+}
+
+static void
 AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 {
 	if(pVeh->GetStatus() != STATUS_PLAYER && pVeh->GetStatus() != STATUS_PLAYER_REMOTE)
@@ -1448,11 +1468,8 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 	float fThrustAccel = spec->fThrustAccel;
 
 	if(bOnSurface){
-		float fCtrlAlpha = 1.0f - Pow(0.70f, dt);
 		float fYawSurfaceTarget = Clamp(fYawInput + 0.55f * fRollInput, -1.0f, 1.0f);
-		pSlot->fCtrlRoll  = Clamp(pSlot->fCtrlRoll  + (fRollInput        - pSlot->fCtrlRoll)  * fCtrlAlpha, -1.0f, 1.0f);
-		pSlot->fCtrlPitch = Clamp(pSlot->fCtrlPitch + (fPitchCmd         - pSlot->fCtrlPitch) * fCtrlAlpha, -1.0f, 1.0f);
-		pSlot->fCtrlYaw   = Clamp(pSlot->fCtrlYaw   + (fYawSurfaceTarget - pSlot->fCtrlYaw)   * fCtrlAlpha, -1.0f, 1.0f);
+		UpdateAceControlSurfaceSmooth(pSlot, dt, fRollInput, fPitchCmd, fYawSurfaceTarget);
 
 		if(fThrottleInput > 0.01f)
 			fAceThrottle = Min(1.0f, fAceThrottle + spec->fGroundSpoolRate * fThrottleInput * dt);
@@ -1516,10 +1533,7 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 		return;
 	}
 
-	float fCtrlAlpha = 1.0f - Pow(0.70f, dt);
-	pSlot->fCtrlRoll  = Clamp(pSlot->fCtrlRoll  + (fRollInput - pSlot->fCtrlRoll)  * fCtrlAlpha, -1.0f, 1.0f);
-	pSlot->fCtrlPitch = Clamp(pSlot->fCtrlPitch + (fPitchCmd  - pSlot->fCtrlPitch) * fCtrlAlpha, -1.0f, 1.0f);
-	pSlot->fCtrlYaw   = Clamp(pSlot->fCtrlYaw   + (fYawInput  - pSlot->fCtrlYaw)   * fCtrlAlpha, -1.0f, 1.0f);
+	UpdateAceControlSurfaceSmooth(pSlot, dt, fRollInput, fPitchCmd, fYawInput);
 
 	// 3. Airborne Throttle Spool, Thrust & Pure Quadratic Aerodynamic Drag
 	if(fThrottleInput > 0.01f)
@@ -1536,10 +1550,13 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 	}
 
 	float fSpeed = pVeh->m_vecMoveSpeed.Magnitude();
+	float fStallSpeed = spec->fStallSpeed;
+	float fCruiseSpeed = Max(spec->fCruiseSpeed, fStallSpeed + 0.05f);
+	float fPreControlAuth = Clamp(fSpeed / fCruiseSpeed, 0.25f, 1.0f);
 	float fThrustForce = fThrustAccel * fAceThrottle;
 	float fBaseDrag = (fThrustAccel / SQR(fMaxAirSpeed)) * SQR(fSpeed);
 	float fAirbrakeDrag = (spec->fAirbrakeQuad * SQR(fSpeed) + spec->fAirbrakeBase) * fAirbrakeDeploy;
-	float fInducedDrag = spec->fInducedDrag * Abs(fPitchCmd) * SQR(fSpeed);
+	float fInducedDrag = spec->fInducedDrag * Abs(fPitchCmd) * fPreControlAuth * SQR(fSpeed);
 	float fClimbDrag = (vecFwd.z > 0.0f) ? (spec->fClimbPenalty * vecFwd.z) : 0.0f;
 
 	pVeh->m_vecMoveSpeed += vecFwd * (fThrustForce * dt);
@@ -1553,8 +1570,6 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 
 	// 4. Dynamic Aerodynamic Lift, Bank Drop (cos(Roll)), Stall & Ceiling
 	fSpeed = pVeh->m_vecMoveSpeed.Magnitude();
-	float fStallSpeed = spec->fStallSpeed;
-	float fCruiseSpeed = Max(spec->fCruiseSpeed, fStallSpeed + 0.05f);
 	float fLiftFactor;
 	if(fSpeed >= fCruiseSpeed){
 		fLiftFactor = 1.0f;
@@ -1578,9 +1593,14 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 			pVeh->m_vecMoveSpeed.z *= Pow(0.92f, dt);
 	}
 
-	// Lift acts along local GetUp(): cancels gravity when level, drops by cos(Roll) in banked turns
-	if(pVeh->GetUp().z > 0.0f)
+	// Lift acts along local GetUp(): cancels gravity when level; fighters retain partial inverted lift past 90 deg bank
+	float upZ = pVeh->GetUp().z;
+	if(upZ > 0.0f){
 		pVeh->m_vecMoveSpeed += pVeh->GetUp() * (GRAVITY * fLiftFactor * dt);
+	}else if(spec->bIsJet){
+		float invScale = Clamp(-upZ, 0.0f, 1.0f) * 0.45f;
+		pVeh->m_vecMoveSpeed += CVector(0.0f, 0.0f, GRAVITY * fLiftFactor * invScale * dt);
+	}
 
 	// 5. Velocity Vector Alignment toward GetForward() (per-aircraft AoA turn responsiveness)
 	float fPostSpeed = pVeh->m_vecMoveSpeed.Magnitude();

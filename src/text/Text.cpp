@@ -132,7 +132,7 @@ CText::Get(const char *key)
 #else
 		outstr = mission_keyArray.Search(key, &result);
 #endif
-	if (!result && key && strcmp(key, "F18") == 0) {
+	if (!result && key && (strcmp(key, "F18") == 0 || strcmp(key, "SU27") == 0 || strcmp(key, "MIG29") == 0)) {
 		// Match loaded GXT language (e.g. Chinese patch vs English) without non-ASCII source comments.
 		bool bUseChinese = false;
 		uint8 bFoundFighter = 0;
@@ -143,31 +143,21 @@ CText::Get(const char *key)
 #endif
 		if (bFoundFighter && fighterStr) {
 			for (int32 i = 0; fighterStr[i] != 0; i++) {
-				if (fighterStr[i] >= 0x4E00) {
+				if (fighterStr[i] >= 0x4E00 && fighterStr[i] <= 0x9FFF) {
 					bUseChinese = true;
 					break;
 				}
 			}
 		}
-		static wchar s_f18NameZh[] = { 'F', '-', '1', '8', ' ', 0x5927, 0x9EC4, 0x8702, 0 }; // "F-18 Hornet" (Chinese UTF-16)
-		static wchar s_f18NameEn[] = { 'F', '-', '1', '8', ' ', 'H', 'o', 'r', 'n', 'e', 't', 0 };
-		return bUseChinese ? s_f18NameZh : s_f18NameEn;
-	}
-	if (!result && key && strcmp(key, "MIG29") == 0) {
-		bool bUseChinese = false;
-		uint8 bFoundFighter = 0;
-#if defined (FIX_BUGS) || defined(FIX_BUGS_64)
-		wchar *fighterStr = keyArray.Search("FIGHTER", data.chars, &bFoundFighter);
-#else
-		wchar *fighterStr = keyArray.Search("FIGHTER", &bFoundFighter);
-#endif
-		if (bFoundFighter && fighterStr) {
-			for (int32 i = 0; fighterStr[i] != 0; i++) {
-				if (fighterStr[i] >= 0x4E00) {
-					bUseChinese = true;
-					break;
-				}
-			}
+		if (strcmp(key, "F18") == 0) {
+			static wchar s_f18NameZh[] = { 'F', '-', '1', '8', ' ', 0x5927, 0x9EC4, 0x8702, 0 }; // "F-18 Hornet" (Chinese UTF-16)
+			static wchar s_f18NameEn[] = { 'F', '-', '1', '8', ' ', 'H', 'o', 'r', 'n', 'e', 't', 0 };
+			return bUseChinese ? s_f18NameZh : s_f18NameEn;
+		}
+		if (strcmp(key, "SU27") == 0) {
+			static wchar s_su27NameZh[] = { 'S', 'u', '-', '2', '7', ' ', 0x4FA7, 0x536B, 0 }; // "Su-27 Flanker" (Chinese UTF-16)
+			static wchar s_su27NameEn[] = { 'S', 'u', '-', '2', '7', ' ', 'F', 'l', 'a', 'n', 'k', 'e', 'r', 0 };
+			return bUseChinese ? s_su27NameZh : s_su27NameEn;
 		}
 		static wchar s_mig29NameZh[] = { 'M', 'i', 'G', '-', '2', '9', ' ', 0x652F, 0x70B9, 0 }; // "MiG-29 Fulcrum" (Chinese UTF-16)
 		static wchar s_mig29NameEn[] = { 'M', 'i', 'G', '-', '2', '9', ' ', 'F', 'u', 'l', 'c', 'r', 'u', 'm', 0 };

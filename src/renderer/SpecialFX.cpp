@@ -4821,9 +4821,12 @@ CWingtipVortices::Update(void)
 		s_fSmoothWingG       = 1.0f;
 		s_bWasEmittingVortex = false;
 	} else {
-		CVector properAccel = (velMps - s_vecPrevJetVelMps) * (1.0f / dtSec) + CVector(0.0f, 0.0f, 9.81f);
+		const float gameGravMps2 = GRAVITY * 2500.0f; // 20.0 m/s^2 in GTA VC physics
+		CVector properAccel = (velMps - s_vecPrevJetVelMps) * (1.0f / dtSec) + CVector(0.0f, 0.0f, gameGravMps2);
 		float rawWingG = Abs(DotProduct(properAccel, pVeh->GetUp())) / 9.81f;
-		rawWingG = Clamp(rawWingG, 0.0f, 12.0f);
+		// Normalize 1G level-flight baseline (20.0 / 9.81 -> 1.0G) while keeping real centripetal G scale
+		float gravBias = (gameGravMps2 / 9.81f - 1.0f) * Abs(pVeh->GetUp().z);
+		rawWingG = Clamp(rawWingG - gravBias, 0.0f, 12.0f);
 		float gLerp = 1.0f - expf(-dtSec * 14.0f);
 		s_fSmoothWingG += (rawWingG - s_fSmoothWingG) * gLerp;
 		s_vecPrevJetVelMps = velMps;

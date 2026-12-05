@@ -766,6 +766,12 @@ DebugMenuEntry *carCol2;
 void
 SpawnCar(int id)
 {
+	if(id < 0 || id >= MODELINFOSIZE)
+		return;
+	CBaseModelInfo *pMi = CModelInfo::GetModelInfo(id);
+	if(!pMi || pMi->GetModelType() != MITYPE_VEHICLE)
+		return;
+
 	CVector playerpos;
 	CStreaming::RequestModel(id, 0);
 	CStreaming::LoadAllRequestedModels(false);

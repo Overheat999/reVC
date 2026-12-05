@@ -279,9 +279,25 @@ CVehicleModelInfo::ConvertAnimFileIndex(void)
 	}
 }
 
+static RwFrame*
+HasHierarchyIdInSubtreeCB(RwFrame *frame, void *data)
+{
+	if(CVisibilityPlugins::GetFrameHierarchyId(frame) != 0)
+		*(bool*)data = true;
+	else
+		RwFrameForAllChildren(frame, HasHierarchyIdInSubtreeCB, data);
+	return frame;
+}
+
 RwFrame*
 CVehicleModelInfo::CollapseFramesCB(RwFrame *frame, void *data)
 {
+	if(CVisibilityPlugins::GetFrameHierarchyId(frame) != 0)
+		return frame;
+	bool hasHierDescendant = false;
+	RwFrameForAllChildren(frame, HasHierarchyIdInSubtreeCB, &hasHierDescendant);
+	if(hasHierDescendant)
+		return frame;
 	RwFrameForAllChildren(frame, CollapseFramesCB, data);
 	RwFrameForAllObjects(frame, MoveObjectsCB, data);
 	RwFrameDestroy(frame);

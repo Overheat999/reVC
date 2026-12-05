@@ -1248,10 +1248,8 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 	params.m_pTransmission = veh->pHandling != nil ? &veh->pHandling->Transmission : nil;
 	params.m_nIndex = veh->IsJetAircraft()
 		? (MI_INFERNUS - MI_FIRST_VEHICLE) : (veh->m_modelIndex - MI_FIRST_VEHICLE);
-#ifdef ACE_COMBAT_FLIGHT_MODEL
-	if (CVehicle::GetAircraftSpec(veh) != nil && params.m_nIndex >= (MI_LAST_VEHICLE - MI_FIRST_VEHICLE))
+	if (params.m_nIndex < 0 || params.m_nIndex > (MI_LAST_VEHICLE - MI_FIRST_VEHICLE) || params.m_nIndex >= (int32)ARRAY_SIZE(aVehicleSettings))
 		params.m_nIndex = MI_INFERNUS - MI_FIRST_VEHICLE;
-#endif
 	if (veh->GetStatus() == STATUS_SIMPLE)
 		params.m_fVelocityChange = veh->AutoPilot.m_fMaxTrafficSpeed * 0.02f;
 	else
@@ -1294,6 +1292,9 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 						ProcessVehicleEngine(params);
 						ProcessEngineDamage(params);
 #endif
+					} else if (veh->IsJetAircraft()) {
+						ProcessVehicleEngine(params);
+						ProcessEngineDamage(params);
 					} else {
 						ProcessCarHeli(params);
 						if (((CAutomobile*)veh)->m_nWheelsOnGround > 0 && ProcessVehicleRoadNoise(params)) {
@@ -1420,7 +1421,8 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 	hunterBool = FALSE;
 	isPropPlane = (params.m_pVehicle->GetModelIndex() == MI_SKIMMER) ||
 		(params.m_VehicleType == VEHICLE_TYPE_CAR &&
-		 params.m_pVehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_PLANE);
+		 params.m_pVehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_PLANE &&
+		 !params.m_pVehicle->IsJetAircraft());
 
 	static uint32 freqFrontPrev = 14287;
 	static uint32 freqPropellerPrev = 7143;
@@ -1445,11 +1447,15 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 			if (boat->GetStatus() == STATUS_WRECKED) {
 				propellerSpeed = 0.0f;
 			} else if (boat->GetStatus() == STATUS_PLAYER || boat->GetStatus() == STATUS_PLAYER_REMOTE) {
-				float airspeed = params.m_pVehicle->m_vecMoveSpeed.Magnitude();
 				float throttle = CVehicle::GetAceCombatThrottle(params.m_pVehicle);
-				propellerSpeed = Clamp(0.45f + Max(throttle * 0.55f, airspeed * 0.80f), 0.0f, 1.0f);
-				if (accelerateState > 0)
-					propellerSpeed = Max(propellerSpeed, 0.72f);
+				if (!boat->bEngineOn && throttle <= 0.01f && accelerateState == 0) {
+					propellerSpeed = 0.0f;
+				} else {
+					float airspeed = params.m_pVehicle->m_vecMoveSpeed.Magnitude();
+					propellerSpeed = Clamp(0.45f + Max(throttle * 0.55f, airspeed * 0.80f), 0.0f, 1.0f);
+					if (accelerateState > 0)
+						propellerSpeed = Max(propellerSpeed, 0.72f);
+				}
 			} else {
 				propellerSpeed = boat->m_fMovingSpeed * 50.0f / 11.0f;
 			}
@@ -1462,7 +1468,11 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 				propellerSpeed = 0.0f;
 			} else {
 				float airspeed = params.m_pVehicle->m_vecMoveSpeed.Magnitude();
+#ifdef ACE_COMBAT_FLIGHT_MODEL
 				float throttle = CVehicle::GetAceCombatThrottle(params.m_pVehicle);
+#else
+				float throttle = Max(0.0f, params.m_pVehicle->m_fGasPedal);
+#endif
 				propellerSpeed = Clamp(0.45f + Max(throttle * 0.55f, airspeed * 0.80f), 0.0f, 1.0f);
 				if (accelerateState > 0)
 					propellerSpeed = Max(propellerSpeed, 0.72f);
@@ -1521,7 +1531,7 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 		}
 	
 		CVector backPropellerPos;
-		if (automobile != nil)
+		if (automobile != nil && !isPropPlane)
 			automobile->GetComponentWorldPosition(CAR_BOOT, backPropellerPos);
 		else if (params.m_VehicleType == VEHICLE_TYPE_HELI) 
 #ifdef FIX_BUGS
@@ -1546,7 +1556,7 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 
 			//sound from front of helicopter
 			Vol = (1.0f - cameraAngle) * volumeModifier * MAX_VOLUME;
-			if (!isPropPlane) {
+			if (isPropPlane) {
 				if (accelerateState > 0 || brakeState > 0)
 					m_sQueueSample.m_nFrequency = 18000 + Min(1.0f, freqModifier * (Max(accelerateState, brakeState) / 255.0f)) * 2204;
 				else
@@ -1622,7 +1632,7 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 			Vol = ((cameraAngle + 1.0f) * volumeModifier * MAX_VOLUME) / 2.0f;
 			if (isPropPlane) {
 				if (accelerateState > 0 || brakeState > 0)
-					m_sQueueSample.m_nFrequency = 9000 + Min(1.0f, (Max(accelerateState, brakeState) / 255) * freqModifier) * 1102;
+					m_sQueueSample.m_nFrequency = 9000 + Min(1.0f, (Max(accelerateState, brakeState) / 255.0f) * freqModifier) * 1102;
 				else
 					m_sQueueSample.m_nFrequency = 7143 + Min(1.0f, freqModifier) * 1857;
 

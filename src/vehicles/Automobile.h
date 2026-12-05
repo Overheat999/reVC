@@ -170,6 +170,7 @@ public:
 	static const uint32 nSaveStructSize;
 
 	static void SetAllTaxiLights(bool set);
+	static void HideFrameHierarchyAtomics(RwFrame *frame);
 };
 
 extern CVector vecHunterGunPos;

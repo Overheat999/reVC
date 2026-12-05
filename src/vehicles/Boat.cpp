@@ -812,7 +812,8 @@ CBoat::ProcessControl(void)
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 			float throttle = CVehicle::GetAceCombatThrottle(this);
 			float airspeed = m_vecMoveSpeed.Magnitude();
-			float targetPropSpeed = (GetStatus() != STATUS_WRECKED)
+			bool bSkimmerEngineActive = (bEngineOn || throttle > 0.01f);
+			float targetPropSpeed = bSkimmerEngineActive
 				? Clamp(0.14f + Max(throttle * 0.28f, airspeed * 0.24f), 0.14f, 0.45f)
 				: 0.0f;
 			m_fMovingSpeed += (targetPropSpeed - m_fMovingSpeed) * Min(1.0f, 0.06f * CTimer::GetTimeStep());
@@ -827,7 +828,7 @@ CBoat::ProcessControl(void)
 			ProcessPlayerAircraftFlares(pBoatSpec);
 #endif
 #ifdef AERIAL_TARGETS_EXPANDED
-			if(GetStatus() == STATUS_PLAYER && !bIsInWater && !bBoatInWater)
+			if(GetStatus() == STATUS_PLAYER && !bIsInWater && !bBoatInWater && !onLand)
 				CPlane::TestFighterCollision(this);
 #endif
 		}else{
@@ -1053,7 +1054,7 @@ CBoat::PreRender(void)
 			float pitchCtrl = 0.0f;
 			if(bManagedAi){
 				pitchCtrl = -Clamp(GetForward().z * 0.6f, -0.45f, 0.45f) / DEGTORAD(22.0f);
-			}else{
+			}else if(GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE){
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 				CVehicle::GetAceControlDeflections(this, &rollCtrl, &pitchCtrl, &yawCtrl);
 #else

@@ -143,14 +143,23 @@ IsHangarEntryUnlocked(int32 idx)
 	return (e.unlockBit < 32) && ((s_hangarUnlockedMask & (1u << e.unlockBit)) != 0);
 }
 
+static bool
+IsHangarVehicleModelValid(int32 modelId)
+{
+	if (modelId < 0 || modelId >= MODELINFOSIZE)
+		return false;
+	CBaseModelInfo *pInfo = CModelInfo::GetModelInfo(modelId);
+	return (pInfo != nil && pInfo->GetModelType() == MITYPE_VEHICLE);
+}
+
 static int32
 GetValidSelectedHangarModel()
 {
 	int32 idx = FindHangarAircraftIndex(s_hangarSelectedModel);
-	if (idx >= 0 && IsHangarEntryUnlocked(idx))
+	if (idx >= 0 && IsHangarEntryUnlocked(idx) && IsHangarVehicleModelValid(s_hangarSelectedModel))
 		return s_hangarSelectedModel;
 	for (int32 i = 0; i < NUM_HANGAR_AIRCRAFT; i++) {
-		if (IsHangarEntryUnlocked(i))
+		if (IsHangarEntryUnlocked(i) && IsHangarVehicleModelValid(s_aHangarAircraft[i].modelId))
 			return s_aHangarAircraft[i].modelId;
 	}
 	return MI_F18;
@@ -263,14 +272,31 @@ bool
 CPickups::SetSelectedHangarAircraft(int32 modelId, bool spawnNow)
 {
 	int32 idx = FindHangarAircraftIndex(modelId);
-	if (idx < 0 || !IsHangarEntryUnlocked(idx))
+	if (idx < 0 || !IsHangarEntryUnlocked(idx) || !IsHangarVehicleModelValid(modelId))
 		return false;
-	s_hangarSelectedModel = modelId;
-	if (IsAirportSafehouseOwned()) {
+
+	if (spawnNow && IsAirportSafehouseOwned()) {
+		if (!CStreaming::HasModelLoaded(modelId)) {
+			CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY);
+			CStreaming::LoadAllRequestedModels(false);
+		}
+		if (!CStreaming::HasModelLoaded(modelId))
+			return false;
+
+		int32 prevModel = s_hangarSelectedModel;
+		s_hangarSelectedModel = modelId;
 		int32 genIdx = EnsureAirportHangarCarGen(true);
-		if (spawnNow)
-			return (genIdx >= 0 && CTheCarGenerators::SpawnOrReplaceAtCarGenerator(genIdx) != nil);
+		if (genIdx < 0 || CTheCarGenerators::SpawnOrReplaceAtCarGenerator(genIdx) == nil) {
+			s_hangarSelectedModel = prevModel;
+			EnsureAirportHangarCarGen(true);
+			return false;
+		}
+		return true;
 	}
+
+	s_hangarSelectedModel = modelId;
+	if (IsAirportSafehouseOwned())
+		EnsureAirportHangarCarGen(true);
 	return true;
 }
 

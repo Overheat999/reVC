@@ -258,6 +258,12 @@ int32 CTheCarGenerators::CreateCarGenerator(float x, float y, float z, float ang
 #ifdef AIRPORT_SAFEHOUSE
 int32 CTheCarGenerators::EnsureCarGenerator(float x, float y, float z, float angle, int32 mi, bool switchOn)
 {
+	if (mi < 0 || mi >= MODELINFOSIZE)
+		return -1;
+	CBaseModelInfo *pReqInfo = CModelInfo::GetModelInfo(mi);
+	if (!pReqInfo || pReqInfo->GetModelType() != MITYPE_VEHICLE)
+		return -1;
+
 	int32 foundIdx = -1;
 	for (uint32 i = 0; i < NumOfCarGenerators; i++) {
 		CCarGenerator &gen = CarGeneratorArray[i];
@@ -310,20 +316,50 @@ CVehicle *CTheCarGenerators::SpawnOrReplaceAtCarGenerator(int32 genIdx)
 
 	CCarGenerator &gen = CarGeneratorArray[genIdx];
 	int32 mi = gen.m_nModelIndex;
-	if (mi < 0 || !CModelInfo::GetModelInfo(mi))
+	if (mi < 0 || mi >= MODELINFOSIZE)
+		return nil;
+	CBaseModelInfo *pInfo = CModelInfo::GetModelInfo(mi);
+	if (!pInfo || pInfo->GetModelType() != MITYPE_VEHICLE)
 		return nil;
 
-	// 1. Remove tracked old vehicle if unoccupied
-	if (gen.m_nVehicleHandle != -1) {
-		CVehicle *pTracked = CPools::GetVehiclePool()->GetAt(gen.m_nVehicleHandle);
-		if (pTracked && pTracked->pDriver == nil && pTracked != FindPlayerVehicle()) {
-			CWorld::Remove(pTracked);
-			delete pTracked;
+	// 1. Ensure target aircraft model is loaded synchronously BEFORE removing existing bay vehicle
+	if (!CStreaming::HasModelLoaded(mi)) {
+		CStreaming::RequestModel(mi, STREAMFLAGS_DEPENDENCY);
+		CStreaming::LoadAllRequestedModels(false);
+	}
+	if (!CStreaming::HasModelLoaded(mi))
+		return nil;
+
+	// Check whether pool has a free slot OR an existing removable vehicle in/tracked by the bay
+	CVehicle *pTracked = (gen.m_nVehicleHandle != -1) ? CPools::GetVehiclePool()->GetAt(gen.m_nVehicleHandle) : nil;
+	bool bCanDeleteTracked = (pTracked && pTracked->pDriver == nil && pTracked != FindPlayerVehicle());
+	bool bHasStrayRemovable = false;
+	if (!bCanDeleteTracked && CPools::GetVehiclePool()->GetNoOfFreeSpaces() == 0) {
+		int32 poolSz = CPools::GetVehiclePool()->GetSize();
+		for (int32 i = 0; i < poolSz; i++) {
+			CVehicle *pVeh = CPools::GetVehiclePool()->GetSlot(i);
+			if (!pVeh || pVeh == FindPlayerVehicle() || pVeh->pDriver != nil || pVeh->VehicleCreatedBy == MISSION_VEHICLE)
+				continue;
+			float dx = pVeh->GetPosition().x - gen.m_vecPos.x;
+			float dy = pVeh->GetPosition().y - gen.m_vecPos.y;
+			float dz = Abs(pVeh->GetPosition().z - gen.m_vecPos.z);
+			if (dx * dx + dy * dy < 8.5f * 8.5f && dz < 6.0f) {
+				bHasStrayRemovable = true;
+				break;
+			}
 		}
-		gen.m_nVehicleHandle = -1;
+		if (!bHasStrayRemovable)
+			return nil;
 	}
 
-	// 2. Sweep any stray driverless non-mission vehicle left inside the hangar bay (8.5m radius)
+	// 2. Remove tracked old vehicle if unoccupied
+	if (bCanDeleteTracked) {
+		CWorld::Remove(pTracked);
+		delete pTracked;
+	}
+	gen.m_nVehicleHandle = -1;
+
+	// 3. Sweep any stray driverless non-mission vehicle left inside the hangar bay (8.5m radius)
 	int32 poolSz = CPools::GetVehiclePool()->GetSize();
 	for (int32 i = 0; i < poolSz; i++) {
 		CVehicle *pVeh = CPools::GetVehiclePool()->GetSlot(i);
@@ -339,14 +375,6 @@ CVehicle *CTheCarGenerators::SpawnOrReplaceAtCarGenerator(int32 genIdx)
 			delete pVeh;
 		}
 	}
-
-	// 3. Ensure target aircraft model is loaded synchronously
-	if (!CStreaming::HasModelLoaded(mi)) {
-		CStreaming::RequestModel(mi, STREAMFLAGS_DEPENDENCY);
-		CStreaming::LoadAllRequestedModels(false);
-	}
-	if (!CStreaming::HasModelLoaded(mi))
-		return nil;
 
 	if (CPools::GetVehiclePool()->GetNoOfFreeSpaces() == 0)
 		return nil;

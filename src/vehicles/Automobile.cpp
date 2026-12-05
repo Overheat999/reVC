@@ -67,8 +67,8 @@ int g_iLastProcessedModelIndexAutoEnt = 0;
 
 RwObject *GetCurrentAtomicObjectCB(RwObject *object, void *data);
 
-static void
-HideFrameHierarchyAtomics(RwFrame *frame)
+void
+CAutomobile::HideFrameHierarchyAtomics(RwFrame *frame)
 {
 	if(!frame)
 		return;
@@ -2849,6 +2849,8 @@ CAutomobile::PreRender(void)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_DODO);
 	else if (GetModelIndex() == MI_MIG29)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_MIG29);
+	else if (GetModelIndex() == MI_SU27)
+		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_SU27);
 	else if (IsJetAircraft())
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);
 	else if ( GetModelIndex() == MI_RCBARON)
@@ -3080,13 +3082,20 @@ CAutomobile::PreRender(void)
 			if(!node)
 				return;
 			RwFrameForAllObjects(node, [](RwObject *obj, void *data) -> RwObject * {
-				RpAtomicSetFlags((RpAtomic*)obj, (data != nil) ? rpATOMICRENDER : 0);
+				if(RwObjectGetType(obj) == rpATOMIC){
+					RwUInt32 fl = RpAtomicGetFlags((RpAtomic*)obj);
+					RpAtomicSetFlags((RpAtomic*)obj, (data != nil) ? (fl | rpATOMICRENDER) : (fl & ~rpATOMICRENDER));
+				}
 				return obj;
 			}, (void*)(uintptr)(visible ? 1 : 0));
 		};
 		bool bEngineActive = bEngineOn && GetStatus() != STATUS_WRECKED;
 		float fwdSpeed = Max(0.0f, DotProduct(m_vecMoveSpeed, GetForward()));
+#ifdef ACE_COMBAT_FLIGHT_MODEL
 		float throttle = CVehicle::GetAceCombatThrottle(this);
+#else
+		float throttle = Max(0.0f, m_fGasPedal);
+#endif
 		bool bPropSpinning = bEngineActive || fwdSpeed > 0.05f;
 		bool bShowBlurProp = bEngineActive && (throttle > 0.28f || fwdSpeed > 0.18f || (m_nWheelsOnGround == 0 && !bIsInWater));
 		if(bPropSpinning){
@@ -3109,8 +3118,9 @@ CAutomobile::PreRender(void)
 				}
 			}
 			if(m_aCarNodes[CAR_PROP_MOVING]){
-				setNodeVisible(m_aCarNodes[CAR_PROP_MOVING], bShowBlurProp);
-				if(bShowBlurProp){
+				bool showMoving = bShowBlurProp || !m_aCarNodes[CAR_PROP_STATIC];
+				setNodeVisible(m_aCarNodes[CAR_PROP_MOVING], showMoving);
+				if(showMoving){
 					mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_PROP_MOVING]));
 					pos = mat.GetPosition();
 					mat.SetRotateY(-m_fPropellerRotation);
@@ -3128,7 +3138,17 @@ CAutomobile::PreRender(void)
 
 		// Flight control surfaces (ailerons, elevators, rudder)
 		float rollCtrl = 0.0f, pitchCtrl = 0.0f, yawCtrl = 0.0f;
-		CVehicle::GetAceControlDeflections(this, &rollCtrl, &pitchCtrl, &yawCtrl);
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		if(GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE){
+			CVehicle::GetAceControlDeflections(this, &rollCtrl, &pitchCtrl, &yawCtrl);
+		}else{
+			rollCtrl = Clamp(-m_fSteerAngle / DEGTORAD(20.0f), -1.0f, 1.0f);
+			yawCtrl = rollCtrl;
+		}
+#else
+		rollCtrl = Clamp(-m_fSteerAngle / DEGTORAD(20.0f), -1.0f, 1.0f);
+		yawCtrl = rollCtrl;
+#endif
 		if(m_aCarNodes[CAR_AILERON_L]){
 			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_AILERON_L]));
 			pos = mat.GetPosition();
@@ -3272,7 +3292,7 @@ CAutomobile::PreRender(void)
 		}
 
 		// Front left wheel
-		if(m_aCarNodes[CAR_WHEEL_LF]){
+		if(m_aCarNodes[CAR_WHEEL_LF] && GetModelIndex() != MI_DODO){
 		mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_LF]));
 		pos = mat.GetPosition();
 		pos.z = m_aWheelPosition[CARWHEEL_FRONT_LEFT];
@@ -3409,18 +3429,23 @@ CAutomobile::Render(void)
 	}
 
 	if(CVehicle::bWheelsOnlyCheat){
-		if(m_aCarNodes[CAR_WHEEL_RB])
-			RpAtomicRender((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_RB]));
-		if(m_aCarNodes[CAR_WHEEL_LB])
-			RpAtomicRender((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_LB]));
-		if(m_aCarNodes[CAR_WHEEL_RF])
-			RpAtomicRender((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_RF]));
-		if(m_aCarNodes[CAR_WHEEL_LF])
-			RpAtomicRender((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_LF]));
-		if(m_aCarNodes[CAR_WHEEL_RM])
-			RpAtomicRender((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_RM]));
-		if(m_aCarNodes[CAR_WHEEL_LM])
-			RpAtomicRender((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_LM]));
+		struct WheelRenderHelper {
+			static RwObject *ObjCB(RwObject *obj, void *){
+				if(RwObjectGetType(obj) == rpATOMIC && (RpAtomicGetFlags((RpAtomic*)obj) & rpATOMICRENDER))
+					RpAtomicRender((RpAtomic*)obj);
+				return obj;
+			}
+			static RwFrame *FrameCB(RwFrame *f, void *){
+				RwFrameForAllObjects(f, ObjCB, nil);
+				RwFrameForAllChildren(f, FrameCB, nil);
+				return f;
+			}
+		};
+		static const int32 wheelNodes[] = { CAR_WHEEL_RB, CAR_WHEEL_LB, CAR_WHEEL_RF, CAR_WHEEL_LF, CAR_WHEEL_RM, CAR_WHEEL_LM };
+		for(int32 wi = 0; wi < ARRAY_SIZE(wheelNodes); wi++){
+			if(m_aCarNodes[wheelNodes[wi]])
+				WheelRenderHelper::FrameCB(m_aCarNodes[wheelNodes[wi]], nil);
+		}
 	}else
 		CEntity::Render();
 }
@@ -5285,7 +5310,7 @@ CAutomobile::BlowUpCar(CEntity *culprit)
 		SetDoorDamage(CAR_DOOR_RF, DOOR_FRONT_RIGHT);
 		SetDoorDamage(CAR_DOOR_LR, DOOR_REAR_LEFT);
 		SetDoorDamage(CAR_DOOR_RR, DOOR_REAR_RIGHT);
-		if(m_aCarNodes[CAR_WHEEL_LF]){
+		if(m_aCarNodes[CAR_WHEEL_LF] && GetModelIndex() != MI_DODO){
 			SpawnFlyingComponent(CAR_WHEEL_LF, COMPGROUP_WHEEL);
 			atomic = nil;
 			RwFrameForAllObjects(m_aCarNodes[CAR_WHEEL_LF], GetCurrentAtomicObjectCB, &atomic);

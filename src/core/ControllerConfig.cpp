@@ -828,6 +828,7 @@ void CControllerConfigManager::AffectControllerStateOn_ButtonDown_Driving(int32 
 	}
 	
 	bool isDodo = false;
+#ifndef ACE_COMBAT_FLIGHT_MODEL
 	if (FindPlayerVehicle() && (FindPlayerVehicle()->IsVehicle() && (
 		FindPlayerVehicle()->GetModelIndex() == MI_DODO
 #ifdef FIX_BUGS
@@ -837,6 +838,7 @@ void CControllerConfigManager::AffectControllerStateOn_ButtonDown_Driving(int32 
 	{
 		isDodo = true;
 	}
+#endif
 
 	
 	if (button == GetControllerKeyAssociatedWithAction(VEHICLE_TURRETUP, type))

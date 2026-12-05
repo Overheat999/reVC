@@ -1506,21 +1506,7 @@ void CReplay::RestoreStuffFromMem(void)
 		if (vehicle->IsCar()) {
 			CAutomobile* car = (CAutomobile*)vehicle;
 			if (mi == MI_DODO) {
-				if (car->m_aCarNodes[CAR_WHEEL_LF]) {
-					struct Helper {
-						static RwObject *ObjCB(RwObject *obj, void *) {
-							if (RwObjectGetType(obj) == rpATOMIC)
-								RpAtomicSetFlags((RpAtomic*)obj, 0);
-							return obj;
-						}
-						static RwFrame *FrameCB(RwFrame *f, void *) {
-							RwFrameForAllObjects(f, ObjCB, nil);
-							RwFrameForAllChildren(f, FrameCB, nil);
-							return f;
-						}
-					};
-					Helper::FrameCB(car->m_aCarNodes[CAR_WHEEL_LF], nil);
-				}
+				CAutomobile::HideFrameHierarchyAtomics(car->m_aCarNodes[CAR_WHEEL_LF]);
 			}
 			else if (mi == MI_HUNTER) {
 				RpAtomicSetFlags((RpAtomic*)GetFirstObject(car->m_aCarNodes[CAR_WHEEL_LB]), 0);
