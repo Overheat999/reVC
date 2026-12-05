@@ -2847,6 +2847,8 @@ CAutomobile::PreRender(void)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_HELI);
 	else if (GetModelIndex() == MI_DODO)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_DODO);
+	else if (GetModelIndex() == MI_MIG29)
+		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_MIG29);
 	else if (IsJetAircraft())
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);
 	else if ( GetModelIndex() == MI_RCBARON)

@@ -1076,6 +1076,7 @@ DebugMenuPopulate(void)
 		DebugMenuAddCmd("Spawn", "Spawn Cessna 152 (Dodo)", [](){ SpawnCar(MI_DODO); });
 		DebugMenuAddCmd("Spawn", "Spawn F-18 Hornet", [](){ SpawnCar(MI_F18); });
 		DebugMenuAddCmd("Spawn", "Spawn Su-27 Flanker", [](){ SpawnCar(MI_SU27); });
+		DebugMenuAddCmd("Spawn", "Spawn MiG-29 Fulcrum", [](){ SpawnCar(MI_MIG29); });
 #endif
 
 		DebugMenuAddVarBool8("Render", "Draw hud", &CHud::m_Wants_To_Draw_Hud, nil);

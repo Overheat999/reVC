@@ -721,6 +721,51 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fVfxMaxSpeed       = 2.46f;
 		s.fCamSpeedPullback  = 2.40f;
 	}
+
+	// 6. MIG29 (MI_MIG29) - Mikoyan MiG-29 Fulcrum Twin-Engine Frontline Fighter (RD-33)
+	{
+		CAircraftSpec &s = s_aAircraftSpecs[s_nNumAircraftSpecs];
+		s = s_aAircraftSpecs[0]; // Start from FIGHTER benchmark
+		s_nNumAircraftSpecs++;
+		strncpy(s.szName, "MIG29", sizeof(s.szName) - 1);
+#ifdef FIGHTER_PLANE
+		s.nModelId           = MI_MIG29;
+#else
+		s.nModelId           = -1;
+#endif
+		s.fGroundThrust      = 0.0064f; // Snappy twin RD-33 scramble thrust
+		s.fRotateSpeed       = 0.50f;   // ~90 km/h
+		s.fTakeoffSpeed      = 0.82f;   // ~148 km/h
+		s.fLowSpeedSteerDeg  = 35.0f;
+
+		s.fMaxAirSpeed       = 2.35f;   // ~423 km/h agile frontline interceptor top speed
+		s.fThrustAccel       = 0.0112f; // Twin RD-33 punchy mid-band acceleration
+		s.fCruiseSpeed       = 0.84f;   // ~151 km/h responsive cornering
+		s.fStallSpeed        = 0.53f;   // ~95 km/h forgiving LERX low-speed handling
+		s.fRollRate          = 0.033f;  // ~95 deg/s compact-span dogfighter roll
+		s.fPitchRate         = 0.0190f; // ~54.5 deg/s crisp high-alpha LERX pitch bite
+		s.fYawRate           = 0.0046f; // ~13.2 deg/s twin-fin rudder authority
+		s.fRollDamping       = 0.84f;
+		s.fPitchDamping      = 0.81f;
+		s.fYawDamping        = 0.85f;
+		s.fVelAlignRate      = 0.046f;
+		s.fInducedDrag       = 0.0066f;
+		s.fClimbPenalty      = 0.0019f;
+
+		s.bIndependentMissiles = true;
+		s.aPylonOffsets[0]   = CVector(-3.52f, -2.35f, -0.86f);
+		s.aPylonOffsets[1]   = CVector( 3.52f, -2.29f, -0.91f);
+		s.vecGunOffset       = CVector(-0.68f, 4.05f, -0.12f); // Port LERX leading-edge 30mm GSh-30-1 cannon
+
+		s.nExhaustNozzles    = 2;
+		s.fExhaustSpacingX   = 0.833f;
+		s.vecExhaustOffset   = CVector(0.010f, -6.58f, -0.792f);
+		s.fExhaustRadius     = 0.39f;
+		s.fCruiseFlameLen    = 0.72f;
+		s.fAbFlameLen        = 3.85f;
+		s.fVfxMaxSpeed       = 2.35f;
+		s.fCamSpeedPullback  = 2.25f;
+	}
 }
 
 static char *
@@ -746,6 +791,8 @@ ResolveAircraftModelIdByName(const char *name)
 		return MI_F18;
 	if(CGeneral::faststricmp(name, "SU27") == 0)
 		return MI_SU27;
+	if(CGeneral::faststricmp(name, "MIG29") == 0)
+		return MI_MIG29;
 #endif
 	if(CGeneral::faststricmp(name, "SKIMMER") == 0)
 		return MI_SKIMMER;
@@ -1603,7 +1650,7 @@ CVehicle::IsJetAircraft(const CVehicle *pVeh)
 #endif
 #ifdef FIGHTER_PLANE
 	int16 mi = pVeh->GetModelIndex();
-	return (mi == MI_FIGHTER || mi == MI_F18 || mi == MI_SU27);
+	return (mi == MI_FIGHTER || mi == MI_F18 || mi == MI_SU27 || mi == MI_MIG29);
 #else
 	return false;
 #endif

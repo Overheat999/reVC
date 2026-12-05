@@ -50,6 +50,7 @@ enum VEH_SHD_TYPE
 	VEH_SHD_TYPE_RCPLANE,
 	VEH_SHD_TYPE_FIGHTER,
 	VEH_SHD_TYPE_DODO,
+	VEH_SHD_TYPE_MIG29,
 };
 
 
@@ -208,6 +209,7 @@ extern RwTexture *gpShadowBikeTex;
 extern RwTexture *gpShadowBaronTex;
 extern RwTexture *gpShadowFighterTex;
 extern RwTexture *gpShadowDodoTex;
+extern RwTexture *gpShadowMig29Tex;
 extern RwTexture *gpShadowExplosionTex;
 extern RwTexture *gpShadowHeadLightsTex;
 extern RwTexture *gpOutline1Tex;
