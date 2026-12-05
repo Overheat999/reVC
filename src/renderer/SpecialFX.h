@@ -390,6 +390,15 @@ public:
 	static bool GetFCSHudInfo(CVehicle *pFighter, eFighterLockState *pOutState,
 		CVector *pOutTargetPos, float *pOutDist, float *pOutProgress, const char **pOutTag = nil);
 	static int32 GetSecondaryRadarTargets(CVehicle *pFighter, CVector *pOutPositions, int32 maxOut);
+	struct CAirRadarContact
+	{
+		CVector pos;
+		bool    bHostile;
+		bool    bPrimaryTarget;
+		eFighterLockState lockState;
+	};
+	static int32 GetAirRadarContacts(CVehicle *pFighter, CAirRadarContact *pOutContacts, int32 maxOut, float maxRange);
+	static int32 GetIncomingRadarMissiles(const CVehicle *pPlayerVeh, CVector *pOutPositions, int32 maxOut);
 	static void Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
 		float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed, CVehicle *pTarget = nil,
 		float overrideMissileSpeed = 0.0f, float overrideTurnRateDegS = 0.0f, float overrideSeekerFovDeg = 0.0f);

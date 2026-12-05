@@ -527,6 +527,38 @@ void CRadar::Draw3dMarkers()
 	}
 }
 
+static bool
+IsAirScopePlaceSprite(int32 sprite)
+{
+	switch (sprite) {
+	case RADAR_SPRITE_BIKERS:
+	case RADAR_SPRITE_BOATYARD:
+	case RADAR_SPRITE_MALIBU_CLUB:
+	case RADAR_SPRITE_CUBANS:
+	case RADAR_SPRITE_FILM:
+	case RADAR_SPRITE_HAITIANS:
+	case RADAR_SPRITE_STRIP:
+	case RADAR_SPRITE_ICE:
+	case RADAR_SPRITE_KCABS:
+	case RADAR_SPRITE_LOVEFIST:
+	case RADAR_SPRITE_PRINTWORKS:
+	case RADAR_SPRITE_SUNYARD:
+	case RADAR_SPRITE_TSHIRT:
+	case RADAR_SPRITE_RADIO_WILDSTYLE:
+	case RADAR_SPRITE_RADIO_FLASH:
+	case RADAR_SPRITE_RADIO_KCHAT:
+	case RADAR_SPRITE_RADIO_FEVER:
+	case RADAR_SPRITE_RADIO_VROCK:
+	case RADAR_SPRITE_RADIO_VCPR:
+	case RADAR_SPRITE_RADIO_ESPANTOSO:
+	case RADAR_SPRITE_RADIO_EMOTION:
+	case RADAR_SPRITE_RADIO_WAVE:
+		return true;
+	default:
+		return false;
+	}
+}
+
 void CRadar::DrawBlips()
 {
 	if (!TheCamera.m_WideScreenOn && CHud::m_Wants_To_Draw_Hud) {
@@ -540,6 +572,11 @@ void CRadar::DrawBlips()
 		RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
 		RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
 		RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)FALSE);
+
+		bool bAirScope = false;
+#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+		bAirScope = IsAceAirRadarActive();
+#endif
 
 		CVector2D out;
 		CVector2D in = CVector2D(0.0f, 0.0f);
@@ -566,7 +603,7 @@ void CRadar::DrawBlips()
 			TransformRadarPointToScreenSpace(out, in);
 			DrawRadarSprite(RADAR_SPRITE_NORTH, out.x, out.y, 255);
 #ifdef EXTENDED_AIRSPACE
-			if (Abs(vec2DRadarOrigin.x) > RADAR_MAX_X || Abs(vec2DRadarOrigin.y) > RADAR_MAX_Y) {
+			if (!bAirScope && (Abs(vec2DRadarOrigin.x) > RADAR_MAX_X || Abs(vec2DRadarOrigin.y) > RADAR_MAX_Y)) {
 				// Pin airport & Ocean Beach / city center beacons on radar rim when over far ocean
 				CVector2D airportPos(-1440.0f, -920.0f);
 				TransformRealWorldPointToRadarSpace(in, airportPos);
@@ -581,9 +618,18 @@ void CRadar::DrawBlips()
 				ShowRadarTrace(out.x, out.y, 2, 255, 210, 64, 220);
 			}
 #endif
+#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+			if (bAirScope) {
+				CVector2D airportPos(-1440.0f, -920.0f);
+				TransformRealWorldPointToRadarSpace(in, airportPos);
+				LimitRadarPoint(in);
+				TransformRadarPointToScreenSpace(out, in);
+				ShowRadarTrace(out.x, out.y, 2, 40, 210, 185, 170);
+			}
+#endif
 		}
 
-		for(int blipId = 0; blipId < NUMRADARBLIPS; blipId++) {
+		if (!bAirScope) for(int blipId = 0; blipId < NUMRADARBLIPS; blipId++) {
 			if (!ms_RadarTrace[blipId].m_bInUse)
 				continue;
 
@@ -609,7 +655,7 @@ void CRadar::DrawBlips()
 		}
 
 		// New in VC: Always draw Hardware/gun/pay'n spray/save blips
-		for(int blipId = 0; blipId < NUMRADARBLIPS; blipId++) {
+		if (!bAirScope) for(int blipId = 0; blipId < NUMRADARBLIPS; blipId++) {
 			if (!ms_RadarTrace[blipId].m_bInUse)
 				continue;
 
@@ -639,6 +685,8 @@ void CRadar::DrawBlips()
 		for(int blipId = 0; blipId < NUMRADARBLIPS; blipId++) {
 			if (!ms_RadarTrace[blipId].m_bInUse)
 				continue;
+			if (bAirScope && IsAirScopePlaceSprite(ms_RadarTrace[blipId].m_eRadarSprite))
+				continue;
 
 			switch (ms_RadarTrace[blipId].m_eBlipType) {
 				case BLIP_CAR:
@@ -657,6 +705,8 @@ void CRadar::DrawBlips()
 		}
 		for (int blipId = 0; blipId < NUMRADARBLIPS; blipId++) {
 			if (!ms_RadarTrace[blipId].m_bInUse)
+				continue;
+			if (bAirScope && IsAirScopePlaceSprite(ms_RadarTrace[blipId].m_eRadarSprite))
 				continue;
 
 			switch (ms_RadarTrace[blipId].m_eBlipType) {
@@ -684,13 +734,183 @@ void CRadar::DrawBlips()
 			TransformRadarPointToScreenSpace(out, in);
 			DrawYouAreHereSprite(out.x, out.y);
 		}
+#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+		if (bAirScope)
+			DrawAceAirRadarContacts();
+#endif
 	}
 }
+
+#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+static void
+DrawRadarLine2D(float x0, float y0, float x1, float y1, float halfW, const CRGBA &col)
+{
+	float dx = x1 - x0;
+	float dy = y1 - y0;
+	float len = Sqrt(dx * dx + dy * dy);
+	if (len < 0.5f)
+		return;
+	float nx = -dy / len * halfW;
+	float ny =  dx / len * halfW;
+	CSprite2d::Draw2DPolygon(
+		x0 - nx, y0 - ny,
+		x0 + nx, y0 + ny,
+		x1 - nx, y1 - ny,
+		x1 + nx, y1 + ny,
+		col);
+}
+
+bool
+CRadar::IsAceAirRadarActive()
+{
+	if (FrontEndMenuManager.m_bMenuMapActive)
+		return false;
+	CVehicle *pVeh = FindPlayerVehicle();
+	if (!pVeh || !CVehicle::IsAirborneAceCombatVehicle(pVeh))
+		return false;
+	const CAircraftSpec *pSpec = CVehicle::GetAircraftSpec(pVeh);
+	return (pSpec != nil && (pSpec->bHasMissiles || pSpec->bHasRwr));
+}
+
+void
+CRadar::DrawAceAirRadarScope()
+{
+	CVector2D center;
+	TransformRadarPointToScreenSpace(center, CVector2D(0.0f, 0.0f));
+	CVector2D edgeR, edgeT;
+	TransformRadarPointToScreenSpace(edgeR, CVector2D(1.0f, 0.0f));
+	TransformRadarPointToScreenSpace(edgeT, CVector2D(0.0f, 1.0f));
+	float radX = Abs(edgeR.x - center.x);
+	float radY = Abs(center.y - edgeT.y);
+
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
+	RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
+
+	const int32 kSegs = 32;
+	const CRGBA bgCol(6, 22, 14, 225);
+	const CRGBA ringOuterCol(45, 190, 105, 130);
+	const CRGBA ringInnerCol(40, 165, 90, 95);
+	for (int32 i = 0; i < kSegs; i++) {
+		float a0 = (float)i * (TWOPI / kSegs);
+		float a1 = (float)(i + 1) * (TWOPI / kSegs);
+		float c0 = Cos(a0), s0 = Sin(a0);
+		float c1 = Cos(a1), s1 = Sin(a1);
+		CSprite2d::Draw2DPolygon(
+			center.x, center.y,
+			center.x, center.y,
+			center.x + c0 * radX, center.y - s0 * radY,
+			center.x + c1 * radX, center.y - s1 * radY,
+			bgCol);
+		DrawRadarLine2D(center.x + c0 * radX * 0.96f, center.y - s0 * radY * 0.96f,
+		                center.x + c1 * radX * 0.96f, center.y - s1 * radY * 0.96f, 0.75f, ringOuterCol);
+		DrawRadarLine2D(center.x + c0 * radX * 0.48f, center.y - s0 * radY * 0.48f,
+		                center.x + c1 * radX * 0.48f, center.y - s1 * radY * 0.48f, 0.65f, ringInnerCol);
+	}
+
+	const CRGBA axisCol(40, 160, 88, 70);
+	DrawRadarLine2D(center.x - radX * 0.95f, center.y, center.x + radX * 0.95f, center.y, 0.6f, axisCol);
+	DrawRadarLine2D(center.x, center.y - radY * 0.95f, center.x, center.y + radY * 0.95f, 0.6f, axisCol);
+
+	CVehicle *pVeh = FindPlayerVehicle();
+	const CAircraftSpec *pSpec = pVeh ? CVehicle::GetAircraftSpec(pVeh) : nil;
+	float coneRad = DEGTORAD((pSpec && pSpec->fLockConeDeg > 2.0f) ? pSpec->fLockConeDeg : 19.0f);
+	const CRGBA coneCol(85, 255, 145, 115);
+	float sx = Sin(coneRad) * radX * 0.95f;
+	float cy = Cos(coneRad) * radY * 0.95f;
+	DrawRadarLine2D(center.x, center.y, center.x - sx, center.y - cy, 0.75f, coneCol);
+	DrawRadarLine2D(center.x, center.y, center.x + sx, center.y - cy, 0.75f, coneCol);
+
+	float sweepAng = (float)(CTimer::GetTimeInMilliseconds() % 2400) * (TWOPI / 2400.0f);
+	const int32 kTrailSteps = 4;
+	for (int32 t = 0; t < kTrailSteps; t++) {
+		float a0 = sweepAng - (float)t * 0.14f;
+		float a1 = sweepAng - (float)(t + 1) * 0.14f;
+		uint8 aAlpha = (uint8)(42 - t * 9);
+		CSprite2d::Draw2DPolygon(
+			center.x, center.y,
+			center.x, center.y,
+			center.x + Sin(a0) * radX * 0.95f, center.y - Cos(a0) * radY * 0.95f,
+			center.x + Sin(a1) * radX * 0.95f, center.y - Cos(a1) * radY * 0.95f,
+			CRGBA(65, 255, 135, aAlpha));
+	}
+	DrawRadarLine2D(center.x, center.y,
+		center.x + Sin(sweepAng) * radX * 0.95f,
+		center.y - Cos(sweepAng) * radY * 0.95f,
+		0.85f, CRGBA(115, 255, 165, 170));
+}
+
+void
+CRadar::DrawAceAirRadarContacts()
+{
+	CVehicle *pVeh = FindPlayerVehicle();
+	if (!pVeh)
+		return;
+	const float playerZ = pVeh->GetPosition().z;
+	const uint32 nowMs = CTimer::GetTimeInMilliseconds();
+
+	CFighterMissiles::CAirRadarContact contacts[24];
+	int32 nContacts = CFighterMissiles::GetAirRadarContacts(pVeh, contacts, 24, 2500.0f);
+	for (int32 i = 0; i < nContacts; i++) {
+		CVector2D in, out;
+		TransformRealWorldPointToRadarSpace(in, CVector2D(contacts[i].pos.x, contacts[i].pos.y));
+		LimitRadarPoint(in);
+		TransformRadarPointToScreenSpace(out, in);
+
+		float dz = contacts[i].pos.z - playerZ;
+		uint8 hMode = (dz > 40.0f) ? BLIP_MODE_TRIANGULAR_UP : ((dz < -40.0f) ? BLIP_MODE_TRIANGULAR_DOWN : BLIP_MODE_SQUARE);
+		uint8 r = contacts[i].bHostile ? 255 : 75;
+		uint8 g = contacts[i].bHostile ? 60  : 255;
+		uint8 b = contacts[i].bHostile ? 55  : 175;
+		ShowRadarTraceWithHeight(out.x, out.y, contacts[i].bPrimaryTarget ? 3 : 2, r, g, b, 245, hMode);
+
+		if (contacts[i].bPrimaryTarget) {
+			bool bLocked = (contacts[i].lockState == FIGHTER_LOCK_LOCKED);
+			bool bBlink = ((nowMs / 140) & 1) != 0;
+			CRGBA boxCol = bLocked
+				? (bBlink ? CRGBA(255, 85, 45, 255) : CRGBA(255, 220, 90, 235))
+				: CRGBA(255, 235, 80, 230);
+			float bx = SCREEN_SCALE_X(5.5f), by = SCREEN_SCALE_Y(5.5f);
+			DrawRadarLine2D(out.x - bx, out.y - by, out.x + bx, out.y - by, 0.8f, boxCol);
+			DrawRadarLine2D(out.x + bx, out.y - by, out.x + bx, out.y + by, 0.8f, boxCol);
+			DrawRadarLine2D(out.x + bx, out.y + by, out.x - bx, out.y + by, 0.8f, boxCol);
+			DrawRadarLine2D(out.x - bx, out.y + by, out.x - bx, out.y - by, 0.8f, boxCol);
+		}
+	}
+
+	CVector mslPos[12];
+	int32 nMsl = CFighterMissiles::GetIncomingRadarMissiles(pVeh, mslPos, 12);
+	bool bFlash = ((nowMs / 85) & 1) != 0;
+	CRGBA mslCol = bFlash ? CRGBA(255, 255, 255, 255) : CRGBA(255, 45, 45, 255);
+	for (int32 i = 0; i < nMsl; i++) {
+		CVector2D in, out;
+		TransformRealWorldPointToRadarSpace(in, CVector2D(mslPos[i].x, mslPos[i].y));
+		LimitRadarPoint(in);
+		TransformRadarPointToScreenSpace(out, in);
+		float s = SCREEN_SCALE_X(3.8f);
+		DrawRadarLine2D(out.x - s, out.y - s, out.x + s, out.y + s, 1.0f, mslCol);
+		DrawRadarLine2D(out.x + s, out.y - s, out.x - s, out.y + s, 1.0f, mslCol);
+	}
+}
+#endif
 
 void CRadar::DrawMap()
 {
 	if (!TheCamera.m_WideScreenOn && CHud::m_Wants_To_Draw_Hud) {
 		CalculateCachedSinCos();
+#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+		if (IsAceAirRadarActive()) {
+			m_radarRange = 2000.0f;
+			vec2DRadarOrigin = CVector2D(FindPlayerCentreOfWorld_NoSniperShift());
+			if (FrontEndMenuManager.m_PrefsRadarMode != 1)
+				DrawAceAirRadarScope();
+			return;
+		}
+#endif
 		if (FindPlayerVehicle()) {
 			float speed = FindPlayerSpeed().Magnitude();
 			if (speed < RADAR_MIN_SPEED)

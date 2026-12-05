@@ -19,6 +19,9 @@
 #include "Vehicle.h"
 #include "World.h"
 #include "ZoneCull.h"
+#ifdef EXTENDED_RENDER_DISTANCE
+#include "ColStore.h"
+#endif
 
 #define DISTANCE_TO_SWITCH_DISTANCE_GOTO 20.0f
 
@@ -73,6 +76,20 @@ void CCarAI::UpdateCarAI(CVehicle* pVehicle)
 		break;
 	case STATUS_SIMPLE:
 	case STATUS_PHYSICS:
+#ifdef EXTENDED_RENDER_DISTANCE
+		if (pVehicle->GetStatus() == STATUS_SIMPLE && pVehicle->bIsLawEnforcer &&
+		    (pVehicle->AutoPilot.m_nCarMission == MISSION_RAMPLAYER_FARAWAY ||
+		     pVehicle->AutoPilot.m_nCarMission == MISSION_RAMPLAYER_CLOSE ||
+		     pVehicle->AutoPilot.m_nCarMission == MISSION_BLOCKPLAYER_FARAWAY ||
+		     pVehicle->AutoPilot.m_nCarMission == MISSION_BLOCKPLAYER_CLOSE) &&
+		    (FindPlayerCoors() - pVehicle->GetPosition()).MagnitudeSqr2D() < SQR(115.0f) &&
+		    CColStore::HasCollisionLoaded(CVector2D(pVehicle->GetPosition()))) {
+			pVehicle->SetStatus(STATUS_PHYSICS);
+			pVehicle->AutoPilot.m_nTempAction = TEMPACT_NONE;
+			pVehicle->AutoPilot.m_nAntiReverseTimer = CTimer::GetTimeInMilliseconds();
+			pVehicle->AutoPilot.m_nTimeTempAction = CTimer::GetTimeInMilliseconds();
+		}
+#endif
 		switch (pVehicle->AutoPilot.m_nCarMission) {
 		case MISSION_RAMPLAYER_FARAWAY:
 			if (FindSwitchDistanceClose(pVehicle) > (FindPlayerCoors() - pVehicle->GetPosition()).Magnitude2D() ||

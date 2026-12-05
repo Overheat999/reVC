@@ -2314,6 +2314,10 @@ UpdateTargetLateralG(const CVector &targetVelMps, const CVector &refDir, float d
 	return smoothLatG;
 }
 
+static int32  s_aCycleOrderRefs[24];
+static int32  s_nCycleOrderCount = 0;
+static uint32 s_nCycleSessionMs  = 0;
+
 void
 CFighterMissiles::ResetFCS(void)
 {
@@ -2324,6 +2328,7 @@ CFighterMissiles::ResetFCS(void)
 	s_fcs.m_vecPrevTargetVel = CVector(0.0f, 0.0f, 0.0f);
 	s_fcs.m_nLastToneMs = 0;
 	s_fcs.m_nLastUpdateFrame = 0;
+	s_nCycleOrderCount = 0;
 }
 
 bool
@@ -2387,37 +2392,85 @@ CFighterMissiles::CycleTarget(CVehicle *pFighter)
 		SetFighterEntityRef(s_fcs.m_pOwnerVeh, pFighter);
 	}
 
-	int32 curIdx = -1;
-	for(int32 k = 0; k < nCands; k++){
-		if(cands[k].pVeh == s_fcs.m_pTarget){
-			curIdx = k;
-			break;
-		}
-	}
-
 	uint32 nowMs = CTimer::GetTimeInMilliseconds();
 	bool bRapidCycling = s_fcs.m_bManualTarget &&
 		(nowMs >= s_fcs.m_nLastCycleMs) &&
 		(nowMs - s_fcs.m_nLastCycleMs < 2000);
 	s_fcs.m_nLastCycleMs = nowMs;
 
-	int32 nextIdx = 0;
-	if(curIdx < 0){
-		nextIdx = 0;
-	}else if(!bRapidCycling && curIdx > 0 && cands[curIdx].dot < 0.35f && cands[0].dot > 0.65f){
-		// Prioritize new threat directly ahead on fresh or post-maneuver lock switch
-		nextIdx = 0;
-	}else{
-		nextIdx = (curIdx + 1) % nCands;
+	bool bUseSnapshot = bRapidCycling && s_nCycleOrderCount > 0 &&
+		nowMs >= s_nCycleSessionMs && (nowMs - s_nCycleSessionMs) < 8000;
+
+	CVehicle *pChosen = nil;
+	float chosenDist = 0.0f;
+
+	if(bUseSnapshot){
+		for(int32 k = 0; k < nCands && s_nCycleOrderCount < 24; k++){
+			int32 ref = CPools::GetVehicleRef(cands[k].pVeh);
+			bool seen = false;
+			for(int32 s = 0; s < s_nCycleOrderCount; s++){
+				if(s_aCycleOrderRefs[s] == ref){
+					seen = true;
+					break;
+				}
+			}
+			if(!seen)
+				s_aCycleOrderRefs[s_nCycleOrderCount++] = ref;
+		}
+
+		int32 curSnapIdx = -1;
+		for(int32 s = 0; s < s_nCycleOrderCount; s++){
+			CVehicle *pSnap = (s_aCycleOrderRefs[s] >= 0) ? CPools::GetVehicle(s_aCycleOrderRefs[s]) : nil;
+			if(pSnap && pSnap == s_fcs.m_pTarget){
+				curSnapIdx = s;
+				break;
+			}
+		}
+		int32 startStep = (curSnapIdx >= 0) ? 1 : 0;
+		for(int32 step = startStep; step < s_nCycleOrderCount; step++){
+			int32 sIdx = (curSnapIdx >= 0) ? ((curSnapIdx + step) % s_nCycleOrderCount) : step;
+			CVehicle *pSnap = (s_aCycleOrderRefs[sIdx] >= 0) ? CPools::GetVehicle(s_aCycleOrderRefs[sIdx]) : nil;
+			if(!pSnap)
+				continue;
+			for(int32 k = 0; k < nCands; k++){
+				if(cands[k].pVeh == pSnap){
+					pChosen = pSnap;
+					chosenDist = cands[k].dist;
+					break;
+				}
+			}
+			if(pChosen)
+				break;
+		}
 	}
 
-	CVehicle *pChosen = cands[nextIdx].pVeh;
+	if(!pChosen){
+		s_nCycleOrderCount = Min(nCands, 24);
+		for(int32 k = 0; k < s_nCycleOrderCount; k++)
+			s_aCycleOrderRefs[k] = CPools::GetVehicleRef(cands[k].pVeh);
+		s_nCycleSessionMs = nowMs;
+
+		int32 curIdx = -1;
+		for(int32 k = 0; k < nCands; k++){
+			if(cands[k].pVeh == s_fcs.m_pTarget){
+				curIdx = k;
+				break;
+			}
+		}
+		int32 nextIdx = 0;
+		// Fresh session still snaps to a threat sitting in the boresight.
+		if(curIdx >= 0 && (bRapidCycling || curIdx == 0 || cands[curIdx].dot >= 0.35f || cands[0].dot <= 0.65f))
+			nextIdx = (curIdx + 1) % nCands;
+		pChosen = cands[nextIdx].pVeh;
+		chosenDist = cands[nextIdx].dist;
+	}
+
 	bool bChanged = (pChosen != s_fcs.m_pTarget);
 	if(bChanged)
 		SwitchFcsTarget(s_fcs, pChosen);
 	s_fcs.m_bManualTarget = true;
 	s_fcs.m_vecTargetPos = pChosen->GetPosition();
-	s_fcs.m_fTargetDist = cands[nextIdx].dist;
+	s_fcs.m_fTargetDist = chosenDist;
 	s_fcs.m_nLastUpdateFrame = CTimer::GetFrameCounter();
 
 	if(bChanged && !CCutsceneMgr::IsRunning() && !CTimer::GetIsUserPaused())
@@ -2682,6 +2735,61 @@ CFighterMissiles::GetSecondaryRadarTargets(CVehicle *pFighter, CVector *pOutPosi
 		if(!TryScoreFcsCandidate(pCand, pFighter, fighterPos, fighterFwd, fDetectRange, dist, dir, dot, score))
 			continue;
 		pOutPositions[count++] = pCand->GetPosition();
+	}
+	return count;
+}
+
+int32
+CFighterMissiles::GetAirRadarContacts(CVehicle *pFighter, CAirRadarContact *pOutContacts, int32 maxOut, float maxRange)
+{
+	if(!pFighter || !pOutContacts || maxOut <= 0)
+		return 0;
+
+	int32 count = 0;
+	CVector fighterPos = pFighter->GetPosition();
+	float maxRangeSq = maxRange * maxRange;
+	CVehicle *pPrimary = nil;
+	if(s_fcs.m_pOwnerVeh == pFighter &&
+	   CTimer::GetFrameCounter() <= s_fcs.m_nLastUpdateFrame + 2 &&
+	   s_fcs.m_eState != FIGHTER_LOCK_NONE)
+		pPrimary = s_fcs.m_pTarget;
+
+	int32 poolSize = CPools::GetVehiclePool()->GetSize();
+	for(int32 i = 0; i < poolSize && count < maxOut; i++){
+		CVehicle *pCand = CPools::GetVehiclePool()->GetSlot(i);
+		if(!pCand || pCand == pFighter || !IsValidAirTarget(pCand))
+			continue;
+		CVector d = pCand->GetPosition() - fighterPos;
+		if(d.MagnitudeSqr2D() > maxRangeSq)
+			continue;
+
+		bool bHostile = false;
+#ifdef AIR_UNIT_MANAGER
+		if(CAirUnitMgr::IsHostileFighter(pCand))
+			bHostile = true;
+#endif
+		if(!bHostile && (pCand->IsHeli() || pCand->GetModelIndex() == MI_POLMAV || pCand->GetModelIndex() == MI_HUNTER))
+			bHostile = true;
+
+		CAirRadarContact &c = pOutContacts[count++];
+		c.pos = pCand->GetPosition();
+		c.bHostile = bHostile;
+		c.bPrimaryTarget = (pCand == pPrimary);
+		c.lockState = c.bPrimaryTarget ? s_fcs.m_eState : FIGHTER_LOCK_NONE;
+	}
+	return count;
+}
+
+int32
+CFighterMissiles::GetIncomingRadarMissiles(const CVehicle *pPlayerVeh, CVector *pOutPositions, int32 maxOut)
+{
+	if(!pPlayerVeh || !pOutPositions || maxOut <= 0)
+		return 0;
+	int32 count = 0;
+	for(int32 i = 0; i < MAX_FIGHTER_MISSILES && count < maxOut; i++){
+		const CFighterMissile &m = aMissiles[i];
+		if(m.m_bActive && m.m_bHoming && !m.m_bDecoyed && m.m_pTarget == pPlayerVeh)
+			pOutPositions[count++] = m.m_pos;
 	}
 	return count;
 }

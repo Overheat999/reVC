@@ -2273,6 +2273,83 @@ LoadPcmWavToALBuffer(const char *path, ALuint *outBuf)
 	return TRUE;
 }
 
+#define JET_ENGINE_BUF_CACHE_CAP 12
+struct JetEngineBufCacheEntry
+{
+	char   path[64];
+	ALuint buf;
+};
+static JetEngineBufCacheEntry s_aJetBufCache[JET_ENGINE_BUF_CACHE_CAP];
+static int32 s_nJetBufCacheCount = 0;
+
+static bool
+IsSharedJetBuffer(ALuint buf)
+{
+	if (buf == AL_NONE)
+		return false;
+	for (int32 i = 0; i < s_nJetBufCacheCount; i++) {
+		if (s_aJetBufCache[i].buf == buf)
+			return true;
+	}
+	return false;
+}
+
+static ALuint
+GetOrLoadSharedJetWavBuffer(const char *path, const char *fallbackPath)
+{
+	const char *tryPaths[2] = {
+		path,
+		(fallbackPath && path && strcmp(path, fallbackPath) != 0) ? fallbackPath : nil
+	};
+	for (int32 p = 0; p < 2; p++) {
+		const char *cur = tryPaths[p];
+		if (!cur || !cur[0])
+			continue;
+		for (int32 i = 0; i < s_nJetBufCacheCount; i++) {
+			if (strcmp(s_aJetBufCache[i].path, cur) == 0 && s_aJetBufCache[i].buf != AL_NONE)
+				return s_aJetBufCache[i].buf;
+		}
+		ALuint buf = AL_NONE;
+		if (LoadPcmWavToALBuffer(cur, &buf) && buf != AL_NONE) {
+			if (s_nJetBufCacheCount < JET_ENGINE_BUF_CACHE_CAP) {
+				memset(s_aJetBufCache[s_nJetBufCacheCount].path, 0, sizeof(s_aJetBufCache[s_nJetBufCacheCount].path));
+				strncpy(s_aJetBufCache[s_nJetBufCacheCount].path, cur, sizeof(s_aJetBufCache[s_nJetBufCacheCount].path) - 1);
+				s_aJetBufCache[s_nJetBufCacheCount].buf = buf;
+				s_nJetBufCacheCount++;
+			}
+			return buf;
+		}
+	}
+	return AL_NONE;
+}
+
+static void
+ReleaseJetSourceKeepSharedBuf(ALuint &src, ALuint &buf)
+{
+	if (src != AL_NONE) {
+		alSourceStop(src);
+		alSourcei(src, AL_BUFFER, 0);
+		alDeleteSources(1, &src);
+		src = AL_NONE;
+	}
+	if (buf != AL_NONE && !IsSharedJetBuffer(buf))
+		alDeleteBuffers(1, &buf);
+	buf = AL_NONE;
+}
+
+static void
+DestroySharedJetBuffers(void)
+{
+	for (int32 i = 0; i < s_nJetBufCacheCount; i++) {
+		if (s_aJetBufCache[i].buf != AL_NONE) {
+			alDeleteBuffers(1, &s_aJetBufCache[i].buf);
+			s_aJetBufCache[i].buf = AL_NONE;
+		}
+		s_aJetBufCache[i].path[0] = '\0';
+	}
+	s_nJetBufCacheCount = 0;
+}
+
 static void DestroyJetEngineAudioSlot(int32 slotIdx, bool resetTriedInit);
 
 static bool8
@@ -2286,19 +2363,15 @@ InitJetEngineAudioSlot(int32 slotIdx)
 	if (!_bSampmanInitialised || !ALDevice || !ALContext)
 		return FALSE;
 
-	if (!LoadPcmWavToALBuffer(s.szCruiseWav, &s.alCruiseBuf)) {
-		if (strcmp(s.szCruiseWav, "audio/jet_cruise.wav") == 0 ||
-		    !LoadPcmWavToALBuffer("audio/jet_cruise.wav", &s.alCruiseBuf)) {
-			DestroyJetEngineAudioSlot(slotIdx, false);
-			return FALSE;
-		}
+	s.alCruiseBuf = GetOrLoadSharedJetWavBuffer(s.szCruiseWav, "audio/jet_cruise.wav");
+	if (s.alCruiseBuf == AL_NONE) {
+		DestroyJetEngineAudioSlot(slotIdx, false);
+		return FALSE;
 	}
-	if (!LoadPcmWavToALBuffer(s.szAbWav, &s.alAbBuf)) {
-		if (strcmp(s.szAbWav, "audio/jet_afterburner.wav") == 0 ||
-		    !LoadPcmWavToALBuffer("audio/jet_afterburner.wav", &s.alAbBuf)) {
-			DestroyJetEngineAudioSlot(slotIdx, false);
-			return FALSE;
-		}
+	s.alAbBuf = GetOrLoadSharedJetWavBuffer(s.szAbWav, "audio/jet_afterburner.wav");
+	if (s.alAbBuf == AL_NONE) {
+		DestroyJetEngineAudioSlot(slotIdx, false);
+		return FALSE;
 	}
 
 	alGetError();
@@ -2362,8 +2435,8 @@ static void
 DestroyJetEngineAudioSlot(int32 slotIdx, bool resetTriedInit)
 {
 	JetEngineAudioSlot &s = GetJetAudioSlot(slotIdx);
-	ReleaseJetAudioPair(s.alCruiseSrc, s.alCruiseBuf);
-	ReleaseJetAudioPair(s.alAbSrc, s.alAbBuf);
+	ReleaseJetSourceKeepSharedBuf(s.alCruiseSrc, s.alCruiseBuf);
+	ReleaseJetSourceKeepSharedBuf(s.alAbSrc, s.alAbBuf);
 	s.bReady = FALSE;
 	s.bActiveSources = FALSE;
 	if (resetTriedInit)
@@ -2377,6 +2450,7 @@ DestroyJetEngineAudio(bool resetTriedInit)
 {
 	for (int32 i = 0; i < MAX_JET_AUDIO_SLOTS; i++)
 		DestroyJetEngineAudioSlot(i, resetTriedInit);
+	DestroySharedJetBuffers();
 }
 
 static void

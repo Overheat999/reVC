@@ -23,7 +23,7 @@ Original reversed GTA: Vice City engine ([mrxenginner/reVC](https://github.com/m
 ### Aircraft & 6-DOF Flight Model (`ACE_COMBAT_FLIGHT_MODEL`)
 - **Playable Airframes**:
   - **F-16C Fighting Falcon (`MI_FIGHTER = 248`)**: Single-engine energy-retention benchmark (`~446 km/h` max) with centerline afterburner plume and port LERX 20mm M61A1 Vulcan.
-  - **F/A-18C Hornet (`MI_F18 = 249`)**: Twin-engine carrier knife-fighter (`~418 km/h` max, tightest sustained radius & low-speed authority) with dual centered afterburners + Mach shock diamonds, scaled landing gear wheels, and upper-nose 20mm M61A1 Vulcan.
+  - **F/A-18C Hornet (`MI_F18 = 249`)**: Twin-engine carrier knife-fighter (`~418 km/h` max, tightest sustained radius & low-speed authority) with dual centered afterburners + Mach shock diamonds and an upper-nose 20mm M61A1 Vulcan.
   - **Su-27 Flanker (`MI_SU27 = 4801`)**: Twin-engine AL-31F heavy air superiority fighter (`~468 km/h` max, high-alpha LERX nose pointing), starboard nose-cheek 30mm GSh-30-1 cannon, and dedicated `shad_su27` ground silhouette.
   - **MiG-29 Fulcrum (`MI_MIG29 = 4802`)**: Twin-engine RD-33 frontline dogfighter (`~454 km/h` max, punchiest short-field climb/accel), port LERX 30mm GSh-30-1 cannon, Russian grey-green camo, and dedicated `shad_mig29` ground silhouette.
   - **Cessna 152 / Dodo (`MI_DODO = 4800`) & Skimmer (`MI_SKIMMER`)**: Piston trainer (`~187 km/h`) and utility floatplane (`~173 km/h`) tuned on the shared `CAircraftSpec` framework for steady trainer handling and realistic climbs, with dedicated `shad_dodo` silhouette.
@@ -35,6 +35,7 @@ Original reversed GTA: Vice City engine ([mrxenginner/reVC](https://github.com/m
 - **Independent Wing-Pylon Missiles**: Alternating pylon launches (`Space`), `24`-missile pool, independent `4 s` per-pylon reload, maintained FCS lock across firing when the spare pylon is ready, pre-launch vs in-flight G/LOS break-lock envelopes, `5.5 m` proximity fuse, and AI/friendly target isolation.
 - **Radar & Target Cycling**:
   - Tracks & locks scheduled airliners (`MI_AIRTRAIN` → `AIR`, `5,000.0` HP against autocannon fire), banner biplanes (`MI_DEADDODO` → `DOD`), managed `CAirUnitMgr` units (`SKM`, `F18`), helicopters (`HEL`, excluding RC models `MI_RCBARON`/`MI_RCRAIDER`/`MI_RCGOBLIN`), and `Tab` / Gamepad `R3` target cycling within detection range.
+  - **Tactical scope**: once a missile or RWR fighter is airborne, the corner minimap switches to a heading-up `2,000 m` green scope (range rings, lock cone, sweep, hostile/neutral height blips, FCS box, incoming-missile crosses, airport return dot). Street-shop icons are left off that scope. Taxi, landing, the pause map, and aircraft without missiles or RWR keep the Vice City map.
 - **20mm / 30mm Boresight Autocannons**: Per-airframe cannon tuning in `aircraft.cfg` — **M61A1 20mm Vulcan** (`30 ms`, `300 m`, `135.0` dmg, `500` rds on F-16C / F/A-18C) and **GSh-30-1 30mm** (`45 ms`, `330 m`, `215.0` dmg, `240` / `180` rds on Su-27 / MiG-29) across an **`8`-slot per-aircraft gun state pool** (`MAX_FIGHTER_GUN_SLOTS = 8`), tracer ribbons (`CFighterVulcanTracers`), air/ground/open-sea impacts, and OpenAL loop/tail audio ([`jet_vulcan_loop.wav`](gamefiles/audio/jet_vulcan_loop.wav), [`jet_vulcan_end.wav`](gamefiles/audio/jet_vulcan_end.wav)).
 - **Radar Warning Receiver (`CFighterRWR`)**: Enabled via `bHasRwr = 1`; renders top-center `LOCK` / `MISSILE` banners, on-screen CW threat diamonds with stabilized off-screen directional arrows ([`Hud.cpp`](src/renderer/Hud.cpp)), and pause-aware OpenAL tone/voice alerts.
 - **IR Countermeasure Flares (`CFighterFlares`)**: Airborne-only `8`-slot per-aircraft dispenser pool (`MAX_FLARE_DISPENSERS = 8`) with `4` salvos of paired blackbody flares (`2.2 s` cooldown, `45 s` reload), seducing incoming IR missiles by geometry, lateral G, and throttle heat signature, with water/terrain impact stops.
@@ -62,12 +63,37 @@ Original reversed GTA: Vice City engine ([mrxenginner/reVC](https://github.com/m
 
 ---
 
+## Landing gear: AI hide and why a shared retract does not fit
+
+`HideAiF18LandingGear` (`src/control/AirUnitMgr.cpp`) is the only gear hide in the game. It runs for wanted fighters (those slots are `MI_F18`) and for event fighters, at spawn, again if streaming replaces the clump, and again when an instant replay rebinds the aircraft. It clears the render flag on two kinds of atomics:
+
+- anything under the six car wheel nodes `wheel_rf`, `wheel_rm`, `wheel_rb`, `wheel_lf`, `wheel_lm`, `wheel_lb`;
+- any atomic whose frame, or a parent up to three levels up, has `wheel`, `gear`, `strut`, `tyre`, or `tire` in the name. Names that also contain `chassis`, `body`, `wing`, `tail`, `windscreen`, or `pylon` are skipped.
+
+The player aircraft is not touched. On the current `f18.dff` the function matches nothing. There are no `wheel_*` frames, so the car loader also does not bolt on a generic wheel. The wheels and struts are inside `body`, whose lowest point is about `z = -2.14 m`, in line with the three collision spheres that actually hold the jet up (`vehicles.col`, bottoms near `-2.15 m`). The separate `bump_front`, `bump_rear`, `bonnet`, and `boot` atomics sit higher, near `z = -1.09 m`, out on the wings. Hiding them would not hide the wheels.
+
+A fade that uses the same name test therefore misses every jet in the roster:
+
+| Airframe | What can be hidden by name | Where the wheels actually are |
+|---|---|---|
+| F-16C | Nothing. The three gears are `bump_front` (nose), `bump_rear` (left main), and `bonnet` (right main). They do not share vertices with the fuselage, so those three atomics can be faded on their own. | Those three atomics. Bottoms at `z = -2.21 m`. |
+| F/A-18C | Nothing under the current keywords. | Inside `body`. |
+| Su-27 | Nothing under the current keywords. `bump_rear` / `bonnet` are long inboard pieces down to about `z = -1.53 m`. `bump_front` / `boot` are wingtip stores near `x = ±6.2 m`. | Inside `chassis`, which reaches about `z = -2.11 m`. |
+| MiG-29 | Nothing under the current keywords. The four `bump` / `bonnet` / `boot` pieces match the wing stores in size and stay above `z = -1.04 m`. | Inside `chassis`, which reaches about `z = -2.19 m`. |
+
+Ground contact is also not the four wheel suspension rays that a `numLines = 0` retract would remove. `fighter`, `f18`, `su27`, and `mig29` in `vehicles.col` all have `numLines = 0`. They sit on spheres: three for the F-16 and the F/A-18, six for the Su-27 and the MiG-29 (two stacked on each leg). Clearing `numLines` leaves those spheres in place, so the jet still rolls on them after the meshes disappear. On the F-16 the three spheres are about `2–3 m` forward of the drawn wheels (`nose` sphere at `y = 2.2`, drawn nose wheel near `y = -0.7`; main spheres at `y = -3.5`, drawn mains near `y = -5.8`).
+
+Dodo and Skimmer stay fixed-gear. This section records the model and collision limits; it does not add a retract.
+
+---
+
 ## Key Controls
 
 - **Flight (`ACE_COMBAT_FLIGHT_MODEL`)**:
   - **Throttle / Airbrake**: `W` / `S` (or default vehicle accelerate/brake)
   - **Roll / Pitch / Rudder Yaw**: Steering Left/Right + Pitch Up/Down (`Up`/`Down` arrows, numpad pitch keys, or Gamepad `LB`/`RB` yaw)
   - **Cycle Radar Target**: `Tab` or Gamepad `R3`
+  - **Tactical minimap**: automatic while airborne in a missile or RWR fighter; the pause map stays the street map
   - **Fire Missile / Vulcan Autocannon**: `Space` / **Left Mouse Button**
   - **Deploy Flares**: `X`, Mouse Side Button (`MXB1`), or Gamepad `L3`
 - **Escobar Hangar Selector (`AIRPORT_SAFEHOUSE`)**:

@@ -306,6 +306,13 @@ CVisibilityPlugins::RenderWheelAtomicCB(RpAtomic *atomic)
 	mi = GetAtomicModelInfo(atomic);
 	len = Sqrt(DistToCameraSq);
 	lodatm = mi->GetAtomicFromDistance(len * TheCamera.LODDistMultiplier / VEHICLE_LODDIST_MULTIPLIER);
+#ifdef EXTENDED_RENDER_DISTANCE
+	if(!lodatm && mi->m_numAtomics > 0 && DistToCameraSq < ms_vehicleLod0Dist){
+		int32 lastIdx = (mi->m_firstDamaged > 0 && !mi->m_isDamaged) ? (mi->m_firstDamaged - 1) : (mi->m_numAtomics - 1);
+		lastIdx = Clamp(lastIdx, 0, (int32)mi->m_numAtomics - 1);
+		lodatm = mi->m_atomics[lastIdx];
+	}
+#endif
 	if(lodatm){
 		if(RpAtomicGetGeometry(lodatm) != RpAtomicGetGeometry(atomic))
 			RpAtomicSetGeometry(atomic, RpAtomicGetGeometry(lodatm), rpATOMICSAMEBOUNDINGSPHERE);

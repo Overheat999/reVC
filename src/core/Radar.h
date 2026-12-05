@@ -1,5 +1,6 @@
 #ifndef __GTA_RADAR_H__
 #define __GTA_RADAR_H__
+#include "config.h"
 #include "Sprite2d.h"
 #include "Draw.h"
 
@@ -259,6 +260,11 @@ public:
 	static void Draw3dMarkers();
 	static void DrawBlips();
 	static void DrawMap();
+#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+	static bool IsAceAirRadarActive();
+	static void DrawAceAirRadarScope();
+	static void DrawAceAirRadarContacts();
+#endif
 	static void DrawRadarMap();
 	static void DrawRadarMask();
 	static void DrawRadarSection(int32 x, int32 y);

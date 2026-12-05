@@ -994,6 +994,29 @@ ApplyAircraftSpecKeyValue(CAircraftSpec *s, const char *key, const char *val)
 	else if(CGeneral::faststricmp(key, "fCamSpeedPullback") == 0) s->fCamSpeedPullback = fVal;
 }
 
+static float
+SanitizeSpecFloat(float v, float defVal, float minVal, float maxVal)
+{
+	if(!(v == v) || v < -1.0e20f || v > 1.0e20f)
+		v = defVal;
+	if(minVal > maxVal)
+		maxVal = minVal;
+	return Clamp(v, minVal, maxVal);
+}
+
+static void
+SanitizeAircraftSpec(CAircraftSpec &s)
+{
+	s.fMaxAirSpeed  = SanitizeSpecFloat(s.fMaxAirSpeed,  2.00f, 0.20f, 8.0f);
+	s.fStallSpeed   = SanitizeSpecFloat(s.fStallSpeed,   0.40f, 0.05f, s.fMaxAirSpeed * 0.85f);
+	float cruiseMax = Max(s.fMaxAirSpeed, s.fStallSpeed + 0.05f);
+	s.fCruiseSpeed  = SanitizeSpecFloat(s.fCruiseSpeed,  0.70f, s.fStallSpeed + 0.05f, cruiseMax);
+	s.fRollDamping  = SanitizeSpecFloat(s.fRollDamping,  0.82f, 0.05f, 0.995f);
+	s.fPitchDamping = SanitizeSpecFloat(s.fPitchDamping, 0.80f, 0.05f, 0.995f);
+	s.fYawDamping   = SanitizeSpecFloat(s.fYawDamping,   0.85f, 0.05f, 0.995f);
+	s.fVelAlignRate = SanitizeSpecFloat(s.fVelAlignRate, 0.05f, 0.001f, 0.95f);
+}
+
 static void
 RebuildAircraftSpecLookupTable(void)
 {
@@ -1002,6 +1025,7 @@ RebuildAircraftSpecLookupTable(void)
 
 	// Iterate in reverse so custom aircraft.cfg sections override built-in fallback specs
 	for(int32 i = s_nNumAircraftSpecs - 1; i >= 0; i--){
+		SanitizeAircraftSpec(s_aAircraftSpecs[i]);
 		if(s_aAircraftSpecs[i].nModelId == -1){
 			s_aAircraftSpecs[i].nModelId = ResolveAircraftModelIdByName(s_aAircraftSpecs[i].szName);
 			if(s_aAircraftSpecs[i].nModelId < 0)
@@ -1092,6 +1116,16 @@ CVehicle::GetAircraftSpec(const CVehicle *pVeh)
 	return GetAircraftSpecByModel(pVeh->GetModelIndex());
 }
 
+static bool
+AceCloseToGround(const CVehicle *pVeh, float probeUp, float maxAgl)
+{
+	const CVector &pos = const_cast<CVehicle*>(pVeh)->GetPosition();
+	bool found = false;
+	float gz = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, pos.z + probeUp, &found);
+	float agl = pos.z - gz;
+	return found && agl < maxAgl && agl > -2.0f;
+}
+
 bool
 CVehicle::IsAirborneAceCombatVehicle(const CVehicle *pVeh)
 {
@@ -1099,17 +1133,28 @@ CVehicle::IsAirborneAceCombatVehicle(const CVehicle *pVeh)
 		return false;
 	if(pVeh->GetStatus() != STATUS_PLAYER && pVeh->GetStatus() != STATUS_PLAYER_REMOTE)
 		return false;
-	const CAircraftSpec *spec = GetAircraftSpec(pVeh);
-	if(!spec)
+	if(!GetAircraftSpec(pVeh))
 		return false;
 
 	if(pVeh->m_vehType == VEHICLE_TYPE_CAR){
 		const CAutomobile *pAuto = (const CAutomobile*)pVeh;
-		return (pAuto->m_nWheelsOnGround == 0 && !pVeh->bIsInWater);
+		if(pAuto->m_nWheelsOnGround > 0 || pVeh->bIsInWater)
+			return false;
+		// Past 90 deg and near the surface counts as contact. Knife-edge and high inverted flight stay airborne.
+		CVehicle *pMut = const_cast<CVehicle*>(pVeh);
+		if(pMut->GetUp().z < -0.05f && pMut->GetPosition().z < 150.0f &&
+		   AceCloseToGround(pVeh, 2.5f, 2.8f))
+			return false;
+		return true;
 	}
 	if(pVeh->m_vehType == VEHICLE_TYPE_BOAT){
 		const CBoat *pBoat = (const CBoat*)pVeh;
-		return (!pVeh->bIsInWater && !pBoat->bBoatInWater);
+		if(pVeh->bIsInWater || pBoat->bBoatInWater)
+			return false;
+		// ~22 km/h. A beached skimmer is slow; a low pass keeps flying.
+		if(pVeh->m_vecMoveSpeed.Magnitude2D() < 0.12f && AceCloseToGround(pVeh, 2.0f, 2.2f))
+			return false;
+		return true;
 	}
 	return false;
 }
@@ -1453,16 +1498,7 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 	float fForwSpeed = DotProduct(pVeh->m_vecMoveSpeed, vecFwd);
 
 	// 2. Surface (Runway / Water) Takeoff & Landing Transition
-	bool bOnSurface = false;
-	if(pVeh->IsCar()){
-		CAutomobile *pAuto = (CAutomobile*)pVeh;
-		if(pAuto->m_nWheelsOnGround > 0 || pVeh->bIsInWater)
-			bOnSurface = true;
-	}else if(pVeh->IsBoat()){
-		CBoat *pBoat = (CBoat*)pVeh;
-		if(pVeh->bIsInWater || pBoat->bBoatInWater)
-			bOnSurface = true;
-	}
+	bool bOnSurface = !CVehicle::IsAirborneAceCombatVehicle(pVeh);
 
 	float fMaxAirSpeed = Max(spec->fMaxAirSpeed, spec->fCruiseSpeed * 1.4f);
 	float fThrustAccel = spec->fThrustAccel;

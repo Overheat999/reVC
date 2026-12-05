@@ -1919,6 +1919,19 @@ CAirUnitMgr::IsTargetableVehicle(CVehicle *pVeh)
 	return pSlot && IsSlotTargetableDirect(*pSlot);
 }
 
+bool
+CAirUnitMgr::IsHostileFighter(const CVehicle *pVeh)
+{
+	if(!pVeh)
+		return false;
+	for(int32 i = 0; i < MAX_AIR_UNITS; i++){
+		const CAirUnitSlot &slot = s_aSlots[i];
+		if(slot.m_pVehicle == pVeh && IsFighterJetRole(slot.m_profile.m_eRole))
+			return true;
+	}
+	return false;
+}
+
 static CVehicle *
 FindClosestAirUnitAlongSegment(const CVector &p0, const CVector &p1, float radius, const CEntity *pIgnore,
                                CAirUnitSlot *slots, CVector *pOutHit)

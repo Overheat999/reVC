@@ -132,6 +132,7 @@ public:
 	static CVehicle *GetRenderableAirUnit(int32 slotIdx);
 
 	static bool IsManagedVehicle(const CVehicle *pVeh);
+	static bool IsHostileFighter(const CVehicle *pVeh);
 	static bool IsLongRangeAirClump(const RpClump *pClump);
 	static bool IsTargetableVehicle(CVehicle *pVeh);
 	static bool TestRocketSegmentCollision(const CVector &p0, const CVector &p1, float proxRadius, CVector *pOutHit, const CEntity *pIgnore = nil);
