@@ -584,7 +584,9 @@ void CRadar::DrawBlips()
 
 		if (!FrontEndMenuManager.m_bMenuMapActive) {
 			float angle;
-			if (TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_TOPDOWN)
+			if (bAirScope)
+				angle = PI;
+			else if (TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_TOPDOWN)
 				angle = PI + FindPlayerHeading();
 #ifdef FIX_BUGS
 			else if (TheCamera.GetLookDirection() != LOOKING_FORWARD)
@@ -750,8 +752,9 @@ DrawRadarLine2D(float x0, float y0, float x1, float y1, float halfW, const CRGBA
 	float len = Sqrt(dx * dx + dy * dy);
 	if (len < 0.5f)
 		return;
-	float nx = -dy / len * halfW;
-	float ny =  dx / len * halfW;
+	float scaledHalfW = Max(0.75f, SCREEN_SCALE_X(halfW * 0.65f));
+	float nx = -dy / len * scaledHalfW;
+	float ny =  dx / len * scaledHalfW;
 	CSprite2d::Draw2DPolygon(
 		x0 - nx, y0 - ny,
 		x0 + nx, y0 + ny,
@@ -842,6 +845,9 @@ CRadar::DrawAceAirRadarScope()
 		center.x + Sin(sweepAng) * radX * 0.95f,
 		center.y - Cos(sweepAng) * radY * 0.95f,
 		0.85f, CRGBA(115, 255, 165, 170));
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
 }
 
 void
@@ -891,10 +897,13 @@ CRadar::DrawAceAirRadarContacts()
 		TransformRealWorldPointToRadarSpace(in, CVector2D(mslPos[i].x, mslPos[i].y));
 		LimitRadarPoint(in);
 		TransformRadarPointToScreenSpace(out, in);
-		float s = SCREEN_SCALE_X(3.8f);
-		DrawRadarLine2D(out.x - s, out.y - s, out.x + s, out.y + s, 1.0f, mslCol);
-		DrawRadarLine2D(out.x + s, out.y - s, out.x - s, out.y + s, 1.0f, mslCol);
+		float sx = SCREEN_SCALE_X(3.8f), sy = SCREEN_SCALE_Y(3.8f);
+		DrawRadarLine2D(out.x - sx, out.y - sy, out.x + sx, out.y + sy, 1.0f, mslCol);
+		DrawRadarLine2D(out.x + sx, out.y - sy, out.x - sx, out.y + sy, 1.0f, mslCol);
 	}
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
 }
 #endif
 
@@ -1654,6 +1663,21 @@ CRadar::CalculateCachedSinCos()
 		FrontEndMenuManager.m_bMenuMapActive ) {
 		cachedSin = 0.0f;
 		cachedCos = 1.0f;
+#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+	} else if (IsAceAirRadarActive()) {
+		CVehicle *pVeh = FindPlayerVehicle();
+		CVector fwd = pVeh ? pVeh->GetForward() : TheCamera.GetForward();
+		// Keep last heading during near-vertical climbs/dives (90 deg pitch singularity)
+		if (fwd.MagnitudeSqr2D() > 0.01f) {
+			float heading = fwd.Heading();
+			cachedSin = Sin(heading);
+			cachedCos = Cos(heading);
+		} else if (cachedSin * cachedSin + cachedCos * cachedCos < 0.5f) {
+			float heading = TheCamera.GetForward().Heading();
+			cachedSin = Sin(heading);
+			cachedCos = Cos(heading);
+		}
+#endif
 	} else if (TheCamera.GetLookDirection() == LOOKING_FORWARD) {
 		cachedSin = Sin(TheCamera.GetForward().Heading());
 		cachedCos = Cos(TheCamera.GetForward().Heading());

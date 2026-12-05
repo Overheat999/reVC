@@ -138,7 +138,8 @@ public:
 	static inline bool GetClampedSectorBounds(float left, float top, float right, float bottom,
 	                                          int &xstart, int &xend, int &ystart, int &yend)
 	{
-		if(!isfinite(left) || !isfinite(top) || !isfinite(right) || !isfinite(bottom))
+		if(!(left == left) || !(top == top) || !(right == right) || !(bottom == bottom) ||
+		   left < -1.0e20f || right > 1.0e20f || top < -1.0e20f || bottom > 1.0e20f)
 			return false;
 		if(left > right || top > bottom)
 			return false;

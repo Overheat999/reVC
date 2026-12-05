@@ -501,6 +501,15 @@ CTimeCycle::Update(void)
 		float fCamX = TheCamera.GetPosition().x;
 		float fCamY = TheCamera.GetPosition().y;
 		float fCamZ = TheCamera.GetPosition().z;
+#ifdef EXTENDED_RENDER_DISTANCE
+		// Apply continuous ground floor first so climbing past 50m never drops FarClip back to vanilla (~800m)
+		float fClipFloor = 1800.0f - 900.0f * fBadWeather;
+		if(m_fCurrentFarClip < fClipFloor)
+			m_fCurrentFarClip = fClipFloor;
+		float fGroundFogFade = Clamp(1.0f - fBadWeather / 0.30f, 0.0f, 1.0f);
+		if(fGroundFogFade > 0.0f)
+			m_fCurrentFogStart = Max(m_fCurrentFogStart, m_fCurrentFarClip * 0.25f * fGroundFogFade);
+#endif
 #ifdef EXTENDED_AIRSPACE
 		if(fCamZ > 50.0f){
 			float fAltBlend = Clamp((fCamZ - 50.0f) / 1000.0f, 0.0f, 1.0f);
@@ -511,17 +520,9 @@ CTimeCycle::Update(void)
 			m_fCurrentFogStart = Max(m_fCurrentFogStart, m_fCurrentFarClip * (0.30f + 0.35f * fAltBlend) * fFogScale);
 		}else if(Abs(fCamX) > 2000.0f || Abs(fCamY) > 2000.0f){
 			m_fCurrentFarClip = Max(m_fCurrentFarClip, 3500.0f);
-			if(fBadWeather < 0.35f)
-				m_fCurrentFogStart = Max(m_fCurrentFogStart, m_fCurrentFarClip * 0.35f * fFogKeep);
-		}
-#endif
-#ifdef EXTENDED_RENDER_DISTANCE
-		if(fCamZ <= 50.0f && Abs(fCamX) <= 2000.0f && Abs(fCamY) <= 2000.0f){
-			float fClipFloor = 1800.0f - 900.0f * fBadWeather;
-			if(m_fCurrentFarClip < fClipFloor)
-				m_fCurrentFarClip = fClipFloor;
-			if(fBadWeather < 0.25f)
-				m_fCurrentFogStart = Max(m_fCurrentFogStart, m_fCurrentFarClip * 0.25f);
+			float fOceanFogFade = Clamp(1.0f - fBadWeather / 0.40f, 0.0f, 1.0f);
+			if(fOceanFogFade > 0.0f)
+				m_fCurrentFogStart = Max(m_fCurrentFogStart, m_fCurrentFarClip * 0.35f * fFogKeep * fOceanFogFade);
 		}
 #endif
 	}

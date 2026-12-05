@@ -1015,6 +1015,7 @@ SanitizeAircraftSpec(CAircraftSpec &s)
 	s.fPitchDamping = SanitizeSpecFloat(s.fPitchDamping, 0.80f, 0.05f, 0.995f);
 	s.fYawDamping   = SanitizeSpecFloat(s.fYawDamping,   0.85f, 0.05f, 0.995f);
 	s.fVelAlignRate = SanitizeSpecFloat(s.fVelAlignRate, 0.05f, 0.001f, 0.95f);
+	s.fVfxMaxSpeed  = SanitizeSpecFloat(s.fVfxMaxSpeed,  s.fMaxAirSpeed, 0.20f, 8.0f);
 }
 
 static void
