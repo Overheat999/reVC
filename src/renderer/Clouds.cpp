@@ -314,6 +314,38 @@ UseDarkBackground(void)
 	return TheCamera.GetForward().z < -0.9f || gbShowCollisionPolys;
 }
 
+static float s_fHorizonProj = 0.0f;
+static float s_fHorizonSkyDirX = 0.0f;
+static float s_fHorizonSkyDirY = -1.0f;
+static float s_fHorizonRightX = 1.0f;
+static float s_fHorizonRightY = 0.0f;
+static float s_fHorizonHalfDiag = 1600.0f;
+
+static void
+DrawHorizonBand(float sSky, float sGround, const CRGBA &colSky, const CRGBA &colGround)
+{
+	if(sSky <= sGround)
+		return;
+	if(sSky <= -s_fHorizonHalfDiag || sGround >= s_fHorizonHalfDiag)
+		return;
+
+	float cx = SCREEN_WIDTH * 0.5f;
+	float cy = SCREEN_HEIGHT * 0.5f;
+	float skyCenterX = cx + s_fHorizonSkyDirX * sSky;
+	float skyCenterY = cy + s_fHorizonSkyDirY * sSky;
+	float gndCenterX = cx + s_fHorizonSkyDirX * sGround;
+	float gndCenterY = cy + s_fHorizonSkyDirY * sGround;
+	float spanX = s_fHorizonRightX * s_fHorizonHalfDiag;
+	float spanY = s_fHorizonRightY * s_fHorizonHalfDiag;
+
+	CSprite2d::DrawAnyRect(
+		skyCenterX - spanX, skyCenterY - spanY,
+		skyCenterX + spanX, skyCenterY + spanY,
+		gndCenterX - spanX, gndCenterY - spanY,
+		gndCenterX + spanX, gndCenterY + spanY,
+		colSky, colSky, colGround, colGround);
+}
+
 void
 CClouds::RenderBackground(int16 topred, int16 topgreen, int16 topblue,
 	int16 botred, int16 botgreen, int16 botblue, int16 alpha)
@@ -322,15 +354,18 @@ CClouds::RenderBackground(int16 topred, int16 topgreen, int16 topblue,
 
 	CVector right = CrossProduct(TheCamera.GetUp(), TheCamera.GetForward());
 	right.Normalise();
-	float c = right.Magnitude2D();
-	if(c > 1.0f)
-		c = 1.0f;
-	ms_cameraRoll = Acos(c);
-	if(right.z < 0.0f)
-		ms_cameraRoll = -ms_cameraRoll;
+	float upZ = TheCamera.GetUp().z;
+	if(Abs(right.z) > 1e-4f || Abs(upZ) > 1e-4f)
+		ms_cameraRoll = Atan2(right.z, upZ);
 
 	float fSafeRoll = Clamp(ms_cameraRoll, -1.35f, 1.35f);
 	ms_HorizonTilt = SCREEN_WIDTH/2.0f * Tan(fSafeRoll);
+
+	s_fHorizonSkyDirX = -Sin(ms_cameraRoll);
+	s_fHorizonSkyDirY = -Cos(ms_cameraRoll);
+	s_fHorizonRightX = -s_fHorizonSkyDirY;
+	s_fHorizonRightY = s_fHorizonSkyDirX;
+	s_fHorizonHalfDiag = Sqrt(SQR(SCREEN_WIDTH) + SQR(SCREEN_HEIGHT)) * 0.5f + 64.0f;
 
 	if(UseDarkBackground()){
 		ms_colourTop.r = 50;
@@ -354,11 +389,28 @@ CClouds::RenderBackground(int16 topred, int16 topgreen, int16 topblue,
 	}else{
 		ms_horizonZ = CSprite::CalcHorizonCoors();
 
+#ifdef EXTENDED_AIRSPACE
+		const float fHorizonDist = EXTENDED_AIRSPACE_WATER_LIMIT;
+#else
+		const float fHorizonDist = 3000.0f;
+#endif
+		CVector horizonWorld = TheCamera.GetPosition() + CVector(TheCamera.CamFrontXNorm, TheCamera.CamFrontYNorm, 0.0f) * fHorizonDist;
+		horizonWorld.z = 0.0f;
+		CVector horizonView = TheCamera.m_viewMatrix * horizonWorld;
+		if(horizonView.z > 1.0f){
+			float hx = horizonView.x * SCREEN_WIDTH / horizonView.z;
+			float hy = horizonView.y * SCREEN_HEIGHT / horizonView.z;
+			float rawProj = (hx - SCREEN_WIDTH * 0.5f) * s_fHorizonSkyDirX + (hy - SCREEN_HEIGHT * 0.5f) * s_fHorizonSkyDirY;
+			s_fHorizonProj = Clamp(rawProj, -s_fHorizonHalfDiag * 4.0f, s_fHorizonHalfDiag * 4.0f);
+		}else{
+			s_fHorizonProj = (TheCamera.GetForward().z >= 0.0f) ? (-s_fHorizonHalfDiag * 4.0f) : (s_fHorizonHalfDiag * 4.0f);
+		}
+
 		int fogr = (topred + 2 * botred) / 3;
 		int fogg = (topgreen + 2 * botgreen) / 3;
 		int fogb = (topblue + 2 * botblue) / 3;
 
-		// Draw top/bottom gradient
+		// Draw top/bottom gradient oriented along true 360-deg sky-up normal
 		float gradheight = SCREEN_HEIGHT/2.0f;
 
 		ms_colourTop.r = topred;
@@ -370,49 +422,20 @@ CClouds::RenderBackground(int16 topred, int16 topgreen, int16 topblue,
 		ms_colourBottom.b = botblue;
 		ms_colourBottom.a = alpha;
 
-		float botright = ms_horizonZ - ms_HorizonTilt;
-		float botleft = ms_horizonZ + ms_HorizonTilt;
-		float topright = botright - gradheight;
-		float topleft = botleft - gradheight;
+		DrawHorizonBand(s_fHorizonProj + gradheight, s_fHorizonProj, ms_colourTop, ms_colourBottom);
 
-		CSprite2d::DrawAnyRect(0.0f, topleft,  SCREEN_WIDTH, topright,  0.0f, botleft,  SCREEN_WIDTH, botright,
-			 ms_colourTop, ms_colourTop, ms_colourBottom, ms_colourBottom);
-
-		// draw the small stripe (whatever it's supposed to be)
+		// draw the small stripe just below the horizon
 		ms_colourTop.r = fogr;
 		ms_colourTop.g = fogg;
 		ms_colourTop.b = fogb;
 		ms_colourTop.a = alpha;
-		topright = ms_horizonZ - ms_HorizonTilt;
-		topleft = ms_horizonZ + ms_HorizonTilt;
-		botright = topright + SMALLSTRIPHEIGHT;
-		botleft = topleft + SMALLSTRIPHEIGHT;
-		CSprite2d::DrawAnyRect(0.0f, topleft,  SCREEN_WIDTH, topright,  0.0f, botleft,  SCREEN_WIDTH, botright,
-			ms_colourTop, ms_colourTop, ms_colourTop, ms_colourTop);
+		DrawHorizonBand(s_fHorizonProj, s_fHorizonProj - SMALLSTRIPHEIGHT, ms_colourTop, ms_colourTop);
 
-		// Only top
-		if(ms_horizonZ + ms_HorizonTilt - gradheight > 0.0f ||
-		   ms_horizonZ - ms_HorizonTilt - gradheight > 0.0f){
-			ms_colourTop.r = topred;
-			ms_colourTop.g = topgreen;
-			ms_colourTop.b = topblue;
-			ms_colourTop.a = alpha;
-
-			if(ms_horizonZ - Abs(ms_HorizonTilt) - gradheight > SCREEN_HEIGHT){
-				// only top is visible
-				topleft = 0.0f;
-				topright = 0.0f;
-				botleft = SCREEN_HEIGHT;
-				botright = SCREEN_HEIGHT;
-			}else{
-				botright = ms_horizonZ - ms_HorizonTilt - gradheight;
-				botleft = ms_horizonZ + ms_HorizonTilt - gradheight;
-				topright = Min(ms_horizonZ - ms_HorizonTilt - 2*SCREEN_HEIGHT, 0.0f);
-				topleft = Min(ms_horizonZ + ms_HorizonTilt - 2*SCREEN_HEIGHT, 0.0f);
-			}
-
-			CSprite2d::DrawAnyRect(0.0f, topleft,  SCREEN_WIDTH, topright,  0.0f, botleft,  SCREEN_WIDTH, botright,
-				ms_colourTop, ms_colourTop, ms_colourTop, ms_colourTop);
+		// Solid upper-sky fill beyond the gradient band (supports inverted flight & steep climbs)
+		if(s_fHorizonProj + gradheight < s_fHorizonHalfDiag){
+			CRGBA colSkyTop(topred, topgreen, topblue, alpha);
+			float sGradTopClamped = Max(s_fHorizonProj + gradheight, -s_fHorizonHalfDiag);
+			DrawHorizonBand(s_fHorizonHalfDiag, sGradTopClamped, colSkyTop, colSkyTop);
 		}
 
 		// Set both to fog colour for RenderHorizon
@@ -438,14 +461,7 @@ CClouds::RenderHorizon(void)
 	ms_colourBottom.a = 230;
 	ms_colourTop.a = 80;
 
-	float topright = ms_horizonZ - ms_HorizonTilt;
-	float topleft = ms_horizonZ + ms_HorizonTilt;
-	float botright = topright + SMALLSTRIPHEIGHT;
-	float botleft = topleft + SMALLSTRIPHEIGHT;
-
-	CSprite2d::DrawAnyRect(0.0f, topleft,  SCREEN_WIDTH, topright,  0.0f, botleft,  SCREEN_WIDTH, botright,
-		ms_colourTop, ms_colourTop, ms_colourBottom, ms_colourBottom);
-
+	DrawHorizonBand(s_fHorizonProj, s_fHorizonProj - SMALLSTRIPHEIGHT, ms_colourTop, ms_colourBottom);
 
 	ms_colourBkGrd.r = 128.0f*CTimeCycle::GetAmbientRed();
 	ms_colourBkGrd.g = 128.0f*CTimeCycle::GetAmbientGreen();
@@ -453,22 +469,13 @@ CClouds::RenderHorizon(void)
 	ms_colourBkGrd.a = 255;
 
 	float horzstrip = SCREEN_STRETCH_Y(HORIZSTRIPHEIGHT);
-	topright = botright;
-	topleft = botleft;
-	botright = topright + horzstrip;
-	botleft = topleft + horzstrip;
+	float sHorzBot = s_fHorizonProj - SMALLSTRIPHEIGHT - horzstrip;
+	DrawHorizonBand(s_fHorizonProj - SMALLSTRIPHEIGHT, sHorzBot, ms_colourBottom, ms_colourBkGrd);
 
-	CSprite2d::DrawAnyRect(0.0f, topleft,  SCREEN_WIDTH, topright,  0.0f, botleft,  SCREEN_WIDTH, botright,
-		ms_colourBottom, ms_colourBottom, ms_colourBkGrd, ms_colourBkGrd);
-
-
-	topright = botright;
-	topleft = botleft;
-	botright = Max(topright, SCREEN_HEIGHT);
-	botleft = Max(topleft, SCREEN_HEIGHT);
-
-	CSprite2d::DrawAnyRect(0.0f, topleft,  SCREEN_WIDTH, topright,  0.0f, botleft,  SCREEN_WIDTH, botright,
-		ms_colourBkGrd, ms_colourBkGrd, ms_colourBkGrd, ms_colourBkGrd);
+	if(sHorzBot > -s_fHorizonHalfDiag){
+		float sGndTopClamped = Min(sHorzBot, s_fHorizonHalfDiag);
+		DrawHorizonBand(sGndTopClamped, -s_fHorizonHalfDiag, ms_colourBkGrd, ms_colourBkGrd);
+	}
 
 	POP_RENDERGROUP();
 }

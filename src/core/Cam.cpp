@@ -2834,7 +2834,12 @@ CCam::Process_1stPerson(const CVector &CameraTarget, float TargetOrientation, fl
 			Source.z = Neck.z + fBike1stPersonOffsetZ;
 		}
 
-		if(((CVehicle*)CamTargetEntity)->IsUpsideDown()){
+		bool bApplyFlipCamOffset = ((CVehicle*)CamTargetEntity)->IsUpsideDown();
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		if(bApplyFlipCamOffset && CVehicle::IsFixedWingAircraft((CVehicle*)CamTargetEntity))
+			bApplyFlipCamOffset = false;
+#endif
+		if(bApplyFlipCamOffset){
 			if(DontLookThroughWorldFixer < 0.5f)
 				DontLookThroughWorldFixer += 0.03f;
 			else

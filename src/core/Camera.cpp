@@ -562,7 +562,13 @@ CCamera::Process(void)
 		SetMotionBlurAlpha(Min((int)(shakeStrength*255.0f) + 25, 150));
 
 	static bool bExtra1stPrsBlur = false;
-	if(Cams[ActiveCam].Mode == CCam::MODE_1STPERSON && FindPlayerVehicle() && FindPlayerVehicle()->GetUp().z < 0.2f){
+	CVehicle *pPlayerVeh = FindPlayerVehicle();
+	bool bApplyFlipBlur = (Cams[ActiveCam].Mode == CCam::MODE_1STPERSON && pPlayerVeh && pPlayerVeh->GetUp().z < 0.2f);
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	if(bApplyFlipBlur && CVehicle::IsFixedWingAircraft(pPlayerVeh))
+		bApplyFlipBlur = false;
+#endif
+	if(bApplyFlipBlur){
 		SetMotionBlur(230, 230, 230, 215, MOTION_BLUR_LIGHT_SCENE);
 		bExtra1stPrsBlur = true;
 	}else if(bExtra1stPrsBlur){
