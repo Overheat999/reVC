@@ -1946,12 +1946,9 @@ CPed::ProcessObjective(void)
 					float right = GetPosition().x + 10.0f;
 					float top = GetPosition().y - 10.0f;
 					float bottom = GetPosition().y + 10.0f;
-					int xstart = Max(0, CWorld::GetSectorIndexX(left));
-					int xend = Min(NUMSECTORS_X - 1, CWorld::GetSectorIndexX(right));
-					int ystart = Max(0, CWorld::GetSectorIndexY(top));
-					int yend = Min(NUMSECTORS_Y - 1, CWorld::GetSectorIndexY(bottom));
-					assert(xstart <= xend);
-					assert(ystart <= yend);
+					int xstart, xend, ystart, yend;
+					if (!CWorld::GetClampedSectorBounds(left, top, right, bottom, xstart, xend, ystart, yend))
+						break;
 
 					float minDistance = SQR(10.0f);
 					CVehicle* pBus = nil;

@@ -134,6 +134,26 @@ public:
 	static float GetSectorY(float f) { return ((f - WORLD_MIN_Y)/SECTOR_SIZE_Y); }
 	static int GetSectorIndexX(float f) { return (int)GetSectorX(f); }
 	static int GetSectorIndexY(float f) { return (int)GetSectorY(f); }
+	/// Computes sector grid bounds clamped safely to [0, NUMSECTORS - 1], returning false on non-finite or out-of-world rects.
+	static inline bool GetClampedSectorBounds(float left, float top, float right, float bottom,
+	                                          int &xstart, int &xend, int &ystart, int &yend)
+	{
+		if(!isfinite(left) || !isfinite(top) || !isfinite(right) || !isfinite(bottom))
+			return false;
+		if(left > right || top > bottom)
+			return false;
+		float clampedLeft   = Max(left,   WORLD_MIN_X);
+		float clampedRight  = Min(right,  WORLD_MAX_X - 0.001f);
+		float clampedTop    = Max(top,    WORLD_MIN_Y);
+		float clampedBottom = Min(bottom, WORLD_MAX_Y - 0.001f);
+		if(clampedLeft > clampedRight || clampedTop > clampedBottom)
+			return false;
+		xstart = Clamp(GetSectorIndexX(clampedLeft),   0, NUMSECTORS_X - 1);
+		xend   = Clamp(GetSectorIndexX(clampedRight),  0, NUMSECTORS_X - 1);
+		ystart = Clamp(GetSectorIndexY(clampedTop),    0, NUMSECTORS_Y - 1);
+		yend   = Clamp(GetSectorIndexY(clampedBottom), 0, NUMSECTORS_Y - 1);
+		return xstart <= xend && ystart <= yend;
+	}
 	static float GetWorldX(int x) { return x*SECTOR_SIZE_X + WORLD_MIN_X; }
 	static float GetWorldY(int y) { return y*SECTOR_SIZE_Y + WORLD_MIN_Y; }
 
