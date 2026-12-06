@@ -46,6 +46,8 @@ CAnimBlendAssocGroup::DestroyAssociations(void)
 CAnimBlendAssociation*
 CAnimBlendAssocGroup::GetAnimation(uint32 id)
 {
+	if(assocList == nil)
+		return nil;
 	return &assocList[id - firstAnimId];
 }
 

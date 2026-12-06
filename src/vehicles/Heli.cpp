@@ -67,6 +67,8 @@ CHeli::CHeli(int32 id, uint8 CreatedBy)
 	m_fElasticity = 0.05f;
 
 	m_nHeliId = 0;
+	m_nExplosionTimer = 0;
+	m_nShotDownTimeMs = 0;
 	m_fRotorRotation = 0.0f;
 	m_nBulletDamage = 0;
 	m_fAngularSpeed = 0.0f;
@@ -246,7 +248,7 @@ CHeli::ProcessControl(void)
 			break;
 		case HELI_STATUS_SHOT_DOWN:
 			groundZ = CWorld::FindGroundZFor3DCoord(GetPosition().x, GetPosition().y, 1000.0f, nil);
-			m_fTargetZ = Max(groundZ, m_fTargetZ) + 8.0f + m_fTargetOffset;
+			m_fTargetZ = Max(groundZ, 0.0f) + m_fTargetOffset;
 			break;
 		case HELI_STATUS_HOVER2:
 			groundZ = CWorld::FindGroundZFor3DCoord(GetPosition().x, GetPosition().y, 1000.0f, nil);
@@ -261,7 +263,10 @@ CHeli::ProcessControl(void)
 		// Move up if too low
 		if(GetPosition().z - 2.0f < groundZ && m_heliStatus != HELI_STATUS_SHOT_DOWN)
 			m_vecMoveSpeed.z += CTimer::GetTimeStep()*0.01f;
-		m_vecMoveSpeed.z = Clamp(m_vecMoveSpeed.z, -0.3f, 0.3f);
+		if(m_heliStatus == HELI_STATUS_SHOT_DOWN)
+			m_vecMoveSpeed.z = Clamp(m_vecMoveSpeed.z, -0.65f, 0.25f);
+		else
+			m_vecMoveSpeed.z = Clamp(m_vecMoveSpeed.z, -0.3f, 0.3f);
 	}
 
 	float fTargetDist = vTargetDist.Magnitude();
@@ -315,7 +320,7 @@ CHeli::ProcessControl(void)
 		if(m_bTestRight){
 			if(force || CWorld::TestSphereAgainstWorld(GetPosition() + 4.0f*GetRight(), 2.0f, this, true, false, false, false, false, false) == nil){
 				if(m_heliStatus == HELI_STATUS_SHOT_DOWN){
-					m_fTargetOffset -= CTimer::GetTimeStep()*0.05f;
+					m_fTargetOffset -= CTimer::GetTimeStep()*0.20f;
 					targetSpeed.x -= -vTargetDist.x*0.15f;
 					targetSpeed.y -= vTargetDist.y*0.15f;
 				}else{
@@ -332,7 +337,7 @@ CHeli::ProcessControl(void)
 		}else{
 			if(force || CWorld::TestSphereAgainstWorld(GetPosition() - 4.0f*GetRight(), 2.0f, this, true, false, false, false, false, false) == nil){
 				if(m_heliStatus == HELI_STATUS_SHOT_DOWN){
-					m_fTargetOffset -= CTimer::GetTimeStep()*0.05f;
+					m_fTargetOffset -= CTimer::GetTimeStep()*0.20f;
 					targetSpeed.x += -vTargetDist.x*0.15f;
 					targetSpeed.y += vTargetDist.y*0.15f;
 				}else{
@@ -352,7 +357,9 @@ CHeli::ProcessControl(void)
 			m_fTargetOffset = 30.0f;
 
 		if(m_heliStatus == HELI_STATUS_SHOT_DOWN && force){
-			if(CWorld::TestSphereAgainstWorld(GetPosition() + 1.5f*GetForward(), 2.0f, this, true, false, false, false, false, false) ||
+			float crashFloorZ = Max(0.0f, CWorld::FindGroundZFor3DCoord(GetPosition().x, GetPosition().y, 1000.0f, nil));
+			if(GetPosition().z <= crashFloorZ + 2.5f ||
+			   CWorld::TestSphereAgainstWorld(GetPosition() + 1.5f*GetForward(), 2.0f, this, true, false, false, false, false, false) ||
 			   CWorld::TestSphereAgainstWorld(GetPosition() - 1.5f*GetForward(), 2.0f, this, true, false, false, false, false, false))
 				m_nExplosionTimer = CTimer::GetPreviousTimeInMilliseconds();
 		}
@@ -436,7 +443,7 @@ CHeli::ProcessControl(void)
 	GetUp() = up;
 
 	// Search light and shooting
-	if(m_heliStatus == HELI_STATUS_FLY_AWAY || m_heliType == HELI_TYPE_CATALINA || CCullZones::PlayerNoRain())
+	if(m_heliStatus == HELI_STATUS_FLY_AWAY || m_heliStatus == HELI_STATUS_SHOT_DOWN || m_heliType == HELI_TYPE_CATALINA || CCullZones::PlayerNoRain())
 		m_fSearchLightIntensity = 0.0f;
 	else {
 		// Update search light history once every 1000ms
@@ -920,7 +927,7 @@ CHeli::UpdateHelis(void)
 			TestForNewRandomHelisTimer = CTimer::GetTimeInMilliseconds() + 50000;
 		}else if(pHelis[i] && pHelis[i]->m_heliStatus == HELI_STATUS_SHOT_DOWN && CTimer::GetTimeInMilliseconds()+7000 > pHelis[i]->m_nExplosionTimer){
 			// First part of explosion
-			if(CTimer::GetPreviousTimeInMilliseconds()+7000 < pHelis[i]->m_nExplosionTimer){
+			if(!pHelis[i]->bRenderScorched){
 				pHelis[i]->SpawnFlyingComponent(HELI_BACKROTOR);
 				pHelis[i]->SpawnFlyingComponent(HELI_TAIL);
 				pHelis[i]->m_fAngularSpeed *= -2.5f;
@@ -937,7 +944,7 @@ CHeli::UpdateHelis(void)
 
 	// Find police helis to remove
 	for(i = 0; i < 2; i++)
-		if(pHelis[i] && pHelis[i]->m_heliStatus != HELI_STATUS_FLY_AWAY){
+		if(pHelis[i] && pHelis[i]->m_heliStatus != HELI_STATUS_FLY_AWAY && pHelis[i]->m_heliStatus != HELI_STATUS_SHOT_DOWN){
 			if(numHelisRequired > 0)
 				numHelisRequired--;
 			else
@@ -960,6 +967,36 @@ CHeli::SpecialHeliPreRender(void)
 			pHelis[i]->PreRenderAlways();
 }
 
+static void
+TriggerHeliShotDown(CHeli *heli, uint32 delayMs, bool bCanFinishAlreadyDown)
+{
+	if(!heli || !heli->bCanBeDamaged)
+		return;
+
+	uint32 now = CTimer::GetTimeInMilliseconds();
+	if(heli->m_heliStatus != HELI_STATUS_SHOT_DOWN){
+		heli->m_fAngularSpeed = CGeneral::GetRandomTrueFalse() ? 0.05f : -0.05f;
+		heli->m_heliStatus = HELI_STATUS_SHOT_DOWN;
+		heli->m_nShotDownTimeMs = now;
+		heli->m_nExplosionTimer = now + delayMs;
+		heli->m_fHealth = Min(heli->m_fHealth, 240.0f);
+	}else if(bCanFinishAlreadyDown && now >= heli->m_nShotDownTimeMs + 250u){
+		if(heli->m_nExplosionTimer > now)
+			heli->m_nExplosionTimer = now;
+	}
+}
+
+void
+CHeli::BlowUpCar(CEntity *ent)
+{
+	if(!bCanBeDamaged)
+		return;
+	(void)ent;
+	m_nBombTimer = 0;
+	m_fHealth = 0.0f;
+	TriggerHeliShotDown(this, 1800u, true);
+}
+
 bool
 CHeli::TestRocketCollision(CVector *rocketPos)
 {
@@ -967,10 +1004,9 @@ CHeli::TestRocketCollision(CVector *rocketPos)
 	bool hit = false;
 
 	for(i = 0; i < NUM_HELIS; i++){
-		if(pHelis[i] && !pHelis[i]->bExplosionProof && (*rocketPos - pHelis[i]->GetPosition()).MagnitudeSqr() < sq(8.0f)){
-			pHelis[i]->m_fAngularSpeed = CGeneral::GetRandomTrueFalse() ? 0.05f : -0.05f;
-			pHelis[i]->m_heliStatus = HELI_STATUS_SHOT_DOWN;
-			pHelis[i]->m_nExplosionTimer = CTimer::GetTimeInMilliseconds() + 10000;
+		if(pHelis[i] && pHelis[i]->bCanBeDamaged && !pHelis[i]->bExplosionProof &&
+		   (*rocketPos - pHelis[i]->GetPosition()).MagnitudeSqr() < sq(8.0f)){
+			TriggerHeliShotDown(pHelis[i], 1800u, true);
 			hit = true;
 		}
 	}
@@ -1004,20 +1040,18 @@ CHeli::FindClosestBulletCollision(CVector *line0, CVector *line1, CVector *bulle
 void
 CHeli::ApplyBulletDamage(CHeli *heli, int32 damage)
 {
-	if(!heli || heli->bBulletProof)
+	if(!heli || !heli->bCanBeDamaged || heli->bBulletProof)
 		return;
 
 	heli->m_nBulletDamage += damage;
 
-	uint32 shotDownThresh = (heli->m_heliType == HELI_CATALINA) ? 400u : 700u;
+	uint32 shotDownThresh = (heli->m_heliType == HELI_TYPE_CATALINA) ? 400u : 700u;
 	uint32 destroyThresh = shotDownThresh + 500u;
 	if(heli->m_nBulletDamage > shotDownThresh){
 		if(heli->m_heliStatus != HELI_STATUS_SHOT_DOWN){
-			heli->m_fAngularSpeed = CGeneral::GetRandomTrueFalse() ? 0.05f : -0.05f;
-			heli->m_heliStatus = HELI_STATUS_SHOT_DOWN;
-			heli->m_nExplosionTimer = CTimer::GetTimeInMilliseconds() + 10000;
+			TriggerHeliShotDown(heli, 3500u, false);
 		}else if(heli->m_nBulletDamage > destroyThresh){
-			uint32 earlyExplode = CTimer::GetTimeInMilliseconds() + 300;
+			uint32 earlyExplode = CTimer::GetTimeInMilliseconds() + 200u;
 			if(heli->m_nExplosionTimer > earlyExplode)
 				heli->m_nExplosionTimer = earlyExplode;
 		}

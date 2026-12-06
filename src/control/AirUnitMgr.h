@@ -73,6 +73,7 @@ struct CAirUnitSlot
 	float m_fPathDist;
 	int32 m_nCurPathNode;
 	float m_fCurrentBank;
+	float m_fCurrentMps;
 	float m_fBurnPitchOffset;
 	uint32 m_nWreckTimeMs;
 	uint32 m_nRespawnReadyMs;
@@ -80,6 +81,7 @@ struct CAirUnitSlot
 	int32 m_nWingIndex;
 	eFighterAiTactic m_eTactic;
 	uint32 m_nTacticEndMs;
+	uint32 m_nExtendHardEndMs;
 	uint32 m_nEvadeCooldownEndMs;
 	float m_fLockOnPlayerSec;
 	uint32 m_nLastMissileFireMs;

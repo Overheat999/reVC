@@ -116,7 +116,8 @@ const char VehicleNames[NUMHANDLINGS][14] = {
 	"RCBARON",
 	"RCGOBLIN",
 	"RCCOPTER",
-	"FIGHTER"
+	"FIGHTER",
+	"SHAMAL"
 };
 
 cHandlingDataMgr::cHandlingDataMgr(void)
@@ -427,7 +428,7 @@ tFlyingHandlingData*
 cHandlingDataMgr::GetFlyingPointer(uint8 id)
 {
 #ifdef FIGHTER_PLANE
-	if(id >= HANDLING_SEAPLANE && id <= HANDLING_FIGHTER)
+	if(id >= HANDLING_SEAPLANE && id <= HANDLING_SHAMAL)
 #else
 	if(id >= HANDLING_SEAPLANE && id <= HANDLING_RCCOPTER)
 #endif

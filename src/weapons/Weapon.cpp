@@ -1011,7 +1011,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			rotSpeed = 4;
 
 		CVector bulletPos;
-		if ( CHeli::TestBulletCollision(&source, &target, &bulletPos, 4) )
+		if ( CHeli::TestBulletCollision(&source, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_MINIGUN ? 20 : 6)) )
 		{
 			for ( int32 i = 0; i < 16; i++ )
 				CParticle::AddParticle(PARTICLE_SPARK, bulletPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.0f, rotSpeed);
@@ -1200,7 +1200,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				rotSpeed = 4;
 
 			CVector bulletPos;
-			if (CHeli::TestBulletCollision(fireSource, &target, &bulletPos, 4))
+			if (CHeli::TestBulletCollision(fireSource, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 6)))
 			{
 				for (int32 i = 0; i < 16; i++)
 					CParticle::AddParticle(PARTICLE_SPARK, bulletPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.0f, rotSpeed);
@@ -1233,7 +1233,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				rotSpeed = 4;
 
 			CVector bulletPos;
-			if (CHeli::TestBulletCollision(fireSource, &target, &bulletPos, 4))
+			if (CHeli::TestBulletCollision(fireSource, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 6)))
 			{
 				for (int32 i = 0; i < 16; i++)
 					CParticle::AddParticle(PARTICLE_SPARK, bulletPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.0f, rotSpeed);

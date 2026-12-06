@@ -3192,6 +3192,9 @@ CFighterMissiles::Update(void)
 #endif
 			}
 
+			if(bHit && !bIsAiMissile && pHitEntity && pHitEntity->IsVehicle() && ((CVehicle*)pHitEntity)->IsHeli())
+				CHeli::TestRocketCollision(&hitPos);
+
 			if(!bHit && !bIsAiMissile){
 #ifdef AERIAL_TARGETS_EXPANDED
 				CVector aerialHit = m.m_pos;

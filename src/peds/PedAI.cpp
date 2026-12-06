@@ -2291,6 +2291,25 @@ CPed::ReactToAttack(CEntity *attacker)
 	}
 }
 
+static bool
+EnsureCoachAnimGroupLoaded(void)
+{
+	CAnimBlock *block = CAnimManager::GetAnimationBlock("coach");
+	if(!block)
+		return false;
+	if(block->isLoaded && CAnimManager::GetAnimAssociation(ASSOCGRP_COACH, ANIM_STD_COACH_OPEN_LHS) != nil)
+		return true;
+	if(!block->isLoaded){
+		int blockIdx = CAnimManager::GetAnimationBlockIndex("coach");
+		if(blockIdx >= 0){
+			CStreaming::RequestAnim(blockIdx, STREAMFLAGS_DEPENDENCY);
+			CStreaming::LoadAllRequestedModels(false);
+		}
+	}
+	CAnimManager::CreateAnimAssocGroups();
+	return block->isLoaded && CAnimManager::GetAnimAssociation(ASSOCGRP_COACH, ANIM_STD_COACH_OPEN_LHS) != nil;
+}
+
 void
 CPed::PedAnimAlignCB(CAnimBlendAssociation *animAssoc, void *arg)
 {
@@ -2321,6 +2340,7 @@ CPed::PedAnimAlignCB(CAnimBlendAssociation *animAssoc, void *arg)
 	}
 	bool itsVan = !!veh->bIsVan;
 	bool itsBus = !!veh->bIsBus;
+	bool isCoachAnim = itsBus || (veh->GetModelIndex() == MI_SHAMAL && EnsureCoachAnimGroupLoaded());
 	bool itsLow = !!veh->bLowVehicle;
 	eDoors enterDoor;
 
@@ -2455,7 +2475,7 @@ CPed::PedAnimAlignCB(CAnimBlendAssociation *animAssoc, void *arg)
 		if (enterDoor != DOOR_FRONT_LEFT && enterDoor != DOOR_REAR_LEFT) {
 			if (itsVan) {
 				ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_VAN, ANIM_STD_VAN_GET_IN_REAR_RHS);
-			} else if (itsBus) {
+			} else if (isCoachAnim) {
 				ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_COACH, ANIM_STD_COACH_GET_IN_RHS);
 			} else if (itsLow) {
 				ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_STD, ANIM_STD_CAR_GET_IN_LO_RHS);
@@ -2464,7 +2484,7 @@ CPed::PedAnimAlignCB(CAnimBlendAssociation *animAssoc, void *arg)
 			}
 		} else if (itsVan) {
 			ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_VAN, ANIM_STD_VAN_GET_IN_REAR_LHS);
-		} else if (itsBus) {
+		} else if (isCoachAnim) {
 			ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_COACH, ANIM_STD_COACH_GET_IN_LHS);
 		} else if (itsLow) {
 			ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_STD, ANIM_STD_CAR_GET_IN_LO_LHS);
@@ -2479,14 +2499,14 @@ CPed::PedAnimAlignCB(CAnimBlendAssociation *animAssoc, void *arg)
 		if (enterDoor != DOOR_FRONT_LEFT && enterDoor != DOOR_REAR_LEFT) {
 			if (itsVan) {
 				ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_VAN, ANIM_STD_VAN_OPEN_DOOR_REAR_RHS);
-			} else if (itsBus) {
+			} else if (isCoachAnim) {
 				ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_COACH, ANIM_STD_COACH_OPEN_RHS);
 			} else {
 				ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_STD, ANIM_STD_CAR_OPEN_DOOR_RHS);
 			}
 		} else if (itsVan) {
 			ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_VAN, ANIM_STD_VAN_OPEN_DOOR_REAR_LHS);
-		} else if (itsBus) {
+		} else if (isCoachAnim) {
 			ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_COACH, ANIM_STD_COACH_OPEN_LHS);
 		} else {
 
@@ -2634,7 +2654,7 @@ CPed::PedAnimDoorOpenCB(CAnimBlendAssociation* animAssoc, void* arg)
 				ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ((CBike*)veh)->m_bikeAnimType, ANIM_BIKE_JUMPON_LHS);
 			} else if (isVan) {
 				ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_VAN, ANIM_STD_VAN_GET_IN_REAR_LHS);
-			} else if (isBus) {
+			} else if (isBus || (veh->GetModelIndex() == MI_SHAMAL && EnsureCoachAnimGroupLoaded())) {
 				ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_COACH, ANIM_STD_COACH_GET_IN_LHS);
 			} else if (isLow) {
 				ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_STD, ANIM_STD_CAR_GET_IN_LO_LHS);
@@ -2646,7 +2666,7 @@ CPed::PedAnimDoorOpenCB(CAnimBlendAssociation* animAssoc, void* arg)
 				ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ((CBike*)veh)->m_bikeAnimType, ANIM_BIKE_JUMPON_RHS);
 			} else if (isVan) {
 				ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_VAN, ANIM_STD_VAN_GET_IN_REAR_RHS);
-			} else if (isBus) {
+			} else if (isBus || (veh->GetModelIndex() == MI_SHAMAL && EnsureCoachAnimGroupLoaded())) {
 				ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_COACH, ANIM_STD_COACH_GET_IN_RHS);
 			} else if (isLow) {
 				ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_STD, ANIM_STD_CAR_GET_IN_LO_RHS);
@@ -2966,7 +2986,7 @@ CPed::PedAnimGetInCB(CAnimBlendAssociation *animAssoc, void *arg)
 			}
 		}
 	}
-	if (veh->IsDoorMissing(enterDoor) || !doorClosed || isBus) {
+	if (veh->IsDoorMissing(enterDoor) || !doorClosed || isBus || veh->GetModelIndex() == MI_SHAMAL) {
 		PedAnimDoorCloseCB(nil, ped);
 	} else {
 		if (enterDoor != DOOR_FRONT_LEFT && enterDoor != DOOR_REAR_LEFT) {
@@ -3016,7 +3036,7 @@ CPed::PedAnimDoorCloseCB(CAnimBlendAssociation *animAssoc, void *arg)
 	if (ped->EnteringCar()) {
 		bool isLow = !!veh->bLowVehicle;
 
-		if (!veh->bIsBus)
+		if (!veh->bIsBus && veh->GetModelIndex() != MI_SHAMAL)
 			veh->ProcessOpenDoor(ped->m_vehDoor, ANIM_STD_CAR_CLOSE_DOOR_LHS, 1.0f);
 
 		eDoors door;
@@ -3181,7 +3201,7 @@ CPed::PedAnimStepOutCarCB(CAnimBlendAssociation* animAssoc, void* arg)
 	veh->m_nStaticFrames = 0;
 	veh->m_vecMoveSpeed += CVector(0.001f, 0.001f, 0.001f);
 	veh->m_vecTurnSpeed += CVector(0.001f, 0.001f, 0.001f);
-	if (!veh->bIsBus)
+	if (!veh->bIsBus && veh->GetModelIndex() != MI_SHAMAL)
 		veh->ProcessOpenDoor(ped->m_vehDoor, ANIM_STD_GETOUT_LHS, 1.0f);
 
 	/* 
@@ -3245,11 +3265,11 @@ CPed::PedAnimStepOutCarCB(CAnimBlendAssociation* animAssoc, void* arg)
 		}
 	}
 
-	if (ped->m_objective == OBJECTIVE_LEAVE_CAR_AND_DIE)
+	if (ped->m_objective == OBJECTIVE_LEAVE_CAR_AND_DIE || veh->GetModelIndex() == MI_SHAMAL)
 		closeDoor = false;
 
 	if (!closeDoor) {
-		if (!veh->IsDoorMissing(door) && !veh->bIsBus) {
+		if (!veh->IsDoorMissing(door) && !veh->bIsBus && veh->GetModelIndex() != MI_SHAMAL) {
 			((CAutomobile*)veh)->Damage.SetDoorStatus(door, DOOR_STATUS_SWINGING);
 		}
 		PedSetOutCarCB(nil, ped);
@@ -3364,7 +3384,7 @@ CPed::LineUpPedWithCar(PedLineUpPhase phase)
 	if (m_vehDoor == CAR_DOOR_RF || m_vehDoor == CAR_DOOR_RR) {
 		if (vehIsUpsideDown) {
 			m_fRotationDest = -PI + veh->GetForward().Heading();
-		} else if (veh->bIsBus) {
+		} else if (veh->bIsBus || veh->GetModelIndex() == MI_SHAMAL) {
 			m_fRotationDest = 0.5f * PI + veh->GetForward().Heading();
 		} else {
 			m_fRotationDest = veh->GetForward().Heading();
@@ -3372,7 +3392,7 @@ CPed::LineUpPedWithCar(PedLineUpPhase phase)
 	} else if (m_vehDoor == CAR_DOOR_LF || m_vehDoor == CAR_DOOR_LR) {
 		if (vehIsUpsideDown) {
 			m_fRotationDest = veh->GetForward().Heading();
-		} else if (veh->bIsBus) {
+		} else if (veh->bIsBus || veh->GetModelIndex() == MI_SHAMAL) {
 			m_fRotationDest = -0.5f * PI + veh->GetForward().Heading();
 		} else {
 			m_fRotationDest = veh->GetForward().Heading();
@@ -3575,6 +3595,22 @@ CPed::LineUpPedWithCar(PedLineUpPhase phase)
 					}
 				}
 			}
+		}
+	}
+
+	if (veh->GetModelIndex() == MI_SHAMAL && !vehIsUpsideDown && m_pVehicleAnim) {
+		int animId = m_pVehicleAnim->animId;
+		if (animId == ANIM_STD_COACH_GET_IN_LHS || animId == ANIM_STD_COACH_GET_IN_RHS || animId == ANIM_STD_COACH_GET_OUT_LHS) {
+			// COACH_inL/outL only lift ~0.95m (bus floor height), whereas Shamal's cabin floor
+			// sits ~1.43m above tarmac. Smoothly bridge the extra ~0.53m during stair climb/descent.
+			float cabinFloorZ = (veh->GetMatrix() * CVector(-0.350f, 3.796f, -0.700f)).z + FEET_OFFSET - 0.95f;
+			float liftMax = Max(0.0f, cabinFloorZ - autoZPos.z);
+			float prog = Clamp(m_pVehicleAnim->GetProgress(), 0.0f, 1.0f);
+			float liftAlpha = (animId == ANIM_STD_COACH_GET_OUT_LHS)
+				? (1.0f - Clamp((prog - 0.10f) / 0.70f, 0.0f, 1.0f))
+				: Clamp((prog - 0.12f) / 0.60f, 0.0f, 1.0f);
+			neededPos.z = autoZPos.z + liftMax * liftAlpha;
+			m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
 		}
 	}
 
@@ -4071,8 +4107,11 @@ CPed::QuitEnteringCar(void)
 		if (veh->IsBike()) {
 			veh->m_nGettingInFlags &= ~GetBikeDoorFlag(m_vehDoor);
 			((CBike*)veh)->bIsBeingPickedUp = false;
-		} else
+		} else {
 			veh->m_nGettingInFlags &= ~GetEnterCarDoorFlag(m_vehDoor, veh->m_nNumMaxPassengers);
+			if (veh->GetModelIndex() == MI_SHAMAL && veh->IsCar() && !(veh->m_nGettingInFlags & CAR_DOOR_FLAG_LF))
+				((CAutomobile*)veh)->SetBusDoorTimer(1000, 1);
+		}
 	}
 
 	bUsesCollision = true;
@@ -4505,7 +4544,7 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 					case CAR_DOOR_RF:
 						if (canJumpOut) {
 							m_pVehicleAnim = CAnimManager::AddAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_ROLLOUT_RHS);
-						} else if (veh->bIsBus) {
+						} else if (veh->bIsBus || (veh->GetModelIndex() == MI_SHAMAL && EnsureCoachAnimGroupLoaded())) {
 							m_pVehicleAnim = CAnimManager::AddAnimation(GetClump(), ASSOCGRP_COACH, ANIM_STD_COACH_GET_OUT_LHS);
 						} else {
 							if (isLow)
@@ -4528,7 +4567,7 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 					case CAR_DOOR_LF:
 						if (canJumpOut) {
 							m_pVehicleAnim = CAnimManager::AddAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_ROLLOUT_LHS);
-						} else if (veh->bIsBus) {
+						} else if (veh->bIsBus || (veh->GetModelIndex() == MI_SHAMAL && EnsureCoachAnimGroupLoaded())) {
 							m_pVehicleAnim = CAnimManager::AddAnimation(GetClump(), ASSOCGRP_COACH, ANIM_STD_COACH_GET_OUT_LHS);
 						} else {
 							if (isLow)
@@ -4697,6 +4736,14 @@ CPed::GetPositionToOpenCarDoor(CVehicle *veh, uint32 component)
 			} else {
 				vehDoorOffset = vecPedCarDoorAnimOffset;
 			}
+		}
+
+		if (veh->GetModelIndex() == MI_SHAMAL) {
+			// Shamal boards exclusively via the left cabin airstair door (-0.870, 3.796, -0.751)
+			// rather than the cockpit ped_frontseat (+5.696) dummy.
+			doorPos = CVector(-0.870f - seatOffset, 3.796f, -0.751f);
+			CVector diffVec = doorPos - vehDoorOffset;
+			return Multiply3x3(veh->GetMatrix(), diffVec) + veh->GetPosition();
 		}
 
 		switch (component) {
@@ -5904,6 +5951,15 @@ CPed::GetLocalPositionToOpenCarDoor(CVehicle *veh, uint32 component, float seatP
 			} else {
 				vehDoorOffset = vecPedCarDoorAnimOffset;
 			}
+		}
+
+		if (veh->GetModelIndex() == MI_SHAMAL) {
+			// Blend between cabin doorway threshold (-0.35, 3.796, -0.50) and outside airstair (-0.87, 3.796, -0.751)
+			vehDoorPos = CVector(
+				-0.350f - (0.520f + veh->pHandling->fSeatOffsetDistance) * seatPosMult,
+				3.796f,
+				-0.500f - 0.251f * seatPosMult);
+			return vehDoorPos - vehDoorOffset;
 		}
 
 		switch (component) {

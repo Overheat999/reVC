@@ -260,6 +260,19 @@ struct CFighterDifficultyTuning
 	float  missileSpeed;
 	float  missileTurnDegS;
 	float  missileFovDeg;
+	float  accelMps2;
+	float  decelMps2;
+	float  turnDragFrac;
+	float  climbDragMps;
+	float  attackRangeAnchor;
+	float  attackMatchSlope;
+	float  closeBreakDist;
+	uint32 extendMinMs;
+	uint32 extendPostFireMs;
+	uint32 extendMaxMs;
+	float  extendExitDist;
+	float  wingStandoffDist;
+	float  wingAltOffset;
 };
 
 static const CFighterDifficultyTuning &
@@ -267,11 +280,11 @@ GetFighterDifficultyTuning(eFighterAiDifficulty diff)
 {
 	static const CFighterDifficultyTuning s_table[3] = {
 		// AI_DIFF_NORMAL (6-star default: fair engagement, no flares, ~3.2G evade below missile break-lock)
-		{ 30.0f, 108.0f, 84.0f,  96.0f, 0.55f, 24.0f, 2200, 3000,     0, 0, 2.60f, 16.0f, 240.0f, 1250.0f, 14000, 8000, 4.6f, 34.0f, 38.0f },
+		{ 30.0f,  96.0f, 74.0f,  88.0f, 0.55f, 24.0f, 2200, 3000,     0, 0, 2.60f, 16.0f, 240.0f, 1250.0f, 14000, 8000, 4.6f, 34.0f, 38.0f, 14.0f, 22.0f, 0.30f, 14.0f, 780.0f, 0.045f, 260.0f, 6000, 6500, 9500, 1450.0f, 380.0f, 140.0f },
 		// AI_DIFF_HARD (demands maneuvering, ~4.8G evade + single-pair flare defense)
-		{ 42.0f, 124.0f, 92.0f, 114.0f, 0.85f, 32.0f, 2600, 3800, 14000, 1, 1.85f, 22.0f, 165.0f, 1550.0f,  9500, 4500, 5.5f, 52.0f, 52.0f },
+		{ 42.0f, 108.0f, 82.0f, 100.0f, 0.85f, 32.0f, 2600, 3800, 14000, 1, 1.85f, 22.0f, 165.0f, 1550.0f,  9500, 4500, 5.5f, 52.0f, 52.0f, 18.0f, 25.0f, 0.26f, 12.0f, 700.0f, 0.055f, 220.0f, 5200, 5800, 8500, 1350.0f, 320.0f, 110.0f },
 		// AI_DIFF_ACE (relentless pursuit, ~7.2G evade + double-pair flare + throttle cut)
-		{ 52.0f, 136.0f, 98.0f, 126.0f, 1.00f, 44.0f, 1800, 2800,  7500, 2, 1.20f, 28.0f, 130.0f, 1650.0f,  6000, 2200, 6.2f, 65.0f, 62.0f },
+		{ 52.0f, 118.0f, 90.0f, 110.0f, 1.00f, 44.0f, 1800, 2800,  7500, 2, 1.20f, 28.0f, 130.0f, 1650.0f,  6000, 2200, 6.2f, 65.0f, 62.0f, 23.0f, 28.0f, 0.22f,  9.5f, 620.0f, 0.065f, 185.0f, 4200, 4800, 7200, 1200.0f, 260.0f,  90.0f },
 	};
 	int32 idx = Clamp((int32)diff, (int32)AI_DIFF_NORMAL, (int32)AI_DIFF_ACE);
 	return s_table[idx];
@@ -354,7 +367,7 @@ ConfigureDefaultSlots(CAirUnitSlot *aSlots)
 		aSlots[s].m_profile.m_nPilotPedType = PEDTYPE_CIVMALE;
 		aSlots[s].m_profile.m_fMaxHealth = 1200.0f;
 		aSlots[s].m_profile.m_fExplosionDamageScale = 0.60f;
-		aSlots[s].m_profile.m_fCruiseSpeedKmh = 390.0f;
+		aSlots[s].m_profile.m_fCruiseSpeedKmh = 345.0f;
 		aSlots[s].m_profile.m_fAltOffset = 320.0f;
 		aSlots[s].m_profile.m_nRespawnMs = ACE_F18_SINGLE_RESPAWN_MS;
 		aSlots[s].m_profile.m_bNoRespawn = false;
@@ -391,12 +404,14 @@ CAirUnitMgr::ResetSlotRuntime(CAirUnitSlot &slot)
 	slot.m_fPathDist = 0.0f;
 	slot.m_nCurPathNode = 0;
 	slot.m_fCurrentBank = 0.0f;
+	slot.m_fCurrentMps = 0.0f;
 	slot.m_fBurnPitchOffset = 0.0f;
 	slot.m_nWreckTimeMs = 0;
 	slot.m_nRespawnReadyMs = 0;
 	slot.m_bPilotLost = false;
 	slot.m_eTactic = AI_TAC_INTERCEPT;
 	slot.m_nTacticEndMs = 0;
+	slot.m_nExtendHardEndMs = 0;
 	slot.m_nEvadeCooldownEndMs = 0;
 	slot.m_fLockOnPlayerSec = 0.0f;
 	slot.m_nLastMissileFireMs = 0;
@@ -921,7 +936,10 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	pVeh->bCanBeDamaged = true;
 	pVeh->bIsInSafePosition = true;
 	pVeh->m_fHealth = slot.m_profile.m_fMaxHealth;
-	float speedUnits = slot.m_profile.m_fCruiseSpeedKmh / 180.0f;
+	float spawnMps = bIsFighterJet
+		? GetFighterDifficultyTuning(slot.m_profile.m_eAiDifficulty).interceptMps
+		: (slot.m_profile.m_fCruiseSpeedKmh / 3.6f);
+	float speedUnits = spawnMps / 50.0f;
 	pVeh->m_vecMoveSpeed = fwd * speedUnits;
 	pVeh->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 	pVeh->SetIsStatic(false);
@@ -973,6 +991,7 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	slot.m_fPathDist = startPathDist;
 	slot.m_nCurPathNode = nodeHint;
 	slot.m_fCurrentBank = 0.0f;
+	slot.m_fCurrentMps = spawnMps;
 	slot.m_fBurnPitchOffset = 0.0f;
 	slot.m_nWreckTimeMs = 0;
 	slot.m_nRespawnReadyMs = 0;
@@ -980,6 +999,7 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	uint32 nowSpawnMs = CTimer::GetTimeInMilliseconds();
 	slot.m_eTactic = AI_TAC_INTERCEPT;
 	slot.m_nTacticEndMs = nowSpawnMs + 2500;
+	slot.m_nExtendHardEndMs = 0;
 	slot.m_fLockOnPlayerSec = 0.0f;
 	uint32 initBackoff = (uint32)Min(5000, Max(0, 5000 - slot.m_nWingIndex * 1500));
 	slot.m_nLastMissileFireMs = (nowSpawnMs > initBackoff) ? (nowSpawnMs - initBackoff) : 1u;
@@ -1481,6 +1501,11 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 	else
 		myFwd = CVector(0.0f, 1.0f, 0.0f);
 
+	if(pSlot->m_fCurrentMps <= 1.0f){
+		float curMagMps = pJet->m_vecMoveSpeed.Magnitude() * 50.0f;
+		pSlot->m_fCurrentMps = (curMagMps > 20.0f) ? curMagMps : cfg.interceptMps;
+	}
+
 	CVector playerPos = pPlayerVeh ? pPlayerVeh->GetPosition() : FindPlayerCoors();
 	CVector playerVelMps = pPlayerVeh ? (pPlayerVeh->m_vecMoveSpeed * 50.0f) : CVector(0.0f, 0.0f, 0.0f);
 	CVector toPlayer = playerPos - myPos;
@@ -1524,6 +1549,23 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 	}
 #endif
 
+	bool bLeadPressingClose = false;
+	if(pSlot->m_nWingIndex > 0){
+		for(int32 i = 0; i < MAX_AIR_UNITS; i++){
+			const CAirUnitSlot &other = s_aSlots[i];
+			if(&other == pSlot || !other.m_bConfigured || other.m_eState != AIRSLOT_ACTIVE)
+				continue;
+			if(other.m_profile.m_eRole != pSlot->m_profile.m_eRole || other.m_nWingIndex != 0)
+				continue;
+			if(!other.m_pVehicle || !IsVehiclePointerValid(other.m_pVehicle))
+				continue;
+			if(other.m_eTactic == AI_TAC_ATTACK && (other.m_pVehicle->GetPosition() - playerPos).Magnitude() < cfg.attackRangeAnchor){
+				bLeadPressingClose = true;
+				break;
+			}
+		}
+	}
+
 	if(pSlot->m_eTactic != AI_TAC_DISENGAGE){
 		float enterAttackDist = Max(cfg.fireMaxDist * 0.90f, cfg.fireMinDist + 100.0f);
 		if(pSlot->m_eTactic == AI_TAC_EVADE){
@@ -1531,21 +1573,28 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 				pSlot->m_eTactic = (distToPlayer > enterAttackDist) ? AI_TAC_INTERCEPT : AI_TAC_ATTACK;
 				pSlot->m_nEvadeCooldownEndMs = nowMs + 1800;
 			}else if(nowMs >= pSlot->m_nTacticEndMs + 1200){
-				pSlot->m_eTactic = (distToPlayer < cfg.fireMinDist) ? AI_TAC_EXTEND : AI_TAC_INTERCEPT;
-				if(pSlot->m_eTactic == AI_TAC_EXTEND)
-					pSlot->m_nTacticEndMs = nowMs + 3200;
+				pSlot->m_eTactic = (distToPlayer < cfg.closeBreakDist) ? AI_TAC_EXTEND : AI_TAC_INTERCEPT;
+				if(pSlot->m_eTactic == AI_TAC_EXTEND){
+					pSlot->m_nTacticEndMs = nowMs + cfg.extendMinMs;
+					pSlot->m_nExtendHardEndMs = nowMs + cfg.extendMaxMs;
+				}
 				pSlot->m_nEvadeCooldownEndMs = nowMs + 1800;
 			}
 		}else if(pSlot->m_eTactic == AI_TAC_EXTEND){
-			if((nowMs >= pSlot->m_nTacticEndMs && distToPlayer > cfg.fireMinDist * 1.45f) ||
-			   nowMs >= pSlot->m_nTacticEndMs + 4000 ||
-			   distToPlayer > Max(850.0f, cfg.fireMaxDist * 0.65f)){
+			bool bMinTimeAndDist = (nowMs >= pSlot->m_nTacticEndMs && distToPlayer >= cfg.extendExitDist);
+			bool bHardTimeout = (pSlot->m_nExtendHardEndMs != 0)
+				? (nowMs >= pSlot->m_nExtendHardEndMs)
+				: (nowMs >= pSlot->m_nTacticEndMs + 4000);
+			bool bFarEnough = (distToPlayer >= cfg.extendExitDist * 1.25f);
+			if(bMinTimeAndDist || bHardTimeout || bFarEnough){
 				pSlot->m_eTactic = (distToPlayer > enterAttackDist) ? AI_TAC_INTERCEPT : AI_TAC_ATTACK;
+				pSlot->m_nExtendHardEndMs = 0;
 			}
 		}else{
-			if(distToPlayer < cfg.fireMinDist * 0.72f){
+			if(distToPlayer < cfg.closeBreakDist || (bLeadPressingClose && distToPlayer < cfg.attackRangeAnchor * 0.95f)){
 				pSlot->m_eTactic = AI_TAC_EXTEND;
-				pSlot->m_nTacticEndMs = nowMs + 3500;
+				pSlot->m_nTacticEndMs = nowMs + cfg.extendMinMs;
+				pSlot->m_nExtendHardEndMs = nowMs + cfg.extendMaxMs;
 				pSlot->m_fLockOnPlayerSec = 0.0f;
 			}else{
 				float switchDist = (pSlot->m_eTactic == AI_TAC_ATTACK) ? (cfg.fireMaxDist + 80.0f) : enterAttackDist;
@@ -1558,6 +1607,7 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 	float aiThrottle = 0.85f;
 	float targetMps  = cfg.interceptMps;
 	float maxTurnDeg = cfg.attackTurnDegS;
+	bool bFlareThrottleCut = false;
 
 	if(pSlot->m_eTactic == AI_TAC_DISENGAGE){
 		CVector seaOut(myPos.x, myPos.y, 0.0f);
@@ -1579,8 +1629,10 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 		maxTurnDeg = cfg.evadeTurnDegS;
 		targetMps  = cfg.attackMaxMps * 0.90f;
 		aiThrottle = 0.95f;
-		if(cfg.flarePairs >= 2 && pSlot->m_nLastFlareMs > 0 && nowMs - pSlot->m_nLastFlareMs < 750)
+		if(cfg.flarePairs >= 2 && pSlot->m_nLastFlareMs > 0 && nowMs - pSlot->m_nLastFlareMs < 750){
 			aiThrottle = 0.45f;
+			bFlareThrottleCut = true;
+		}
 		pSlot->m_fLockOnPlayerSec = 0.0f;
 	}else if(pSlot->m_eTactic == AI_TAC_EXTEND){
 		CVector sideDir(-dirToPlayer.y * (float)pSlot->m_nEvadeSign, dirToPlayer.x * (float)pSlot->m_nEvadeSign, 0.0f);
@@ -1590,8 +1642,8 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 		float extClimbZ = (myPos.z < 420.0f) ? 0.28f : 0.08f;
 		desiredDir = (-dirToPlayer) * 0.85f + sideDir * 0.42f + CVector(0.0f, 0.0f, extClimbZ);
 		maxTurnDeg = cfg.evadeTurnDegS * 0.85f;
-		targetMps  = cfg.interceptMps + 6.0f;
-		aiThrottle = 0.96f;
+		targetMps  = cfg.interceptMps;
+		aiThrottle = 0.92f;
 		pSlot->m_fLockOnPlayerSec = 0.0f;
 	}else{
 		CVector rightFlank(-dirToPlayer.y, dirToPlayer.x, 0.0f);
@@ -1603,6 +1655,8 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 		CVector wingOffset = (pSlot->m_nWingIndex > 0)
 			? (rightFlank * (wingSide * 95.0f * (float)wingTier * flankScale) + CVector(0.0f, 0.0f, 25.0f * (float)pSlot->m_nWingIndex * flankScale))
 			: CVector(0.0f, 0.0f, 0.0f);
+		if(bLeadPressingClose)
+			wingOffset += rightFlank * (wingSide * cfg.wingStandoffDist) + CVector(0.0f, 0.0f, cfg.wingAltOffset);
 		float mslSpeedMps = Max(cfg.missileSpeed * 50.0f, 180.0f);
 		float tLead = Clamp(distToPlayer / mslSpeedMps, 0.0f, 3.8f) * cfg.leadFactor;
 		CVector leadPt = playerPos + playerVelMps * tLead + wingOffset;
@@ -1613,7 +1667,7 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 			targetMps  = cfg.interceptMps;
 			aiThrottle = 0.94f;
 		}else{
-			targetMps  = Clamp(playerSpeedMps + (distToPlayer - 420.0f) * 0.08f, cfg.attackMinMps, cfg.attackMaxMps);
+			targetMps  = Clamp(playerSpeedMps + (distToPlayer - cfg.attackRangeAnchor) * cfg.attackMatchSlope, cfg.attackMinMps, cfg.attackMaxMps);
 			aiThrottle = Clamp(0.55f + (targetMps - cfg.attackMinMps) / Max(cfg.attackMaxMps - cfg.attackMinMps, 1.0f) * 0.35f, 0.55f, 0.92f);
 		}
 	}
@@ -1718,10 +1772,7 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 
 	float alignDot = Clamp(DotProduct(myFwd, desiredDir), -1.0f, 1.0f);
 	float angle = Acos(alignDot);
-	if(pSlot->m_eTactic != AI_TAC_DISENGAGE){
-		float turnDemand = Clamp(angle / DEGTORAD(25.0f), 0.0f, 1.0f);
-		targetMps *= (1.0f - 0.16f * turnDemand);
-	}
+	float turnDemand = (pSlot->m_eTactic != AI_TAC_DISENGAGE) ? Clamp(angle / DEGTORAD(25.0f), 0.0f, 1.0f) : 0.0f;
 	CVector newFwd = myFwd;
 	if(angle > 0.001f){
 		CVector perp = desiredDir - myFwd * alignDot;
@@ -1731,6 +1782,28 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 			newFwd = myFwd * Cos(step) + perp * Sin(step);
 			newFwd.Normalise();
 		}
+	}
+
+	float desiredMps = targetMps;
+	if(pSlot->m_eTactic != AI_TAC_DISENGAGE){
+		float minEnergyMps = Max(58.0f, cfg.attackMinMps * 0.72f);
+		float maxEnergyMps = cfg.interceptMps * 1.06f;
+		desiredMps = targetMps * (1.0f - cfg.turnDragFrac * turnDemand) - cfg.climbDragMps * newFwd.z;
+		desiredMps = Clamp(desiredMps, minEnergyMps, maxEnergyMps);
+	}
+	float speedDelta = desiredMps - pSlot->m_fCurrentMps;
+	float maxAccelStep = ((pSlot->m_eTactic == AI_TAC_DISENGAGE) ? 32.0f : cfg.accelMps2) * dtSec;
+	float maxDecelStep = cfg.decelMps2 * dtSec;
+	if(speedDelta > 0.0f)
+		pSlot->m_fCurrentMps += Min(speedDelta, maxAccelStep);
+	else
+		pSlot->m_fCurrentMps += Max(speedDelta, -maxDecelStep);
+
+	if(!bFlareThrottleCut){
+		if(speedDelta > 6.0f)
+			aiThrottle = Max(aiThrottle, 0.96f);
+		else if(speedDelta < -8.0f)
+			aiThrottle = Min(aiThrottle, 0.50f);
 	}
 
 	CVector turnCross = CrossProduct(myFwd, desiredDir);
@@ -1751,12 +1824,12 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 	CVector up = CrossProduct(right, newFwd);
 	up.Normalise();
 
-	CVector newPos = myPos + newFwd * (targetMps * dtSec);
+	CVector newPos = myPos + newFwd * (pSlot->m_fCurrentMps * dtSec);
 	pJet->GetMatrix().GetRight()    = right;
 	pJet->GetMatrix().GetForward()  = newFwd;
 	pJet->GetMatrix().GetUp()       = up;
 	pJet->GetMatrix().GetPosition() = newPos;
-	pJet->m_vecMoveSpeed = newFwd * (targetMps / 50.0f);
+	pJet->m_vecMoveSpeed = newFwd * (pSlot->m_fCurrentMps / 50.0f);
 	pJet->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 	pJet->bEngineOn = true;
 	pJet->bIsInSafePosition = true;
@@ -1832,7 +1905,8 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 				s_nLastGlobalEnemyMslMs = nowMs;
 				pSlot->m_fLockOnPlayerSec = 0.0f;
 				pSlot->m_eTactic = AI_TAC_EXTEND;
-				pSlot->m_nTacticEndMs = nowMs + 5000;
+				pSlot->m_nTacticEndMs = nowMs + cfg.extendPostFireMs;
+				pSlot->m_nExtendHardEndMs = nowMs + cfg.extendMaxMs;
 			}
 		}else{
 			pSlot->m_fLockOnPlayerSec = Max(0.0f, pSlot->m_fLockOnPlayerSec - dtSec * 1.4f);

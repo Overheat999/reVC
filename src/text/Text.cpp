@@ -132,7 +132,7 @@ CText::Get(const char *key)
 #else
 		outstr = mission_keyArray.Search(key, &result);
 #endif
-	if (!result && key && (strcmp(key, "F18") == 0 || strcmp(key, "SU27") == 0 || strcmp(key, "MIG29") == 0)) {
+	if (!result && key && (strcmp(key, "F18") == 0 || strcmp(key, "SU27") == 0 || strcmp(key, "MIG29") == 0 || strcmp(key, "SHAMAL") == 0)) {
 		// Match loaded GXT language (e.g. Chinese patch vs English) without non-ASCII source comments.
 		bool bUseChinese = false;
 		uint8 bFoundFighter = 0;
@@ -158,6 +158,11 @@ CText::Get(const char *key)
 			static wchar s_su27NameZh[] = { 'S', 'u', '-', '2', '7', ' ', 0x4FA7, 0x536B, 0 }; // "Su-27 Flanker" (Chinese UTF-16)
 			static wchar s_su27NameEn[] = { 'S', 'u', '-', '2', '7', ' ', 'F', 'l', 'a', 'n', 'k', 'e', 'r', 0 };
 			return bUseChinese ? s_su27NameZh : s_su27NameEn;
+		}
+		if (strcmp(key, "SHAMAL") == 0) {
+			static wchar s_shamalNameZh[] = { 'S', 'h', 'a', 'm', 'a', 'l', ' ', 0x516C, 0x52A1, 0x673A, 0 }; // "Shamal Business Jet" (Chinese UTF-16)
+			static wchar s_shamalNameEn[] = { 'S', 'h', 'a', 'm', 'a', 'l', ' ', 'B', 'u', 's', 'i', 'n', 'e', 's', 's', ' ', 'J', 'e', 't', 0 };
+			return bUseChinese ? s_shamalNameZh : s_shamalNameEn;
 		}
 		static wchar s_mig29NameZh[] = { 'M', 'i', 'G', '-', '2', '9', ' ', 0x652F, 0x70B9, 0 }; // "MiG-29 Fulcrum" (Chinese UTF-16)
 		static wchar s_mig29NameEn[] = { 'M', 'i', 'G', '-', '2', '9', ' ', 'F', 'u', 'l', 'c', 'r', 'u', 'm', 0 };

@@ -777,6 +777,85 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fVfxMaxSpeed       = 2.52f;
 		s.fCamSpeedPullback  = 2.25f;
 	}
+
+	// 7. SHAMAL (MI_SHAMAL) - Twin-Engine Business / Regional Jet (Civil, Unarmed)
+	{
+		CAircraftSpec &s = s_aAircraftSpecs[s_nNumAircraftSpecs];
+		s = s_aAircraftSpecs[0]; // Start from FIGHTER benchmark, disable all combat/afterburner systems
+		s_nNumAircraftSpecs++;
+		strncpy(s.szName, "SHAMAL", sizeof(s.szName) - 1);
+#ifdef FIGHTER_PLANE
+		s.nModelId           = MI_SHAMAL;
+#else
+		s.nModelId           = -1;
+#endif
+		s.bIsJet             = true;
+		s.bInstantEntry      = false;  // Civil jet boards via left airstair cabin door
+		s.fExplosionDamageScale = 0.35f;
+
+		s.fGroundSpoolRate   = 0.009f; // High-bypass turbofan spool-up
+		s.fGroundThrust      = 0.0044f;
+		s.fRotateSpeed       = 0.55f;  // ~99 km/h smooth nose rotation
+		s.fTakeoffSpeed      = 0.78f;  // ~140 km/h wing liftoff
+		s.fRotatePitchMult   = 0.78f;
+		s.fLowSpeedSteerDeg  = 34.0f;
+		s.fHighSpeedSteerDeg = 2.0f;
+
+		s.fMaxAirSpeed       = 1.95f;  // ~351 km/h civil Mach 0.78 cruise
+		s.fThrustAccel       = 0.0072f; // 0.90 G_VC civil twin-turbofan thrust (non-afterburning)
+		s.fCruiseSpeed       = 0.78f;
+		s.fStallSpeed        = 0.46f;  // ~83 km/h forgiving stall margin well below V_LOF
+		s.fRollRate          = 0.016f; // ~46 deg/s business jet bank
+		s.fPitchRate         = 0.0118f;// ~34 deg/s steady pitch authority
+		s.fYawRate           = 0.0030f;
+		s.fRollDamping       = 0.87f;  // Heavy civil jet roll inertia
+		s.fPitchDamping      = 0.85f;  // Heavy civil jet pitch inertia
+		s.fYawDamping        = 0.88f;
+		s.fVelAlignRate      = 0.056f;
+		s.fInducedDrag       = 0.0070f;
+		s.fClimbPenalty      = 0.0040f;// Shallow business jet climb (~37 deg max sustained climb)
+		s.fAirbrakeQuad      = 0.0036f;
+		s.fAirbrakeBase      = 0.0011f;
+		s.fIdleThrottle      = 0.10f;  // ~111 km/h approach idle below V_LOF for natural touchdown
+		s.fMaxAltitude       = 3600.0f;
+
+		// No radar, FCS missiles, gun, RWR, flares, or afterburner flame
+		s.bHasMissiles       = false;
+		s.bIndependentMissiles = false;
+		s.nPylonCount        = 0;
+		s.fMissileSpeed      = 0.0f;
+		s.fMissileAccel      = 0.0f;
+		s.fSeekerFovDeg      = 0.0f;
+		s.fMissileMaxTurnRate = 0.0f;
+		s.fLockRange         = 0.0f;
+		s.fDetectRange       = 0.0f;
+		s.fLockConeDeg       = 0.0f;
+		s.bHasGun            = false;
+		s.nGunMaxAmmo        = 0;
+		s.szGunLoopAudioWav[0] = '\0';
+		s.szGunEndAudioWav[0] = '\0';
+		s.bHasRwr            = false;
+		s.bHasFlares         = false;
+		s.nFlareSalvos       = 0;
+		s.szRwrLockWav[0]    = '\0';
+		s.szRwrMissileWav[0] = '\0';
+		s.szRwrVoiceLockWav[0] = '\0';
+		s.szRwrVoiceMissileWav[0] = '\0';
+		s.szFlareAudioWav[0] = '\0';
+
+		s.bHasJetExhaust     = false;
+		s.nExhaustNozzles    = 0;
+		s.bHasJetAudio       = true;
+		memset(s.szCruiseAudioWav, 0, sizeof(s.szCruiseAudioWav));
+		strncpy(s.szCruiseAudioWav, "audio/shamal_turbofan_cruise.wav", sizeof(s.szCruiseAudioWav) - 1);
+		memset(s.szAfterburnerAudioWav, 0, sizeof(s.szAfterburnerAudioWav));
+		strncpy(s.szAfterburnerAudioWav, "audio/shamal_turbofan_takeoff.wav", sizeof(s.szAfterburnerAudioWav) - 1);
+		s.fAbThreshold       = 0.72f;
+		s.fVfxMaxSpeed       = 1.95f;
+		s.fCamRollCoupling   = 0.06f;
+		s.fCamFovMaxAdd      = 11.0f;
+		s.fCamSpeedPullback  = 1.65f;
+	}
 }
 
 static char *
@@ -804,6 +883,8 @@ ResolveAircraftModelIdByName(const char *name)
 		return MI_SU27;
 	if(CGeneral::faststricmp(name, "MIG29") == 0)
 		return MI_MIG29;
+	if(CGeneral::faststricmp(name, "SHAMAL") == 0)
+		return MI_SHAMAL;
 #endif
 	if(CGeneral::faststricmp(name, "SKIMMER") == 0)
 		return MI_SKIMMER;
@@ -1124,7 +1205,8 @@ AceCloseToGround(const CVehicle *pVeh, float probeUp, float maxAgl)
 	bool found = false;
 	float gz = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, pos.z + probeUp, &found);
 	float agl = pos.z - gz;
-	return found && agl < maxAgl && agl > -2.0f;
+	// Require ground to lie beneath (or at) origin so overhead bridges never trigger false landing
+	return found && agl < maxAgl && agl >= -probeUp;
 }
 
 bool
@@ -1144,7 +1226,7 @@ CVehicle::IsAirborneAceCombatVehicle(const CVehicle *pVeh)
 		// Past 90 deg and near the surface counts as contact. Knife-edge and high inverted flight stay airborne.
 		CVehicle *pMut = const_cast<CVehicle*>(pVeh);
 		if(pMut->GetUp().z < -0.05f && pMut->GetPosition().z < 150.0f &&
-		   AceCloseToGround(pVeh, 2.5f, 2.8f))
+		   AceCloseToGround(pVeh, 0.35f, 2.8f))
 			return false;
 		return true;
 	}
@@ -1153,7 +1235,7 @@ CVehicle::IsAirborneAceCombatVehicle(const CVehicle *pVeh)
 		if(pVeh->bIsInWater || pBoat->bBoatInWater)
 			return false;
 		// ~22 km/h. A beached skimmer is slow; a low pass keeps flying.
-		if(pVeh->m_vecMoveSpeed.Magnitude2D() < 0.12f && AceCloseToGround(pVeh, 2.0f, 2.2f))
+		if(pVeh->m_vecMoveSpeed.Magnitude2D() < 0.12f && AceCloseToGround(pVeh, 0.35f, 2.2f))
 			return false;
 		return true;
 	}
@@ -2884,7 +2966,7 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 		}
 		else {
 			m_fHealth = 0.0f;
-			if (weaponType == WEAPONTYPE_EXPLOSION) {
+			if (weaponType == WEAPONTYPE_EXPLOSION && !IsHeli()) {
 				// between 1000 and 3047. Also not very nice: can't be saved by respray or cheat
 				m_nBombTimer = 1000 + CGeneral::GetRandomNumber() & 0x7FF;
 				m_pBlowUpEntity = damagedBy;

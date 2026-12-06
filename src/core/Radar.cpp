@@ -531,6 +531,15 @@ static bool
 IsAirScopePlaceSprite(int32 sprite)
 {
 	switch (sprite) {
+	case RADAR_SPRITE_AVERY:
+	case RADAR_SPRITE_BIKER:
+	case RADAR_SPRITE_CORTEZ:
+	case RADAR_SPRITE_DIAZ:
+	case RADAR_SPRITE_KENT:
+	case RADAR_SPRITE_LAWYER:
+	case RADAR_SPRITE_PHIL:
+	case RADAR_SPRITE_TOMMY:
+	case RADAR_SPRITE_PHONE:
 	case RADAR_SPRITE_BIKERS:
 	case RADAR_SPRITE_BOATYARD:
 	case RADAR_SPRITE_MALIBU_CLUB:
@@ -708,7 +717,8 @@ void CRadar::DrawBlips()
 		for (int blipId = 0; blipId < NUMRADARBLIPS; blipId++) {
 			if (!ms_RadarTrace[blipId].m_bInUse)
 				continue;
-			if (bAirScope && IsAirScopePlaceSprite(ms_RadarTrace[blipId].m_eRadarSprite))
+			if (bAirScope && (ms_RadarTrace[blipId].m_eBlipType == BLIP_CONTACT_POINT ||
+				IsAirScopePlaceSprite(ms_RadarTrace[blipId].m_eRadarSprite)))
 				continue;
 
 			switch (ms_RadarTrace[blipId].m_eBlipType) {

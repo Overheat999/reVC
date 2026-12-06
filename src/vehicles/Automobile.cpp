@@ -51,6 +51,7 @@
 #include "Bike.h"
 #include "Wanted.h"
 #include "SaveBuf.h"
+#include "TxdStore.h"
 #ifdef AERIAL_TARGETS_EXPANDED
 #include "Plane.h"
 #endif
@@ -181,6 +182,13 @@ CAutomobile::CAutomobile(int32 id, uint8 CreatedBy)
 		Doors[DOOR_BOOT].Init(-PI*0.3f, 0.0f, 1, 0);
 	if(pHandling->Flags & HANDLING_NO_DOORS){
 		Damage.SetDoorStatus(DOOR_FRONT_LEFT, DOOR_STATUS_MISSING);
+		Damage.SetDoorStatus(DOOR_FRONT_RIGHT, DOOR_STATUS_MISSING);
+		Damage.SetDoorStatus(DOOR_REAR_LEFT, DOOR_STATUS_MISSING);
+		Damage.SetDoorStatus(DOOR_REAR_RIGHT, DOOR_STATUS_MISSING);
+	}
+	if(GetModelIndex() == MI_SHAMAL){
+		// Shamal has a single downward-hinged left airstair door rotating outward around +Y
+		Doors[DOOR_FRONT_LEFT].Init(-DEGTORAD(105.0f), 0.0f, 0, 1);
 		Damage.SetDoorStatus(DOOR_FRONT_RIGHT, DOOR_STATUS_MISSING);
 		Damage.SetDoorStatus(DOOR_REAR_LEFT, DOOR_STATUS_MISSING);
 		Damage.SetDoorStatus(DOOR_REAR_RIGHT, DOOR_STATUS_MISSING);
@@ -339,7 +347,7 @@ CAutomobile::ProcessControl(void)
 	}else if(GetModelIndex() == MI_RCBANDIT && GetStatus() != STATUS_PLAYER_REMOTE)
 		strongGrip1 = true;
 
-	if(bIsBus)
+	if(bIsBus || GetModelIndex() == MI_SHAMAL)
 		ProcessAutoBusDoors();
 
 	ProcessCarAlarm();
@@ -890,6 +898,30 @@ CAutomobile::ProcessControl(void)
 				ApplySpringDampening(pHandling->fSuspensionDampingLevel,
 					springDirections[i], contactPoints[i], contactSpeeds[i]);
 
+#if defined(FIGHTER_PLANE) && defined(ACE_COMBAT_FLIGHT_MODEL)
+		// Narrow-track business jet ground roll stabilizer: VC derives one scalar TurnMass from
+		// fuselage length, leaving Shamal's narrow +/-1.11m main gear underdamped in roll.
+		if(GetModelIndex() == MI_SHAMAL &&
+		   !CVehicle::IsAirborneAceCombatVehicle(this) &&
+		   GetUp().z > 0.5f){
+			int onGroundCount = 0;
+			for(i = 0; i < 4; i++){
+				if(m_aSuspensionSpringRatio[i] < 1.0f)
+					onGroundCount++;
+			}
+			if(onGroundCount >= 2){
+				float step = Min(CTimer::GetTimeStep(), 3.0f);
+				CVector fwd = GetForward();
+				fwd.Normalise();
+				float rollRate = DotProduct(m_vecTurnSpeed, fwd);
+				CVector dampedTurn = m_vecTurnSpeed - fwd * (rollRate * (1.0f - Pow(0.80f, step)));
+				float rightZ = Clamp(GetRight().z, -0.35f, 0.35f);
+				dampedTurn += fwd * (rightZ * 0.016f * step);
+				m_vecTurnSpeed = dampedTurn;
+			}
+		}
+#endif
+
 		// Get speed at contact points again
 		for(i = 0; i < 4; i++){
 			contactSpeeds[i] = GetSpeed(contactPoints[i]);
@@ -944,7 +976,7 @@ CAutomobile::ProcessControl(void)
 
 		if(bAudioChangingGear && m_fGasPedal > 0.4f && m_fBrakePedal < 0.1f && fwdSpeed > 0.15f &&
 		   this == FindPlayerVehicle() && TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_1STPERSON){
-			if(GetStatus() == STATUS_PLAYER && !(pHandling->Flags & HANDLING_IS_BUS)){
+			if(GetStatus() == STATUS_PLAYER && !(pHandling->Flags & HANDLING_IS_BUS) && GetModelIndex() != MI_SHAMAL){
 				if(m_nBusDoorTimerEnd == 0)
 					m_nBusDoorTimerEnd = 1000;
 				else {
@@ -2845,7 +2877,7 @@ CAutomobile::PreRender(void)
 
 	if (IsRealHeli())
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_HELI);
-	else if (GetModelIndex() == MI_DODO)
+	else if (GetModelIndex() == MI_DODO || GetModelIndex() == MI_SHAMAL)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_DODO);
 	else if (GetModelIndex() == MI_MIG29)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_MIG29);
@@ -3385,12 +3417,66 @@ CAutomobile::PreRender(void)
 	}
 }
 
+static RpMaterial *
+SwapShamalBodyMatCB(RpMaterial *material, void *data)
+{
+	RwTexture *targetTex = (RwTexture *)data;
+	RwTexture *curTex = RpMaterialGetTexture(material);
+	if (curTex && CGeneral::faststrncmp(RwTextureGetName(curTex), "Shamalbody", 10) == 0 && curTex != targetTex)
+		RpMaterialSetTexture(material, targetTex);
+	return material;
+}
+
+static RpAtomic *
+SwapShamalBodyAtomicCB(RpAtomic *atomic, void *data)
+{
+	RpGeometry *geom = RpAtomicGetGeometry(atomic);
+	if (geom)
+		RpGeometryForAllMaterials(geom, SwapShamalBodyMatCB, data);
+	return atomic;
+}
+
+static void
+ApplyShamalLiveryByColour(RpClump *clump, CVehicleModelInfo *mi, uint8 col1)
+{
+	if (!clump || !mi)
+		return;
+	int32 txdSlot = mi->GetTxdSlot();
+	if (txdSlot < 0 || !CTxdStore::GetSlot(txdSlot))
+		return;
+	RwTexDictionary *txd = CTxdStore::GetSlot(txdSlot)->texDict;
+	if (!txd)
+		return;
+
+	static const char *kLiveryNames[4] = {
+		"Shamalbody256",
+		"Shamalbody_navy",
+		"Shamalbody_vc",
+		"Shamalbody_vip",
+	};
+	const char *wantName = kLiveryNames[col1 & 3];
+	if (col1 == 1)
+		wantName = "Shamalbody256";
+	else if (col1 == 53)
+		wantName = "Shamalbody_navy";
+	else if (col1 == 56 || col1 == 68)
+		wantName = "Shamalbody_vc";
+	else if (col1 == 70 || col1 == 0)
+		wantName = "Shamalbody_vip";
+
+	RwTexture *wantTex = RwTexDictionaryFindNamedTexture(txd, wantName);
+	if (wantTex)
+		RpClumpForAllAtomics(clump, SwapShamalBodyAtomicCB, wantTex);
+}
+
 void
 CAutomobile::Render(void)
 {
 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex());
 
 	mi->SetVehicleColour(m_currentColour1, m_currentColour2);
+	if(GetModelIndex() == MI_SHAMAL)
+		ApplyShamalLiveryByColour(GetClump(), mi, m_currentColour1);
 
 	if(IsRealHeli()){
 		RpAtomic *atomic = nil;
@@ -5455,6 +5541,11 @@ CAutomobile::IsRoomForPedToLeaveCar(uint32 component, CVector *doorOffset)
 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex());
 
 	CVector seatPos;
+	if(GetModelIndex() == MI_SHAMAL){
+		if(component != CAR_DOOR_LF)
+			return false;
+		seatPos = CVector(-0.35f, 3.796f, -0.50f);
+	}else{
 	switch(component){
 	case CAR_DOOR_RF:
 		seatPos = mi->GetFrontSeatPosn();
@@ -5470,6 +5561,7 @@ CAutomobile::IsRoomForPedToLeaveCar(uint32 component, CVector *doorOffset)
 		seatPos = mi->m_positions[CAR_POS_BACKSEAT];
 		seatPos.x = -seatPos.x;
 		break;
+	}
 	}
 	seatPos = GetMatrix() * seatPos;
 
@@ -5906,6 +5998,13 @@ CAutomobile::Fix(void)
 
 	if(pHandling->Flags & HANDLING_NO_DOORS){
 		Damage.SetDoorStatus(DOOR_FRONT_LEFT, DOOR_STATUS_MISSING);
+		Damage.SetDoorStatus(DOOR_FRONT_RIGHT, DOOR_STATUS_MISSING);
+		Damage.SetDoorStatus(DOOR_REAR_LEFT, DOOR_STATUS_MISSING);
+		Damage.SetDoorStatus(DOOR_REAR_RIGHT, DOOR_STATUS_MISSING);
+	}
+	if(GetModelIndex() == MI_SHAMAL){
+		// Shamal has a single downward-hinged left airstair door rotating outward around +Y
+		Doors[DOOR_FRONT_LEFT].Init(-DEGTORAD(105.0f), 0.0f, 0, 1);
 		Damage.SetDoorStatus(DOOR_FRONT_RIGHT, DOOR_STATUS_MISSING);
 		Damage.SetDoorStatus(DOOR_REAR_LEFT, DOOR_STATUS_MISSING);
 		Damage.SetDoorStatus(DOOR_REAR_RIGHT, DOOR_STATUS_MISSING);

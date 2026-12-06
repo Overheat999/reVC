@@ -42,6 +42,7 @@ public:
 	float m_fSearchLightX;
 	float m_fSearchLightY;
 	uint32 m_nExplosionTimer;
+	uint32 m_nShotDownTimeMs;
 	float m_fRotation;
 	float m_fAngularSpeed;
 	float m_fTargetZ;
@@ -77,6 +78,7 @@ public:
 	void ProcessControl(void);
 	void PreRender(void);
 	void Render(void);
+	void BlowUpCar(CEntity *ent);
 
 	void PreRenderAlways(void);
 	CObject *SpawnFlyingComponent(int32 component);

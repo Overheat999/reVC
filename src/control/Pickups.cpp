@@ -85,6 +85,7 @@ static const HangarAircraftEntry s_aHangarAircraft[] = {
 	{ MI_DODO,    2, true,  "CESSNA 152" },
 	{ MI_SU27,    3, true,  "SU-27"      },
 	{ MI_MIG29,   4, true,  "MIG-29"     },
+	{ MI_SHAMAL,  5, true,  "CIVIL JET"  },
 	// Example for future mission-unlocked aircraft:
 	// { MI_HUNTER, 5, false, "AH-64D" },
 };

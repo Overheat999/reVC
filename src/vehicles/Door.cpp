@@ -43,7 +43,12 @@ CDoor::Process(CVehicle *vehicle)
 			fSpeedDiff = -(vecSpeedDiff.y + vecSpeedDiff.z);
 		break;
 
-	// we don't support y axis apparently?
+	case 1:	// y-axis (aircraft airstair / downward-hinged cabin door)
+		if(m_nDirn)
+			fSpeedDiff = vecSpeedDiff.x + vecSpeedDiff.z;
+		else
+			fSpeedDiff = -(vecSpeedDiff.x + vecSpeedDiff.z);
+		break;
 
 	case 2:	// z-axis
 		if(m_nDirn)

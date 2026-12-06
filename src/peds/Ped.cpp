@@ -4116,7 +4116,7 @@ CPed::PedSetOutCarCB(CAnimBlendAssociation *animAssoc, void *arg)
 			veh->RemovePassenger(ped);
 		}
 
-		if (veh->bIsBus && !veh->IsUpsideDown() && !veh->IsOnItsSide()) {
+		if ((veh->bIsBus || veh->GetModelIndex() == MI_SHAMAL) && !veh->IsUpsideDown() && !veh->IsOnItsSide()) {
 			float angleAfterExit;
 			if (ped->m_vehDoor == CAR_DOOR_LF) {
 				angleAfterExit = HALFPI + veh->GetForward().Heading();
@@ -4128,6 +4128,8 @@ CPed::PedSetOutCarCB(CAnimBlendAssociation *animAssoc, void *arg)
 			ped->m_fRotationCur = angleAfterExit;
 			if (!ped->bBusJacked)
 				ped->SetMoveState(PEDMOVE_WALK);
+			if (veh->GetModelIndex() == MI_SHAMAL && veh->IsCar() && !(veh->m_nGettingInFlags & CAR_DOOR_FLAG_LF))
+				((CAutomobile*)veh)->SetBusDoorTimer(1000, 1);
 		}
 		if (CGarages::IsPointWithinAnyGarage(ped->GetPosition()))
 			veh->bLightsOn = false;
@@ -4449,7 +4451,7 @@ CPed::PedSetInCarCB(CAnimBlendAssociation *animAssoc, void *arg)
 
 	veh->m_nGettingInFlags &= ~doorFlag;
 
-	if (veh->bIsBus && !veh->m_nGettingInFlags)
+	if ((veh->bIsBus || veh->GetModelIndex() == MI_SHAMAL) && !veh->m_nGettingInFlags)
 		((CAutomobile*)veh)->SetBusDoorTimer(1000, 1);
 
 	switch (ped->m_objective) {
