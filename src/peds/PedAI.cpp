@@ -2294,19 +2294,26 @@ CPed::ReactToAttack(CEntity *attacker)
 static bool
 EnsureCoachAnimGroupLoaded(void)
 {
+	int blockIdx = CAnimManager::GetAnimationBlockIndex("coach");
+	if(blockIdx < 0)
+		return false;
 	CAnimBlock *block = CAnimManager::GetAnimationBlock("coach");
 	if(!block)
 		return false;
-	if(block->isLoaded && CAnimManager::GetAnimAssociation(ASSOCGRP_COACH, ANIM_STD_COACH_OPEN_LHS) != nil)
-		return true;
+	static bool s_bCoachRefPinned = false;
 	if(!block->isLoaded){
-		int blockIdx = CAnimManager::GetAnimationBlockIndex("coach");
-		if(blockIdx >= 0){
-			CStreaming::RequestAnim(blockIdx, STREAMFLAGS_DEPENDENCY);
-			CStreaming::LoadAllRequestedModels(false);
-		}
+		s_bCoachRefPinned = false;
+		CStreaming::RequestAnim(blockIdx, STREAMFLAGS_DONT_REMOVE);
+		CStreaming::LoadAllRequestedModels(false);
 	}
-	CAnimManager::CreateAnimAssocGroups();
+	if(block->isLoaded && (!s_bCoachRefPinned || block->refCount == 0 || CStreaming::CanRemoveAnim(blockIdx))){
+		CStreaming::RequestAnim(blockIdx, STREAMFLAGS_DONT_REMOVE);
+		if(!s_bCoachRefPinned || block->refCount == 0)
+			CAnimManager::AddAnimBlockRef(blockIdx);
+		s_bCoachRefPinned = true;
+	}
+	if(block->isLoaded && CAnimManager::GetAnimAssociation(ASSOCGRP_COACH, ANIM_STD_COACH_OPEN_LHS) == nil)
+		CAnimManager::CreateAnimAssocGroups();
 	return block->isLoaded && CAnimManager::GetAnimAssociation(ASSOCGRP_COACH, ANIM_STD_COACH_OPEN_LHS) != nil;
 }
 
@@ -2628,7 +2635,7 @@ CPed::PedAnimDoorOpenCB(CAnimBlendAssociation* animAssoc, void* arg)
 		ped->bCancelEnteringCar = false;
 		return;
 	}
-	if (!veh->IsDoorMissing(door) && veh->IsCar()) {
+	if (!veh->IsDoorMissing(door) && !veh->bIsBus && veh->GetModelIndex() != MI_SHAMAL && veh->IsCar()) {
 		((CAutomobile*)veh)->Damage.SetDoorStatus(door, DOOR_STATUS_SWINGING);
 	}
 
@@ -2932,7 +2939,7 @@ CPed::PedAnimGetInCB(CAnimBlendAssociation *animAssoc, void *arg)
 	if (veh->IsOpenTopCar() && enterDoor == DOOR_FRONT_LEFT && veh->IsDoorClosed(DOOR_FRONT_LEFT)) {
 		doorClosed = false;
 
-	} else if (!veh->IsDoorMissing(enterDoor)) {
+	} else if (!veh->IsDoorMissing(enterDoor) && !veh->bIsBus && veh->GetModelIndex() != MI_SHAMAL) {
 		if (veh->IsCar())
 			((CAutomobile*)veh)->Damage.SetDoorStatus(enterDoor, DOOR_STATUS_SWINGING);
 	}
@@ -4234,7 +4241,7 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 			} else {
 				optedDoorNode = CAR_DOOR_LF;
 			}
-		} else if (veh->bIsBus) {
+		} else if (veh->bIsBus || veh->GetModelIndex() == MI_SHAMAL) {
 			optedDoorNode = CAR_DOOR_LF;
 		} else if (veh->pDriver == this) {
 			optedDoorNode = CAR_DOOR_LF;

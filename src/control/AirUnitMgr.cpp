@@ -1587,8 +1587,14 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 				: (nowMs >= pSlot->m_nTacticEndMs + 4000);
 			bool bFarEnough = (distToPlayer >= cfg.extendExitDist * 1.25f);
 			if(bMinTimeAndDist || bHardTimeout || bFarEnough){
-				pSlot->m_eTactic = (distToPlayer > enterAttackDist) ? AI_TAC_INTERCEPT : AI_TAC_ATTACK;
 				pSlot->m_nExtendHardEndMs = 0;
+				if(bHardTimeout && distToPlayer < cfg.closeBreakDist){
+					pSlot->m_eTactic = AI_TAC_EVADE;
+					pSlot->m_nTacticEndMs = nowMs + cfg.evadeMinMs;
+					pSlot->m_nEvadeSign = -pSlot->m_nEvadeSign;
+				}else{
+					pSlot->m_eTactic = (distToPlayer > enterAttackDist) ? AI_TAC_INTERCEPT : AI_TAC_ATTACK;
+				}
 			}
 		}else{
 			if(distToPlayer < cfg.closeBreakDist || (bLeadPressingClose && distToPlayer < cfg.attackRangeAnchor * 0.95f)){

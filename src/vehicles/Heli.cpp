@@ -123,6 +123,16 @@ static float LongPathZ[7] = { 57.0, 90.0, 105.0, 100.0, 81.0, 79.0, 70.0 };
 
 static int PathPoint;
 
+static float
+GetHeliCrashFloorZ(const CVector &pos)
+{
+	float floorZ = Max(0.0f, CWorld::FindGroundZFor3DCoord(pos.x, pos.y, 1000.0f, nil));
+	float waterZ = 0.0f;
+	if(CWaterLevel::GetOpenSeaLevelNoWaves(pos.x, pos.y, pos.z, &waterZ))
+		floorZ = Max(floorZ, waterZ);
+	return floorZ;
+}
+
 void
 CHeli::ProcessControl(void)
 {
@@ -248,7 +258,7 @@ CHeli::ProcessControl(void)
 			break;
 		case HELI_STATUS_SHOT_DOWN:
 			groundZ = CWorld::FindGroundZFor3DCoord(GetPosition().x, GetPosition().y, 1000.0f, nil);
-			m_fTargetZ = Max(groundZ, 0.0f) + m_fTargetOffset;
+			m_fTargetZ = GetHeliCrashFloorZ(GetPosition()) + m_fTargetOffset;
 			break;
 		case HELI_STATUS_HOVER2:
 			groundZ = CWorld::FindGroundZFor3DCoord(GetPosition().x, GetPosition().y, 1000.0f, nil);
@@ -357,7 +367,7 @@ CHeli::ProcessControl(void)
 			m_fTargetOffset = 30.0f;
 
 		if(m_heliStatus == HELI_STATUS_SHOT_DOWN && force){
-			float crashFloorZ = Max(0.0f, CWorld::FindGroundZFor3DCoord(GetPosition().x, GetPosition().y, 1000.0f, nil));
+			float crashFloorZ = GetHeliCrashFloorZ(GetPosition());
 			if(GetPosition().z <= crashFloorZ + 2.5f ||
 			   CWorld::TestSphereAgainstWorld(GetPosition() + 1.5f*GetForward(), 2.0f, this, true, false, false, false, false, false) ||
 			   CWorld::TestSphereAgainstWorld(GetPosition() - 1.5f*GetForward(), 2.0f, this, true, false, false, false, false, false))

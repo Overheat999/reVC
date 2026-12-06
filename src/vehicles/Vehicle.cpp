@@ -1789,7 +1789,7 @@ CVehicle::IsJetAircraft(const CVehicle *pVeh)
 #endif
 #ifdef FIGHTER_PLANE
 	int16 mi = pVeh->GetModelIndex();
-	return (mi == MI_FIGHTER || mi == MI_F18 || mi == MI_SU27 || mi == MI_MIG29);
+	return (mi == MI_FIGHTER || mi == MI_F18 || mi == MI_SU27 || mi == MI_MIG29 || mi == MI_SHAMAL);
 #else
 	return false;
 #endif

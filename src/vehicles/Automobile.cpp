@@ -3417,12 +3417,28 @@ CAutomobile::PreRender(void)
 	}
 }
 
+static bool
+StartsWithPrefixCI(const char *str, const char *prefix, int32 len)
+{
+	if (!str || !prefix)
+		return false;
+	for (int32 i = 0; i < len; i++) {
+		if (!str[i])
+			return false;
+		char a = (str[i] >= 'A' && str[i] <= 'Z') ? (char)(str[i] + 32) : str[i];
+		char b = (prefix[i] >= 'A' && prefix[i] <= 'Z') ? (char)(prefix[i] + 32) : prefix[i];
+		if (a != b)
+			return false;
+	}
+	return true;
+}
+
 static RpMaterial *
 SwapShamalBodyMatCB(RpMaterial *material, void *data)
 {
 	RwTexture *targetTex = (RwTexture *)data;
 	RwTexture *curTex = RpMaterialGetTexture(material);
-	if (curTex && CGeneral::faststrncmp(RwTextureGetName(curTex), "Shamalbody", 10) == 0 && curTex != targetTex)
+	if (curTex && StartsWithPrefixCI(RwTextureGetName(curTex), "shamalbody", 10) && curTex != targetTex)
 		RpMaterialSetTexture(material, targetTex);
 	return material;
 }
