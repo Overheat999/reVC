@@ -275,9 +275,6 @@ CAutomobile::CAutomobile(int32 id, uint8 CreatedBy)
 		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_RF]), 0);
 		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_LB]), 0);
 		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_RB]), 0);
-	}else if(GetModelIndex() == MI_RHINO){
-		bExplosionProof = true;
-		bBulletProof = true;
 	}
 }
 
@@ -1618,8 +1615,9 @@ CAutomobile::ProcessControl(void)
 			if(GetStatus() == STATUS_PLAYER && m_nWheelsOnGround == 0 && !bIsInWater)
 				CPlane::TestFighterCollision(this);
 #endif
-			// Optional aircraft autocannon & flare countermeasures (enabled per aircraft in aircraft.cfg)
+			// Optional aircraft autocannon, unguided rocket pods & flare countermeasures (enabled per aircraft in aircraft.cfg)
 			ProcessPlayerAircraftGun(pFlySpec);
+			ProcessPlayerAircraftRockets(pFlySpec);
 			ProcessPlayerAircraftFlares(pFlySpec);
 		}else{
 #endif
@@ -2893,6 +2891,8 @@ CAutomobile::PreRender(void)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_MIG29);
 	else if (GetModelIndex() == MI_SU27)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_SU27);
+	else if (GetModelIndex() == MI_SU25)
+		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);
 	else if (IsJetAircraft())
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);
 	else if ( GetModelIndex() == MI_RCBARON)
@@ -5688,10 +5688,20 @@ CAutomobile::SetupSuspensionLines(void)
 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex());
 	CColModel *colModel = mi->GetColModel();
 
+	const CAircraftSpec *pSusSpec = CVehicle::GetAircraftSpecByModel(GetModelIndex());
+	bool bHasCalibGearZ = (pSusSpec && pSusSpec->fGearGroundZ < -0.1f);
+	float fSpringTravel = pHandling->fSuspensionUpperLimit - pHandling->fSuspensionLowerLimit;
+	float fRestCompress = fSpringTravel * (1.0f - 1.0f / (4.0f * Max(0.25f, pHandling->fSuspensionForceLevel)));
+	float fCalibWheelZ = bHasCalibGearZ
+		? (pSusSpec->fGearGroundZ + fRestCompress - pHandling->fSuspensionUpperLimit + mi->m_wheelScale * 0.5f)
+		: 0.0f;
+
 	// Each suspension line starts at the uppermost wheel position
 	// and extends down to the lowermost point on the tyre
 	for(i = 0; i < 4; i++){
 		mi->GetWheelPosn(i, posn);
+		if(bHasCalibGearZ)
+			posn.z = fCalibWheelZ;
 		m_aWheelPosition[i] = posn.z;
 
 		// uppermost wheel position
@@ -5707,6 +5717,16 @@ CAutomobile::SetupSuspensionLines(void)
 		// this is length of the spring at rest
 		m_aSuspensionSpringLength[i] = pHandling->fSuspensionUpperLimit - pHandling->fSuspensionLowerLimit;
 		m_aSuspensionLineLength[i] = colModel->lines[i].p0.z - colModel->lines[i].p1.z;
+	}
+
+	// Keep rigid COL landing-gear spheres ~6 cm above resting tire contact so suspension rolls smoothly
+	if(bHasCalibGearZ && colModel->spheres && colModel->numSpheres > 0){
+		float minSphereBottom = pSusSpec->fGearGroundZ + 0.06f;
+		for(i = 0; i < colModel->numSpheres; i++){
+			float botZ = colModel->spheres[i].center.z - colModel->spheres[i].radius;
+			if(botZ < minSphereBottom)
+				colModel->spheres[i].center.z += (minSphereBottom - botZ);
+		}
 	}
 
 	// Compress spring somewhat to get normal height on road

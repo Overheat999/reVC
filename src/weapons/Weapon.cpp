@@ -1762,7 +1762,7 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 					}
 					else
 					{
-						((CVehicle*)victim)->InflictDamage(shooter, m_eWeaponType, impactDamage);
+						((CVehicle*)victim)->InflictDamage(shooter, m_eWeaponType, impactDamage, point->point);
 
 						for (int32 i = 0; i < 16; i++)
 							CParticle::AddParticle(PARTICLE_SPARK, point->point, point->normal * 0.05f);

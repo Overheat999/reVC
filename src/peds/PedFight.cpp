@@ -165,7 +165,7 @@ EnsureWeaponAnimReady(AssocGroupId groupId, AnimationId animId)
 		return false;
 
 	const char *blockName = CAnimManager::GetAnimBlockName(groupId);
-	if (blockName) {
+	if (blockName && strcasecmp(blockName, "ped") != 0) {
 		int32 blockIdx = CAnimManager::GetAnimationBlockIndex(blockName);
 		if (blockIdx != -1) {
 			CAnimBlock *block = CAnimManager::GetAnimationBlock(blockIdx);

@@ -136,6 +136,7 @@ struct CAircraftSpec
 	float fSurfaceYawMult;    // Aerodynamic rudder/water-rudder yaw multiplier on surface
 	bool bDisableHandbrake;   // True = disable arcade 90-deg handbrake slide on runway
 	bool bTwoStageTakeoff;    // True = realistic 2-stage Rotate -> Wing Lift takeoff
+	float fGearGroundZ;       // Calibrated resting tire-bottom Z in model space (< -0.1 overrides fallback suspension; 0 = default)
 
 	// --- Airborne Aerodynamics & 6-DOF Flight Control ---
 	float fMaxAirSpeed;       // Level-flight full-power equilibrium top speed
@@ -171,6 +172,17 @@ struct CAircraftSpec
 	float fLockRange;           // Max radar missile lock range (meters)
 	float fDetectRange;         // Max radar target detection range (meters)
 	float fLockConeDeg;         // Radar lock-on cone half-angle (degrees)
+	bool bHasRockets;           // True = alternating L/R unguided wing rocket pods enabled
+	int32 nRocketCapacity;      // Total rockets per salvo load
+	uint32 nRocketIntervalMs;   // Ripple fire interval (milliseconds)
+	uint32 nRocketReloadMs;     // Auto-reload cooldown when empty (milliseconds)
+	float fRocketSpeed;         // Rocket cruise speed (game units)
+	float fRocketAccel;         // Rocket booster acceleration per tick
+	float fRocketSpread;        // Random spread half-angle
+	CVector vecRocketPodOffset; // Symmetric wing pod offset (X = half-span, Y, Z)
+	enum { MAX_AIRCRAFT_ROCKET_STATIONS = 6 };
+	int8 nRocketStations;       // 0 = symmetric ±vecRocketPodOffset; >0 = cycle explicit station muzzles
+	CVector aRocketStations[MAX_AIRCRAFT_ROCKET_STATIONS]; // Exact pod muzzle exit positions (local XYZ)
 	bool bHasGun;               // True = nose/wing autocannon enabled
 	uint32 nGunFireIntervalMs;  // Autocannon fire interval (milliseconds)
 	int32 nGunWeaponType;       // eWeaponType for cannon rounds (e.g. WEAPONTYPE_HELICANNON)
@@ -494,7 +506,11 @@ public:
 	static void RestoreAceRuntimeAfterReplay(void);
 #endif
 	void ProcessPlayerAircraftGun(const CAircraftSpec *pSpec);
+	void ProcessPlayerAircraftRockets(const CAircraftSpec *pSpec);
 	void ProcessPlayerAircraftFlares(const CAircraftSpec *pSpec);
+	static void GetAircraftRocketHudStatus(const CVehicle *pVeh, int32 maxRockets, uint32 reloadMs,
+		int32 *pOutLeft, bool *pOutReloading, float *pOutReloadProg);
+	static bool ComputeAircraftRocketCCIP(const CVehicle *pVeh, const CAircraftSpec *pSpec, CVector &outImpactWorld);
 #endif
 #ifdef COMBAT_HELI_OVERHAUL
 	static void InitHeliSpecs(void);

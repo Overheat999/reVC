@@ -1091,6 +1091,7 @@ DebugMenuPopulate(void)
 		DebugMenuAddCmd("Spawn", "Spawn Su-27 Flanker", [](){ SpawnCar(MI_SU27); });
 		DebugMenuAddCmd("Spawn", "Spawn MiG-29 Fulcrum", [](){ SpawnCar(MI_MIG29); });
 		DebugMenuAddCmd("Spawn", "Spawn Shamal Business Jet", [](){ SpawnCar(MI_SHAMAL); });
+		DebugMenuAddCmd("Spawn", "Spawn Su-25 Frogfoot", [](){ SpawnCar(MI_SU25); });
 #endif
 
 		DebugMenuAddVarBool8("Render", "Draw hud", &CHud::m_Wants_To_Draw_Hud, nil);
