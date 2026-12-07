@@ -1608,6 +1608,16 @@ float INIT_RC_PLANE_HORI_EXTRA = 9.5f;
 float INIT_RC_HELI_ALPHA_EXTRA = 0.2f;
 float INIT_RC_PLANE_ALPHA_EXTRA = 0.295f;
 
+static bool
+IsPlayerHeliCamTarget(CEntity *ent)
+{
+	if(!ent || !ent->IsVehicle())
+		return false;
+	CVehicle *veh = (CVehicle*)ent;
+	return veh->GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI &&
+	       (veh->GetStatus() == STATUS_PLAYER || veh->GetStatus() == STATUS_PLAYER_REMOTE);
+}
+
 void
 CCam::WorkOutCamHeight(const CVector &TargetCoors, float TargetOrientation, float TargetHeight)
 {
@@ -1677,12 +1687,25 @@ CCam::WorkOutCamHeight(const CVector &TargetCoors, float TargetOrientation, floa
 	if(CamTargetEntity->GetModelIndex() == MI_FIRETRUCK && CPad::GetPad(0)->GetCarGunFired()){
 		CarAlpha = DEGTORAD(10.0f);
 	}else if(isHeli){
-		CarAlpha = 0.0f;
-		float heliFwdZ = CamTargetEntity->GetForward().z;
-		float heliFwdXY = CamTargetEntity->GetForward().Magnitude2D();
-		float alphaAmount = Min(Abs(fwdSpeed/90.0f), 1.0f);
-		if(heliFwdXY != 0.0f || heliFwdZ != 0.0f)
-			CarAlpha = CGeneral::GetATanOfXY(heliFwdXY, Abs(heliFwdZ)) * alphaAmount;
+		if(IsPlayerHeliCamTarget(CamTargetEntity)){
+			// Gentle forward-looking elevation (~5-8.5 deg max); ignore nose-up reverse pitch so backing up stays level
+			float heliFwdZ = CamTargetEntity->GetForward().z;
+			float heliFwdXY = CamTargetEntity->GetForward().Magnitude2D();
+			float fwdPitchDown = (fwdSpeed > 0.0f && heliFwdZ < 0.0f) ? Min(fwdSpeed / 90.0f, 1.0f) : 0.0f;
+			float pitchMix = 0.0f;
+			if(heliFwdXY > 0.001f && heliFwdZ < 0.0f)
+				pitchMix = CGeneral::GetATanOfXY(heliFwdXY, -heliFwdZ) * fwdPitchDown * 0.16f;
+			float maxTotalAlpha = (CamTargetEntity->GetStatus() == STATUS_PLAYER_REMOTE) ? DEGTORAD(11.0f) : DEGTORAD(8.5f);
+			AlphaOffset = Clamp(AlphaOffset, DEGTORAD(2.0f), maxTotalAlpha);
+			CarAlpha = Clamp(DEGTORAD(5.0f) + pitchMix - AlphaOffset, 0.0f, Max(0.0f, maxTotalAlpha - AlphaOffset));
+		}else{
+			CarAlpha = 0.0f;
+			float heliFwdZ = CamTargetEntity->GetForward().z;
+			float heliFwdXY = CamTargetEntity->GetForward().Magnitude2D();
+			float alphaAmount = Min(Abs(fwdSpeed/90.0f), 1.0f);
+			if(heliFwdXY != 0.0f || heliFwdZ != 0.0f)
+				CarAlpha = CGeneral::GetATanOfXY(heliFwdXY, Abs(heliFwdZ)) * alphaAmount;
+		}
 
 		CColPoint point;
 		CEntity *entity = nil;
@@ -1730,12 +1753,17 @@ CCam::RotCamIfInFrontCar(CVector &TargetCoors, float TargetOrientation)
 	bool MovingForward = false;
 	float MaxDiffBeta = DEGTORAD(160.0f);
 	CPhysical *phys = (CPhysical*)CamTargetEntity;
+	bool bLockedHeli = IsPlayerHeliCamTarget(CamTargetEntity);
 
 	float ForwardSpeed = DotProduct(phys->GetForward(), phys->GetSpeed(CVector(0.0f, 0.0f, 0.0f)));
 	if(ForwardSpeed > 0.02f)
 		MovingForward = true;
 
-	if(phys->IsVehicle() && (phys->GetModelIndex() == MI_SPARROW || phys->GetModelIndex() == MI_HUNTER)){
+	if(bLockedHeli){
+		// Always chase nose TargetOrientation seamlessly during hover, Q/E yaw, forward, and backward flight
+		MovingForward = true;
+		MaxDiffBeta = DEGTORAD(180.0f);
+	}else if(phys->IsVehicle() && (phys->GetModelIndex() == MI_SPARROW || phys->GetModelIndex() == MI_HUNTER)){
 		MaxDiffBeta = DEGTORAD(160.0f);
 		BetaMaxSpeed = 0.1f;
 		BetaAcceleration = 0.003f;
@@ -1751,7 +1779,9 @@ CCam::RotCamIfInFrontCar(CVector &TargetCoors, float TargetOrientation)
 	while(DeltaBeta >= PI) DeltaBeta -= 2*PI;
 	while(DeltaBeta < -PI) DeltaBeta += 2*PI;
 
-	if(Abs(DeltaBeta) > PI-MaxDiffBeta && MovingForward && TheCamera.m_uiTransitionState == 0)
+	if(bLockedHeli && TheCamera.m_uiTransitionState == 0)
+		m_bFixingBeta = true;
+	else if(Abs(DeltaBeta) > PI-MaxDiffBeta && MovingForward && TheCamera.m_uiTransitionState == 0)
 		m_bFixingBeta = true;
 
 	CPad *pad = CPad::GetPad(0);
@@ -1768,7 +1798,15 @@ CCam::RotCamIfInFrontCar(CVector &TargetCoors, float TargetOrientation)
 			SetBeta = true;
 
 	if(m_bFixingBeta || SetBeta){
-		WellBufferMe(TargetOrientation, &Beta, &BetaSpeed, BetaMaxSpeed, BetaAcceleration, true);
+		if(bLockedHeli){
+			float dt = Clamp(CTimer::GetTimeStep(), 0.05f, 3.0f);
+			Beta += DeltaBeta * (1.0f - Pow(0.70f, dt));
+			Beta = CGeneral::LimitRadianAngle(Beta);
+			BetaSpeed = 0.0f;
+			Dist = Clamp(Dist, CA_MIN_DISTANCE, CA_MAX_DISTANCE);
+		}else{
+			WellBufferMe(TargetOrientation, &Beta, &BetaSpeed, BetaMaxSpeed, BetaAcceleration, true);
+		}
 
 		if(TheCamera.m_bCamDirectlyBehind && &TheCamera.Cams[TheCamera.ActiveCam] == this)
 			Beta = TargetOrientation;
@@ -1780,12 +1818,14 @@ CCam::RotCamIfInFrontCar(CVector &TargetCoors, float TargetOrientation)
 		Source.x = TargetCoors.x - Cos(Beta)*Dist;
 		Source.y = TargetCoors.y - Sin(Beta)*Dist;
 
-		// Check if we're done
-		DeltaBeta = TargetOrientation - Beta;
-		while(DeltaBeta >= PI) DeltaBeta -= 2*PI;
-		while(DeltaBeta < -PI) DeltaBeta += 2*PI;
-		if(Abs(DeltaBeta) < DEGTORAD(2.0f))
-			m_bFixingBeta = false;
+		if(!bLockedHeli){
+			// Check if we're done
+			DeltaBeta = TargetOrientation - Beta;
+			while(DeltaBeta >= PI) DeltaBeta -= 2*PI;
+			while(DeltaBeta < -PI) DeltaBeta += 2*PI;
+			if(Abs(DeltaBeta) < DEGTORAD(2.0f))
+				m_bFixingBeta = false;
+		}
 	}
 	TheCamera.m_bCamDirectlyBehind = false;
 	TheCamera.m_bCamDirectlyInFront = false;
@@ -1822,7 +1862,24 @@ CCam::Process_Cam_On_A_String(const CVector &CameraTarget, float TargetOrientati
 
 	if(((CVehicle*)CamTargetEntity)->IsBike())
 		BaseDist *= 1.45f;
-	if(((CVehicle*)CamTargetEntity)->GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI &&
+	bool bLockedHeli = IsPlayerHeliCamTarget(CamTargetEntity);
+	CVector heliFwdXY = CamTargetEntity->GetForward();
+	heliFwdXY.z = 0.0f;
+	if(heliFwdXY.MagnitudeSqr() > 0.001f)
+		heliFwdXY.Normalise();
+	else
+		heliFwdXY = CVector(0.0f, 1.0f, 0.0f);
+
+	if(bLockedHeli){
+		bool bRcHeli = (CamTargetEntity->GetStatus() == STATUS_PLAYER_REMOTE);
+		TargetCoors.z += (bRcHeli ? 0.55f : 0.45f) * Dimensions.z;
+		TargetCoors += heliFwdXY * (bRcHeli ? 0.45f : 1.40f);
+		TargetOrientation = CGeneral::GetATanOfXY(heliFwdXY.x, heliFwdXY.y);
+		if(ResetStatics){
+			float extra = bRcHeli ? INIT_RC_HELI_HORI_EXTRA : 0.0f;
+			Source = TargetCoors - heliFwdXY * (BaseDist + 0.1f + TheCamera.CarZoomValueSmooth + extra);
+		}
+	}else if(((CVehicle*)CamTargetEntity)->GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI &&
 	   CamTargetEntity->GetStatus() != STATUS_PLAYER_REMOTE)
 		TargetCoors += fTestShiftHeliCamTarget * CamTargetEntity->GetUp() * Dimensions.z;
 	else
@@ -1849,7 +1906,8 @@ CCam::Process_Cam_On_A_String(const CVector &CameraTarget, float TargetOrientati
 	Cam_On_A_String_Unobscured(TargetCoors, BaseDist);
 	WorkOutCamHeight(TargetCoors, TargetOrientation, Dimensions.z);
 	RotCamIfInFrontCar(TargetCoors, TargetOrientation);
-	FixCamWhenObscuredByVehicle(TargetCoors);
+	if(!bLockedHeli)
+		FixCamWhenObscuredByVehicle(TargetCoors);
 
 	m_cvecTargetCoorsForFudgeInter = TargetCoors;
 	CVector OrigSource = Source;
@@ -1857,6 +1915,17 @@ CCam::Process_Cam_On_A_String(const CVector &CameraTarget, float TargetOrientati
 		TheCamera.AvoidTheGeometry(OrigSource, m_cvecTargetCoorsForFudgeInter, Source, FOV);
 	else
 		TheCamera.AvoidTheGeometry(OrigSource, CamTargetEntity->GetPosition(), Source, FOV);
+
+	if(bLockedHeli){
+		float seaZ = 0.0f;
+		bool bSeaValid = CWaterLevel::GetWaterLevelNoWaves(Source.x, Source.y, Source.z, &seaZ);
+#ifdef EXTENDED_AIRSPACE
+		if(!bSeaValid)
+			bSeaValid = CWaterLevel::GetOpenSeaLevelNoWaves(Source.x, Source.y, Source.z, &seaZ);
+#endif
+		if(bSeaValid && Source.z < seaZ + 0.85f)
+			Source.z = seaZ + 0.85f;
+	}
 
 	Front = TargetCoors - Source;
 	Front.Normalise();
@@ -2084,7 +2153,10 @@ CCam::Cam_On_A_String_Unobscured(const CVector &TargetCoors, float BaseDist)
 		ExtraDist = INIT_RC_PLANE_HORI_EXTRA;
 
 	CA_MAX_DISTANCE = BaseDist + 0.1f + TheCamera.CarZoomValueSmooth + ExtraDist;
-	CA_MIN_DISTANCE = Min(BaseDist*0.6f, 3.5f);
+	if(IsPlayerHeliCamTarget(CamTargetEntity))
+		CA_MIN_DISTANCE = CA_MAX_DISTANCE * 0.92f;
+	else
+		CA_MIN_DISTANCE = Min(BaseDist*0.6f, 3.5f);
 	if(CA_MIN_DISTANCE > CA_MAX_DISTANCE)
 		CA_MIN_DISTANCE = CA_MAX_DISTANCE - 0.05f;
 

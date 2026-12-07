@@ -1020,20 +1020,59 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 	else
 	{
 		uint32 model = shooter->GetModelIndex();
+#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
+		const CAircraftSpec *pAceGunSpec = nil;
+		const CHeliSpec *pHeliGunSpec = nil;
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-		const CAircraftSpec *pAceGunSpec = shooter->IsVehicle() ? CVehicle::GetAircraftSpec((CVehicle*)shooter) : nil;
-		if (pAceGunSpec && pAceGunSpec->bHasGun)
+		if (shooter->IsVehicle())
+			pAceGunSpec = CVehicle::GetAircraftSpec((CVehicle*)shooter);
+#endif
+#ifdef COMBAT_HELI_OVERHAUL
+		if (!pAceGunSpec && shooter->IsVehicle() && ((CVehicle*)shooter)->GetStatus() == STATUS_PLAYER)
+			pHeliGunSpec = CVehicle::GetHeliSpec((CVehicle*)shooter);
+#endif
+		if ((pAceGunSpec && pAceGunSpec->bHasGun) || (pHeliGunSpec && pHeliGunSpec->bHasGun))
 		{
 			CVehicle *pJet = (CVehicle*)shooter;
-			float fEffRange = (pAceGunSpec->fGunRange > 1.0f) ? pAceGunSpec->fGunRange : 300.0f;
-			float fRoundDmg = (pAceGunSpec->fGunDamage > 0.5f) ? pAceGunSpec->fGunDamage : 25.0f;
+			float fEffRange = pAceGunSpec
+				? ((pAceGunSpec->fGunRange > 1.0f) ? pAceGunSpec->fGunRange : 300.0f)
+				: ((pHeliGunSpec->fGunRange > 1.0f) ? pHeliGunSpec->fGunRange : 240.0f);
+			float fRoundDmg = pAceGunSpec
+				? ((pAceGunSpec->fGunDamage > 0.5f) ? pAceGunSpec->fGunDamage : 25.0f)
+				: ((pHeliGunSpec->fGunDamage > 0.5f) ? pHeliGunSpec->fGunDamage : 48.0f);
 			fAceCustomDmg = fRoundDmg;
 
-			// Pure 3D nose-axis boresight ray + tight ~0.32 deg rotary dispersion (no auto-aim)
-			float spreadR = (CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f) + CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f)) * 0.5f;
-			float spreadU = (CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f) + CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f)) * 0.5f;
-			CVector shotDir = pJet->GetForward() + pJet->GetRight() * spreadR + pJet->GetUp() * spreadU;
-			shotDir.Normalise();
+			CVector shotDir;
+			if (pHeliGunSpec) {
+				shotDir = pJet->GetForward();
+				if (pHeliGunSpec->bGunAutoAim) {
+					CVector autoTarget = *fireSource + shotDir * fEffRange;
+					CWeapon::DoDriveByAutoAiming(FindPlayerPed(), pJet, fireSource, &autoTarget);
+					shotDir = autoTarget - *fireSource;
+					if (shotDir.MagnitudeSqr() > 0.001f)
+						shotDir.Normalise();
+					else
+						shotDir = pJet->GetForward();
+				}
+				float spreadHalf = Max(0.0f, pHeliGunSpec->fGunSpread);
+				float spreadR = (CGeneral::GetRandomNumberInRange(-spreadHalf, spreadHalf) + CGeneral::GetRandomNumberInRange(-spreadHalf, spreadHalf)) * 0.5f;
+				float spreadU = (CGeneral::GetRandomNumberInRange(-spreadHalf, spreadHalf) + CGeneral::GetRandomNumberInRange(-spreadHalf, spreadHalf)) * 0.5f;
+				CVector gunRight = CrossProduct(shotDir, CVector(0.0f, 0.0f, 1.0f));
+				if (gunRight.MagnitudeSqr() < 0.001f)
+					gunRight = pJet->GetRight();
+				else
+					gunRight.Normalise();
+				CVector gunUp = CrossProduct(gunRight, shotDir);
+				gunUp.Normalise();
+				shotDir = shotDir + gunRight * spreadR + gunUp * spreadU;
+				shotDir.Normalise();
+			} else {
+				// Pure 3D nose-axis boresight ray + tight ~0.32 deg rotary dispersion (no auto-aim)
+				float spreadR = (CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f) + CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f)) * 0.5f;
+				float spreadU = (CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f) + CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f)) * 0.5f;
+				shotDir = pJet->GetForward() + pJet->GetRight() * spreadR + pJet->GetUp() * spreadU;
+				shotDir.Normalise();
+			}
 
 			target = *fireSource + shotDir * fEffRange;
 			float segLen = Max(fEffRange, 0.001f);
@@ -1130,6 +1169,13 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 
 			switch (bestKind) {
 			case ACE_HIT_WORLD:
+#ifdef COMBAT_HELI_OVERHAUL
+				if (pHeliGunSpec && pHeliGunSpec->bGunExplosiveVfx) {
+					CParticle::AddParticle(PARTICLE_EXPLOSION_MEDIUM, bestPos, CVector(0.0f, 0.0f, 0.08f), nil, 0.45f);
+					for (int32 s = 0; s < 6; s++)
+						CParticle::AddParticle(PARTICLE_SPARK, bestPos, CVector(0.0f, 0.0f, 0.0f));
+				}
+#endif
 				break;
 			case ACE_HIT_WATER:
 				victim = nil;

@@ -344,6 +344,7 @@ struct CFighterMissile
 	CVehicle *m_pOwnerVeh;
 	CPed *m_pOwnerPed;
 	int32 m_nOwnerModelId;
+	bool m_bNoDrop;
 #ifdef ACE_COMBAT_MISSILE_FCS
 	CVehicle *m_pTarget;
 	bool m_bHoming;
@@ -401,11 +402,13 @@ public:
 	static int32 GetIncomingRadarMissiles(const CVehicle *pPlayerVeh, CVector *pOutPositions, int32 maxOut);
 	static void Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
 		float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed, CVehicle *pTarget = nil,
-		float overrideMissileSpeed = 0.0f, float overrideTurnRateDegS = 0.0f, float overrideSeekerFovDeg = 0.0f);
+		float overrideMissileSpeed = 0.0f, float overrideTurnRateDegS = 0.0f, float overrideSeekerFovDeg = 0.0f,
+		float overrideAccel = 0.0f, int32 atomicOwnerModelId = -1, bool bUnguidedRocket = false);
 #else
 	static void Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
 		float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed,
-		float overrideMissileSpeed = 0.0f, float overrideTurnRateDegS = 0.0f, float overrideSeekerFovDeg = 0.0f);
+		float overrideMissileSpeed = 0.0f, float overrideTurnRateDegS = 0.0f, float overrideSeekerFovDeg = 0.0f,
+		float overrideAccel = 0.0f, int32 atomicOwnerModelId = -1, bool bUnguidedRocket = false);
 #endif
 	static void Update(void);
 	static void Render(void);

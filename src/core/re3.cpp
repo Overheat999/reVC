@@ -959,12 +959,18 @@ switchWeather(void)
 	CWeather::StreamAfterRainTimer = 0;
 }
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
+#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 static void
 ReloadAircraftSpecsCmd(void)
 {
+#ifdef ACE_COMBAT_FLIGHT_MODEL
 	bool ok = CVehicle::ReloadAircraftSpecs();
 	printf("Aircraft specs %s (DATA/AIRCRAFT.CFG)\n", ok ? "reloaded" : "loaded builtin defaults");
+#endif
+#ifdef COMBAT_HELI_OVERHAUL
+	bool hok = CVehicle::ReloadHeliSpecs();
+	printf("Heli specs %s (DATA/HELI.CFG)\n", hok ? "reloaded" : "loaded builtin defaults");
+#endif
 }
 #endif
 

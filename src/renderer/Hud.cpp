@@ -28,11 +28,12 @@
 #ifdef AIRPORT_SAFEHOUSE
 #include "Pickups.h"
 #endif
-#ifdef ACE_COMBAT_FLIGHT_HUD
+#if defined(ACE_COMBAT_FLIGHT_HUD) || defined(COMBAT_HELI_OVERHAUL)
 #include "Draw.h"
 #include "ModelIndices.h"
 #include "Vehicle.h"
-#ifdef ACE_COMBAT_MISSILE_FCS
+#include "WaterLevel.h"
+#if defined(ACE_COMBAT_MISSILE_FCS) || defined(COMBAT_HELI_OVERHAUL)
 #include "SpecialFX.h"
 #endif
 #endif
@@ -1092,14 +1093,17 @@ void CHud::Draw()
 			}
 			CRadar::DrawBlips();
 		}
-#ifdef ACE_COMBAT_FLIGHT_HUD
+#if defined(ACE_COMBAT_FLIGHT_HUD) || defined(COMBAT_HELI_OVERHAUL)
 		if (FrontEndMenuManager.m_PrefsShowHud && !CCutsceneMgr::IsRunning() && !CTimer::GetIsUserPaused()) {
 			CVehicle *pFlightVeh = FindPlayerVehicle();
+			bool bShowFlightHud = false;
+#if defined(ACE_COMBAT_FLIGHT_HUD)
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 			const CAircraftSpec *pHudSpec = pFlightVeh ? CVehicle::GetAircraftSpec(pFlightVeh) : nil;
-			bool bShowFlightHud = (pFlightVeh && (pFlightVeh->IsRealPlane() || pHudSpec != nil) && pFlightVeh->GetModelIndex() != MI_RCBARON);
+			bShowFlightHud = (pFlightVeh && (pFlightVeh->IsRealPlane() || pHudSpec != nil) && pFlightVeh->GetModelIndex() != MI_RCBARON);
 #else
-			bool bShowFlightHud = (pFlightVeh && pFlightVeh->IsRealPlane() && pFlightVeh->GetModelIndex() != MI_RCBARON);
+			bShowFlightHud = (pFlightVeh && pFlightVeh->IsRealPlane() && pFlightVeh->GetModelIndex() != MI_RCBARON);
+#endif
 #endif
 			if (bShowFlightHud) {
 				const CRGBA hudCol(75, 255, 130, 225);
@@ -1628,6 +1632,241 @@ void CHud::Draw()
 				CFont::SetRightJustifyOff();
 				CFont::SetDropShadowPosition(0);
 			}
+#ifdef COMBAT_HELI_OVERHAUL
+			else if (pFlightVeh && pFlightVeh->GetStatus() == STATUS_PLAYER) {
+				const CHeliSpec *pHeliHudSpec = CVehicle::GetHeliSpec(pFlightVeh);
+				if (pHeliHudSpec && !pHeliHudSpec->bIsRcHeli && pHeliHudSpec->bShowHud) {
+					const CRGBA hudCol(75, 255, 130, 225);
+					const CRGBA hudDimCol(45, 190, 95, 180);
+					const CRGBA hudAmberCol(255, 185, 45, 235);
+					const CRGBA hudBgCol(0, 24, 12, 95);
+					const CRGBA hudShadowCol(0, 10, 4, 165);
+					float tX = Max(1.5f, SCREEN_SCALE_X(1.6f));
+					float tY = Max(1.5f, SCREEN_SCALE_Y(1.6f));
+					float shX = Max(1.0f, SCREEN_SCALE_X(1.0f));
+					float shY = Max(1.0f, SCREEN_SCALE_Y(1.0f));
+
+					RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+					RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
+
+					float scx = SCREEN_WIDTH * 0.5f;
+					float scy = SCREEN_HEIGHT * 0.5f;
+					wchar wBuf[48];
+					char txtBuf[32];
+
+					// 1. Top Heading (HDG) box (common to all utility & combat helis)
+					CVector fwd = pFlightVeh->GetForward();
+					float hdgDeg = RADTODEG(atan2f(fwd.x, fwd.y));
+					if (hdgDeg < 0.0f) hdgDeg += 360.0f;
+					int32 hdgInt = ((int32)(hdgDeg + 0.5f)) % 360;
+					snprintf(txtBuf, sizeof(txtBuf), "HDG %03d", hdgInt);
+
+					float hdgBoxW = SCREEN_SCALE_X(78.0f);
+					float hdgBoxH = SCREEN_SCALE_Y(20.0f);
+					float hdgTop = SCREEN_SCALE_Y(24.0f);
+					CSprite2d::DrawRect(CRect(scx - hdgBoxW * 0.5f, hdgTop, scx + hdgBoxW * 0.5f, hdgTop + hdgBoxH), hudBgCol);
+					CSprite2d::DrawRect(CRect(scx - hdgBoxW * 0.5f, hdgTop + hdgBoxH - tY, scx + hdgBoxW * 0.5f, hdgTop + hdgBoxH), hudCol);
+
+					// 2. Left SPD & Right AGL brackets (common to all utility & combat helis)
+					float offsetX = SCREEN_SCALE_X(165.0f);
+					float boxW = SCREEN_SCALE_X(78.0f);
+					float boxH = SCREEN_SCALE_Y(26.0f);
+					float capW = SCREEN_SCALE_X(34.0f);
+					float leftBoxC = scx - offsetX;
+					float rightBoxC = scx + offsetX;
+					float leftBoxL = leftBoxC - boxW * 0.5f;
+					float leftBoxR = leftBoxC + boxW * 0.5f;
+					float rightBoxL = rightBoxC - boxW * 0.5f;
+					float rightBoxR = rightBoxC + boxW * 0.5f;
+					float boxTop = scy - boxH * 0.5f;
+					float boxBot = scy + boxH * 0.5f;
+
+					CSprite2d::DrawRect(CRect(leftBoxL, boxTop, leftBoxR, boxBot), hudBgCol);
+					CSprite2d::DrawRect(CRect(rightBoxL, boxTop, rightBoxR, boxBot), hudBgCol);
+					CRect brackets[6] = {
+						CRect(leftBoxL, boxTop, leftBoxL + tX, boxBot),
+						CRect(leftBoxL, boxTop, leftBoxL + capW, boxTop + tY),
+						CRect(leftBoxL, boxBot - tY, leftBoxL + capW, boxBot),
+						CRect(rightBoxR - tX, boxTop, rightBoxR, boxBot),
+						CRect(rightBoxR - capW, boxTop, rightBoxR, boxTop + tY),
+						CRect(rightBoxR - capW, boxBot - tY, rightBoxR, boxBot)
+					};
+					for (int32 b = 0; b < 6; b++) {
+						CRect sr(brackets[b].left + shX, brackets[b].top + shY, brackets[b].right + shX, brackets[b].bottom + shY);
+						CSprite2d::DrawRect(sr, hudShadowCol);
+						CSprite2d::DrawRect(brackets[b], hudCol);
+					}
+
+					int32 spdKmh = (pFlightVeh->m_vecMoveSpeed.MagnitudeSqr() < 0.0001f)
+						? 0 : (int32)(pFlightVeh->m_vecMoveSpeed.Magnitude() * 180.0f + 0.5f);
+					CVector vehPos = pFlightVeh->GetPosition();
+					float groundZ = CWorld::FindGroundZForCoord(vehPos.x, vehPos.y);
+					float seaZ = 0.0f;
+					if (CWaterLevel::GetWaterLevelNoWaves(vehPos.x, vehPos.y, vehPos.z, &seaZ))
+						groundZ = Max(groundZ, seaZ);
+#ifdef EXTENDED_AIRSPACE
+					else if (CWaterLevel::GetOpenSeaLevelNoWaves(vehPos.x, vehPos.y, vehPos.z, &seaZ))
+						groundZ = Max(groundZ, seaZ);
+#endif
+					int32 aglMeters = Max(0, (int32)Floor(vehPos.z - groundZ + 0.5f));
+					float vsiMps = pFlightVeh->m_vecMoveSpeed.z * 50.0f;
+
+					// 3. Hover Velocity Drift Indicator (common precision landing aid)
+					float driftCx = scx;
+					float driftCy = scy + SCREEN_SCALE_Y(86.0f);
+					float driftCross = SCREEN_SCALE_X(6.0f);
+					CSprite2d::DrawRect(CRect(driftCx - driftCross, driftCy - tY * 0.4f, driftCx + driftCross, driftCy + tY * 0.4f), hudDimCol);
+					CSprite2d::DrawRect(CRect(driftCx - tX * 0.4f, driftCy - driftCross, driftCx + tX * 0.4f, driftCy + driftCross), hudDimCol);
+					float vRight = DotProduct(pFlightVeh->m_vecMoveSpeed, pFlightVeh->GetRight());
+					float vFwd = DotProduct(pFlightVeh->m_vecMoveSpeed, pFlightVeh->GetForward());
+					float driftScale = SCREEN_SCALE_X(24.0f) / 1.05f;
+					float dx = Clamp(vRight * driftScale, -SCREEN_SCALE_X(26.0f), SCREEN_SCALE_X(26.0f));
+					float dy = Clamp(-vFwd * driftScale, -SCREEN_SCALE_Y(22.0f), SCREEN_SCALE_Y(22.0f));
+					CSprite2d::DrawRect(CRect(driftCx, driftCy, driftCx + dx, driftCy + tY * 0.5f), hudDimCol);
+					float dotR = Max(2.2f, SCREEN_SCALE_X(2.5f));
+					CSprite2d::DrawRect(CRect(driftCx + dx - dotR, driftCy + dy - dotR, driftCx + dx + dotR, driftCy + dy + dotR), hudCol);
+
+					// 4. Armed Heli Reticles: Nose Boresight Gun Reference + Unguided Rocket CCIP Pipper
+					if ((Mode == CCam::MODE_CAM_ON_A_STRING || Mode == CCam::MODE_1STPERSON) &&
+					    TheCamera.Cams[TheCamera.ActiveCam].DirectionWasLooking == LOOKING_FORWARD) {
+						if (pHeliHudSpec->bHasGun) {
+							CVector aimWorldPos = pFlightVeh->GetPosition() + pFlightVeh->GetForward() * 200.0f;
+							RwV3d screenPos;
+							float pw = 0.0f, ph = 0.0f;
+							if (CSprite::CalcScreenCoors(aimWorldPos, &screenPos, &pw, &ph, false)) {
+								float rx = Clamp(screenPos.x, SCREEN_SCALE_X(32.0f), SCREEN_WIDTH - SCREEN_SCALE_X(32.0f));
+								float ry = Clamp(screenPos.y, SCREEN_SCALE_Y(28.0f), SCREEN_HEIGHT - SCREEN_SCALE_Y(28.0f));
+								float gapX = SCREEN_SCALE_X(5.5f);
+								float gapY = SCREEN_SCALE_Y(5.5f);
+								float armX = SCREEN_SCALE_X(9.0f);
+								float armY = SCREEN_SCALE_Y(9.0f);
+								CRect aimParts[5] = {
+									CRect(rx - tX * 0.6f, ry - tY * 0.6f, rx + tX * 0.6f, ry + tY * 0.6f),
+									CRect(rx - gapX - armX, ry - tY * 0.5f, rx - gapX, ry + tY * 0.5f),
+									CRect(rx + gapX, ry - tY * 0.5f, rx + gapX + armX, ry + tY * 0.5f),
+									CRect(rx - tX * 0.5f, ry - gapY - armY, rx + tX * 0.5f, ry - gapY),
+									CRect(rx - tX * 0.5f, ry + gapY, rx + tX * 0.5f, ry + gapY + armY)
+								};
+								for (int32 p = 0; p < 5; p++) {
+									CSprite2d::DrawRect(CRect(aimParts[p].left + shX, aimParts[p].top + shY, aimParts[p].right + shX, aimParts[p].bottom + shY), hudShadowCol);
+									CSprite2d::DrawRect(aimParts[p], hudCol);
+								}
+							}
+						}
+
+						if (pHeliHudSpec->bHasRockets) {
+							CVector rktImpactW;
+							if (CVehicle::ComputeCombatHeliRocketCCIP(pFlightVeh, pHeliHudSpec, rktImpactW)) {
+								RwV3d rktSc;
+								float pw = 0.0f, ph = 0.0f;
+								if (CSprite::CalcScreenCoors(rktImpactW, &rktSc, &pw, &ph, false)) {
+									float rx = Clamp(rktSc.x, SCREEN_SCALE_X(28.0f), SCREEN_WIDTH - SCREEN_SCALE_X(28.0f));
+									float ry = Clamp(rktSc.y, SCREEN_SCALE_Y(28.0f), SCREEN_HEIGHT - SCREEN_SCALE_Y(28.0f));
+									int32 rktLeft = 0;
+									bool rktReloading = false;
+									float rktProg = 1.0f;
+									CVehicle::GetHeliRocketHudStatus(pFlightVeh, pHeliHudSpec->nRocketCapacity, pHeliHudSpec->nRocketReloadMs, &rktLeft, &rktReloading, &rktProg);
+									CRGBA rktCol = rktReloading ? hudAmberCol : hudCol;
+									float iW = SCREEN_SCALE_X(11.0f);
+									float iH = SCREEN_SCALE_Y(10.0f);
+									CRect rktParts[5] = {
+										CRect(rx - iW, ry - iH, rx - iW + tX, ry + iH),
+										CRect(rx + iW - tX, ry - iH, rx + iW, ry + iH),
+										CRect(rx - iW, ry - iH, rx - SCREEN_SCALE_X(4.0f), ry - iH + tY),
+										CRect(rx + SCREEN_SCALE_X(4.0f), ry - iH, rx + iW, ry - iH + tY),
+										CRect(rx - SCREEN_SCALE_X(4.0f), ry - tY * 0.5f, rx + SCREEN_SCALE_X(4.0f), ry + tY * 0.5f)
+									};
+									for (int32 p = 0; p < 5; p++) {
+										CSprite2d::DrawRect(CRect(rktParts[p].left + shX, rktParts[p].top + shY, rktParts[p].right + shX, rktParts[p].bottom + shY), hudShadowCol);
+										CSprite2d::DrawRect(rktParts[p], rktCol);
+									}
+								}
+							}
+						}
+					}
+
+					// 5. Render text labels & armed heli ordnance status
+					CFont::SetBackgroundOff();
+					CFont::SetBackGroundOnlyTextOff();
+					CFont::SetJustifyOff();
+					CFont::SetWrapx(SCREEN_STRETCH_X(DEFAULT_SCREEN_WIDTH));
+					CFont::SetFontStyle(FONT_STANDARD);
+					CFont::SetDropShadowPosition(1);
+					CFont::SetDropColor(hudShadowCol);
+					CFont::SetColor(hudCol);
+
+					CFont::SetPropOff();
+					CFont::SetCentreOn();
+					CFont::SetScale(SCREEN_SCALE_X(0.42f), SCREEN_SCALE_Y(0.82f));
+					AsciiToUnicode(txtBuf, wBuf);
+					CFont::PrintString(scx, hdgTop + SCREEN_SCALE_Y(2.0f), wBuf);
+					CFont::SetCentreOff();
+
+					CFont::SetRightJustifyOn();
+					CFont::SetRightJustifyWrap(0.0f);
+					CFont::SetScale(SCREEN_SCALE_X(0.54f), SCREEN_SCALE_Y(1.05f));
+					snprintf(txtBuf, sizeof(txtBuf), "%d", spdKmh);
+					AsciiToUnicode(txtBuf, wBuf);
+					CFont::PrintString(leftBoxR - SCREEN_SCALE_X(5.0f), boxTop + SCREEN_SCALE_Y(2.5f), wBuf);
+
+					snprintf(txtBuf, sizeof(txtBuf), "%d", aglMeters);
+					AsciiToUnicode(txtBuf, wBuf);
+					CFont::PrintString(rightBoxR - SCREEN_SCALE_X(7.0f), boxTop + SCREEN_SCALE_Y(2.5f), wBuf);
+
+					CFont::SetPropOn();
+					CFont::SetScale(SCREEN_SCALE_X(0.35f), SCREEN_SCALE_Y(0.66f));
+					CFont::SetRightJustifyOff();
+					AsciiToUnicode("SPD", wBuf);
+					CFont::PrintString(leftBoxL + SCREEN_SCALE_X(3.0f), boxTop - SCREEN_SCALE_Y(14.0f), wBuf);
+					AsciiToUnicode("KM/H", wBuf);
+					CFont::PrintString(leftBoxL + SCREEN_SCALE_X(3.0f), boxBot + SCREEN_SCALE_Y(1.5f), wBuf);
+
+					CFont::SetRightJustifyOn();
+					AsciiToUnicode("AGL", wBuf);
+					CFont::PrintString(rightBoxR - SCREEN_SCALE_X(3.0f), boxTop - SCREEN_SCALE_Y(14.0f), wBuf);
+					snprintf(txtBuf, sizeof(txtBuf), "M  %+.1fM/S", vsiMps);
+					AsciiToUnicode(txtBuf, wBuf);
+					CFont::PrintString(rightBoxR - SCREEN_SCALE_X(3.0f), boxBot + SCREEN_SCALE_Y(1.5f), wBuf);
+
+					float wpnY = boxBot + SCREEN_SCALE_Y(22.0f);
+					CFont::SetRightJustifyOff();
+					CFont::SetPropOff();
+					CFont::SetScale(SCREEN_SCALE_X(0.38f), SCREEN_SCALE_Y(0.72f));
+					if (pHeliHudSpec->bHasGun) {
+						int32 gunLeft = 0;
+						bool gunRld = false;
+						float gunProg = 1.0f;
+						CFighterVulcanTracers::GetGunHudStatus(pFlightVeh, pHeliHudSpec->nGunMaxAmmo, pHeliHudSpec->nGunReloadMs, &gunLeft, &gunRld, &gunProg);
+						CFont::SetColor(gunRld ? hudAmberCol : hudCol);
+						if (gunRld)
+							snprintf(txtBuf, sizeof(txtBuf), "GUN RLD %d%%", (int32)(gunProg * 100.0f));
+						else
+							snprintf(txtBuf, sizeof(txtBuf), "GUN %d", gunLeft);
+						AsciiToUnicode(txtBuf, wBuf);
+						CFont::PrintString(leftBoxL, wpnY, wBuf);
+						wpnY += SCREEN_SCALE_Y(15.0f);
+					}
+					if (pHeliHudSpec->bHasRockets) {
+						int32 rktLeft = 0;
+						bool rktRld = false;
+						float rktProg = 1.0f;
+						CVehicle::GetHeliRocketHudStatus(pFlightVeh, pHeliHudSpec->nRocketCapacity, pHeliHudSpec->nRocketReloadMs, &rktLeft, &rktRld, &rktProg);
+						CFont::SetColor(rktRld ? hudAmberCol : hudCol);
+						if (rktRld)
+							snprintf(txtBuf, sizeof(txtBuf), "RKT RLD %d%%", (int32)(rktProg * 100.0f));
+						else
+							snprintf(txtBuf, sizeof(txtBuf), "RKT %d", rktLeft);
+						AsciiToUnicode(txtBuf, wBuf);
+						CFont::PrintString(leftBoxL, wpnY, wBuf);
+					}
+
+					CFont::SetColor(hudCol);
+					CFont::SetRightJustifyOff();
+					CFont::SetCentreOff();
+					CFont::SetDropShadowPosition(0);
+				}
+			}
+#endif
 		}
 #endif
 	}

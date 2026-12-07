@@ -211,6 +211,40 @@ struct CAircraftSpec
 };
 #endif
 
+#ifdef COMBAT_HELI_OVERHAUL
+struct CHeliSpec
+{
+	char  szName[24];
+	int16 nModelId;
+	bool  bIsRcHeli;
+	bool  bShowHud;
+	float fExplosionDamageScale;
+
+	bool   bHasGun;
+	uint32 nGunFireIntervalMs;
+	int32  nGunWeaponType;
+	float  fGunRange;
+	float  fGunDamage;
+	float  fGunSpread;
+	int32  nGunMaxAmmo;
+	uint32 nGunReloadMs;
+	bool   bGunAutoAim;
+	bool   bGunExplosiveVfx;
+	CVector vecGunOffset;
+	char   szGunLoopAudioWav[64];
+	char   szGunEndAudioWav[64];
+
+	bool   bHasRockets;
+	int32  nRocketCapacity;
+	uint32 nRocketIntervalMs;
+	uint32 nRocketReloadMs;
+	float  fRocketSpeed;
+	float  fRocketAccel;
+	float  fRocketSpread;
+	CVector vecRocketPodOffset;
+};
+#endif
+
 enum
 {
 	CAR_PIECE_BONNET = 1,
@@ -456,6 +490,17 @@ public:
 #endif
 	void ProcessPlayerAircraftGun(const CAircraftSpec *pSpec);
 	void ProcessPlayerAircraftFlares(const CAircraftSpec *pSpec);
+#endif
+#ifdef COMBAT_HELI_OVERHAUL
+	static void InitHeliSpecs(void);
+	static bool ReloadHeliSpecs(void);
+	static const CHeliSpec *GetHeliSpec(const CVehicle *pVeh);
+	static const CHeliSpec *GetHeliSpecByModel(int32 modelId);
+	static void ResetCombatHeliState(void);
+	static bool ComputeCombatHeliRocketCCIP(const CVehicle *pHeli, const CHeliSpec *pSpec, CVector &outImpactWorld);
+	static void GetHeliRocketHudStatus(const CVehicle *pHeli, int32 maxRockets, uint32 reloadMs,
+		int32 *pOutLeft, bool *pOutReloading, float *pOutReloadProg);
+	void ProcessCombatHeliWeapons(const CHeliSpec *pSpec);
 #endif
 	bool DoBladeCollision(CVector pos, CMatrix &matrix, int16 rotorType, float radius, float damageMult);
 	bool BladeColSectorList(CPtrList &list, CColModel &rotorColModel, CMatrix &matrix, int16 rotorType, float damageMult);

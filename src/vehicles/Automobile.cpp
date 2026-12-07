@@ -1695,7 +1695,7 @@ CAutomobile::ProcessControl(void)
 				CMatrix mat;
 				mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_BONNET]));
 				if(GetModelIndex() == MI_RCRAIDER || GetModelIndex() == MI_RCGOBLIN)
-					DoBladeCollision(mat.GetPosition(), GetMatrix(), ROTOR_TOP, 0.72f, 0.9f);
+					DoBladeCollision(mat.GetPosition(), GetMatrix(), ROTOR_TOP, 0.72f, 0.25f);
 				else if(GetModelIndex() == MI_SPARROW || GetModelIndex() == MI_SEASPAR)
 					DoBladeCollision(mat.GetPosition(), GetMatrix(), ROTOR_TOP, 5.15f, 0.8f);
 				else if(GetModelIndex() == MI_HUNTER)
@@ -1705,6 +1705,12 @@ CAutomobile::ProcessControl(void)
 			}
 
 			// Heli weapons
+#ifdef COMBAT_HELI_OVERHAUL
+			const CHeliSpec *pHeliWpnSpec = (GetStatus() == STATUS_PLAYER) ? CVehicle::GetHeliSpec(this) : nil;
+			if(pHeliWpnSpec && (pHeliWpnSpec->bHasGun || pHeliWpnSpec->bHasRockets)){
+				ProcessCombatHeliWeapons(pHeliWpnSpec);
+			}else
+#endif
 			if(GetModelIndex() == MI_HUNTER && GetStatus() == STATUS_PLAYER){
 				// Hunter rockets
 				if(CPad::GetPad(0)->CarGunJustDown() && CTimer::GetTimeInMilliseconds() > m_nGunFiringTime+350){

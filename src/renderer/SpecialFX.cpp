@@ -1936,6 +1936,7 @@ DestroyFighterMissileSlot(CFighterMissile &m)
 		m.m_nOwnerModelId = -1;
 	}
 	m.m_bActive = false;
+	m.m_bNoDrop = false;
 	SetFighterEntityRef(m.m_pOwnerVeh, (CVehicle*)nil);
 	SetFighterEntityRef(m.m_pOwnerPed, (CPed*)nil);
 #ifdef ACE_COMBAT_MISSILE_FCS
@@ -1965,6 +1966,7 @@ CFighterMissiles::Init(void)
 #endif
 	for(int32 i = 0; i < MAX_FIGHTER_MISSILES; i++){
 		aMissiles[i].m_bActive = false;
+		aMissiles[i].m_bNoDrop = false;
 		aMissiles[i].m_pAtomic = nil;
 		aMissiles[i].m_nOwnerModelId = -1;
 		aMissiles[i].m_pOwnerVeh = nil;
@@ -2819,10 +2821,12 @@ void
 CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
 #ifdef ACE_COMBAT_MISSILE_FCS
 	float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed, CVehicle *pTarget,
-	float overrideMissileSpeed, float overrideTurnRateDegS, float overrideSeekerFovDeg)
+	float overrideMissileSpeed, float overrideTurnRateDegS, float overrideSeekerFovDeg,
+	float overrideAccel, int32 atomicOwnerModelId, bool bUnguidedRocket)
 #else
 	float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed,
-	float overrideMissileSpeed, float overrideTurnRateDegS, float overrideSeekerFovDeg)
+	float overrideMissileSpeed, float overrideTurnRateDegS, float overrideSeekerFovDeg,
+	float overrideAccel, int32 atomicOwnerModelId, bool bUnguidedRocket)
 #endif
 {
 	if(!pOwnerVeh)
@@ -2904,6 +2908,8 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 #endif
 	if(overrideMissileSpeed > 0.5f)
 		m.m_fTargetSpeed = overrideMissileSpeed;
+	if(overrideAccel > 0.001f)
+		m.m_fAccel = overrideAccel;
 #ifdef ACE_COMBAT_MISSILE_FCS
 	if(overrideTurnRateDegS > 1.0f)
 		m.m_fMaxTurnRateDegS = overrideTurnRateDegS;
@@ -2913,9 +2919,10 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 	uint32 now = CTimer::GetTimeInMilliseconds();
 	m.m_nLaunchTimeMs = now;
 	m.m_nExpireTimeMs = now + FIGHTER_MISSILE_LIFETIME_MS;
+	m.m_bNoDrop = bUnguidedRocket;
 	SetFighterEntityRef(m.m_pOwnerVeh, pOwnerVeh);
 	SetFighterEntityRef(m.m_pOwnerPed, pOwnerPed);
-	m.m_nOwnerModelId = pOwnerVeh->GetModelIndex();
+	m.m_nOwnerModelId = (atomicOwnerModelId >= 0) ? atomicOwnerModelId : pOwnerVeh->GetModelIndex();
 	CBaseModelInfo *mi = CModelInfo::GetModelInfo(m.m_nOwnerModelId);
 	if(mi)
 		mi->AddRef();
@@ -3107,7 +3114,7 @@ CFighterMissiles::Update(void)
 
 		m.m_prevPos = m.m_pos;
 		m.m_pos += m.m_fwd * (m.m_fSpeed * dt);
-		if(elapsed < FIGHTER_MISSILE_DROP_TIME){
+		if(!m.m_bNoDrop && elapsed < FIGHTER_MISSILE_DROP_TIME){
 			float dropFrac = 1.0f - ((float)elapsed / (float)FIGHTER_MISSILE_DROP_TIME);
 			m.m_pos.z -= 0.025f * dropFrac * dt;
 		}
@@ -3150,7 +3157,8 @@ CFighterMissiles::Update(void)
 		// Continuous segment collision check after clearing launcher wing
 		bool canCollide = (elapsed >= 80);
 		if(canCollide && m.m_pOwnerVeh){
-			if((m.m_pos - m.m_pOwnerVeh->GetPosition()).MagnitudeSqr() < SQR(14.0f))
+			float clearRadius = m.m_bNoDrop ? 4.5f : 14.0f;
+			if((m.m_pos - m.m_pOwnerVeh->GetPosition()).MagnitudeSqr() < SQR(clearRadius))
 				canCollide = false;
 		}
 

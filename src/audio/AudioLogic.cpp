@@ -117,13 +117,20 @@ cAudioManager::ResetJetEngineCandidate()
 void
 cAudioManager::ServiceJetEngineAudio()
 {
-	if (m_bIsPaused || s_nNumJetCandidates == 0) {
+	if (m_bIsPaused || CReplay::IsPlayingBack()) {
 		for (int32 k = 0; k < MAX_JET_AUDIO_CANDIDATES; k++)
 			s_apBoundJetSlotVeh[k] = nil;
 		SampleManager.StopJetEngineAudio();
 		SampleManager.StopJetCannonAudio(false);
 		return;
 	}
+
+	bool bPlayerCannonServiced = false;
+	if (s_nNumJetCandidates == 0) {
+		for (int32 k = 0; k < MAX_JET_AUDIO_CANDIDATES; k++)
+			s_apBoundJetSlotVeh[k] = nil;
+		SampleManager.StopJetEngineAudio();
+	}else{
 
 	// Unbind hardware slots whose vehicles left range / wrecked / were deleted
 	for (int32 k = 0; k < MAX_JET_AUDIO_CANDIDATES; k++) {
@@ -166,7 +173,6 @@ cAudioManager::ServiceJetEngineAudio()
 	}
 
 	CVehicle *pPlayerVeh = FindVehicleOfPlayer();
-	bool bPlayerCannonServiced = false;
 
 	for (int32 k = 0; k < MAX_JET_AUDIO_CANDIDATES; k++) {
 		CVehicle *jet = s_apBoundJetSlotVeh[k];
@@ -241,6 +247,36 @@ cAudioManager::ServiceJetEngineAudio()
 			isInterior,
 			mixScale);
 	}
+	}
+
+#ifdef COMBAT_HELI_OVERHAUL
+	if (!bPlayerCannonServiced) {
+		CVehicle *pPlayerHeli = FindVehicleOfPlayer();
+		const CHeliSpec *pHeliAudSpec = (pPlayerHeli && pPlayerHeli->GetStatus() == STATUS_PLAYER) ? CVehicle::GetHeliSpec(pPlayerHeli) : nil;
+		if (pPlayerHeli && pHeliAudSpec && pHeliAudSpec->bHasGun && pHeliAudSpec->szGunLoopAudioWav[0]) {
+			SampleManager.SetJetCannonAudioPaths(pHeliAudSpec->szGunLoopAudioWav, pHeliAudSpec->szGunEndAudioWav);
+			CVector gunWorldPos = pPlayerHeli->GetMatrix() * pHeliAudSpec->vecGunOffset;
+			CVector gunCamRelPos(0.0f, 0.0f, 0.0f);
+			TranslateEntity(&gunWorldPos, &gunCamRelPos);
+			float camDistSq = (pPlayerHeli->GetPosition() - TheCamera.GetPosition()).MagnitudeSqr();
+			bool isInterior = (camDistSq < 12.0f);
+			if (isInterior)
+				gunCamRelPos *= 0.25f;
+			float waterDamp = pPlayerHeli->bIsDrowning ? 0.25f : 1.0f;
+			float speedNorm = Clamp(pPlayerHeli->m_vecMoveSpeed.Magnitude() / 1.25f, 0.0f, 1.0f);
+			bool isFiringGun = CFighterVulcanTracers::IsFiringActive(pPlayerHeli);
+			SampleManager.UpdateJetCannonAudio(
+				isFiringGun,
+				speedNorm,
+				gunCamRelPos.x,
+				gunCamRelPos.y,
+				gunCamRelPos.z,
+				isInterior,
+				waterDamp);
+			bPlayerCannonServiced = true;
+		}
+	}
+#endif
 
 	if (!bPlayerCannonServiced)
 		SampleManager.StopJetCannonAudio(false);
@@ -3808,6 +3844,36 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 				stereo = TRUE;
 				break;
 			}
+#ifdef COMBAT_HELI_OVERHAUL
+			{
+				const CHeliSpec *pHeliShotSpec = CVehicle::GetHeliSpec(params.m_pVehicle);
+				if (pHeliShotSpec && (pHeliShotSpec->bHasGun || pHeliShotSpec->bHasRockets)) {
+					float shotTag = m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i];
+					bool bGunShot;
+					if (shotTag > 1.5f)
+						bGunShot = true;
+					else if (shotTag > 0.5f)
+						bGunShot = false;
+					else
+						bGunShot = pHeliShotSpec->bHasGun && !pHeliShotSpec->bHasRockets;
+					m_sQueueSample.m_nSampleIndex = bGunShot ? SFX_M60_LEFT : SFX_ROCKET_LEFT;
+					m_sQueueSample.m_nBankIndex = SFX_BANK_0;
+					maxDist = SQR(VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST);
+					m_sQueueSample.m_nCounter = GunIndex++;
+					Vol = MAX_VOLUME;
+					if (GunIndex > 58)
+						GunIndex = 53;
+					m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(m_sQueueSample.m_nSampleIndex);
+					m_sQueueSample.m_nFrequency += RandomDisplacement(m_sQueueSample.m_nFrequency >> 4);
+					m_sQueueSample.m_nPriority = 2;
+					m_sQueueSample.m_fSpeedMultiplier = 0.0f;
+					m_sQueueSample.m_MaxDistance = VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST;
+					SET_SOUND_REFLECTION(TRUE);
+					stereo = TRUE;
+					break;
+				}
+			}
+#endif
 			switch (params.m_pVehicle->m_modelIndex) {
 			case MI_HUNTER:
 			case MI_CHOPPER:

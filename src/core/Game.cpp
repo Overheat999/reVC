@@ -558,6 +558,8 @@ bool CGame::Initialise(const char* datFile)
 	CPlane::InitPlanes();
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	CVehicle::InitAircraftSpecs();
+#elif defined(COMBAT_HELI_OVERHAUL)
+	CVehicle::InitHeliSpecs();
 #endif
 #ifdef AIR_UNIT_MANAGER
 	CAirUnitMgr::Init();
@@ -613,6 +615,8 @@ bool CGame::ShutDown(void)
 #endif
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	CVehicle::ResetAceCombatState();
+#elif defined(COMBAT_HELI_OVERHAUL)
+	CVehicle::ResetCombatHeliState();
 #endif
 	CPlane::Shutdown();
 	CTrain::Shutdown();
@@ -782,6 +786,8 @@ void CGame::ShutDownForRestart(void)
 #endif
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	CVehicle::ResetAceCombatState();
+#elif defined(COMBAT_HELI_OVERHAUL)
+	CVehicle::ResetCombatHeliState();
 #endif
 	CWorld::ClearForRestart();
 	CGameLogic::ClearShortCut();

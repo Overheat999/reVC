@@ -545,6 +545,8 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #endif
 #endif
 
+#define COMBAT_HELI_OVERHAUL
+
 // Pickups
 //#define MONEY_MESSAGES
 #define CAMERA_PICKUP
