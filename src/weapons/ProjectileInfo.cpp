@@ -95,8 +95,11 @@ CProjectileInfo::AddProjectile(CEntity *entity, eWeaponType weapon, CVector pos,
 					matrix.GetPosition() = pos;
 				} else if (ped->m_pSeekTarget != nil) {
 					CVector targetPos = ped->m_pSeekTarget->GetPosition();
-					if (ped->m_pSeekTarget->IsPed())
-						((CPed*)ped->m_pSeekTarget)->m_pedIK.GetComponentPosition(targetPos, PED_MID);
+					if (ped->m_pSeekTarget->IsPed()) {
+						CPed *targetPed = (CPed*)ped->m_pSeekTarget;
+						if (targetPed->m_rwObject && targetPed->m_pFrames[PED_MID])
+							targetPed->m_pedIK.GetComponentPosition(targetPos, PED_MID);
+					}
 					CVector dir = targetPos - pos;
 					if (dir.MagnitudeSqr() > 0.01f)
 						dir.Normalise();

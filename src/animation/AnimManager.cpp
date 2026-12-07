@@ -1129,6 +1129,14 @@ CAnimManager::GetAnimGroupName(AssocGroupId groupId)
 	return ms_aAnimAssocDefinitions[groupId].name;
 }
 
+const char*
+CAnimManager::GetAnimBlockName(AssocGroupId groupId)
+{
+	if(groupId < 0 || groupId >= NUM_ANIM_ASSOC_GROUPS)
+		return nil;
+	return ms_aAnimAssocDefinitions[groupId].blockName;
+}
+
 CAnimBlendAssociation*
 CAnimManager::CreateAnimAssociation(AssocGroupId groupId, AnimationId animId)
 {

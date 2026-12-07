@@ -48,6 +48,8 @@ CAnimBlendAssocGroup::GetAnimation(uint32 id)
 {
 	if(assocList == nil)
 		return nil;
+	if((int32)id < firstAnimId || (int32)id >= firstAnimId + numAssociations)
+		return nil;
 	return &assocList[id - firstAnimId];
 }
 

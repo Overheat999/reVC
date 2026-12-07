@@ -215,7 +215,7 @@ CWeaponInfo::LoadWeaponData(void)
 			&weaponSlot);
 
 		if (strncmp(weaponName, "ENDWEAPONDATA", 13) == 0)
-			return;
+			break;
 
 		weaponType = FindWeaponType(weaponName);
 
@@ -262,6 +262,49 @@ CWeaponInfo::LoadWeaponData(void)
 			}
 		}
 	}
+
+	// Runtime fallback for vanilla data/weapon.dat so NPC sniper & rocket combat parity works out of the box
+	const CWeaponInfo *rifleRef = nil;
+	if (aWeaponInfo[WEAPONTYPE_RUGER].m_AnimToPlay == ASSOCGRP_RIFLE)
+		rifleRef = &aWeaponInfo[WEAPONTYPE_RUGER];
+	else if (aWeaponInfo[WEAPONTYPE_M4].m_AnimToPlay == ASSOCGRP_RIFLE)
+		rifleRef = &aWeaponInfo[WEAPONTYPE_M4];
+
+	const eWeaponType sniperTypes[2] = { WEAPONTYPE_SNIPERRIFLE, WEAPONTYPE_LASERSCOPE };
+	for (int s = 0; s < 2; s++) {
+		CWeaponInfo &wi = aWeaponInfo[sniperTypes[s]];
+		bool wasUnarmed = (wi.m_AnimToPlay == ASSOCGRP_UNARMED);
+		if (wasUnarmed) {
+			wi.m_AnimToPlay = ASSOCGRP_RIFLE;
+			wi.m_Flags |= (WEAPONFLAG_CANAIM | WEAPONFLAG_RELOAD | WEAPONFLAG_CROUCHFIRE);
+		}
+		// Covers vanilla weapon.dat (unarmed 12/15/14 & 2/8/3) and partially edited weapon.dat (0/99/0)
+		if (wi.m_AnimToPlay == ASSOCGRP_RIFLE && (wasUnarmed || (wi.m_fAnimFrameFire <= 0.0f && wi.m_fAnimLoopEnd >= 98.0f / 30.0f))) {
+			if (rifleRef && rifleRef->m_fAnimFrameFire > 0.0f && rifleRef->m_fAnimLoopEnd < 98.0f / 30.0f) {
+				wi.m_fAnimLoopStart  = rifleRef->m_fAnimLoopStart;
+				wi.m_fAnimLoopEnd    = rifleRef->m_fAnimLoopEnd;
+				wi.m_fAnimFrameFire  = rifleRef->m_fAnimFrameFire;
+				wi.m_fAnim2LoopStart = rifleRef->m_fAnim2LoopStart;
+				wi.m_fAnim2LoopEnd   = rifleRef->m_fAnim2LoopEnd;
+				wi.m_fAnim2FrameFire = rifleRef->m_fAnim2FrameFire;
+				wi.m_fAnimBreakout   = rifleRef->m_fAnimBreakout;
+			} else {
+				wi.m_fAnimLoopStart  = 11.0f / 30.0f;
+				wi.m_fAnimLoopEnd    = 17.0f / 30.0f;
+				wi.m_fAnimFrameFire  = 14.0f / 30.0f;
+				wi.m_fAnim2LoopStart = 11.0f / 30.0f;
+				wi.m_fAnim2LoopEnd   = 17.0f / 30.0f;
+				wi.m_fAnim2FrameFire = 14.0f / 30.0f;
+				wi.m_fAnimBreakout   = 99.0f / 30.0f;
+			}
+		}
+	}
+
+	CWeaponInfo &rocketInfo = aWeaponInfo[WEAPONTYPE_ROCKETLAUNCHER];
+	if (rocketInfo.m_AnimToPlay == ASSOCGRP_UNARMED)
+		rocketInfo.m_AnimToPlay = ASSOCGRP_ROCKET;
+	if (rocketInfo.m_AnimToPlay == ASSOCGRP_ROCKET)
+		rocketInfo.m_Flags |= WEAPONFLAG_CANAIM;
 }
 
 eWeaponType

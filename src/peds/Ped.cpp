@@ -648,10 +648,10 @@ CPed::SetMoveAnim(void)
 	}
 
 	AssocGroupId animGroupToUse;
-	if (m_leader && m_leader->IsPlayer())
-		animGroupToUse = ASSOCGRP_PLAYER;
-	else if (!IsPlayer() && GetWeapon()->m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER)
+	if (!IsPlayer() && GetWeapon()->m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER)
 		animGroupToUse = ASSOCGRP_PLAYERROCKET;
+	else if (m_leader && m_leader->IsPlayer())
+		animGroupToUse = ASSOCGRP_PLAYER;
 	else
 		animGroupToUse = m_animGroup;
 
@@ -4623,6 +4623,54 @@ CPed::GiveDelayedWeapon(eWeaponType weapon, uint32 ammo)
 	}
 }
 
+static void
+RefreshNpcWeaponAnims(CPed *ped)
+{
+	if (!ped || ped->IsPlayer())
+		return;
+
+	eWeaponType wpnType = ped->GetWeapon()->m_eWeaponType;
+	if (wpnType == WEAPONTYPE_SNIPERRIFLE || wpnType == WEAPONTYPE_LASERSCOPE) {
+		int32 rifleBlock = CAnimManager::GetAnimationBlockIndex("rifle");
+		if (rifleBlock != -1) {
+			CStreaming::RequestAnim(rifleBlock, STREAMFLAGS_DONT_REMOVE);
+			CAnimBlock *block = CAnimManager::GetAnimationBlock(rifleBlock);
+			if (block && block->isLoaded && block->refCount == 0)
+				CAnimManager::AddAnimBlockRef(rifleBlock);
+		}
+	}
+
+	if (ped->GetClump()) {
+		AssocGroupId targetGroup;
+		if (wpnType == WEAPONTYPE_ROCKETLAUNCHER)
+			targetGroup = ASSOCGRP_PLAYERROCKET;
+		else if (ped->m_leader && ped->m_leader->IsPlayer())
+			targetGroup = ASSOCGRP_PLAYER;
+		else
+			targetGroup = ped->m_animGroup;
+
+		static const AnimationId moveAnims[] = {
+			ANIM_STD_WALK, ANIM_STD_RUN, ANIM_STD_RUNFAST, ANIM_STD_IDLE, ANIM_STD_STARTWALK
+		};
+		for (int i = 0; i < ARRAY_SIZE(moveAnims); i++) {
+			CAnimBlendAssociation *curMoveAssoc = RpAnimBlendClumpGetAssociation(ped->GetClump(), moveAnims[i]);
+			if (!curMoveAssoc || !curMoveAssoc->hierarchy)
+				continue;
+			CAnimBlendAssociation *targetAssoc = CAnimManager::GetAnimAssociation(targetGroup, moveAnims[i]);
+			if (!targetAssoc || !targetAssoc->hierarchy)
+				continue;
+			if (CGeneral::faststrcmp(targetAssoc->hierarchy->name, curMoveAssoc->hierarchy->name) != 0) {
+				CAnimBlendAssociation *newMoveAssoc = CAnimManager::AddAnimation(ped->GetClump(), targetGroup, moveAnims[i]);
+				newMoveAssoc->blendDelta = curMoveAssoc->blendDelta;
+				newMoveAssoc->blendAmount = curMoveAssoc->blendAmount;
+				curMoveAssoc->blendDelta = -1000.0f;
+				curMoveAssoc->flags |= ASSOC_DELETEFADEDOUT;
+			}
+		}
+	}
+	ped->m_nStoredMoveState = PEDMOVE_NONE;
+}
+
 int32
 CPed::GiveWeapon(eWeaponType weaponType, uint32 ammo, bool unused)
 {
@@ -4651,14 +4699,7 @@ CPed::GiveWeapon(eWeaponType weaponType, uint32 ammo, bool unused)
 		GetWeapon(slot).Initialise(weaponType, ammo);
 		if (slot == m_currentWeapon && !bInVehicle) {
 			AddWeaponModel(CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_nModelId);
-			if (!IsPlayer()) {
-				m_nStoredMoveState = PEDMOVE_NONE;
-				if (weaponType == WEAPONTYPE_SNIPERRIFLE || weaponType == WEAPONTYPE_LASERSCOPE) {
-					int32 rifleBlock = CAnimManager::GetAnimationBlockIndex("rifle");
-					if (rifleBlock != -1)
-						CStreaming::RequestAnim(rifleBlock, STREAMFLAGS_DEPENDENCY);
-				}
-			}
+			RefreshNpcWeaponAnims(this);
 		}
 	}
 	if (GetWeapon(slot).m_eWeaponState != WEAPONSTATE_OUT_OF_AMMO)
@@ -4692,16 +4733,8 @@ CPed::SetCurrentWeapon(int slot)
 	if (HasWeaponSlot(slot)) {
 		weaponInfo = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
 		AddWeaponModel(weaponInfo->m_nModelId);
-		if (!IsPlayer()) {
-			m_nStoredMoveState = PEDMOVE_NONE;
-			eWeaponType wpnType = GetWeapon()->m_eWeaponType;
-			if (wpnType == WEAPONTYPE_SNIPERRIFLE || wpnType == WEAPONTYPE_LASERSCOPE) {
-				int32 rifleBlock = CAnimManager::GetAnimationBlockIndex("rifle");
-				if (rifleBlock != -1)
-					CStreaming::RequestAnim(rifleBlock, STREAMFLAGS_DEPENDENCY);
-			}
-		}
 	}
+	RefreshNpcWeaponAnims(this);
 }
 
 void

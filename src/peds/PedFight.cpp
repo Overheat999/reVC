@@ -161,22 +161,28 @@ CheckForPedsOnGroundToAttack(CPed *attacker, CPed **pedOnGround)
 static bool
 EnsureWeaponAnimReady(AssocGroupId groupId, AnimationId animId)
 {
-	if (CAnimManager::GetAnimAssociation(groupId, animId))
-		return true;
+	if (groupId < 0 || groupId >= NUM_ANIM_ASSOC_GROUPS)
+		return false;
 
-	const char *groupName = CAnimManager::GetAnimGroupName(groupId);
-	if (groupName) {
-		int32 blockIdx = CAnimManager::GetAnimationBlockIndex(groupName);
+	const char *blockName = CAnimManager::GetAnimBlockName(groupId);
+	if (blockName) {
+		int32 blockIdx = CAnimManager::GetAnimationBlockIndex(blockName);
 		if (blockIdx != -1) {
-			CStreaming::RequestAnim(blockIdx, STREAMFLAGS_DEPENDENCY);
 			CAnimBlock *block = CAnimManager::GetAnimationBlock(blockIdx);
-			if (block && block->isLoaded) {
-				CAnimManager::CreateAnimAssocGroups();
-				return CAnimManager::GetAnimAssociation(groupId, animId) != nil;
+			if (!block || !block->isLoaded) {
+				CStreaming::RequestAnim(blockIdx, STREAMFLAGS_DONT_REMOVE);
+				return false;
 			}
+			if (block->refCount == 0 || CStreaming::CanRemoveAnim(blockIdx)) {
+				CStreaming::RequestAnim(blockIdx, STREAMFLAGS_DONT_REMOVE);
+				if (block->refCount == 0)
+					CAnimManager::AddAnimBlockRef(blockIdx);
+			}
+			if (!CAnimManager::GetAnimAssociation(groupId, animId))
+				CAnimManager::CreateAnimAssocGroups();
 		}
 	}
-	return false;
+	return CAnimManager::GetAnimAssociation(groupId, animId) != nil;
 }
 
 void
@@ -416,12 +422,11 @@ CPed::SetAttack(CEntity *victim)
 			if (pointBlankStatus == POINT_BLANK_FOR_WANTED_PED || !victimPed && (IsPlayer() || !m_carInObjective))
 				StartFightAttack(200);
 		} else {
-			if (!curWeapon->IsFlagSet(WEAPONFLAG_CANAIM))
-				m_pSeekTarget = nil;
-
 			if (bCrouchWhenShooting && bIsDucking && curWeapon->IsFlagSet(WEAPONFLAG_CROUCHFIRE)) {
 				if (!EnsureWeaponAnimReady(curWeapon->m_AnimToPlay, GetCrouchFireAnim(curWeapon)))
 					return;
+				if (!curWeapon->IsFlagSet(WEAPONFLAG_CANAIM))
+					m_pSeekTarget = nil;
 				if (m_nPedState != PED_AIM_GUN)
 					SetStoredState();
 				SetPedState(PED_ATTACK);
@@ -454,6 +459,8 @@ CPed::SetAttack(CEntity *victim)
 
 				if (!EnsureWeaponAnimReady(curWeapon->m_AnimToPlay, fireAnim))
 					return;
+				if (!curWeapon->IsFlagSet(WEAPONFLAG_CANAIM))
+					m_pSeekTarget = nil;
 				if (m_nPedState != PED_AIM_GUN)
 					SetStoredState();
 				SetPedState(PED_ATTACK);
@@ -827,8 +834,10 @@ CPed::Attack(void)
 						fireAnimId = GetFireAnimGround(ourWeapon, false);
 					}
 
-					if (!EnsureWeaponAnimReady(ourWeapon->m_AnimToPlay, fireAnimId))
+					if (!EnsureWeaponAnimReady(ourWeapon->m_AnimToPlay, fireAnimId)) {
+						FinishedAttackCB(nil, this);
 						return;
+					}
 
 					weaponAnimAssoc = CAnimManager::BlendAnimation(GetClump(), ourWeapon->m_AnimToPlay, fireAnimId, 8.0f);
 
@@ -1021,11 +1030,12 @@ CPed::Attack(void)
 	if (weaponAnimTime > animLoopEnd || !weaponAnimAssoc->IsRunning() && ourWeapon->m_eWeaponFire != WEAPON_FIRE_PROJECTILE) {
 		if (GetWeapon()->m_eWeaponState == WEAPONSTATE_RELOADING) {
 			if (GetReloadAnim(ourWeapon) && !reloadAnimAssoc) {
-				if (!CWorld::Players[CWorld::PlayerInFocus].m_bFastReload) {
+				AnimationId reloadAnimId = (bIsDucking && GetCrouchReloadAnim(ourWeapon))
+					? GetCrouchReloadAnim(ourWeapon) : GetReloadAnim(ourWeapon);
+				if (!CWorld::Players[CWorld::PlayerInFocus].m_bFastReload &&
+					EnsureWeaponAnimReady(ourWeapon->m_AnimToPlay, reloadAnimId)) {
 					CAnimBlendAssociation *newReloadAssoc = CAnimManager::BlendAnimation(
-						GetClump(), ourWeapon->m_AnimToPlay,
-						bIsDucking && GetCrouchReloadAnim(ourWeapon) ? GetCrouchReloadAnim(ourWeapon) : GetReloadAnim(ourWeapon),
-						8.0f);
+						GetClump(), ourWeapon->m_AnimToPlay, reloadAnimId, 8.0f);
 					newReloadAssoc->SetFinishCallback(FinishedReloadCB, this);
 				}
 				ClearLookFlag();
