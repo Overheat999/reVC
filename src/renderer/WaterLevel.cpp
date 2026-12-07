@@ -30,6 +30,9 @@
 #include "WaterLevel.h"
 #include "SurfaceTable.h"
 #include "WaterCreatures.h"
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+#include "custompipes.h"
+#endif
 
 #define RwIm3DVertexSet_RGBA(vert, rgba) RwIm3DVertexSetRGBA(vert, rgba.red, rgba.green, rgba.blue, rgba.alpha) // (RwRGBAAssign(&(_dst)->color, &_src))
 
@@ -67,6 +70,10 @@ RwTexture *gpWaterTex;
 RwTexture *gpWaterEnvTex;
 RwTexture *gpWaterEnvBaseTex;
 RwTexture *gpWaterWakeTex;
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+RwTexture *gpOceanNormalTex;
+static bool s_bOceanShaderPass;
+#endif
 
 RwRaster *gpWaterRaster;
 RwRaster *gpWaterEnvRaster;
@@ -298,6 +305,16 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 	if ( gpWaterWakeTex == nil )
 		gpWaterWakeTex = RwTextureRead("waterwake", nil);
 	gpWaterWakeRaster = RwTextureGetRaster(gpWaterWakeTex);
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+	if ( gpOceanNormalTex == nil )
+		gpOceanNormalTex = RwTextureRead("ocean_normal", nil);
+	if ( gpOceanNormalTex )
+	{
+		RwTextureSetAddressing(gpOceanNormalTex, rwTEXTUREADDRESSWRAP);
+		RwTextureSetFilterMode(gpOceanNormalTex, rwFILTERLINEARMIPLINEAR);
+	}
+	CustomPipes::SetOceanNormalTexture(gpOceanNormalTex);
+#endif
 	
 	CTxdStore::PopCurrentTxd();
 
@@ -328,6 +345,11 @@ CWaterLevel::Shutdown()
 	_DELETE_TEXTURE(gpWaterEnvTex);
 	_DELETE_TEXTURE(gpWaterWakeTex);
 	_DELETE_TEXTURE(gpWaterEnvBaseTex);
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+	CustomPipes::SetOceanNormalTexture(nil);
+	CustomPipes::DestroyOceanShaders();
+	_DELETE_TEXTURE(gpOceanNormalTex);
+#endif
 
 #undef _DELETE_TEXTURE
 }
@@ -1082,6 +1104,9 @@ CWaterLevel::RenderWater()
 	WavesCalculatedThisFrame = false;
 #endif
 	
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+	s_bOceanShaderPass = CustomPipes::IsOceanShaderActive();
+#endif
 	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, (void *)gpWaterRaster);
 	RwRenderStateSet(rwRENDERSTATEFOGENABLE,     (void *)TRUE);
 	RwRenderStateSet(rwRENDERSTATESRCBLEND,      (void *)rwBLENDONE);
@@ -1355,6 +1380,9 @@ CWaterLevel::RenderWater()
 #endif
 	
 	RenderAndEmptyRenderBuffer();
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+	s_bOceanShaderPass = false;
+#endif
 
 	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
 	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
@@ -1427,6 +1455,25 @@ CWaterLevel::RenderTransparentWater(void)
 	RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)TRUE);
 	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
 	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
+#endif
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+	const bool bOceanShader = CustomPipes::IsOceanShaderActive();
+	if ( bOceanShader )
+	{
+		const CVector &camPos3 = TheCamera.GetPosition();
+		float altT = Clamp((camPos3.z - 12.0f) / 18.0f, 0.0f, 1.0f);
+		float edgeDist = Max(Abs(camPos3.x), Abs(camPos3.y));
+		float offT = Clamp((edgeDist - 1900.0f) / 400.0f, 0.0f, 1.0f);
+		float tOpaque = Max(altT, offT);
+		colorTrans.alpha = (uint8)Clamp((int32)(colorTrans.alpha + (255.0f - colorTrans.alpha) * tOpaque + 0.5f), 0, 255);
+		if ( colorTrans.alpha >= 254 )
+		{
+			colorTrans.alpha = 255;
+			RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDONE);
+			RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDZERO);
+		}
+	}
+	s_bOceanShaderPass = bOceanShader;
 #endif
 	
 	CVector2D camPos(TheCamera.GetPosition().x, TheCamera.GetPosition().y);
@@ -1531,7 +1578,14 @@ CWaterLevel::RenderTransparentWater(void)
 														fZ = ms_aWaterZs[ aWaterFineBlockList[2*x2+0][2*y2+0] ];
 														
 														if ( fSmallSectorDistToCamSqr < fWavySectorMaxRenderDistSqr )
-															RenderOneWavySector(fSmallX, fSmallY, fZ, colorTrans);
+														{
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+															if ( bOceanShader )
+																RenderOneFlatSmallWaterPoly(fSmallX, fSmallY, fZ, colorTrans);
+															else
+#endif
+																RenderOneWavySector(fSmallX, fSmallY, fZ, colorTrans);
+														}
 														else
 															RenderOneFlatSmallWaterPolyBlended(fSmallX, fSmallY, fZ, camPos.x, camPos.y, color, colorTrans, fWaterDrawDist);
 													}
@@ -1548,7 +1602,14 @@ CWaterLevel::RenderTransparentWater(void)
 														fZ = ms_aWaterZs[ aWaterFineBlockList[2*x2+1][2*y2+0] ];
 														
 														if ( fSmallSectorDistToCamSqr < fWavySectorMaxRenderDistSqr )
-															RenderOneWavySector(fSmallX, fSmallY, fZ, colorTrans);
+														{
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+															if ( bOceanShader )
+																RenderOneFlatSmallWaterPoly(fSmallX, fSmallY, fZ, colorTrans);
+															else
+#endif
+																RenderOneWavySector(fSmallX, fSmallY, fZ, colorTrans);
+														}
 														else
 															RenderOneFlatSmallWaterPolyBlended(fSmallX, fSmallY, fZ, camPos.x, camPos.y, color, colorTrans, fWaterDrawDist);
 													}
@@ -1565,7 +1626,14 @@ CWaterLevel::RenderTransparentWater(void)
 														fZ = ms_aWaterZs[ aWaterFineBlockList[2*x2+0][2*y2+1] ];
 														
 														if ( fSmallSectorDistToCamSqr < fWavySectorMaxRenderDistSqr )
-															RenderOneWavySector(fSmallX, fSmallY, fZ, colorTrans);
+														{
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+															if ( bOceanShader )
+																RenderOneFlatSmallWaterPoly(fSmallX, fSmallY, fZ, colorTrans);
+															else
+#endif
+																RenderOneWavySector(fSmallX, fSmallY, fZ, colorTrans);
+														}
 														else
 															RenderOneFlatSmallWaterPolyBlended(fSmallX, fSmallY, fZ, camPos.x, camPos.y, color, colorTrans, fWaterDrawDist);
 													}
@@ -1582,7 +1650,14 @@ CWaterLevel::RenderTransparentWater(void)
 														fZ = ms_aWaterZs[ aWaterFineBlockList[2*x2+1][2*y2+1] ];
 														
 														if ( fSmallSectorDistToCamSqr < fWavySectorMaxRenderDistSqr )
-															RenderOneWavySector(fSmallX, fSmallY, fZ, colorTrans);
+														{
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+															if ( bOceanShader )
+																RenderOneFlatSmallWaterPoly(fSmallX, fSmallY, fZ, colorTrans);
+															else
+#endif
+																RenderOneWavySector(fSmallX, fSmallY, fZ, colorTrans);
+														}
 														else
 															RenderOneFlatSmallWaterPolyBlended(fSmallX, fSmallY, fZ, camPos.x, camPos.y, color, colorTrans, fWaterDrawDist);
 													}
@@ -1662,7 +1737,14 @@ CWaterLevel::RenderTransparentWater(void)
 								float fSmallSectorDistToCamSqr = (camPos - vecSmallSectorCentre).MagnitudeSqr();
 
 								if ( fSmallSectorDistToCamSqr < fWavySectorMaxRenderDistSqr )
-									RenderOneWavySector(fSmallX, fSmallY, ms_fOpenSeaLevel, colorTrans);
+								{
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+									if ( bOceanShader )
+										RenderOneFlatSmallWaterPoly(fSmallX, fSmallY, ms_fOpenSeaLevel, colorTrans);
+									else
+#endif
+										RenderOneWavySector(fSmallX, fSmallY, ms_fOpenSeaLevel, colorTrans);
+								}
 								else
 									RenderOneFlatSmallWaterPolyBlended(fSmallX, fSmallY, ms_fOpenSeaLevel, camPos.x, camPos.y, color, colorTrans, fWaterDrawDist);
 							}
@@ -1679,6 +1761,9 @@ CWaterLevel::RenderTransparentWater(void)
 #endif
 	
 	RenderAndEmptyRenderBuffer();
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+	s_bOceanShaderPass = false;
+#endif
 	
 #ifdef PC_WATER
 	if ( MaskCalculatedThisFrame
@@ -1698,7 +1783,11 @@ CWaterLevel::RenderTransparentWater(void)
 		RpAtomicRender(ms_pMaskAtomic);
 	}
 #else
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+	if ( !bOceanShader && !CCullZones::WaterFudge() )
+#else
 	if (!CCullZones::WaterFudge())
+#endif
 	{
 		int32 signX = 0;
 		int32 signY = 0;
@@ -3266,6 +3355,13 @@ CWaterLevel::RenderAndEmptyRenderBuffer()
 	{
 		LittleTest();
 
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+		if ( s_bOceanShaderPass )
+		{
+			CustomPipes::RenderOceanBuffer(TempBufferRenderVertices, TempBufferVerticesStored, TempBufferRenderIndexList, TempBufferIndicesStored);
+		}
+		else
+#endif
 		if ( RwIm3DTransform(TempBufferRenderVertices, TempBufferVerticesStored, nil, rwIM3D_VERTEXUV) )
 		{
 			RwIm3DRenderIndexedPrimitive(rwPRIMTYPETRILIST, TempBufferRenderIndexList, TempBufferIndicesStored);

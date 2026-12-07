@@ -1914,37 +1914,43 @@ CAutomobile::ProcessControl(void)
 
 	// Turn around at the edge of the world
 	// TODO: make the numbers defines
-
-	float heading;
-	if(GetPosition().x > 1950.0f-400.0f){
-		if(m_vecMoveSpeed.x > 0.0f)
-			m_vecMoveSpeed.x *= -1.0f;
-		heading = GetForward().Heading();
-		if(heading > 0.0f)	// going west
-			SetHeading(-heading);
-	}else if(GetPosition().x < -1950.0f-400.0f){
-		if(m_vecMoveSpeed.x < 0.0f)
-			m_vecMoveSpeed.x *= -1.0f;
-		heading = GetForward().Heading();
-		if(heading < 0.0f)	// going east
-			SetHeading(-heading);
-	}
-	if(GetPosition().y > 1950.0f){
-		if(m_vecMoveSpeed.y > 0.0f)
-			m_vecMoveSpeed.y *= -1.0f;
-		heading = GetForward().Heading();
-		if(heading < HALFPI && heading > 0.0f)
-			SetHeading(PI-heading);
-		else if(heading > -HALFPI && heading < 0.0f)
-			SetHeading(-PI-heading);
-	}else if(GetPosition().y < -1950.0f){
-		if(m_vecMoveSpeed.y < 0.0f)
-			m_vecMoveSpeed.y *= -1.0f;
-		heading = GetForward().Heading();
-		if(heading > HALFPI)
-			SetHeading(PI-heading);
-		else if(heading < -HALFPI)
-			SetHeading(-PI-heading);
+#ifdef EXTENDED_AIRSPACE
+	const bool bIgnoreVanillaWorldEdge = (IsRealPlane() || IsRealHeli() || CVehicle::IsFixedWingAircraft(this) ||
+		GetModelIndex() == MI_RCBARON || bAllDodosCheat || bAllCarCheat);
+	if(!bIgnoreVanillaWorldEdge)
+#endif
+	{
+		float heading;
+		if(GetPosition().x > 1950.0f-400.0f){
+			if(m_vecMoveSpeed.x > 0.0f)
+				m_vecMoveSpeed.x *= -1.0f;
+			heading = GetForward().Heading();
+			if(heading > 0.0f)	// going west
+				SetHeading(-heading);
+		}else if(GetPosition().x < -1950.0f-400.0f){
+			if(m_vecMoveSpeed.x < 0.0f)
+				m_vecMoveSpeed.x *= -1.0f;
+			heading = GetForward().Heading();
+			if(heading < 0.0f)	// going east
+				SetHeading(-heading);
+		}
+		if(GetPosition().y > 1950.0f){
+			if(m_vecMoveSpeed.y > 0.0f)
+				m_vecMoveSpeed.y *= -1.0f;
+			heading = GetForward().Heading();
+			if(heading < HALFPI && heading > 0.0f)
+				SetHeading(PI-heading);
+			else if(heading > -HALFPI && heading < 0.0f)
+				SetHeading(-PI-heading);
+		}else if(GetPosition().y < -1950.0f){
+			if(m_vecMoveSpeed.y < 0.0f)
+				m_vecMoveSpeed.y *= -1.0f;
+			heading = GetForward().Heading();
+			if(heading > HALFPI)
+				SetHeading(PI-heading);
+			else if(heading < -HALFPI)
+				SetHeading(-PI-heading);
+		}
 	}
 
 	if(bInfiniteMass){
@@ -2286,7 +2292,7 @@ CAutomobile::PreRender(void)
 				CCoronas::RegisterCorona((uintptr)this + 60 + nIdx, corR, corG, corB, 255,
 					nozzleWorld, corSize, corDist,
 					CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
-					CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF,
+					CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF,
 					CCoronas::STREAK_OFF, 0.0f);
 
 				if(GetStatus() == STATUS_PLAYER && (CTimer::GetFrameCounter() & 1) == 0 && CWeather::Rain == 0.0f){
@@ -2321,7 +2327,7 @@ CAutomobile::PreRender(void)
 			CCoronas::RegisterCorona((uintptr)this + 60, corR, corG, corB, 255,
 				nozzleWorld, corSize, corDist,
 				CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
-				CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF,
+				CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF,
 				CCoronas::STREAK_OFF, 0.0f);
 
 			if(GetStatus() == STATUS_PLAYER && (CTimer::GetFrameCounter() & 1) == 0 && CWeather::Rain == 0.0f){

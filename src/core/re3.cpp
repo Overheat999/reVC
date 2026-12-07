@@ -1164,6 +1164,9 @@ extern bool gbRenderWorld2;
 		DebugMenuAddVarBool8("Render", "Neo Road Gloss enable", &CustomPipes::GlossEnable, nil);
 		DebugMenuAddVar("Render", "Mult", &CustomPipes::GlossMult, nil, 0.1f, 0, 1.0f);
 #endif
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+		DebugMenuAddVarBool8("Render", "Ace Ocean Shader", (int8*)&CustomPipes::OceanShaderEnable, nil);
+#endif
 		DebugMenuAddVarBool8("Debug Render", "Show Ped Paths", &gbShowPedPaths, nil);
 		DebugMenuAddVarBool8("Debug Render", "Show Car Paths", &gbShowCarPaths, nil);
 		DebugMenuAddVarBool8("Debug Render", "Show Car Path Links", &gbShowCarPathsLinks, nil);

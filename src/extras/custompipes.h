@@ -143,6 +143,16 @@ void AtomicFullyTransparent(RpAtomic *atomic, int pass, int fadeAlpha);
 void RenderBlendPass(int pass);
 }
 
+#ifdef ACE_OCEAN_SHADER
+namespace CustomPipes {
+extern bool OceanShaderEnable;
+void SetOceanNormalTexture(rw::Texture *tex);
+void DestroyOceanShaders(void);
+bool IsOceanShaderActive(void);
+void RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int32 numIndices);
+}
 #endif
+
+#endif // LIBRW
 
 #endif // __GTA_CUSTOMPIPES_H__

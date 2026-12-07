@@ -17,6 +17,9 @@
 #include "Shadows.h"
 #include "Clock.h"
 #include "Bridge.h"
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+#include "custompipes.h"
+#endif
 
 struct FlareDef
 {
@@ -534,6 +537,10 @@ CCoronas::RenderReflections(void)
 void
 CCoronas::RenderSunReflection(void)
 {
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+	if(CustomPipes::IsOceanShaderActive())
+		return;
+#endif
 	float sunZDir = CTimeCycle::GetSunDirection().z;
 	if(sunZDir > -0.05f){
 		float intensity = (0.3f - Abs(sunZDir - 0.25f))/0.3f *
