@@ -88,7 +88,7 @@ static const HangarAircraftEntry s_aHangarAircraft[] = {
 	{ MI_SHAMAL,  5, true,  "CIVIL JET"  },
 	{ MI_SU25,    6, true,  "SU-25"      },
 	// Example for future mission-unlocked aircraft:
-	// { MI_HUNTER, 6, false, "AH-64D" },
+	// { MI_HUNTER, 7, false, "AH-64D" },
 };
 static const int32 NUM_HANGAR_AIRCRAFT = (int32)(sizeof(s_aHangarAircraft) / sizeof(s_aHangarAircraft[0]));
 

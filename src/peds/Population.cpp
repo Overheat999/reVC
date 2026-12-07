@@ -391,7 +391,9 @@ CPopulation::Update(bool addPeds)
 			CVehicle *pPlayerVeh = FindPlayerVehicle();
 			if (pPlayerVeh && pPlayerVeh->GetPosition().z > 185.0f &&
 			    (pPlayerVeh->IsPlane() || pPlayerVeh->IsHeli() ||
+#ifdef ACE_COMBAT_FLIGHT_MODEL
 			     CVehicle::GetAircraftSpec(pPlayerVeh) != nil ||
+#endif
 			     (pPlayerVeh->pHandling && (pPlayerVeh->pHandling->Flags & (HANDLING_IS_PLANE | HANDLING_IS_HELI)))))
 				bSkipHighAltitudeSpawn = true;
 #endif

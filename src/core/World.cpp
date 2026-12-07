@@ -2197,7 +2197,7 @@ CWorld::Process(void)
 
 void
 CWorld::TriggerExplosion(const CVector &position, float fRadius, float fPower, CEntity *pCreator,
-                         bool bProcessVehicleBombTimer)
+                         bool bProcessVehicleBombTimer, int32 explosionType)
 {
 	CVector2D vecStartPos(position.x - fRadius, position.y - fRadius);
 	CVector2D vecEndPos(position.x + fRadius, position.y + fRadius);
@@ -2216,18 +2216,18 @@ CWorld::TriggerExplosion(const CVector &position, float fRadius, float fPower, C
 		for(int32 x = nStartX; x <= nEndX; x++) {
 			CSector *pSector = GetSector(x, y);
 			TriggerExplosionSectorList(pSector->m_lists[ENTITYLIST_VEHICLES], position, fRadius,
-			                                   fPower, pCreator, bProcessVehicleBombTimer);
+			                                   fPower, pCreator, bProcessVehicleBombTimer, explosionType);
 			TriggerExplosionSectorList(pSector->m_lists[ENTITYLIST_PEDS], position, fRadius, fPower,
-			                                   pCreator, bProcessVehicleBombTimer);
+			                                   pCreator, bProcessVehicleBombTimer, explosionType);
 			TriggerExplosionSectorList(pSector->m_lists[ENTITYLIST_OBJECTS], position, fRadius,
-			                                   fPower, pCreator, bProcessVehicleBombTimer);
+			                                   fPower, pCreator, bProcessVehicleBombTimer, explosionType);
 		}
 	}
 }
 
 void
 CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, float fRadius, float fPower,
-                                   CEntity *pCreator, bool bProcessVehicleBombTimer)
+                                   CEntity *pCreator, bool bProcessVehicleBombTimer, int32 explosionType)
 {
 	for(CPtrNode *pNode = list.first; pNode; pNode = pNode->next) {
 		CPhysical *pEntity = (CPhysical *)pNode->item;
@@ -2239,6 +2239,16 @@ CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, floa
 			CObject *pObject = (CObject *)pEntity;
 			CVehicle *pVehicle = (CVehicle *)pEntity;
 			if(!pEntity->bExplosionProof && (!pEntity->IsPed() || !pPed->bInVehicle)) {
+				bool bIsRhino = (pEntity->IsVehicle() && pVehicle->GetModelIndex() == MI_RHINO);
+				if(bIsRhino) {
+					// Immune to own rammed-car / point-blank main-cannon blast and light civil vehicle/boat/barrel explosions
+					bool bSelfBlast = (pCreator != nil && (pCreator == pVehicle || pCreator == pVehicle->pDriver));
+					bool bNonAntiTank = (explosionType == EXPLOSION_CAR || explosionType == EXPLOSION_CAR_QUICK ||
+					                     explosionType == EXPLOSION_BOAT || explosionType == EXPLOSION_BARREL ||
+					                     explosionType == EXPLOSION_MOLOTOV);
+					if(bSelfBlast || bNonAntiTank)
+						continue;
+				}
 				if(pEntity->GetIsStatic()) {
 					if(pEntity->IsObject()) {
 						if (fPower > pObject->m_fUprootLimit || IsFence(pObject->GetModelIndex())) {
@@ -2281,8 +2291,10 @@ CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, floa
 					                   Max(fMagnitude, 0.01f));
 					vecForceDir.z = Max(vecForceDir.z, 0.0f);
 					if(pEntity == FindPlayerPed()) vecForceDir.z = Min(vecForceDir.z, 1.0f);
+					if(bIsRhino)
+						vecForceDir *= 0.12f;
 					pEntity->ApplyMoveForce(vecForceDir);
-					if(!pEntity->bPedPhysics) {
+					if(!pEntity->bPedPhysics && !bIsRhino) {
 						float fBoundRadius = pEntity->GetBoundRadius();
 						float fDistanceZ = position.z - pEntity->GetPosition().z;
 						float fPointZ = fBoundRadius;

@@ -1293,24 +1293,25 @@ void CHud::Draw()
 
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 				bool bDrewRockets = false;
-				if (pHudSpec && pHudSpec->bHasRockets) {
+				bool bHudRktReloading = false;
+#ifdef FIGHTER_MISSILES
+				if (pHudSpec && pHudSpec->bHasRockets && pFlightVeh->IsCar()) {
 					bDrewRockets = true;
 					int32 rktLeft = 0;
-					bool bRktReloading = false;
 					float rktProg = 1.0f;
 					int32 maxRkt = (pHudSpec->nRocketCapacity > 0) ? pHudSpec->nRocketCapacity : 48;
 					uint32 rktReloadMs = (pHudSpec->nRocketReloadMs > 0) ? pHudSpec->nRocketReloadMs : 12000;
-					CVehicle::GetAircraftRocketHudStatus(pFlightVeh, maxRkt, rktReloadMs, &rktLeft, &bRktReloading, &rktProg);
+					CVehicle::GetAircraftRocketHudStatus(pFlightVeh, maxRkt, rktReloadMs, &rktLeft, &bHudRktReloading, &rktProg);
 
 					float rktLblY = lblBotY + SCREEN_SCALE_Y(bDrewMissiles ? 26.0f : 14.0f);
 					CFont::SetRightJustifyOff();
 					CFont::SetPropOn();
 					CFont::SetScale(SCREEN_SCALE_X(0.35f), SCREEN_SCALE_Y(0.66f));
-					CFont::SetColor(bRktReloading ? CRGBA(255, 200, 70, 225) : hudCol);
+					CFont::SetColor(bHudRktReloading ? CRGBA(255, 200, 70, 225) : hudCol);
 					AsciiToUnicode("RKT", wBuf);
 					CFont::PrintString(leftBoxL + SCREEN_SCALE_X(3.0f), rktLblY, wBuf);
 
-					if (bRktReloading) {
+					if (bHudRktReloading) {
 						float barX0 = leftBoxL + SCREEN_SCALE_X(28.0f);
 						float barFullW = SCREEN_SCALE_X(45.0f);
 						float barH = SCREEN_SCALE_Y(6.0f);
@@ -1332,6 +1333,7 @@ void CHud::Draw()
 					}
 					CFont::SetColor(hudCol);
 				}
+#endif
 
 				bool bDrewGun = false;
 				if (pHudSpec && pHudSpec->bHasGun) {
@@ -1343,7 +1345,7 @@ void CHud::Draw()
 					uint32 reloadMs = (pHudSpec->nGunReloadMs > 0) ? pHudSpec->nGunReloadMs : 15000;
 					CFighterVulcanTracers::GetGunHudStatus(pFlightVeh, maxAmmo, reloadMs, &gunAmmo, &bGunReloading, &gunReloadProg);
 
-					float gunLblY = lblBotY + SCREEN_SCALE_Y(14.0f + ((bDrewMissiles || bDrewRockets) ? 12.0f : 0.0f));
+					float gunLblY = lblBotY + SCREEN_SCALE_Y(14.0f + (bDrewMissiles ? 12.0f : 0.0f) + (bDrewRockets ? 12.0f : 0.0f));
 					CFont::SetRightJustifyOff();
 					CFont::SetPropOn();
 					CFont::SetScale(SCREEN_SCALE_X(0.35f), SCREEN_SCALE_Y(0.66f));
@@ -1383,7 +1385,7 @@ void CHud::Draw()
 					uint32 flrReloadMs = (pHudSpec->nFlareReloadMs > 0) ? pHudSpec->nFlareReloadMs : 45000;
 					CFighterFlares::GetHudStatus(pFlightVeh, maxSalvos, flrReloadMs, &flrSalvos, &bFlrReloading, &flrProg);
 
-					float flrOffsetRows = 14.0f + ((bDrewMissiles || bDrewRockets) ? 12.0f : 0.0f) + (bDrewGun ? 12.0f : 0.0f);
+					float flrOffsetRows = 14.0f + (bDrewMissiles ? 12.0f : 0.0f) + (bDrewRockets ? 12.0f : 0.0f) + (bDrewGun ? 12.0f : 0.0f);
 					float flrLblY = lblBotY + SCREEN_SCALE_Y(flrOffsetRows);
 					CFont::SetRightJustifyOff();
 					CFont::SetPropOn();
@@ -1583,9 +1585,9 @@ void CHud::Draw()
 				}
 #endif
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
+#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES)
 				// 3b. Unguided Rocket CCIP Pipper (ground-attack aircraft with bHasRockets)
-				if (pHudSpec && pHudSpec->bHasRockets &&
+				if (pHudSpec && pHudSpec->bHasRockets && pFlightVeh->IsCar() &&
 				    (Mode == CCam::MODE_CAM_ON_A_STRING || Mode == CCam::MODE_1STPERSON) &&
 				    TheCamera.Cams[TheCamera.ActiveCam].DirectionWasLooking == LOOKING_FORWARD) {
 					CVector rktImpactW;
@@ -1595,11 +1597,7 @@ void CHud::Draw()
 						if (CSprite::CalcScreenCoors(rktImpactW, &rktSc, &pw, &ph, false)) {
 							float rx = Clamp(rktSc.x, SCREEN_SCALE_X(28.0f), SCREEN_WIDTH - SCREEN_SCALE_X(28.0f));
 							float ry = Clamp(rktSc.y, SCREEN_SCALE_Y(28.0f), SCREEN_HEIGHT - SCREEN_SCALE_Y(28.0f));
-							int32 rktLeft = 0;
-							bool rktReloading = false;
-							float rktProg = 1.0f;
-							CVehicle::GetAircraftRocketHudStatus(pFlightVeh, pHudSpec->nRocketCapacity, pHudSpec->nRocketReloadMs, &rktLeft, &rktReloading, &rktProg);
-							CRGBA rktCol = rktReloading ? CRGBA(255, 200, 70, 225) : hudCol;
+							CRGBA rktCol = bHudRktReloading ? CRGBA(255, 200, 70, 225) : hudCol;
 							float iW = SCREEN_SCALE_X(11.0f);
 							float iH = SCREEN_SCALE_Y(10.0f);
 							CRect rktParts[5] = {

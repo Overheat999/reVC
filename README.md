@@ -112,7 +112,7 @@ Dodo and Skimmer stay fixed-gear. This section records the model and collision l
   - **Roll / Pitch / Rudder Yaw**: Steering Left/Right + Pitch Up/Down (`Up`/`Down` arrows, numpad pitch keys, or Gamepad `LB`/`RB` yaw)
   - **Cycle Radar Target**: `Tab` or Gamepad `R3`
   - **Tactical minimap**: automatic while airborne in a missile or RWR fighter; the pause map stays the street map
-  - **Fire Missile / Rocket Salvo / Autocannon**: `Space` (`MSL` or `bHasRockets` pods) / **Left Mouse Button** (`GUN`)
+  - **Fire Missile / Rocket Salvo / Autocannon**: `Space` or Gamepad `RT` (`MSL` / `bHasRockets` pods; mutually exclusive per airframe) / **Left Mouse Button** or Gamepad `B` (`GUN`)
   - **Manual Tactical Reload**: `C` or Mouse Side Button (`MXB2`) (reloads non-full cannons & rocket pods)
   - **Deploy Flares**: `X`, Mouse Side Button (`MXB1`), or Gamepad `L3`
 - **Combat Helicopters (`COMBAT_HELI_OVERHAUL`)**:

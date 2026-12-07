@@ -122,8 +122,10 @@ CSpecialFX::Init(void)
 	CFighterFlares::Init();
 	CFighterRWR::Init();
 #endif
-#ifdef ACE_COMBAT_FLIGHT_MODEL
+#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 	CFighterVulcanTracers::Init();
+#endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
 	CWingtipVortices::Init();
 #endif
 	CAirExplosions::Init();
@@ -197,8 +199,10 @@ CSpecialFX::Update(void)
 		CFighterFlares::Update();
 		CFighterRWR::Update();
 #endif
-#ifdef ACE_COMBAT_FLIGHT_MODEL
+#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 		CFighterVulcanTracers::Update();
+#endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
 		CWingtipVortices::Update();
 #endif
 		CAirExplosions::Update();
@@ -214,8 +218,10 @@ CSpecialFX::Shutdown(void)
 	CFighterFlares::Shutdown();
 	CFighterRWR::Reset();
 #endif
-#ifdef ACE_COMBAT_FLIGHT_MODEL
+#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 	CFighterVulcanTracers::Shutdown();
+#endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
 	CWingtipVortices::Shutdown();
 #endif
 	CAirExplosions::Shutdown();
@@ -246,7 +252,7 @@ CSpecialFX::Render(void)
 		CFighterMissiles::Render();
 		CFighterFlares::Render();
 #endif
-#ifdef ACE_COMBAT_FLIGHT_MODEL
+#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 		CFighterVulcanTracers::Render();
 #endif
 	}
@@ -1826,7 +1832,7 @@ CJetExhausts::Render(void)
 }
 #endif
 
-#if (defined(FIGHTER_MISSILES) || defined(ACE_COMBAT_FLIGHT_MODEL)) && defined(GTA_REPLAY)
+#if (defined(FIGHTER_MISSILES) || defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)) && defined(GTA_REPLAY)
 static int32
 GetSafeReplayVehRef(CVehicle *pVeh)
 {
@@ -2833,20 +2839,32 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 		return;
 
 	int32 slot = -1;
-	uint32 oldestLaunch = 0xFFFFFFFF;
-	int32 oldestSlot = 0;
+	uint32 oldestUnguidedLaunch = 0xFFFFFFFF;
+	int32 oldestUnguidedSlot = -1;
+	uint32 oldestAnyLaunch = 0xFFFFFFFF;
+	int32 oldestAnySlot = 0;
 	for(int32 i = 0; i < MAX_FIGHTER_MISSILES; i++){
 		if(!aMissiles[i].m_bActive){
 			slot = i;
 			break;
 		}
-		if(aMissiles[i].m_nLaunchTimeMs < oldestLaunch){
-			oldestLaunch = aMissiles[i].m_nLaunchTimeMs;
-			oldestSlot = i;
+		if(aMissiles[i].m_bNoDrop && aMissiles[i].m_nLaunchTimeMs < oldestUnguidedLaunch){
+			oldestUnguidedLaunch = aMissiles[i].m_nLaunchTimeMs;
+			oldestUnguidedSlot = i;
+		}
+		if(aMissiles[i].m_nLaunchTimeMs < oldestAnyLaunch){
+			oldestAnyLaunch = aMissiles[i].m_nLaunchTimeMs;
+			oldestAnySlot = i;
 		}
 	}
 	if(slot == -1){
-		slot = oldestSlot;
+		if(oldestUnguidedSlot != -1){
+			slot = oldestUnguidedSlot;
+		}else{
+			if(bUnguidedRocket)
+				return; // Never let unguided rockets evict live guided missiles
+			slot = oldestAnySlot;
+		}
 		DestroyFighterMissileSlot(aMissiles[slot]);
 	}
 
@@ -3194,8 +3212,8 @@ CFighterMissiles::Update(void)
 					bHit = true;
 				}
 #ifdef EXTENDED_AIRSPACE
-				else if(m.m_pos.z <= 0.0f && Abs(m.m_pos.x) <= EXTENDED_AIRSPACE_WATER_LIMIT && Abs(m.m_pos.y) <= EXTENDED_AIRSPACE_WATER_LIMIT){
-					hitPos.z = 0.0f;
+				else if(CWaterLevel::GetOpenSeaLevelNoWaves(m.m_pos.x, m.m_pos.y, m.m_pos.z, &waterZ) && m.m_pos.z <= waterZ){
+					hitPos.z = waterZ;
 					bHit = true;
 				}
 #endif
@@ -4233,7 +4251,7 @@ CFighterRWR::ConsumeAudioTriggers(int32 *pOutLevel, float *pOutUrgency01,
 }
 #endif
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
+#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 CFighterVulcanTracer CFighterVulcanTracers::aTracers[MAX_VULCAN_TRACERS];
 CFighterGunState     CFighterVulcanTracers::aGunStates[MAX_FIGHTER_GUN_SLOTS];
 

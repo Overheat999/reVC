@@ -196,7 +196,11 @@ cAudioManager::ServiceJetEngineAudio()
 		float fAbThresh = 0.65f;
 		float fVfxMaxSpd = 2.45f;
 #endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
 		float fThrottle = jet->pDriver ? Clamp(CVehicle::GetAceCombatThrottle(jet), 0.0f, 1.0f) : 0.12f;
+#else
+		float fThrottle = jet->pDriver ? 0.85f : 0.12f;
+#endif
 		float fCruiseRatio = Clamp(fThrottle / fAbThresh, 0.0f, 1.0f);
 		float fAbRatio = Clamp((fThrottle - fAbThresh) / (1.0f - fAbThresh), 0.0f, 1.0f);
 		float fSpeed = jet->m_vecMoveSpeed.Magnitude();

@@ -358,12 +358,7 @@ ApplyAirspaceSoftBoundary(CVehicle *pVeh)
 }
 #endif
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
-enum {
-	MAX_AIRCRAFT_SPECS = 32,
-	MAX_ACE_RUNTIME_SLOTS = 48
-};
-
+#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 struct CUnguidedRocketState
 {
 	int32 nRocketsLeft;
@@ -373,6 +368,13 @@ struct CUnguidedRocketState
 	bool bRocketReloading;
 	bool bRocketAlternate;
 	bool bInitialized;
+};
+#endif
+
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+enum {
+	MAX_AIRCRAFT_SPECS = 32,
+	MAX_ACE_RUNTIME_SLOTS = 48
 };
 
 struct CAceRuntimeSlot
@@ -893,27 +895,32 @@ PopulateBuiltinAircraftSpecs(void)
 #else
 		s.nModelId = -1;
 #endif
-		s.fExplosionDamageScale = 0.14f; // "Flying Tank" armored titanium bathtub
-		s.fGroundThrust      = 0.0048f;
-		s.fRotateSpeed       = 0.48f;
-		s.fTakeoffSpeed      = 0.76f;
-		s.fRotatePitchMult   = 0.90f;
+		s.fExplosionDamageScale = 0.12f; // "Flying Tank" armored titanium bathtub
+		s.fGroundSpoolRate   = 0.0115f;
+		s.fGroundThrust      = 0.0056f;
+		s.fRotateSpeed       = 0.46f;
+		s.fTakeoffSpeed      = 0.72f;
+		s.fRotatePitchMult   = 0.86f;
+		s.fLowSpeedSteerDeg  = 35.0f;
 		s.fGearGroundZ       = -2.200f; // Verified Su-25 DFF visual tire bottom Z
-		s.fMaxAirSpeed       = 1.98f;
+		s.fMaxAirSpeed       = 2.08f;
 		s.fThrustAccel       = 0.0088f;
-		s.fCruiseSpeed       = 0.78f;
-		s.fStallSpeed        = 0.44f;
-		s.fRollRate          = 0.025f;
-		s.fPitchRate         = 0.0155f;
-		s.fYawRate           = 0.0048f;
-		s.fRollDamping       = 0.85f;
-		s.fPitchDamping      = 0.83f;
-		s.fYawDamping        = 0.88f;
-		s.fVelAlignRate      = 0.060f;
-		s.fInducedDrag       = 0.0046f;
-		s.fClimbPenalty      = 0.0024f;
+		s.fCruiseSpeed       = 0.72f;
+		s.fStallSpeed        = 0.45f;
+		s.fRollRate          = 0.0295f;
+		s.fPitchRate         = 0.0174f;
+		s.fYawRate           = 0.0046f;
+		s.fRollDamping       = 0.83f;
+		s.fPitchDamping      = 0.81f;
+		s.fYawDamping        = 0.85f;
+		s.fVelAlignRate      = 0.056f;
+		s.fInducedDrag       = 0.0052f;
+		s.fClimbPenalty      = 0.0026f;
 		s.fAirbrakeQuad      = 0.0055f;
 		s.fAirbrakeBase      = 0.0014f;
+		s.fIdleThrottle      = 0.12f;
+		s.fIdleDecay         = 0.0065f;
+		s.fMaxAltitude       = 3200.0f;
 
 		s.bHasMissiles       = false;
 		s.nPylonCount        = 0;
@@ -948,27 +955,27 @@ PopulateBuiltinAircraftSpecs(void)
 
 		s.bHasRwr            = true;
 		s.bHasFlares         = true;
-		s.nFlareSalvos       = 6;
-		s.nFlareReloadMs     = 35000;
-		s.nFlareCooldownMs   = 2000;
+		s.nFlareSalvos       = 7;
+		s.nFlareReloadMs     = 42000;
+		s.nFlareCooldownMs   = 1800;
 
 		s.bHasJetExhaust     = true;
 		s.nExhaustNozzles    = 2;
 		s.fExhaustSpacingX   = 0.799f;
 		s.vecExhaustOffset   = CVector(-0.065f, -6.42f, -0.802f); // Calibrated to both R-95Sh circular nozzle rims
 		s.fExhaustRadius     = 0.27f;
-		s.fCruiseFlameLen    = 0.55f;
-		s.fAbFlameLen        = 1.65f;
-		s.fAbThreshold       = 0.78f;
+		s.fCruiseFlameLen    = 0.45f;
+		s.fAbFlameLen        = 0.60f;
+		s.fAbThreshold       = 0.72f;
 		s.bHasJetAudio       = true;
 		memset(s.szCruiseAudioWav, 0, sizeof(s.szCruiseAudioWav));
 		strncpy(s.szCruiseAudioWav, "audio/su25_engine_cruise.wav", sizeof(s.szCruiseAudioWav) - 1);
 		memset(s.szAfterburnerAudioWav, 0, sizeof(s.szAfterburnerAudioWav));
 		strncpy(s.szAfterburnerAudioWav, "audio/su25_engine_mil.wav", sizeof(s.szAfterburnerAudioWav) - 1);
-		s.fVfxMaxSpeed       = 1.98f;
+		s.fVfxMaxSpeed       = 2.08f;
 		s.fCamRollCoupling   = 0.14f;
 		s.fCamFovMaxAdd      = 14.0f;
-		s.fCamSpeedPullback  = 2.00f;
+		s.fCamSpeedPullback  = 2.05f;
 	}
 }
 
@@ -1025,6 +1032,7 @@ FindOrAddAircraftSpecByName(const char *name)
 
 	CAircraftSpec &s = s_aAircraftSpecs[s_nNumAircraftSpecs++];
 	s = s_aAircraftSpecs[0]; // Default to FIGHTER template until 'inherit' or fields override it
+	s.fGearGroundZ = 0.0f;   // Require each aircraft section to declare its own DFF tire contact height
 	memset(s.szName, 0, sizeof(s.szName));
 	strncpy(s.szName, name, sizeof(s.szName) - 1);
 	s.nModelId = ResolveAircraftModelIdByName(name);
@@ -1046,6 +1054,7 @@ ApplyAircraftSpecKeyValue(CAircraftSpec *s, const char *key, const char *val)
 				*s = s_aAircraftSpecs[i];
 				memcpy(s->szName, savedName, sizeof(savedName));
 				s->nModelId = savedModelId;
+				s->fGearGroundZ = 0.0f; // Never inherit another model's calibrated DFF gear height
 				break;
 			}
 		}
@@ -1238,6 +1247,11 @@ SanitizeAircraftSpec(CAircraftSpec &s)
 	s.fVfxMaxSpeed  = SanitizeSpecFloat(s.fVfxMaxSpeed,  s.fMaxAirSpeed, 0.20f, 8.0f);
 	if(s.fGearGroundZ < -0.1f)
 		s.fGearGroundZ = SanitizeSpecFloat(s.fGearGroundZ, -2.20f, -6.0f, -0.5f);
+	// Secondary weapon division: ground-attack rockets (bHasRockets) and air-to-air missiles are mutually exclusive
+	if(s.bHasRockets && s.bHasMissiles){
+		s.bHasMissiles = false;
+		s.nPylonCount  = 0;
+	}
 	if(s.bHasRockets){
 		s.nRocketCapacity   = Max(1, s.nRocketCapacity);
 		s.nRocketIntervalMs = Max(25u, s.nRocketIntervalMs);
@@ -1245,6 +1259,16 @@ SanitizeAircraftSpec(CAircraftSpec &s)
 		s.fRocketSpeed      = SanitizeSpecFloat(s.fRocketSpeed,  3.80f, 0.80f, 15.0f);
 		s.fRocketAccel      = SanitizeSpecFloat(s.fRocketAccel,  0.22f, 0.0f,  5.0f);
 		s.fRocketSpread     = SanitizeSpecFloat(s.fRocketSpread, 0.016f, 0.0f, 0.25f);
+		s.vecRocketPodOffset.x = SanitizeSpecFloat(s.vecRocketPodOffset.x, 0.0f, -30.0f, 30.0f);
+		s.vecRocketPodOffset.y = SanitizeSpecFloat(s.vecRocketPodOffset.y, 0.0f, -30.0f, 30.0f);
+		s.vecRocketPodOffset.z = SanitizeSpecFloat(s.vecRocketPodOffset.z, 0.0f, -30.0f, 30.0f);
+		int32 nSt = Clamp((int32)s.nRocketStations, 0, (int32)ARRAY_SIZE(s.aRocketStations));
+		s.nRocketStations = (uint8)nSt;
+		for(int32 i = 0; i < nSt; i++){
+			s.aRocketStations[i].x = SanitizeSpecFloat(s.aRocketStations[i].x, 0.0f, -30.0f, 30.0f);
+			s.aRocketStations[i].y = SanitizeSpecFloat(s.aRocketStations[i].y, 0.0f, -30.0f, 30.0f);
+			s.aRocketStations[i].z = SanitizeSpecFloat(s.aRocketStations[i].z, 0.0f, -30.0f, 30.0f);
+		}
 	}
 }
 
@@ -1320,6 +1344,7 @@ CVehicle::ReloadAircraftSpecs(void)
 	RebuildAircraftSpecLookupTable();
 	return true;
 }
+#endif // ACE_COMBAT_FLIGHT_MODEL
 
 #ifdef COMBAT_HELI_OVERHAUL
 #define MAX_HELI_SPECS 32
@@ -1725,6 +1750,7 @@ CVehicle::GetHeliSpec(const CVehicle *pVeh)
 }
 #endif
 
+#ifdef ACE_COMBAT_FLIGHT_MODEL
 void
 CVehicle::InitAircraftSpecs(void)
 {
@@ -1810,11 +1836,6 @@ CVehicle::ProcessPlayerAircraftGun(const CAircraftSpec *pSpec)
 	int32 maxAmmo = (pSpec->nGunMaxAmmo > 0) ? pSpec->nGunMaxAmmo : 500;
 	uint32 reloadMs = (pSpec->nGunReloadMs > 0) ? pSpec->nGunReloadMs : 15000;
 	uint32 fireIntervalMs = (pSpec->nGunFireIntervalMs > 0) ? pSpec->nGunFireIntervalMs : 16;
-
-	if(!pad->ArePlayerControlsDisabled() && (pad->GetCharJustDown('C') || pad->GetMouseX2JustDown())){
-		if(CFighterVulcanTracers::TriggerManualReload(this, maxAmmo, reloadMs))
-			DMAudio.PlayFrontEndSound(SOUND_FRONTEND_HIGHLIGHT_OPTION, 0);
-	}
 
 	bool bAmmoReady = CFighterVulcanTracers::SyncAndConsumeRound(this, maxAmmo, reloadMs, false);
 	bool bTriggerHeld = !pad->ArePlayerControlsDisabled() && (pad->GetLeftMouse() || pad->GetCircle());
@@ -2026,7 +2047,9 @@ CVehicle::ResetAceCombatState(void)
 	ResetCombatHeliState();
 #endif
 }
+#endif // ACE_COMBAT_FLIGHT_MODEL
 
+#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 static bool
 TraceBallisticRay(const CVehicle *pIgnoreVeh, const CVector &rayOrigin, const CVector &rayDir, float maxRange, CVector &outHitWorld)
 {
@@ -2143,10 +2166,12 @@ ProcessUnguidedRocketPodStep(CVehicle *pVeh, CPed *pDriver, CUnguidedRocketState
 		return;
 
 	uint32 rktInt = Max(25u, rocketIntervalMs);
+	if((uint32)(nowMs - state.nLastRocketMs) > rktInt * 4u)
+		state.nLastRocketMs = nowMs - rktInt;
 	if((uint32)(nowMs - state.nLastRocketMs) < rktInt)
 		return;
 
-	state.nLastRocketMs = nowMs;
+	state.nLastRocketMs += rktInt;
 	state.nRocketsLeft--;
 	if(state.nRocketsLeft <= 0){
 		state.nRocketsLeft = 0;
@@ -2195,7 +2220,9 @@ ProcessUnguidedRocketPodStep(CVehicle *pVeh, CPed *pDriver, CUnguidedRocketState
 	CStats::RoundsFiredByPlayer++;
 	DMAudio.PlayOneShot(pVeh->m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 1.0f);
 }
+#endif // ACE_COMBAT_FLIGHT_MODEL || COMBAT_HELI_OVERHAUL
 
+#ifdef ACE_COMBAT_FLIGHT_MODEL
 void
 CVehicle::GetAircraftRocketHudStatus(const CVehicle *pVeh, int32 maxRockets, uint32 reloadMs,
 	int32 *pOutLeft, bool *pOutReloading, float *pOutReloadProg)
@@ -2210,31 +2237,74 @@ CVehicle::ComputeAircraftRocketCCIP(const CVehicle *pVeh, const CAircraftSpec *p
 	if(!pVeh || !pSpec || !pSpec->bHasRockets)
 		return false;
 	CVehicle *veh = (CVehicle*)pVeh;
-	CVector podCenter = veh->GetMatrix() * CVector(0.0f, pSpec->vecRocketPodOffset.y, pSpec->vecRocketPodOffset.z);
+	CVector podLocal(0.0f, pSpec->vecRocketPodOffset.y, pSpec->vecRocketPodOffset.z);
+	if(pSpec->nRocketStations > 0){
+		CVector sum(0.0f, 0.0f, 0.0f);
+		for(int32 i = 0; i < (int32)pSpec->nRocketStations; i++)
+			sum += pSpec->aRocketStations[i];
+		podLocal = sum * (1.0f / (float)pSpec->nRocketStations);
+	}
+	CVector podCenter = veh->GetMatrix() * podLocal;
 	CVector fwd = veh->GetForward();
 	fwd.Normalise();
 	return TraceBallisticRay(pVeh, podCenter, fwd, 460.0f, outImpactWorld);
 }
 
 void
+CVehicle::ProcessPlayerAircraftManualReload(const CAircraftSpec *pSpec)
+{
+	if(!pSpec || (GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE))
+		return;
+	CPad *pad = CPad::GetPad(0);
+	if(pad->ArePlayerControlsDisabled() || (!pad->GetCharJustDown('C') && !pad->GetMouseX2JustDown()))
+		return;
+
+	bool triggered = false;
+	if(pSpec->bHasGun){
+		int32 maxAmmo = (pSpec->nGunMaxAmmo > 0) ? pSpec->nGunMaxAmmo : 500;
+		uint32 reloadMs = (pSpec->nGunReloadMs > 0) ? pSpec->nGunReloadMs : 15000;
+		if(CFighterVulcanTracers::TriggerManualReload(this, maxAmmo, reloadMs))
+			triggered = true;
+	}
+#ifdef FIGHTER_MISSILES
+	if(pSpec->bHasRockets){
+		CAceRuntimeSlot *slot = GetOrAllocAceRuntimeSlot(this, pSpec->fIdleThrottle);
+		if(slot && TriggerManualUnguidedRocketReload(slot->rockets, pSpec->nRocketCapacity, CTimer::GetTimeInMilliseconds()))
+			triggered = true;
+	}
+#endif
+	if(triggered)
+		DMAudio.PlayFrontEndSound(SOUND_FRONTEND_HIGHLIGHT_OPTION, 0);
+}
+
+void
 CVehicle::ProcessPlayerAircraftRockets(const CAircraftSpec *pSpec)
 {
+#ifdef FIGHTER_MISSILES
 	if(!pSpec || !pSpec->bHasRockets || (GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE))
 		return;
 	CAceRuntimeSlot *slot = GetOrAllocAceRuntimeSlot(this, pSpec->fIdleThrottle);
 	if(!slot)
 		return;
 	CPad *pad = CPad::GetPad(0);
-	if(!pad->ArePlayerControlsDisabled() && (pad->GetCharJustDown('C') || pad->GetMouseX2JustDown())){
-		if(TriggerManualUnguidedRocketReload(slot->rockets, pSpec->nRocketCapacity, CTimer::GetTimeInMilliseconds()))
-			DMAudio.PlayFrontEndSound(SOUND_FRONTEND_HIGHLIGHT_OPTION, 0);
+	bool wantRocket = false;
+	if(!pad->ArePlayerControlsDisabled()){
+#ifdef XINPUT
+		if(CPad::IsAffectedByController)
+			wantRocket = (pad->NewState.RightShoulder2 > 64); // Gamepad RT (avoids RB yaw & Square airbrake)
+		else
+#endif
+			wantRocket = (pad->GetChar(' ') != 0);
 	}
-	bool wantRocket = !pad->ArePlayerControlsDisabled() && (pad->GetHandBrake() != 0);
 	ProcessUnguidedRocketPodStep(this, pDriver, slot->rockets, wantRocket,
 		pSpec->nRocketCapacity, pSpec->nRocketIntervalMs, pSpec->nRocketReloadMs,
 		pSpec->fRocketSpeed, pSpec->fRocketAccel, pSpec->fRocketSpread, pSpec->vecRocketPodOffset,
 		pSpec->aRocketStations, (int32)pSpec->nRocketStations);
+#else
+	(void)pSpec;
+#endif
 }
+#endif // ACE_COMBAT_FLIGHT_MODEL
 
 #ifdef COMBAT_HELI_OVERHAUL
 #define MAX_HELI_RUNTIME_SLOTS 8
@@ -2550,8 +2620,9 @@ CVehicle::ProcessCombatHeliWeapons(const CHeliSpec *pSpec)
 			pSpec->fRocketSpeed, pSpec->fRocketAccel, pSpec->fRocketSpread, pSpec->vecRocketPodOffset);
 	}
 }
-#endif
+#endif // COMBAT_HELI_OVERHAUL
 
+#ifdef ACE_COMBAT_FLIGHT_MODEL
 #ifdef GTA_REPLAY
 static int32 s_aAceReplayVehRefs[MAX_ACE_RUNTIME_SLOTS];
 #ifdef COMBAT_HELI_OVERHAUL
@@ -2666,10 +2737,15 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 #endif
 
 	float fYawInput = 0.0f;
-	if(pad->GetLookLeft())
-		fYawInput = -1.0f;
-	else if(pad->GetLookRight())
-		fYawInput = 1.0f;
+#ifdef XINPUT
+	if(!CPad::IsAffectedByController)
+#endif
+	{
+		if(pad->GetLookLeft())
+			fYawInput = -1.0f;
+		else if(pad->GetLookRight())
+			fYawInput = 1.0f;
+	}
 #ifdef XINPUT
 	if(fYawInput == 0.0f && CPad::IsAffectedByController){
 		if(pad->NewState.LeftShoulder1 && !pad->NewState.RightShoulder1)
@@ -3969,8 +4045,10 @@ ComputeRhinoArmorDamage(CVehicle *pTank, CEntity *damagedBy, eWeaponType weaponT
 		{
 			// 30mm AP cannons (Su-25/Su-27/MiG-29/Hunter): top-attack dive & rear engine deck bypass glacis
 			float aspectMult = 0.28f; // Side hull baseline
-			CVector refPos = (hitPos.MagnitudeSqr() > 0.001f) ? hitPos : pTank->GetPosition();
-			if (hitPos.MagnitudeSqr() > 0.001f) {
+			bool bValidHitPos = (hitPos.MagnitudeSqr() > 0.001f) &&
+			                    ((hitPos - pTank->GetPosition()).MagnitudeSqr() <= SQR(16.0f));
+			CVector refPos = bValidHitPos ? hitPos : pTank->GetPosition();
+			if (bValidHitPos) {
 				CVector delta = hitPos - pTank->GetPosition();
 				const CMatrix &mat = pTank->GetMatrix();
 				float localY = DotProduct(delta, mat.GetForward());
@@ -4002,8 +4080,6 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 {
 	if (!bCanBeDamaged)
 		return;
-	if(GetStatus() == STATUS_PLAYER && CStats::GetPercentageProgress() >= 100.0f)
-		damage *= 0.5f;
 	if (GetStatus() != STATUS_PLAYER && bOnlyDamagedByPlayer && (damagedBy != FindPlayerPed() && damagedBy != FindPlayerVehicle()))
 		return;
 
@@ -4073,6 +4149,9 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 		if (damage <= 0.0f)
 			return;
 	}
+
+	if(GetStatus() == STATUS_PLAYER && CStats::GetPercentageProgress() >= 100.0f)
+		damage *= 0.5f;
 
 	if(damage > 10.0f && (damagedBy == FindPlayerPed() || damagedBy == FindPlayerVehicle()) && GetStatus() != STATUS_WRECKED){
 		CWorld::Players[CWorld::PlayerInFocus].m_nHavocLevel += 2;

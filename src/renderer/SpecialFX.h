@@ -281,10 +281,11 @@ public:
 };
 #endif
 
-#ifdef FIGHTER_MISSILES
-#define MAX_FIGHTER_MISSILES 24
-
 class CVehicle;
+
+#ifdef FIGHTER_MISSILES
+#define MAX_FIGHTER_MISSILES 64
+
 class CPed;
 
 #ifdef ACE_COMBAT_MISSILE_FCS
@@ -500,7 +501,7 @@ public:
 };
 #endif
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
+#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 #define MAX_VULCAN_TRACERS 64
 
 struct CFighterVulcanTracer

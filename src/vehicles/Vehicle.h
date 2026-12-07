@@ -505,6 +505,7 @@ public:
 	static void SaveAceRuntimeForReplay(void);
 	static void RestoreAceRuntimeAfterReplay(void);
 #endif
+	void ProcessPlayerAircraftManualReload(const CAircraftSpec *pSpec);
 	void ProcessPlayerAircraftGun(const CAircraftSpec *pSpec);
 	void ProcessPlayerAircraftRockets(const CAircraftSpec *pSpec);
 	void ProcessPlayerAircraftFlares(const CAircraftSpec *pSpec);
