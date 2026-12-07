@@ -2050,7 +2050,7 @@ CVehicle::ComputeCombatHeliGunAutoTarget(const CVehicle *pHeli, const CHeliSpec 
 	uint32 curFrame = CTimer::GetFrameCounter();
 	CHeliRuntimeSlot *cacheSlot = FindHeliRuntimeSlot(pHeli);
 	if(cacheSlot && cacheSlot->nAutoTargetCacheFrame == curFrame &&
-	   (muzzlePos - cacheSlot->vecAutoTargetCacheMuzzle).MagnitudeSqr() < 0.01f){
+	   (muzzlePos - cacheSlot->vecAutoTargetCacheMuzzle).MagnitudeSqr() < 2.25f){
 		if(!cacheSlot->bAutoTargetCacheHit)
 			return false;
 		if(cacheSlot->pAutoTargetCacheEnt && IsEntityPointerValid(cacheSlot->pAutoTargetCacheEnt)){
@@ -2121,7 +2121,7 @@ CVehicle::ComputeCombatHeliGunAutoTarget(const CVehicle *pHeli, const CHeliSpec 
 			tier = 0; // hostile law enforcement / military vehicle
 		}
 #ifdef AIR_UNIT_MANAGER
-		else if(CAirUnitMgr::IsManagedVehicle(v)){
+		else if(CAirUnitMgr::IsHostileFighter(v)){
 			tier = 0; // hostile airborne unit
 		}
 #endif

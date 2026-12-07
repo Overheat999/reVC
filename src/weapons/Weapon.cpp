@@ -1021,14 +1021,16 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 	{
 		uint32 model = shooter->GetModelIndex();
 #if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
-		const CAircraftSpec *pAceGunSpec = nil;
-		const CHeliSpec *pHeliGunSpec = nil;
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-		if (shooter->IsVehicle())
-			pAceGunSpec = CVehicle::GetAircraftSpec((CVehicle*)shooter);
+		const CAircraftSpec *pAceGunSpec = shooter->IsVehicle() ? CVehicle::GetAircraftSpec((CVehicle*)shooter) : nil;
 #endif
 #ifdef COMBAT_HELI_OVERHAUL
-		if (!pAceGunSpec && shooter->IsVehicle() && ((CVehicle*)shooter)->GetStatus() == STATUS_PLAYER)
+		const CHeliSpec *pHeliGunSpec = nil;
+		if (shooter->IsVehicle() && ((CVehicle*)shooter)->GetStatus() == STATUS_PLAYER
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		    && !pAceGunSpec
+#endif
+		   )
 			pHeliGunSpec = CVehicle::GetHeliSpec((CVehicle*)shooter);
 #endif
 		CVehicle *pJet = (CVehicle*)shooter;

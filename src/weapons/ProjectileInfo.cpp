@@ -94,12 +94,27 @@ CProjectileInfo::AddProjectile(CEntity *entity, eWeaponType weapon, CVector pos,
 					matrix.GetRight() = CrossProduct(TheCamera.Cams[TheCamera.ActiveCam].Up, TheCamera.Cams[TheCamera.ActiveCam].Front);
 					matrix.GetPosition() = pos;
 				} else if (ped->m_pSeekTarget != nil) {
-					float ry = CGeneral::GetRadianAngleBetweenPoints(1.0f, ped->m_pSeekTarget->GetPosition().z, 1.0f, pos.z);
-					float rz = Atan2(-ped->GetForward().x, ped->GetForward().y);
+					CVector targetPos = ped->m_pSeekTarget->GetPosition();
+					if (ped->m_pSeekTarget->IsPed())
+						((CPed*)ped->m_pSeekTarget)->m_pedIK.GetComponentPosition(targetPos, PED_MID);
+					CVector dir = targetPos - pos;
+					if (dir.MagnitudeSqr() > 0.01f)
+						dir.Normalise();
+					else
+						dir = ped->GetForward();
+					CVector up(0.0f, 0.0f, 1.0f);
+					CVector right = CrossProduct(dir, up);
+					if (right.MagnitudeSqr() < 0.001f)
+						right = ped->GetRight();
+					else
+						right.Normalise();
+					up = CrossProduct(right, dir);
+					up.Normalise();
+					matrix.GetRight() = right;
+					matrix.GetForward() = dir;
+					matrix.GetUp() = up;
+					matrix.GetPosition() = pos;
 					vy = 0.35f * speed + 0.15f;
-					matrix.SetTranslate(0.0f, 1.0f, 1.0f);
-					matrix.Rotate(0.0f, ry, rz);
-					matrix.GetPosition() += pos;
 				} else {
 					matrix = ped->GetMatrix();
 				}

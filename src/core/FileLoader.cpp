@@ -856,7 +856,10 @@ CFileLoader::LoadWeaponObject(const char *line)
 	mi->SetNumAtomics(1);
 	mi->m_lodDistances[0] = dist;
 	mi->SetTexDictionary(txd);
-	mi->SetAnimFile(animFile);
+	if(strcasecmp(animFile, "null") == 0 && (strcasecmp(model, "sniper") == 0 || strcasecmp(model, "laser") == 0))
+		mi->SetAnimFile("rifle");
+	else
+		mi->SetAnimFile(animFile);
 	mi->SetColModel(&CTempColModels::ms_colModelWeapon);
 	MatchModelString(model, id);
 	return id;

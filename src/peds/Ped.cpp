@@ -650,6 +650,8 @@ CPed::SetMoveAnim(void)
 	AssocGroupId animGroupToUse;
 	if (m_leader && m_leader->IsPlayer())
 		animGroupToUse = ASSOCGRP_PLAYER;
+	else if (!IsPlayer() && GetWeapon()->m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER)
+		animGroupToUse = ASSOCGRP_PLAYERROCKET;
 	else
 		animGroupToUse = m_animGroup;
 
@@ -4649,6 +4651,14 @@ CPed::GiveWeapon(eWeaponType weaponType, uint32 ammo, bool unused)
 		GetWeapon(slot).Initialise(weaponType, ammo);
 		if (slot == m_currentWeapon && !bInVehicle) {
 			AddWeaponModel(CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_nModelId);
+			if (!IsPlayer()) {
+				m_nStoredMoveState = PEDMOVE_NONE;
+				if (weaponType == WEAPONTYPE_SNIPERRIFLE || weaponType == WEAPONTYPE_LASERSCOPE) {
+					int32 rifleBlock = CAnimManager::GetAnimationBlockIndex("rifle");
+					if (rifleBlock != -1)
+						CStreaming::RequestAnim(rifleBlock, STREAMFLAGS_DEPENDENCY);
+				}
+			}
 		}
 	}
 	if (GetWeapon(slot).m_eWeaponState != WEAPONSTATE_OUT_OF_AMMO)
@@ -4682,6 +4692,15 @@ CPed::SetCurrentWeapon(int slot)
 	if (HasWeaponSlot(slot)) {
 		weaponInfo = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
 		AddWeaponModel(weaponInfo->m_nModelId);
+		if (!IsPlayer()) {
+			m_nStoredMoveState = PEDMOVE_NONE;
+			eWeaponType wpnType = GetWeapon()->m_eWeaponType;
+			if (wpnType == WEAPONTYPE_SNIPERRIFLE || wpnType == WEAPONTYPE_LASERSCOPE) {
+				int32 rifleBlock = CAnimManager::GetAnimationBlockIndex("rifle");
+				if (rifleBlock != -1)
+					CStreaming::RequestAnim(rifleBlock, STREAMFLAGS_DEPENDENCY);
+			}
+		}
 	}
 }
 

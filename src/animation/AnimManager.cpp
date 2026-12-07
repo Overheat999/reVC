@@ -898,6 +898,9 @@ char const* aChainsawStrafeRightAnimations[] = {
 	"walkst_csaw_right",
 };
 #endif
+char const* aRocketFireAnimations[] = {
+	"IDLE_ROCKET",
+};
 
 #define awc(a) ARRAY_SIZE(a), a
 const AnimAssocDefinition CAnimManager::ms_aAnimAssocDefinitions[NUM_ANIM_ASSOC_GROUPS] = {
@@ -964,6 +967,7 @@ const AnimAssocDefinition CAnimManager::ms_aAnimAssocDefinitions[NUM_ANIM_ASSOC_
 	{ "csawleft", "ped", MI_COP, awc(aChainsawStrafeLeftAnimations), aStdAnimDescsSide },
 	{ "csawright", "ped", MI_COP, awc(aChainsawStrafeRightAnimations), aStdAnimDescsSide },
 #endif
+	{ "rocket", "ped", MI_COP, awc(aRocketFireAnimations), aWeaponAnimDescs },
 };
 #undef awc
 

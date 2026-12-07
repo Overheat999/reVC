@@ -1630,9 +1630,12 @@ void CHud::Draw()
 
 				CFont::SetRightJustifyOff();
 				CFont::SetDropShadowPosition(0);
-			} else
+			}
 #endif
 #ifdef COMBAT_HELI_OVERHAUL
+#if defined(ACE_COMBAT_FLIGHT_HUD)
+			else
+#endif
 			if (pFlightVeh && pFlightVeh->GetStatus() == STATUS_PLAYER) {
 				const CHeliSpec *pHeliHudSpec = CVehicle::GetHeliSpec(pFlightVeh);
 				if (pHeliHudSpec && !pHeliHudSpec->bIsRcHeli && pHeliHudSpec->bShowHud) {

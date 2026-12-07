@@ -16,6 +16,7 @@
 #include "Ped.h"
 #include "PlayerPed.h"
 #include "Stats.h"
+#include "Streaming.h"
 #include "TempColModels.h"
 #include "VisibilityPlugins.h"
 #include "Vehicle.h"
@@ -157,6 +158,27 @@ CheckForPedsOnGroundToAttack(CPed *attacker, CPed **pedOnGround)
 	return stateToReturn;
 }
 
+static bool
+EnsureWeaponAnimReady(AssocGroupId groupId, AnimationId animId)
+{
+	if (CAnimManager::GetAnimAssociation(groupId, animId))
+		return true;
+
+	const char *groupName = CAnimManager::GetAnimGroupName(groupId);
+	if (groupName) {
+		int32 blockIdx = CAnimManager::GetAnimationBlockIndex(groupName);
+		if (blockIdx != -1) {
+			CStreaming::RequestAnim(blockIdx, STREAMFLAGS_DEPENDENCY);
+			CAnimBlock *block = CAnimManager::GetAnimationBlock(blockIdx);
+			if (block && block->isLoaded) {
+				CAnimManager::CreateAnimAssocGroups();
+				return CAnimManager::GetAnimAssociation(groupId, animId) != nil;
+			}
+		}
+	}
+	return false;
+}
+
 void
 CPed::SetPointGunAt(CEntity *to)
 {
@@ -168,6 +190,11 @@ CPed::SetPointGunAt(CEntity *to)
 
 	CWeaponInfo* curWeapon = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
 	if (m_nPedState == PED_AIM_GUN || (bIsDucking && !IsPlayer()) || m_nWaitState == WAITSTATE_PLAYANIM_DUCK || curWeapon->m_AnimToPlay == ASSOCGRP_STD)
+		return;
+
+	AnimationId aimAnimId = (bCrouchWhenShooting && bIsDucking && GetCrouchFireAnim(curWeapon))
+		? GetCrouchFireAnim(curWeapon) : ANIM_WEAPON_FIRE;
+	if (!EnsureWeaponAnimReady(curWeapon->m_AnimToPlay, aimAnimId))
 		return;
 
 	if (m_nPedState != PED_ATTACK)
@@ -377,6 +404,7 @@ CPed::SetAttack(CEntity *victim)
 
 		uint8 pointBlankStatus;
 		if ((curWeapon->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT || GetWeapon()->m_eWeaponType == WEAPONTYPE_FLAMETHROWER)
+			&& (IsPlayer() || (GetWeapon()->m_eWeaponType != WEAPONTYPE_SNIPERRIFLE && GetWeapon()->m_eWeaponType != WEAPONTYPE_LASERSCOPE))
 			&& TheCamera.PlayerWeaponMode.Mode != CCam::MODE_M16_1STPERSON
 			&& TheCamera.PlayerWeaponMode.Mode != CCam::MODE_M16_1STPERSON_RUNABOUT
 			&& TheCamera.PlayerWeaponMode.Mode != CCam::MODE_SNIPER
@@ -391,12 +419,13 @@ CPed::SetAttack(CEntity *victim)
 			if (!curWeapon->IsFlagSet(WEAPONFLAG_CANAIM))
 				m_pSeekTarget = nil;
 
-			if (m_nPedState != PED_AIM_GUN)
-				SetStoredState();
-
-			SetPedState(PED_ATTACK);
-			SetMoveState(PEDMOVE_NONE);
 			if (bCrouchWhenShooting && bIsDucking && curWeapon->IsFlagSet(WEAPONFLAG_CROUCHFIRE)) {
+				if (!EnsureWeaponAnimReady(curWeapon->m_AnimToPlay, GetCrouchFireAnim(curWeapon)))
+					return;
+				if (m_nPedState != PED_AIM_GUN)
+					SetStoredState();
+				SetPedState(PED_ATTACK);
+				SetMoveState(PEDMOVE_NONE);
 				CAnimBlendAssociation* curMoveAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetCrouchFireAnim(curWeapon));
 				if (curMoveAssoc) {
 					if (strcmp(CAnimManager::GetAnimAssociation(curWeapon->m_AnimToPlay, GetCrouchFireAnim(curWeapon))->hierarchy->name, curMoveAssoc->hierarchy->name) != 0) {
@@ -422,6 +451,13 @@ CPed::SetAttack(CEntity *victim)
 				} else {
 					fireAnim = GetFireAnimNotDucking(curWeapon);
 				}
+
+				if (!EnsureWeaponAnimReady(curWeapon->m_AnimToPlay, fireAnim))
+					return;
+				if (m_nPedState != PED_AIM_GUN)
+					SetStoredState();
+				SetPedState(PED_ATTACK);
+				SetMoveState(PEDMOVE_NONE);
 
 				CAnimBlendAssociation* curFireAssoc = RpAnimBlendClumpGetAssociation(GetClump(), fireAnim);
 				if (curFireAssoc) {
@@ -778,21 +814,23 @@ CPed::Attack(void)
 		if (!throwAssoc) {
 			if (attackShouldContinue) {
 				if (ourWeapon->m_eWeaponFire != WEAPON_FIRE_PROJECTILE || !IsPlayer() || ((CPlayerPed*)this)->m_bHaveTargetSelected) {
+					AnimationId fireAnimId;
 					if (bCrouchWhenShooting && bIsDucking && GetCrouchFireAnim(ourWeapon)) {
-						weaponAnimAssoc = CAnimManager::BlendAnimation(GetClump(), ourWeapon->m_AnimToPlay, GetCrouchFireAnim(ourWeapon), 8.0f);
-
+						fireAnimId = GetCrouchFireAnim(ourWeapon);
 					} else if(GetSecondFireAnim(ourWeapon) && CGeneral::GetRandomNumber() & 1){
-						weaponAnimAssoc = CAnimManager::BlendAnimation(GetClump(), ourWeapon->m_AnimToPlay, GetSecondFireAnim(ourWeapon), 8.0f);
-
+						fireAnimId = GetSecondFireAnim(ourWeapon);
 					} else if(!CGame::nastyGame || ourWeapon->m_eWeaponFire != WEAPON_FIRE_MELEE ||
 					          !GetFireAnimGround(ourWeapon, false) || 
 						 CheckForPedsOnGroundToAttack(this, nil) < PED_ON_THE_FLOOR) {
-
-						weaponAnimAssoc = CAnimManager::BlendAnimation(GetClump(), ourWeapon->m_AnimToPlay, GetFireAnimNotDucking(ourWeapon), 8.0f);
-
+						fireAnimId = GetFireAnimNotDucking(ourWeapon);
 					} else {
-						weaponAnimAssoc = CAnimManager::BlendAnimation(GetClump(), ourWeapon->m_AnimToPlay, GetFireAnimGround(ourWeapon, false), 8.0f);
+						fireAnimId = GetFireAnimGround(ourWeapon, false);
 					}
+
+					if (!EnsureWeaponAnimReady(ourWeapon->m_AnimToPlay, fireAnimId))
+						return;
+
+					weaponAnimAssoc = CAnimManager::BlendAnimation(GetClump(), ourWeapon->m_AnimToPlay, fireAnimId, 8.0f);
 
 					weaponAnimAssoc->SetFinishCallback(FinishedAttackCB, this);
 					weaponAnimAssoc->SetRun();
@@ -969,6 +1007,15 @@ CPed::Attack(void)
 	}
 
 	weaponAnimTime = weaponAnimAssoc->currentTime;
+
+	if (!IsPlayer() && GetWeapon()->m_eWeaponType == WEAPONTYPE_ROCKETLAUNCHER && !attackShouldContinue && weaponAnimTime > 1.0f) {
+		ClearAimFlag();
+		weaponAnimAssoc->flags &= ~ASSOC_RUNNING;
+		weaponAnimAssoc->flags |= ASSOC_DELETEFADEDOUT;
+		weaponAnimAssoc->blendDelta = -4.0f;
+		FinishedAttackCB(nil, this);
+		return;
+	}
 
 	// Anim loop end, either start the loop again or finish the attack
 	if (weaponAnimTime > animLoopEnd || !weaponAnimAssoc->IsRunning() && ourWeapon->m_eWeaponFire != WEAPON_FIRE_PROJECTILE) {
