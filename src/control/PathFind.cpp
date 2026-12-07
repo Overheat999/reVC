@@ -1533,66 +1533,66 @@ CPathFind::GeneratePedCreationCoors(float x, float y, float minDist, float maxDi
 	if(m_numPedPathNodes == 0)
 		return false;
 
-	for(i = 0; i < 230; i++){
-		if (node_cnt++ >= m_numPedPathNodes)
-			node_cnt = 0;
-		node1 = node_cnt + m_numCarPathNodes;
-		node1_dist = Distance2D(m_pathNodes[node1].GetPosition(), x, y);
-		if(node1_dist < maxDist+30.0f){
-			if(m_pathNodes[node1].numLinks != 0)
+	int scanned = 0;
+	for(int attempt = 0; attempt < 5 && scanned < 230; attempt++){
+		bool foundNode = false;
+		for(; scanned < 230; scanned++){
+			node_cnt = (node_cnt + 1) % m_numPedPathNodes;
+			node1 = node_cnt + m_numCarPathNodes;
+			node1_dist = Distance2D(m_pathNodes[node1].GetPosition(), x, y);
+			if(node1_dist < maxDist + 30.0f && m_pathNodes[node1].numLinks != 0 && !m_pathNodes[node1].bDisabled){
+				foundNode = true;
+				scanned++;
 				break;
-		}
-	}
-	if (i >= 230)
-		return false;
-
-	for(i = 0; i < m_pathNodes[node1].numLinks; i++){
-		int link = m_pathNodes[node1].firstLink + i;
-		if(ConnectionCrossesRoad(link))
-			continue;
-		node2 = ConnectedNode(link);
-		if(m_pathNodes[node1].bDisabled || m_pathNodes[node2].bDisabled)
-			continue;
-		node2_dist = Distance2D(m_pathNodes[node2].GetPosition(), x, y);
-		if ((node1_dist < maxDist || node2_dist < maxDist) && (node1_dist > minDistOffScreen || node2_dist > minDistOffScreen))
-			break;
-	}
-	if(i >= m_pathNodes[node1].numLinks)
-		return false;
-
-	for(i = 0; i < 5; i++){
-		float f2 = (CGeneral::GetRandomNumber()&0xFF)/256.0f;
-		float f1 = 1.0f - f2;
-		*pPositionBetweenNodes = f2;
-		CVector pos = m_pathNodes[node1].GetPosition()*f1 + m_pathNodes[node2].GetPosition()*f2;
-		if(Distance2D(pos, x, y) < maxDist+20.0f){
-			pos.x += ((CGeneral::GetRandomNumber()&0xFF)-128)*0.01f;
-			pos.y += ((CGeneral::GetRandomNumber()&0xFF)-128)*0.01f;
-			float dist = Distance2D(pos, x, y);
-
-			bool visible;
-			if(camMatrix)
-				visible = TheCamera.IsSphereVisible(pos, 2.0f, camMatrix);
-			else
-				visible = TheCamera.IsSphereVisible(pos, 2.0f);
-			if(!visible){
-				minDist = minDistOffScreen;
-				maxDist = maxDistOffScreen;
 			}
-			if(visible && (minDist < dist && dist < maxDist) ||
-				!visible && (minDistOffScreen < dist && dist < maxDistOffScreen)){
-				*pNode1 = node1;
-				*pNode2 = node2;
-				*pPosition = pos;
+		}
+		if(!foundNode)
+			break;
 
-				bool found;
-				float groundZ = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, pos.z+2.0f, &found);
-				if(!found)
-					return false;
-				if(Abs(groundZ - pos.z) > 3.0f)
-					return false;
-				pPosition->z = groundZ;
-				return true;
+		bool foundLink = false;
+		for(i = 0; i < m_pathNodes[node1].numLinks; i++){
+			int link = m_pathNodes[node1].firstLink + i;
+			if(ConnectionCrossesRoad(link))
+				continue;
+			node2 = ConnectedNode(link);
+			if(m_pathNodes[node2].bDisabled)
+				continue;
+			node2_dist = Distance2D(m_pathNodes[node2].GetPosition(), x, y);
+			if((node1_dist < maxDist || node2_dist < maxDist) && (node1_dist > minDistOffScreen || node2_dist > minDistOffScreen)){
+				foundLink = true;
+				break;
+			}
+		}
+		if(!foundLink)
+			continue;
+
+		for(i = 0; i < 5; i++){
+			float f2 = (CGeneral::GetRandomNumber() & 0xFF) / 256.0f;
+			float f1 = 1.0f - f2;
+			*pPositionBetweenNodes = f2;
+			CVector pos = m_pathNodes[node1].GetPosition() * f1 + m_pathNodes[node2].GetPosition() * f2;
+			if(Distance2D(pos, x, y) < maxDist + 20.0f){
+				pos.x += ((CGeneral::GetRandomNumber() & 0xFF) - 128) * 0.01f;
+				pos.y += ((CGeneral::GetRandomNumber() & 0xFF) - 128) * 0.01f;
+				float dist = Distance2D(pos, x, y);
+
+				bool visible = camMatrix
+					? TheCamera.IsSphereVisible(pos, 2.0f, camMatrix)
+					: TheCamera.IsSphereVisible(pos, 2.0f);
+				bool distOk = visible
+					? (minDist < dist && dist < maxDist)
+					: (minDistOffScreen < dist && dist < maxDistOffScreen);
+				if(distOk){
+					bool found;
+					float groundZ = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, pos.z + 2.0f, &found);
+					if(!found || Abs(groundZ - pos.z) > 3.0f)
+						continue;
+					*pNode1 = node1;
+					*pNode2 = node2;
+					*pPosition = pos;
+					pPosition->z = groundZ;
+					return true;
+				}
 			}
 		}
 	}

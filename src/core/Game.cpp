@@ -953,10 +953,15 @@ void CGame::Process(void)
 		gFireManager.Update();
 
 		// Otherwise even on 30 fps most probably you won't see any peds around Ocean View Hospital
-#if defined FIX_BUGS && !defined SQUEEZE_PERFORMANCE
-		if (processTime > 2) {
+#if defined(EXTENDED_RENDER_DISTANCE) && !defined(SQUEEZE_PERFORMANCE)
+		const uint32 spawnBudgetMs = 5;
 #else
-		if (processTime >= 2) {
+		const uint32 spawnBudgetMs = 2;
+#endif
+#if defined FIX_BUGS && !defined SQUEEZE_PERFORMANCE
+		if (processTime > spawnBudgetMs) {
+#else
+		if (processTime >= spawnBudgetMs) {
 #endif
 			CPopulation::Update(false);
 		} else {
@@ -1001,7 +1006,7 @@ void CGame::Process(void)
 		if (!CReplay::IsPlayingBack())
 		{
 			PUSH_MEMID(MEMID_CARS);
-			if (processTime < 2)
+			if (processTime <= spawnBudgetMs)
 				CCarCtrl::GenerateRandomCars();
 			CRoadBlocks::GenerateRoadBlocks();
 			CCarCtrl::RemoveDistantCars();

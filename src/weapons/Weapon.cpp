@@ -1031,48 +1031,59 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 		if (!pAceGunSpec && shooter->IsVehicle() && ((CVehicle*)shooter)->GetStatus() == STATUS_PLAYER)
 			pHeliGunSpec = CVehicle::GetHeliSpec((CVehicle*)shooter);
 #endif
-		if ((pAceGunSpec && pAceGunSpec->bHasGun) || (pHeliGunSpec && pHeliGunSpec->bHasGun))
-		{
-			CVehicle *pJet = (CVehicle*)shooter;
-			float fEffRange = pAceGunSpec
-				? ((pAceGunSpec->fGunRange > 1.0f) ? pAceGunSpec->fGunRange : 300.0f)
-				: ((pHeliGunSpec->fGunRange > 1.0f) ? pHeliGunSpec->fGunRange : 240.0f);
-			float fRoundDmg = pAceGunSpec
-				? ((pAceGunSpec->fGunDamage > 0.5f) ? pAceGunSpec->fGunDamage : 25.0f)
-				: ((pHeliGunSpec->fGunDamage > 0.5f) ? pHeliGunSpec->fGunDamage : 48.0f);
-			fAceCustomDmg = fRoundDmg;
+		CVehicle *pJet = (CVehicle*)shooter;
+		float fEffRange = 240.0f;
+		float fRoundDmg = 48.0f;
+		CVector shotDir = pJet->GetForward();
+		bool bHasCustomGunSpec = false;
 
-			CVector shotDir;
-			if (pHeliGunSpec) {
-				shotDir = pJet->GetForward();
-				if (pHeliGunSpec->bGunAutoAim) {
-					CVector autoTarget = *fireSource + shotDir * fEffRange;
-					CWeapon::DoDriveByAutoAiming(FindPlayerPed(), pJet, fireSource, &autoTarget);
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		if (pAceGunSpec && pAceGunSpec->bHasGun)
+		{
+			bHasCustomGunSpec = true;
+			fEffRange = (pAceGunSpec->fGunRange > 1.0f) ? pAceGunSpec->fGunRange : 300.0f;
+			fRoundDmg = (pAceGunSpec->fGunDamage > 0.5f) ? pAceGunSpec->fGunDamage : 25.0f;
+			// Pure 3D nose-axis boresight ray + tight ~0.32 deg rotary dispersion (no auto-aim)
+			float spreadR = (CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f) + CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f)) * 0.5f;
+			float spreadU = (CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f) + CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f)) * 0.5f;
+			shotDir = pJet->GetForward() + pJet->GetRight() * spreadR + pJet->GetUp() * spreadU;
+			shotDir.Normalise();
+		}
+#endif
+#ifdef COMBAT_HELI_OVERHAUL
+		if (!bHasCustomGunSpec && pHeliGunSpec && pHeliGunSpec->bHasGun)
+		{
+			bHasCustomGunSpec = true;
+			fEffRange = (pHeliGunSpec->fGunRange > 1.0f) ? pHeliGunSpec->fGunRange : 170.0f;
+			fRoundDmg = (pHeliGunSpec->fGunDamage > 0.5f) ? pHeliGunSpec->fGunDamage : 48.0f;
+			shotDir = pJet->GetForward();
+			if (pHeliGunSpec->bGunAutoAim) {
+				CVector autoTarget;
+				if (CVehicle::ComputeCombatHeliGunAutoTarget(pJet, pHeliGunSpec, *fireSource, autoTarget)) {
 					shotDir = autoTarget - *fireSource;
 					if (shotDir.MagnitudeSqr() > 0.001f)
 						shotDir.Normalise();
 					else
 						shotDir = pJet->GetForward();
 				}
-				float spreadHalf = Max(0.0f, pHeliGunSpec->fGunSpread);
-				float spreadR = (CGeneral::GetRandomNumberInRange(-spreadHalf, spreadHalf) + CGeneral::GetRandomNumberInRange(-spreadHalf, spreadHalf)) * 0.5f;
-				float spreadU = (CGeneral::GetRandomNumberInRange(-spreadHalf, spreadHalf) + CGeneral::GetRandomNumberInRange(-spreadHalf, spreadHalf)) * 0.5f;
-				CVector gunRight = CrossProduct(shotDir, CVector(0.0f, 0.0f, 1.0f));
-				if (gunRight.MagnitudeSqr() < 0.001f)
-					gunRight = pJet->GetRight();
-				else
-					gunRight.Normalise();
-				CVector gunUp = CrossProduct(gunRight, shotDir);
-				gunUp.Normalise();
-				shotDir = shotDir + gunRight * spreadR + gunUp * spreadU;
-				shotDir.Normalise();
-			} else {
-				// Pure 3D nose-axis boresight ray + tight ~0.32 deg rotary dispersion (no auto-aim)
-				float spreadR = (CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f) + CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f)) * 0.5f;
-				float spreadU = (CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f) + CGeneral::GetRandomNumberInRange(-0.0055f, 0.0055f)) * 0.5f;
-				shotDir = pJet->GetForward() + pJet->GetRight() * spreadR + pJet->GetUp() * spreadU;
-				shotDir.Normalise();
 			}
+			float spreadHalf = Max(0.0f, pHeliGunSpec->fGunSpread);
+			float spreadR = (CGeneral::GetRandomNumberInRange(-spreadHalf, spreadHalf) + CGeneral::GetRandomNumberInRange(-spreadHalf, spreadHalf)) * 0.5f;
+			float spreadU = (CGeneral::GetRandomNumberInRange(-spreadHalf, spreadHalf) + CGeneral::GetRandomNumberInRange(-spreadHalf, spreadHalf)) * 0.5f;
+			CVector gunRight = CrossProduct(shotDir, CVector(0.0f, 0.0f, 1.0f));
+			if (gunRight.MagnitudeSqr() < 0.001f)
+				gunRight = pJet->GetRight();
+			else
+				gunRight.Normalise();
+			CVector gunUp = CrossProduct(gunRight, shotDir);
+			gunUp.Normalise();
+			shotDir = shotDir + gunRight * spreadR + gunUp * spreadU;
+			shotDir.Normalise();
+		}
+#endif
+		if (bHasCustomGunSpec)
+		{
+			fAceCustomDmg = fRoundDmg;
 
 			target = *fireSource + shotDir * fEffRange;
 			float segLen = Max(fEffRange, 0.001f);
@@ -1582,9 +1593,7 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 		CGlass::WasGlassHitByBullet(victim, point->point);
 
 		CVector traceTarget = point->point;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
-		if (!(shooter && shooter->IsVehicle() && CVehicle::GetAircraftSpec((CVehicle*)shooter)))
-#endif
+		if (customDamage <= 0.0f)
 			CBulletTraces::AddTrace(source, &traceTarget, m_eWeaponType, shooter);
 
 		if (victim->IsPed() && shooter->IsVehicle() && ((CVehicle*)shooter)->pDriver)
@@ -1849,9 +1858,7 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 		}
 	}
 	else
-#ifdef ACE_COMBAT_FLIGHT_MODEL
-	if (!(shooter && shooter->IsVehicle() && CVehicle::GetAircraftSpec((CVehicle*)shooter)))
-#endif
+	if (customDamage <= 0.0f)
 		CBulletTraces::AddTrace(source, target, m_eWeaponType, shooter);
 
 	if ( shooter == FindPlayerPed() )

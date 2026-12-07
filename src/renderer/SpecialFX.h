@@ -544,6 +544,7 @@ public:
 	static void Render(void);
 
 	static bool SyncAndConsumeRound(CVehicle *pVeh, int32 maxAmmo, uint32 reloadMs, bool wantConsume);
+	static bool TriggerManualReload(CVehicle *pVeh, int32 maxAmmo, uint32 reloadMs);
 	static void SetFiringActive(CVehicle *pVeh, bool active);
 	static bool IsFiringActive(const CVehicle *pVeh);
 	static void GetGunHudStatus(CVehicle *pVeh, int32 maxAmmo, uint32 reloadMs, int32 *pOutAmmo, bool *pOutReloading, float *pOutReloadProg);

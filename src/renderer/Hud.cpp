@@ -1096,14 +1096,13 @@ void CHud::Draw()
 #if defined(ACE_COMBAT_FLIGHT_HUD) || defined(COMBAT_HELI_OVERHAUL)
 		if (FrontEndMenuManager.m_PrefsShowHud && !CCutsceneMgr::IsRunning() && !CTimer::GetIsUserPaused()) {
 			CVehicle *pFlightVeh = FindPlayerVehicle();
-			bool bShowFlightHud = false;
 #if defined(ACE_COMBAT_FLIGHT_HUD)
+			bool bShowFlightHud = false;
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 			const CAircraftSpec *pHudSpec = pFlightVeh ? CVehicle::GetAircraftSpec(pFlightVeh) : nil;
 			bShowFlightHud = (pFlightVeh && (pFlightVeh->IsRealPlane() || pHudSpec != nil) && pFlightVeh->GetModelIndex() != MI_RCBARON);
 #else
 			bShowFlightHud = (pFlightVeh && pFlightVeh->IsRealPlane() && pFlightVeh->GetModelIndex() != MI_RCBARON);
-#endif
 #endif
 			if (bShowFlightHud) {
 				const CRGBA hudCol(75, 255, 130, 225);
@@ -1631,9 +1630,10 @@ void CHud::Draw()
 
 				CFont::SetRightJustifyOff();
 				CFont::SetDropShadowPosition(0);
-			}
+			} else
+#endif
 #ifdef COMBAT_HELI_OVERHAUL
-			else if (pFlightVeh && pFlightVeh->GetStatus() == STATUS_PLAYER) {
+			if (pFlightVeh && pFlightVeh->GetStatus() == STATUS_PLAYER) {
 				const CHeliSpec *pHeliHudSpec = CVehicle::GetHeliSpec(pFlightVeh);
 				if (pHeliHudSpec && !pHeliHudSpec->bIsRcHeli && pHeliHudSpec->bShowHud) {
 					const CRGBA hudCol(75, 255, 130, 225);
@@ -1700,29 +1700,50 @@ void CHud::Draw()
 					int32 spdKmh = (pFlightVeh->m_vecMoveSpeed.MagnitudeSqr() < 0.0001f)
 						? 0 : (int32)(pFlightVeh->m_vecMoveSpeed.Magnitude() * 180.0f + 0.5f);
 					CVector vehPos = pFlightVeh->GetPosition();
-					float groundZ = CWorld::FindGroundZForCoord(vehPos.x, vehPos.y);
+					bool bGndFound = false;
+					float gndZ = CWorld::FindGroundZFor3DCoord(vehPos.x, vehPos.y, vehPos.z + 0.5f, &bGndFound);
 					float seaZ = 0.0f;
-					if (CWaterLevel::GetWaterLevelNoWaves(vehPos.x, vehPos.y, vehPos.z, &seaZ))
-						groundZ = Max(groundZ, seaZ);
+					bool bSeaFound = CWaterLevel::GetWaterLevelNoWaves(vehPos.x, vehPos.y, vehPos.z, &seaZ);
 #ifdef EXTENDED_AIRSPACE
-					else if (CWaterLevel::GetOpenSeaLevelNoWaves(vehPos.x, vehPos.y, vehPos.z, &seaZ))
-						groundZ = Max(groundZ, seaZ);
+					if (!bSeaFound)
+						bSeaFound = CWaterLevel::GetOpenSeaLevelNoWaves(vehPos.x, vehPos.y, vehPos.z, &seaZ);
 #endif
-					int32 aglMeters = Max(0, (int32)Floor(vehPos.z - groundZ + 0.5f));
+					float baseZ = 0.0f;
+					if (bGndFound && bSeaFound)
+						baseZ = Max(gndZ, seaZ);
+					else if (bGndFound)
+						baseZ = gndZ;
+					else if (bSeaFound)
+						baseZ = seaZ;
+					int32 aglMeters = Max(0, (int32)Floor(vehPos.z - baseZ + 0.5f));
 					float vsiMps = pFlightVeh->m_vecMoveSpeed.z * 50.0f;
 
-					// 3. Hover Velocity Drift Indicator (common precision landing aid)
+					// 3. Hover Velocity Drift Indicator (pure horizontal plane, zero climb/dive pitch bleed)
 					float driftCx = scx;
 					float driftCy = scy + SCREEN_SCALE_Y(86.0f);
 					float driftCross = SCREEN_SCALE_X(6.0f);
 					CSprite2d::DrawRect(CRect(driftCx - driftCross, driftCy - tY * 0.4f, driftCx + driftCross, driftCy + tY * 0.4f), hudDimCol);
 					CSprite2d::DrawRect(CRect(driftCx - tX * 0.4f, driftCy - driftCross, driftCx + tX * 0.4f, driftCy + driftCross), hudDimCol);
-					float vRight = DotProduct(pFlightVeh->m_vecMoveSpeed, pFlightVeh->GetRight());
-					float vFwd = DotProduct(pFlightVeh->m_vecMoveSpeed, pFlightVeh->GetForward());
+					CVector hFwd(pFlightVeh->GetForward().x, pFlightVeh->GetForward().y, 0.0f);
+					if (hFwd.MagnitudeSqr() > 0.0001f) hFwd.Normalise(); else hFwd = CVector(0.0f, 1.0f, 0.0f);
+					CVector hRight(hFwd.y, -hFwd.x, 0.0f);
+					CVector hVel(pFlightVeh->m_vecMoveSpeed.x, pFlightVeh->m_vecMoveSpeed.y, 0.0f);
+					float vRight = DotProduct(hVel, hRight);
+					float vFwd = DotProduct(hVel, hFwd);
 					float driftScale = SCREEN_SCALE_X(24.0f) / 1.05f;
 					float dx = Clamp(vRight * driftScale, -SCREEN_SCALE_X(26.0f), SCREEN_SCALE_X(26.0f));
 					float dy = Clamp(-vFwd * driftScale, -SCREEN_SCALE_Y(22.0f), SCREEN_SCALE_Y(22.0f));
-					CSprite2d::DrawRect(CRect(driftCx, driftCy, driftCx + dx, driftCy + tY * 0.5f), hudDimCol);
+					float vLen = Sqrt(dx * dx + dy * dy);
+					if (vLen > 1.0f) {
+						float nx = (-dy / vLen) * (tX * 0.45f);
+						float ny = ( dx / vLen) * (tY * 0.45f);
+						CSprite2d::Draw2DPolygon(
+							driftCx - nx, driftCy - ny,
+							driftCx + nx, driftCy + ny,
+							driftCx + dx - nx, driftCy + dy - ny,
+							driftCx + dx + nx, driftCy + dy + ny,
+							hudDimCol);
+					}
 					float dotR = Max(2.2f, SCREEN_SCALE_X(2.5f));
 					CSprite2d::DrawRect(CRect(driftCx + dx - dotR, driftCy + dy - dotR, driftCx + dx + dotR, driftCy + dy + dotR), hudCol);
 
@@ -1730,7 +1751,8 @@ void CHud::Draw()
 					if ((Mode == CCam::MODE_CAM_ON_A_STRING || Mode == CCam::MODE_1STPERSON) &&
 					    TheCamera.Cams[TheCamera.ActiveCam].DirectionWasLooking == LOOKING_FORWARD) {
 						if (pHeliHudSpec->bHasGun) {
-							CVector aimWorldPos = pFlightVeh->GetPosition() + pFlightVeh->GetForward() * 200.0f;
+							float gunRefDist = Clamp(pHeliHudSpec->fGunRange, 100.0f, 240.0f);
+							CVector aimWorldPos = pFlightVeh->GetPosition() + pFlightVeh->GetForward() * gunRefDist;
 							RwV3d screenPos;
 							float pw = 0.0f, ph = 0.0f;
 							if (CSprite::CalcScreenCoors(aimWorldPos, &screenPos, &pw, &ph, false)) {
@@ -1750,6 +1772,46 @@ void CHud::Draw()
 								for (int32 p = 0; p < 5; p++) {
 									CSprite2d::DrawRect(CRect(aimParts[p].left + shX, aimParts[p].top + shY, aimParts[p].right + shX, aimParts[p].bottom + shY), hudShadowCol);
 									CSprite2d::DrawRect(aimParts[p], hudCol);
+								}
+							}
+							if (pHeliHudSpec->bGunAutoAim) {
+								CVector muzzleWorld = pFlightVeh->GetMatrix() * pHeliHudSpec->vecGunOffset;
+								CVector lockedPos;
+								if (CVehicle::ComputeCombatHeliGunAutoTarget(pFlightVeh, pHeliHudSpec, muzzleWorld, lockedPos)) {
+									RwV3d lockSc;
+									float lpw = 0.0f, lph = 0.0f;
+									if (CSprite::CalcScreenCoors(lockedPos, &lockSc, &lpw, &lph, false)) {
+										float lx = Clamp(lockSc.x, SCREEN_SCALE_X(24.0f), SCREEN_WIDTH - SCREEN_SCALE_X(24.0f));
+										float ly = Clamp(lockSc.y, SCREEN_SCALE_Y(24.0f), SCREEN_HEIGHT - SCREEN_SCALE_Y(24.0f));
+										float dR = SCREEN_SCALE_X(8.0f);
+										float dH = SCREEN_SCALE_Y(8.0f);
+										float vx[4] = { lx, lx + dR, lx, lx - dR };
+										float vy[4] = { ly - dH, ly, ly + dH, ly };
+										float halfW = Max(1.1f, SCREEN_SCALE_X(1.15f));
+										for (int32 e = 0; e < 4; e++) {
+											int32 ne = (e + 1) & 3;
+											float ex = vx[ne] - vx[e];
+											float ey = vy[ne] - vy[e];
+											float eLen = Sqrt(ex * ex + ey * ey);
+											if (eLen > 0.5f) {
+												float enx = (-ey / eLen) * halfW;
+												float eny = ( ex / eLen) * halfW;
+												// Draw2DPolygon winds maVertices = [p3, p4, p2, p1], so (A-, A+, B-, B+) yields cyclic convex quad
+												CSprite2d::Draw2DPolygon(
+													vx[e]  - enx + shX, vy[e]  - eny + shY,
+													vx[e]  + enx + shX, vy[e]  + eny + shY,
+													vx[ne] - enx + shX, vy[ne] - eny + shY,
+													vx[ne] + enx + shX, vy[ne] + eny + shY,
+													hudShadowCol);
+												CSprite2d::Draw2DPolygon(
+													vx[e]  - enx, vy[e]  - eny,
+													vx[e]  + enx, vy[e]  + eny,
+													vx[ne] - enx, vy[ne] - eny,
+													vx[ne] + enx, vy[ne] + eny,
+													hudCol);
+											}
+										}
+									}
 								}
 							}
 						}

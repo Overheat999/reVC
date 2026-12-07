@@ -8,11 +8,12 @@ This fork (`Overheat999/reVC`, based on [mrxenginner/reVC](https://github.com/mr
 - **Avionics & Weapons**: Independent left/right pylon lock-on missiles (`275 m/s` player / difficulty-scaled AI), target cycling radar, **M61A1 20mm Vulcan** & **GSh-30-1 30mm** boresight autocannons, **RWR** threat lock/missile warning tones & voice alerts, airborne-only **IR countermeasure flares**, load-factor-calibrated **wingtip vortices**, sea-skimming spray, custom per-aircraft silhouette ground shadows (`shad_fighter`, `shad_dodo`, `shad_su27`, `shad_mig29`), and multi-pass volumetric aerial explosions.
 - **6-Star Air Intercept AI & Guard 121.5 Radio**: Dual F/A-18 scramble flights with 3-tier energy-conserving combat speeds (`NORMAL` / `HARD` / `ACE`), wingman high-cover separation, IR flares, RWR lock warnings, and randomized Navy emergency radio callouts with native bottom subtitles.
 - **Escobar Hangar Safehouse & Aircraft Selector**: Purchasable `$100,000` airport hangar safehouse featuring a persistent vanilla-style mission selector circle, tilted Vice City trapezoid menu UI (`F-16C`, `F/A-18C`, `CESSNA 152`, `SU-27`, `MIG-29`, `CIVIL JET`), fixed hangar showcase camera, instant bay spawning, and future mission-unlock APIs.
-- **Expanded World & Extended Render Distance**: `20 km` airspace (`5,000 m` ceiling, `25 km` unified `6.0 m` open sea), `512–1,536 MB` streaming budget, procedural distant road traffic, dedicated versioned save format (`reVCAcesf`), and batched Simplified Chinese GDI glyph atlas rendering.
+- **Combat Helicopter Overhaul (`COMBAT_HELI_OVERHAUL`)**: Data-driven [`heli.cfg`](gamefiles/data/heli.cfg) rotorcraft specs (`MI_HUNTER`, `MI_SEASPAR`, Maverick/Sparrow/RC variants), locked pitch-stabilized chase camera, SAS tilt authorities, priority auto-tracking 30mm M230 chain gun / M4 MG, 20-round alternating Hydra rockets with `420 m` CCIP pipper, OpenAL M230 audio, and tactical rotorcraft HUD.
+- **Expanded World & Extended Render Distance**: `20 km` airspace (`5,000 m` ceiling, `25 km` unified `6.0 m` open sea), `512–1,536 MB` streaming budget, extended-distance ped/gang/traffic density & behind-camera recycling calibration, procedural distant road traffic, dedicated versioned save format (`reVCAcesf`), and batched Simplified Chinese GDI glyph atlas rendering.
 
 <details><summary>Upstream reVC Overview</summary>
 
-Original reversed GTA: Vice City engine ([mrxenginner/reVC](https://github.com/mrxenginner/reVC/tree/miami/)). Using [librw](https://github.com/aap/librw) (D3D9 / OpenGL) and OpenAL/MSS, upstream supports multiple platforms; this fork extends and actively verifies the **Win64 D3D9 + OpenAL** configuration (`EXTENDED_RENDER_DISTANCE`, `EXTENDED_AIRSPACE`, `ACE_COMBAT_FLIGHT_MODEL`, `FIGHTER_MISSILES`, `AIR_UNIT_MANAGER`, `JET_ENGINE_SFX`, `AIRPORT_SAFEHOUSE`, `FORK_VERSIONED_SAVES`).
+Original reversed GTA: Vice City engine ([mrxenginner/reVC](https://github.com/mrxenginner/reVC/tree/miami/)). Using [librw](https://github.com/aap/librw) (D3D9 / OpenGL) and OpenAL/MSS, upstream supports multiple platforms; this fork extends and actively verifies the **Win64 D3D9 + OpenAL** configuration (`EXTENDED_RENDER_DISTANCE`, `EXTENDED_AIRSPACE`, `ACE_COMBAT_FLIGHT_MODEL`, `FIGHTER_MISSILES`, `AIR_UNIT_MANAGER`, `COMBAT_HELI_OVERHAUL`, `JET_ENGINE_SFX`, `AIRPORT_SAFEHOUSE`, `FORK_VERSIONED_SAVES`).
 
 </details>
 
@@ -46,6 +47,17 @@ Original reversed GTA: Vice City engine ([mrxenginner/reVC](https://github.com/m
   - Two-pass 5-layer volumetric explosions (`1.0x` missiles, `2.35x` aircraft excluding RC models, `3.25x` airliners/`HELI2`) with velocity inheritance, owner-keyed chain coalescing, and full instant-replay (`F1`–`F3`) suspension.
 - **Ace Combat HUD**: Dynamic boresight reticle, `SPD` / `ALT`, pylon `MSL` bars, `GUN` counter/reload bar, `FLR` status, RWR threat diamonds, primary lock box + off-screen indicator, and up to 16 secondary green radar boxes.
 
+### Combat Helicopters, Avionics & Camera (`COMBAT_HELI_OVERHAUL`)
+- **Data-Driven `heli.cfg` + Hot Reload (`MODELINFOSIZE` `O(1)` Lookup)**: Configured in [`gamefiles/data/heli.cfg`](gamefiles/data/heli.cfg) with template inheritance (`MAVERICK`, `POLMAV`, `VCNMAV`, `SPARROW`, `SEASPAR`, `HUNTER`, `RCGOBLIN`, `RCRAIDER`) and hot-reloadable via Debug Menu → **Debug** → **Reload Aircraft Specs**. Tracks `16` concurrent gunship slots (`MAX_HELI_RUNTIME_SLOTS = 16`) with `GTA_REPLAY` entity-ref preservation and per-airframe explosion resistance (`0.35x` on Hunter, `0.85x` on utility helicopters).
+- **Hunter (`MI_HUNTER`)**:
+  - **30mm M230 Chain Gun** (**Left Mouse / `LCtrl`**): `100 ms` (600 RPM), `165.0` dmg, `220 m` range, `320` rounds, `12 s` reload, `28°` smart priority auto-tracking cone (prioritizing hostile choppers/law enforcement/managed air units & hostile shooters over civilian traffic/peds, cached once per frame with LOS + vertical-axis fallback guard), 30mm HE impact VFX, and OpenAL loop/tail audio ([`heli_m230_loop.wav`](gamefiles/audio/heli_m230_loop.wav), [`heli_m230_end.wav`](gamefiles/audio/heli_m230_end.wav)).
+  - **70mm Hydra Unguided Rockets** (`Space` / Handbrake): `20`-rocket pod salvo alternating left/right pylons every `145 ms`, `7.5 s` pod reload, `2.75` launch speed (`0.30` accel), and continuous `420 m` ballistic **CCIP** impact pipper across world geometry and open water.
+- **Sea Sparrow (`MI_SEASPAR`)**: Armed floatplane gunship running on the same combat system with a rapid nose M4-class MG (`55 ms`, `48.0` dmg, `170 m` range, `400` rounds, `10 s` reload, `16°` auto-tracking cone).
+- **Manual Tactical Reload (`C` / `MXB2`)**: Pressing `C` or Mouse Side Button `X2` proactively reloads non-full gun belts and rocket pods without colliding with the `R` car radio binding.
+- **Rotorcraft HUD, Camera & Flight Tuning**:
+  - Tactical HUD (`Hud.cpp`): `SPD KM/H`, `AGL` + `M/S` VSI, heading tape, artificial horizon roll/pitch ladder, horizontal drift vector cross, effective-range boresight gun reticle (`Clamp(fGunRange, 100 m, 240 m)`), locked auto-aim target diamond, CCIP rocket bracket, and `GUN` / `RKT` ammo & amber `RLD %` readouts (suppressed on RC helis).
+  - Chase Camera & SAS Handling (`Cam.cpp` / `Vehicle.cpp`): Locks player helicopters to the stabilized forward chase camera even when `CCamera::bFreeCam` is active, blends `9.5°–15°` dive elevation cleanly, widens Hunter tilt authority (`31°` dive / `25°` back / `40°` roll) with yaw-responsive SAS damping, and applies auto-hover vertical lift compensation against altitude bleed.
+
 ### Escobar Hangar Safehouse & Aircraft Selector (`AIRPORT_SAFEHOUSE`)
 - **Purchasable Property (`$100,000`)**: Save pickup near `(-1776, -890, 15)` spawning the stationed jet in the north bay `(-1792, -935, 16)` facing East (`270°`).
 - **Original Pink Trigger Circle & Hangar Showcase Menu**:
@@ -57,8 +69,8 @@ Original reversed GTA: Vice City engine ([mrxenginner/reVC](https://github.com/m
 - **24-Slot Air Unit Manager & 6-Star Intercepts**: Ambient `MI_SKIMMER` island patrol (`slot 0`) + dual `MI_F18` interceptors scrambled on sustained fixed-wing flight at 6 stars, with mid-air separation, 3-tier energy-conserving combat speeds (`AI_DIFF_NORMAL` / `HARD` / `ACE` with accel/decel inertia, turn/climb speed bleed, wingman high-cover standoff, extended post-fire/close-break windows, and hard-timeout `AI_TAC_EVADE` close-tail break), `CFighterMissiles` FCS freshness checks, crippled spiral descent (`55 ms` throttled smoke), internal `SpawnEventFighter` / `SetWantedDogfightEnabled` / `SetAmbientPatrolEnabled` APIs, and scheduled `MI_AIRTRAIN` flights in `Plane.cpp`.
 - **Wanted Police Chopper (`CHeli`) Kill Parity**: Routes `CHeli::BlowUpCar` and immediate explosion damage cleanly into shot-down breakup (`Vehicle.cpp`), forwards direct fighter-missile col-capsule hits to `CHeli::TestRocketCollision` (`SpecialFX.cpp`), resolves open-sea (`6.0 m`) crash floors via `CWaterLevel::GetOpenSeaLevelNoWaves`, disables shot-down gunfire/searchlights, prevents follow-up missile hits from resetting explosion timers, and matches M60/Minigun/Hunter cannon bullet damage across camera modes (`Weapon.cpp`).
 - **Guard `121.5` Comms & Multi-Jet OpenAL Pool**: Dedicated headset channel (`CMessages` subtitles, `25%` car-radio ducking only while actively playing, RWR priority deferral, pause-resume across `ESC`/replay) alongside a **4-slot OpenAL 3D jet engine pool** (`MAX_JET_AUDIO_SLOTS = 4`) so nearby AI Hornets are audible in flight with zero idle `AL` polling on foot.
-- **Extended Render Distance, Open Sea & Chinese Font Atlas (`EXTENDED_RENDER_DISTANCE` / `CjkFont`)**:
-  - Expands `LODDistMultiplier` cap to `3.2x`, `FarClip` floor to `1,800 m` (holding the `3,500 m` open-ocean floor above `50 m`) under `EXTENDED_AIRSPACE`, `512–1,536 MB` streaming budget (capped at `3/4` startup available RAM), `240 m` sector streaming, unified **`6.0 m` open-sea level** across rendering/buoyancy/camera/FX, and pool-safe traffic/ped caps (`126` vehicles / `240` peds).
+- **Extended Render Distance, Density Scaling, Open Sea & Chinese Font Atlas (`EXTENDED_RENDER_DISTANCE` / `CjkFont`)**:
+  - Expands `LODDistMultiplier` cap to `3.2x`, `FarClip` floor to `1,800 m` (holding the `3,500 m` open-ocean floor above `50 m`) under `EXTENDED_AIRSPACE`, `512–1,536 MB` streaming budget (capped at `3/4` startup available RAM), `240 m` sector streaming, unified **`6.0 m` open-sea level** across rendering/buoyancy/camera/FX, and pool-bounded ped/car density scaling (`DEFAULT_MAX_NUMBER_OF_PEDS = 64`, `DEFAULT_MAX_NUMBER_OF_CARS = 56`, clamped safely below `NUMPEDS = 240` / `NUMVEHICLES = 126`, `5 ms` spawn budget, `2.15x` ped / `2.1x` traffic zone scaling, tighter `108 m` / `82 m` offscreen recycle bounds, behind-camera ped recycling, and multi-attempt ped path sampling).
   - **`CDistantCars`**: Renders up to `1,024` distant low-poly cars (`920 m`) and nighttime/rain light streaks (`1,850 m`) using a **`256 m` spatial road-segment grid** and zero daytime false headlight strips.
   - **`CjkFont`**: Batched `2048×2048` CPU shadow atlas flushed once per `CFont::RenderFontBuffer()` call via `rwRASTERLOCKWRITE | rwRASTERLOCKNOFETCH` (eliminating per-glyph texture locks and UI stutter).
 - **Hardened Fork Saves (`FORK_VERSIONED_SAVES`)**: Writes `reVCAcesf` (`NUM_CARGENS = 512`, `PropertyOwned[15]`, `'ACE1'` magic header + `'ACEE'` extension block storing distant-traffic toggle, player gun state, hangar selection, and unlock bitmask), strict outer/inner block bounds validation (`GenericGameStorage.cpp`), `.col` unaligned-fallback copy guard (`FileLoader.cpp`), and full instant-replay (`F1`–`F3`) pool-ref preservation for live missiles, launchers, FCS, guns, flares, flight slots, and `ACTIVE`/`WRECKED` air units.
@@ -98,11 +110,15 @@ Dodo and Skimmer stay fixed-gear. This section records the model and collision l
   - **Tactical minimap**: automatic while airborne in a missile or RWR fighter; the pause map stays the street map
   - **Fire Missile / Vulcan Autocannon**: `Space` / **Left Mouse Button**
   - **Deploy Flares**: `X`, Mouse Side Button (`MXB1`), or Gamepad `L3`
+- **Combat Helicopters (`COMBAT_HELI_OVERHAUL`)**:
+  - **30mm M230 Chain Gun / Sea Sparrow MG**: **Left Mouse Button** or `LCtrl`
+  - **70mm Unguided Rockets (Hunter)**: `Space` (or Vehicle Handbrake)
+  - **Manual Tactical Reload**: `C` or Mouse Side Button (`MXB2`) (`R` stays free for radio station switching)
 - **Escobar Hangar Selector (`AIRPORT_SAFEHOUSE`)**:
   - **Navigate**: `W` / `S`, `↑` / `↓`, Mouse Wheel, or Gamepad `D-Pad`
   - **Confirm / Deploy**: `Enter` or Gamepad `Cross`
   - **Exit**: `Backspace`, `F`, **Right Mouse Button**, or Gamepad `Triangle`
-- **Debug Menu**: `Ctrl+M` (**Spawn** fighters / reload `aircraft.cfg` under **Debug**)
+- **Debug Menu**: `Ctrl+M` (**Spawn** fighters / reload `aircraft.cfg` & `heli.cfg` under **Debug**)
 
 ---
 
@@ -113,7 +129,7 @@ You **must** own a legal copy of [GTA: Vice City](https://store.steampowered.com
 1. **Build (Windows x64 D3D9 + OpenAL)**:
    - Open [`build/reVC.sln`](build/reVC.sln) in Visual Studio / MSBuild and build **`Release | win-amd64-librw_d3d9-oal`** (`bin/win-amd64-librw_d3d9-oal/Release/reVC.exe`).
 2. **Deploy Runtime Assets**:
-   - Copy updated files from [`gamefiles/`](gamefiles/) into your GTA Vice City directory: `data/aircraft.cfg`, `data/freeroam_miami.scm`, `audio/*.wav` (engine, Shamal turbofan, Vulcan, flares, RWR, `comms_*.wav`), `TEXT/*.gxt`, `models/fonts_r.txd`, and `models/particle.txd` (contains `shad_fighter`, `shad_dodo`, `shad_su27`, `shad_mig29`).
+   - Copy updated files from [`gamefiles/`](gamefiles/) into your GTA Vice City directory: `data/aircraft.cfg`, `data/heli.cfg`, `data/freeroam_miami.scm`, `audio/*.wav` (engine, Shamal turbofan, Vulcan, M230 chain gun, flares, RWR, `comms_*.wav`), `TEXT/*.gxt`, `models/fonts_r.txd`, and `models/particle.txd` (contains `shad_fighter`, `shad_dodo`, `shad_su27`, `shad_mig29`).
    - Ensure `data/handling.cfg` includes the **`FIGHTER`** and **`SHAMAL`** handling entries, `data/default.ide` registers `fighter` (`248`), `f18` (`249`), `dodo` (`4800`), `su27` (`4801`), `mig29` (`4802`), and `shamal` (`4803`), `data/carcols.dat` includes `shamal` livery colors, and `models/gta3.img` + `models/coll/vehicles.col` include their `.dff/.txd/.col` assets alongside vanilla `FSfa.dff/.txd`.
    - See [utils/gxt/gxt_tool.py](utils/gxt/gxt_tool.py) for rebuilding GXT language tables (`american_en.json` + `zh_cn_ui.json`).
 

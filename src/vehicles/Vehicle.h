@@ -229,6 +229,7 @@ struct CHeliSpec
 	int32  nGunMaxAmmo;
 	uint32 nGunReloadMs;
 	bool   bGunAutoAim;
+	float  fGunAutoAimDeg;
 	bool   bGunExplosiveVfx;
 	CVector vecGunOffset;
 	char   szGunLoopAudioWav[64];
@@ -242,6 +243,10 @@ struct CHeliSpec
 	float  fRocketAccel;
 	float  fRocketSpread;
 	CVector vecRocketPodOffset;
+
+	float  fMaxFwdPitchDeg;
+	float  fMaxBackPitchDeg;
+	float  fMaxRollDeg;
 };
 #endif
 
@@ -498,6 +503,8 @@ public:
 	static const CHeliSpec *GetHeliSpecByModel(int32 modelId);
 	static void ResetCombatHeliState(void);
 	static bool ComputeCombatHeliRocketCCIP(const CVehicle *pHeli, const CHeliSpec *pSpec, CVector &outImpactWorld);
+	static bool ComputeCombatHeliGunAutoTarget(const CVehicle *pHeli, const CHeliSpec *pSpec,
+		const CVector &muzzlePos, CVector &outTargetPos, CEntity **pOutEntity = nil);
 	static void GetHeliRocketHudStatus(const CVehicle *pHeli, int32 maxRockets, uint32 reloadMs,
 		int32 *pOutLeft, bool *pOutReloading, float *pOutReloadProg);
 	void ProcessCombatHeliWeapons(const CHeliSpec *pSpec);

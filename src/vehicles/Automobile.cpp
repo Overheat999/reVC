@@ -1644,6 +1644,9 @@ CAutomobile::ProcessControl(void)
 #endif
 		if(GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE && GetStatus() != STATUS_PHYSICS){
 			if(IsRealHeli()){
+#ifdef COMBAT_HELI_OVERHAUL
+				CFighterVulcanTracers::SetFiringActive(this, false);
+#endif
 				bEngineOn = false;
 				m_aWheelSpeed[1] = Max(m_aWheelSpeed[1]-0.0005f, 0.0f);
 				if(GetModelIndex() != MI_RCRAIDER && GetModelIndex() != MI_RCGOBLIN)
@@ -1707,8 +1710,9 @@ CAutomobile::ProcessControl(void)
 			// Heli weapons
 #ifdef COMBAT_HELI_OVERHAUL
 			const CHeliSpec *pHeliWpnSpec = (GetStatus() == STATUS_PLAYER) ? CVehicle::GetHeliSpec(this) : nil;
-			if(pHeliWpnSpec && (pHeliWpnSpec->bHasGun || pHeliWpnSpec->bHasRockets)){
-				ProcessCombatHeliWeapons(pHeliWpnSpec);
+			if(pHeliWpnSpec){
+				if(!pHeliWpnSpec->bIsRcHeli && (pHeliWpnSpec->bHasGun || pHeliWpnSpec->bHasRockets))
+					ProcessCombatHeliWeapons(pHeliWpnSpec);
 			}else
 #endif
 			if(GetModelIndex() == MI_HUNTER && GetStatus() == STATUS_PLAYER){

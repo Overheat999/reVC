@@ -5,6 +5,7 @@
 #include "Timer.h"
 #include "Pad.h"
 #include "Vehicle.h"
+#include "Heli.h"
 #include "Bike.h"
 #include "Automobile.h"
 #include "Boat.h"
@@ -36,6 +37,7 @@
 #include "SaveBuf.h"
 #include "FileMgr.h"
 #include "ModelInfo.h"
+#include "VehicleModelInfo.h"
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
@@ -1246,12 +1248,13 @@ SetDefaultHeliSpec(CHeliSpec *s, const char *name)
 	s->bHasGun = false;
 	s->nGunFireIntervalMs = 55;
 	s->nGunWeaponType = WEAPONTYPE_M4;
-	s->fGunRange = 240.0f;
+	s->fGunRange = 170.0f;
 	s->fGunDamage = 48.0f;
 	s->fGunSpread = 0.0085f;
 	s->nGunMaxAmmo = 400;
 	s->nGunReloadMs = 10000;
 	s->bGunAutoAim = true;
+	s->fGunAutoAimDeg = 18.0f;
 	s->bGunExplosiveVfx = false;
 	s->vecGunOffset = CVector(0.0f, 2.5f, -0.8f);
 	s->bHasRockets = false;
@@ -1262,6 +1265,9 @@ SetDefaultHeliSpec(CHeliSpec *s, const char *name)
 	s->fRocketAccel = 0.30f;
 	s->fRocketSpread = 0.0080f;
 	s->vecRocketPodOffset = CVector(2.50f, 1.00f, -0.50f);
+	s->fMaxFwdPitchDeg = 24.0f;
+	s->fMaxBackPitchDeg = 24.0f;
+	s->fMaxRollDeg = 34.0f;
 }
 
 static CHeliSpec *
@@ -1303,6 +1309,9 @@ InitBuiltinHeliSpecs(void)
 		*sparrow = *mav;
 		strncpy(sparrow->szName, "SPARROW", sizeof(sparrow->szName) - 1);
 		sparrow->nModelId = MI_SPARROW;
+		sparrow->fMaxFwdPitchDeg = 27.0f;
+		sparrow->fMaxBackPitchDeg = 25.0f;
+		sparrow->fMaxRollDeg = 38.0f;
 	}
 	CHeliSpec *seaspar = FindOrAddHeliSpecByName("SEASPAR");
 	if(seaspar && sparrow){
@@ -1312,12 +1321,13 @@ InitBuiltinHeliSpecs(void)
 		seaspar->bHasGun = true;
 		seaspar->nGunFireIntervalMs = 55;
 		seaspar->nGunWeaponType = WEAPONTYPE_M4;
-		seaspar->fGunRange = 240.0f;
+		seaspar->fGunRange = 170.0f;
 		seaspar->fGunDamage = 48.0f;
 		seaspar->fGunSpread = 0.0085f;
 		seaspar->nGunMaxAmmo = 400;
 		seaspar->nGunReloadMs = 10000;
 		seaspar->bGunAutoAim = true;
+		seaspar->fGunAutoAimDeg = 16.0f;
 		seaspar->bGunExplosiveVfx = false;
 		seaspar->vecGunOffset = CVector(-0.50f, 2.40f, -0.785f);
 	}
@@ -1330,12 +1340,13 @@ InitBuiltinHeliSpecs(void)
 		hunter->bHasGun = true;
 		hunter->nGunFireIntervalMs = 100;
 		hunter->nGunWeaponType = WEAPONTYPE_HELICANNON;
-		hunter->fGunRange = 340.0f;
+		hunter->fGunRange = 220.0f;
 		hunter->fGunDamage = 165.0f;
 		hunter->fGunSpread = 0.0065f;
 		hunter->nGunMaxAmmo = 320;
 		hunter->nGunReloadMs = 12000;
 		hunter->bGunAutoAim = true;
+		hunter->fGunAutoAimDeg = 28.0f;
 		hunter->bGunExplosiveVfx = true;
 		hunter->vecGunOffset = CVector(0.00f, 4.80f, -1.30f);
 		strncpy(hunter->szGunLoopAudioWav, "audio/heli_m230_loop.wav", sizeof(hunter->szGunLoopAudioWav) - 1);
@@ -1348,6 +1359,9 @@ InitBuiltinHeliSpecs(void)
 		hunter->fRocketAccel = 0.30f;
 		hunter->fRocketSpread = 0.0080f;
 		hunter->vecRocketPodOffset = CVector(2.50f, 1.00f, -0.50f);
+		hunter->fMaxFwdPitchDeg = 31.0f;
+		hunter->fMaxBackPitchDeg = 25.0f;
+		hunter->fMaxRollDeg = 40.0f;
 	}
 	CHeliSpec *rcgob = FindOrAddHeliSpecByName("RCGOBLIN");
 	if(rcgob && mav){
@@ -1357,6 +1371,9 @@ InitBuiltinHeliSpecs(void)
 		rcgob->bIsRcHeli = true;
 		rcgob->bShowHud = false;
 		rcgob->fExplosionDamageScale = 0.60f;
+		rcgob->fMaxFwdPitchDeg = 19.0f;
+		rcgob->fMaxBackPitchDeg = 17.0f;
+		rcgob->fMaxRollDeg = 22.0f;
 	}
 	CHeliSpec *rcraid = FindOrAddHeliSpecByName("RCRAIDER");
 	if(rcraid && rcgob){
@@ -1391,22 +1408,26 @@ ApplyHeliSpecKeyValue(CHeliSpec *s, const char *key, const char *val)
 			s->nModelId = id;
 		return;
 	}
-	if(CGeneral::faststricmp(key, "bIsRcHeli") == 0) { s->bIsRcHeli = (atoi(val) != 0); return; }
-	if(CGeneral::faststricmp(key, "bShowHud") == 0) { s->bShowHud = (atoi(val) != 0); return; }
-	if(CGeneral::faststricmp(key, "fExplosionDamageScale") == 0) { s->fExplosionDamageScale = (float)atof(val); return; }
-	if(CGeneral::faststricmp(key, "bHasGun") == 0) { s->bHasGun = (atoi(val) != 0); return; }
+	float fVal = (float)atof(val);
+	bool bVal = (atoi(val) != 0 || CGeneral::faststricmp(val, "true") == 0 || CGeneral::faststricmp(val, "yes") == 0);
+
+	if(CGeneral::faststricmp(key, "bIsRcHeli") == 0) { s->bIsRcHeli = bVal; return; }
+	if(CGeneral::faststricmp(key, "bShowHud") == 0) { s->bShowHud = bVal; return; }
+	if(CGeneral::faststricmp(key, "fExplosionDamageScale") == 0) { s->fExplosionDamageScale = fVal; return; }
+	if(CGeneral::faststricmp(key, "bHasGun") == 0) { s->bHasGun = bVal; return; }
 	if(CGeneral::faststricmp(key, "nGunFireIntervalMs") == 0) { s->nGunFireIntervalMs = (uint32)Max(10, atoi(val)); return; }
-	if(CGeneral::faststricmp(key, "nGunWeaponType") == 0) { s->nGunWeaponType = atoi(val); return; }
-	if(CGeneral::faststricmp(key, "fGunRange") == 0) { s->fGunRange = (float)atof(val); return; }
-	if(CGeneral::faststricmp(key, "fGunDamage") == 0) { s->fGunDamage = (float)atof(val); return; }
-	if(CGeneral::faststricmp(key, "fGunSpread") == 0) { s->fGunSpread = (float)atof(val); return; }
+	if(CGeneral::faststricmp(key, "nGunWeaponType") == 0) { s->nGunWeaponType = Clamp(atoi(val), (int)WEAPONTYPE_UNARMED, (int)WEAPONTYPE_TOTALWEAPONS - 1); return; }
+	if(CGeneral::faststricmp(key, "fGunRange") == 0) { s->fGunRange = fVal; return; }
+	if(CGeneral::faststricmp(key, "fGunDamage") == 0) { s->fGunDamage = fVal; return; }
+	if(CGeneral::faststricmp(key, "fGunSpread") == 0) { s->fGunSpread = fVal; return; }
 	if(CGeneral::faststricmp(key, "nGunMaxAmmo") == 0) { s->nGunMaxAmmo = Max(1, atoi(val)); return; }
-	if(CGeneral::faststricmp(key, "nGunReloadMs") == 0) { s->nGunReloadMs = (uint32)Max(250, atoi(val)); return; }
-	if(CGeneral::faststricmp(key, "bGunAutoAim") == 0) { s->bGunAutoAim = (atoi(val) != 0); return; }
-	if(CGeneral::faststricmp(key, "bGunExplosiveVfx") == 0) { s->bGunExplosiveVfx = (atoi(val) != 0); return; }
-	if(CGeneral::faststricmp(key, "fGunOffsetX") == 0) { s->vecGunOffset.x = (float)atof(val); return; }
-	if(CGeneral::faststricmp(key, "fGunOffsetY") == 0) { s->vecGunOffset.y = (float)atof(val); return; }
-	if(CGeneral::faststricmp(key, "fGunOffsetZ") == 0) { s->vecGunOffset.z = (float)atof(val); return; }
+	if(CGeneral::faststricmp(key, "nGunReloadMs") == 0) { s->nGunReloadMs = (uint32)Max(500, atoi(val)); return; }
+	if(CGeneral::faststricmp(key, "bGunAutoAim") == 0) { s->bGunAutoAim = bVal; return; }
+	if(CGeneral::faststricmp(key, "fGunAutoAimDeg") == 0) { s->fGunAutoAimDeg = fVal; return; }
+	if(CGeneral::faststricmp(key, "bGunExplosiveVfx") == 0) { s->bGunExplosiveVfx = bVal; return; }
+	if(CGeneral::faststricmp(key, "fGunOffsetX") == 0) { s->vecGunOffset.x = fVal; return; }
+	if(CGeneral::faststricmp(key, "fGunOffsetY") == 0) { s->vecGunOffset.y = fVal; return; }
+	if(CGeneral::faststricmp(key, "fGunOffsetZ") == 0) { s->vecGunOffset.z = fVal; return; }
 	if(CGeneral::faststricmp(key, "szGunLoopAudioWav") == 0) {
 		strncpy(s->szGunLoopAudioWav, val, sizeof(s->szGunLoopAudioWav) - 1);
 		s->szGunLoopAudioWav[sizeof(s->szGunLoopAudioWav) - 1] = '\0';
@@ -1417,16 +1438,47 @@ ApplyHeliSpecKeyValue(CHeliSpec *s, const char *key, const char *val)
 		s->szGunEndAudioWav[sizeof(s->szGunEndAudioWav) - 1] = '\0';
 		return;
 	}
-	if(CGeneral::faststricmp(key, "bHasRockets") == 0) { s->bHasRockets = (atoi(val) != 0); return; }
+	if(CGeneral::faststricmp(key, "bHasRockets") == 0) { s->bHasRockets = bVal; return; }
 	if(CGeneral::faststricmp(key, "nRocketCapacity") == 0) { s->nRocketCapacity = Max(1, atoi(val)); return; }
 	if(CGeneral::faststricmp(key, "nRocketIntervalMs") == 0) { s->nRocketIntervalMs = (uint32)Max(25, atoi(val)); return; }
-	if(CGeneral::faststricmp(key, "nRocketReloadMs") == 0) { s->nRocketReloadMs = (uint32)Max(250, atoi(val)); return; }
-	if(CGeneral::faststricmp(key, "fRocketSpeed") == 0) { s->fRocketSpeed = (float)atof(val); return; }
-	if(CGeneral::faststricmp(key, "fRocketAccel") == 0) { s->fRocketAccel = (float)atof(val); return; }
-	if(CGeneral::faststricmp(key, "fRocketSpread") == 0) { s->fRocketSpread = (float)atof(val); return; }
-	if(CGeneral::faststricmp(key, "fRocketPodX") == 0) { s->vecRocketPodOffset.x = (float)atof(val); return; }
-	if(CGeneral::faststricmp(key, "fRocketPodY") == 0) { s->vecRocketPodOffset.y = (float)atof(val); return; }
-	if(CGeneral::faststricmp(key, "fRocketPodZ") == 0) { s->vecRocketPodOffset.z = (float)atof(val); return; }
+	if(CGeneral::faststricmp(key, "nRocketReloadMs") == 0) { s->nRocketReloadMs = (uint32)Max(500, atoi(val)); return; }
+	if(CGeneral::faststricmp(key, "fRocketSpeed") == 0) { s->fRocketSpeed = fVal; return; }
+	if(CGeneral::faststricmp(key, "fRocketAccel") == 0) { s->fRocketAccel = fVal; return; }
+	if(CGeneral::faststricmp(key, "fRocketSpread") == 0) { s->fRocketSpread = fVal; return; }
+	if(CGeneral::faststricmp(key, "fRocketPodX") == 0) { s->vecRocketPodOffset.x = fVal; return; }
+	if(CGeneral::faststricmp(key, "fRocketPodY") == 0) { s->vecRocketPodOffset.y = fVal; return; }
+	if(CGeneral::faststricmp(key, "fRocketPodZ") == 0) { s->vecRocketPodOffset.z = fVal; return; }
+	if(CGeneral::faststricmp(key, "fMaxFwdPitchDeg") == 0) { s->fMaxFwdPitchDeg = fVal; return; }
+	if(CGeneral::faststricmp(key, "fMaxBackPitchDeg") == 0) { s->fMaxBackPitchDeg = fVal; return; }
+	if(CGeneral::faststricmp(key, "fMaxRollDeg") == 0) { s->fMaxRollDeg = fVal; return; }
+}
+
+static void
+SanitizeHeliSpec(CHeliSpec *s)
+{
+	auto finiteClamp = [](float v, float mn, float mx, float fb) {
+		if(!(v == v && v > -1e9f && v < 1e9f))
+			return fb;
+		return Clamp(v, mn, mx);
+	};
+	s->nGunWeaponType       = Clamp(s->nGunWeaponType, (int32)WEAPONTYPE_UNARMED, (int32)WEAPONTYPE_TOTALWEAPONS - 1);
+	s->nGunFireIntervalMs   = Max(10u, s->nGunFireIntervalMs);
+	s->nGunMaxAmmo          = Max(1, s->nGunMaxAmmo);
+	s->nGunReloadMs         = Max(500u, s->nGunReloadMs);
+	s->nRocketCapacity      = Max(1, s->nRocketCapacity);
+	s->nRocketIntervalMs    = Max(25u, s->nRocketIntervalMs);
+	s->nRocketReloadMs      = Max(500u, s->nRocketReloadMs);
+	s->fExplosionDamageScale = finiteClamp(s->fExplosionDamageScale, 0.05f, 5.0f, 0.85f);
+	s->fGunRange            = finiteClamp(s->fGunRange, 20.0f, 800.0f, 170.0f);
+	s->fGunDamage           = finiteClamp(s->fGunDamage, 1.0f, 1000.0f, 48.0f);
+	s->fGunSpread           = finiteClamp(s->fGunSpread, 0.0f, 0.25f, 0.0085f);
+	s->fGunAutoAimDeg       = finiteClamp(s->fGunAutoAimDeg, 4.0f, 45.0f, 18.0f);
+	s->fRocketSpeed         = finiteClamp(s->fRocketSpeed, 0.5f, 8.0f, 2.75f);
+	s->fRocketAccel         = finiteClamp(s->fRocketAccel, 0.01f, 2.0f, 0.30f);
+	s->fRocketSpread        = finiteClamp(s->fRocketSpread, 0.0f, 0.25f, 0.0080f);
+	s->fMaxFwdPitchDeg      = finiteClamp(s->fMaxFwdPitchDeg, 10.0f, 45.0f, 24.0f);
+	s->fMaxBackPitchDeg     = finiteClamp(s->fMaxBackPitchDeg, 10.0f, 40.0f, 24.0f);
+	s->fMaxRollDeg          = finiteClamp(s->fMaxRollDeg, 12.0f, 50.0f, 34.0f);
 }
 
 static void
@@ -1435,11 +1487,20 @@ RebuildHeliSpecLookupTable(void)
 	for(int32 i = 0; i < MODELINFOSIZE; i++)
 		s_aHeliSpecIdxByModel[i] = -1;
 	for(int32 i = 0; i < s_nNumHeliSpecs; i++){
+		SanitizeHeliSpec(&s_aHeliSpecs[i]);
 		if(s_aHeliSpecs[i].nModelId < 0)
 			s_aHeliSpecs[i].nModelId = ResolveHeliModelIdByName(s_aHeliSpecs[i].szName);
 		int16 mid = s_aHeliSpecs[i].nModelId;
-		if(mid >= 0 && mid < MODELINFOSIZE)
-			s_aHeliSpecIdxByModel[mid] = (int16)i;
+		if(mid >= 0 && mid < MODELINFOSIZE){
+			CBaseModelInfo *mi = CModelInfo::GetModelInfo(mid);
+			if(mi && mi->GetModelType() == MITYPE_VEHICLE){
+				int32 vtype = ((CVehicleModelInfo*)mi)->m_vehicleType;
+				if(vtype == VEHICLE_TYPE_HELI ||
+				   (vtype == VEHICLE_TYPE_CAR &&
+				    (mod_HandlingManager.GetHandlingData((tVehicleType)((CVehicleModelInfo*)mi)->m_handlingId)->Flags & HANDLING_IS_HELI)))
+					s_aHeliSpecIdxByModel[mid] = (int16)i;
+			}
+		}
 	}
 }
 
@@ -1475,6 +1536,8 @@ CVehicle::ReloadHeliSpecs(void)
 				*close = '\0';
 				char *sec = TrimHeliSpecWhitespace(line + 1);
 				pCurSpec = FindOrAddHeliSpecByName(sec);
+			}else{
+				pCurSpec = nil;
 			}
 			continue;
 		}
@@ -1827,6 +1890,11 @@ struct CHeliRuntimeSlot
 	bool bRocketReloading;
 	bool bRocketAlternate;
 	uint32 nLastAccessFrame;
+	uint32 nAutoTargetCacheFrame;
+	bool bAutoTargetCacheHit;
+	CVector vecAutoTargetCacheMuzzle;
+	CVector vecAutoTargetCachePos;
+	CEntity *pAutoTargetCacheEnt;
 };
 static CHeliRuntimeSlot s_aHeliRuntimeSlots[MAX_HELI_RUNTIME_SLOTS];
 
@@ -1843,12 +1911,25 @@ SetHeliSlotVehicle(CHeliRuntimeSlot &slot, CVehicle *pVeh)
 }
 
 static void
+SetHeliSlotAutoTarget(CHeliRuntimeSlot &slot, CEntity *pEnt)
+{
+	if(slot.pAutoTargetCacheEnt != pEnt){
+		if(slot.pAutoTargetCacheEnt)
+			slot.pAutoTargetCacheEnt->CleanUpOldReference(&slot.pAutoTargetCacheEnt);
+		slot.pAutoTargetCacheEnt = pEnt;
+		if(slot.pAutoTargetCacheEnt)
+			slot.pAutoTargetCacheEnt->RegisterReference(&slot.pAutoTargetCacheEnt);
+	}
+}
+
+static void
 ClearHeliRuntimeSlot(CVehicle *pVeh)
 {
 	if(!pVeh)
 		return;
 	for(int32 i = 0; i < MAX_HELI_RUNTIME_SLOTS; i++){
 		if(s_aHeliRuntimeSlots[i].pVeh == pVeh){
+			SetHeliSlotAutoTarget(s_aHeliRuntimeSlots[i], nil);
 			SetHeliSlotVehicle(s_aHeliRuntimeSlots[i], nil);
 			memset(&s_aHeliRuntimeSlots[i], 0, sizeof(s_aHeliRuntimeSlots[i]));
 		}
@@ -1886,6 +1967,7 @@ GetOrAllocHeliRuntimeSlot(CVehicle *pVeh, const CHeliSpec *pSpec)
 			oldestIdx = i;
 	}
 	int32 targetIdx = (freeIdx >= 0) ? freeIdx : oldestIdx;
+	SetHeliSlotAutoTarget(s_aHeliRuntimeSlots[targetIdx], nil);
 	SetHeliSlotVehicle(s_aHeliRuntimeSlots[targetIdx], nil);
 	memset(&s_aHeliRuntimeSlots[targetIdx], 0, sizeof(CHeliRuntimeSlot));
 	SetHeliSlotVehicle(s_aHeliRuntimeSlots[targetIdx], pVeh);
@@ -1897,8 +1979,10 @@ GetOrAllocHeliRuntimeSlot(CVehicle *pVeh, const CHeliSpec *pSpec)
 void
 CVehicle::ResetCombatHeliState(void)
 {
-	for(int32 i = 0; i < MAX_HELI_RUNTIME_SLOTS; i++)
+	for(int32 i = 0; i < MAX_HELI_RUNTIME_SLOTS; i++){
+		SetHeliSlotAutoTarget(s_aHeliRuntimeSlots[i], nil);
 		SetHeliSlotVehicle(s_aHeliRuntimeSlots[i], nil);
+	}
 	memset(s_aHeliRuntimeSlots, 0, sizeof(s_aHeliRuntimeSlots));
 }
 
@@ -1916,16 +2000,28 @@ TraceHeliBallisticRay(const CVehicle *pIgnoreVeh, const CVector &rayOrigin, cons
 	float bestDist = bHit ? (colPoint.point - rayOrigin).Magnitude() : maxRange;
 	outHitWorld = bHit ? colPoint.point : rayEnd;
 
-	float seaLevel = 0.0f;
-	if(rayDir.z < -0.005f && CWaterLevel::GetOpenSeaLevelNoWaves(rayOrigin.x, rayOrigin.y, rayOrigin.z, &seaLevel)){
-		float tSea = (seaLevel - rayOrigin.z) / rayDir.z;
-		if(tSea > 1.0f && tSea < bestDist){
-			CVector seaPt = rayOrigin + rayDir * tSea;
-			float seaAtHit = 0.0f;
-			if(CWaterLevel::GetOpenSeaLevelNoWaves(seaPt.x, seaPt.y, seaPt.z, &seaAtHit)){
-				seaPt.z = seaAtHit;
-				outHitWorld = seaPt;
-				return true;
+	float baseSeaZ = 0.0f;
+#ifdef EXTENDED_AIRSPACE
+	baseSeaZ = CWaterLevel::GetOpenSeaBaseZ();
+#endif
+	if(rayDir.z < -0.005f && rayOrigin.z > baseSeaZ + 0.2f){
+		float tEst = (baseSeaZ - rayOrigin.z) / rayDir.z;
+		if(tEst > 1.0f && tEst < bestDist){
+			CVector probePt = rayOrigin + rayDir * tEst;
+			float seaZ = baseSeaZ;
+			bool bSea = CWaterLevel::GetWaterLevelNoWaves(probePt.x, probePt.y, probePt.z, &seaZ);
+#ifdef EXTENDED_AIRSPACE
+			if(!bSea)
+				bSea = CWaterLevel::GetOpenSeaLevelNoWaves(probePt.x, probePt.y, probePt.z, &seaZ);
+#endif
+			if(bSea){
+				float tSea = (seaZ - rayOrigin.z) / rayDir.z;
+				if(tSea > 1.0f && tSea < bestDist){
+					CVector seaPt = rayOrigin + rayDir * tSea;
+					seaPt.z = seaZ;
+					outHitWorld = seaPt;
+					return true;
+				}
 			}
 		}
 	}
@@ -1941,7 +2037,124 @@ CVehicle::ComputeCombatHeliRocketCCIP(const CVehicle *pHeli, const CHeliSpec *pS
 	CVector podCenter = veh->GetMatrix() * CVector(0.0f, pSpec->vecRocketPodOffset.y, pSpec->vecRocketPodOffset.z);
 	CVector fwd = veh->GetForward();
 	fwd.Normalise();
-	TraceHeliBallisticRay(pHeli, podCenter, fwd, 420.0f, outImpactWorld);
+	return TraceHeliBallisticRay(pHeli, podCenter, fwd, 420.0f, outImpactWorld);
+}
+
+bool
+CVehicle::ComputeCombatHeliGunAutoTarget(const CVehicle *pHeli, const CHeliSpec *pSpec,
+	const CVector &muzzlePos, CVector &outTargetPos, CEntity **pOutEntity)
+{
+	if(!pHeli || !pSpec || !pSpec->bHasGun || !pSpec->bGunAutoAim)
+		return false;
+
+	uint32 curFrame = CTimer::GetFrameCounter();
+	CHeliRuntimeSlot *cacheSlot = FindHeliRuntimeSlot(pHeli);
+	if(cacheSlot && cacheSlot->nAutoTargetCacheFrame == curFrame &&
+	   (muzzlePos - cacheSlot->vecAutoTargetCacheMuzzle).MagnitudeSqr() < 0.01f){
+		if(!cacheSlot->bAutoTargetCacheHit)
+			return false;
+		if(cacheSlot->pAutoTargetCacheEnt && IsEntityPointerValid(cacheSlot->pAutoTargetCacheEnt)){
+			outTargetPos = cacheSlot->vecAutoTargetCachePos;
+			if(pOutEntity)
+				*pOutEntity = cacheSlot->pAutoTargetCacheEnt;
+			return true;
+		}
+	}
+
+	float maxRange = Clamp(pSpec->fGunRange, 30.0f, 600.0f);
+	float maxRangeSq = SQR(maxRange);
+	float cosMaxCone = Cos(DEGTORAD(Clamp(pSpec->fGunAutoAimDeg, 4.0f, 45.0f)));
+
+	CVehicle *self = (CVehicle*)pHeli;
+	CVector fwd = self->GetForward();
+	fwd.Normalise();
+	CPed *playerPed = FindPlayerPed();
+
+	CEntity *bestEnt = nil;
+	CVector bestPos(0.0f, 0.0f, 0.0f);
+	float bestScore = 1e9f;
+
+	auto evalCandidate = [&](CEntity *cand, const CVector &candPos, int32 priorityTier) {
+		CVector to = candPos - muzzlePos;
+		float dSq = to.MagnitudeSqr();
+		if(dSq < SQR(6.0f) || dSq > maxRangeSq)
+			return;
+		float d = Sqrt(dSq);
+		float dot = DotProduct(fwd, to * (1.0f / d));
+		if(dot < cosMaxCone)
+			return;
+		// Lower score wins: tier weight dominates so cops/vehicles beat random pedestrians
+		float score = (float)priorityTier * 1.5f + (1.0f - dot) * 4.0f + (d / maxRange) * 0.35f;
+		if(score >= bestScore)
+			return;
+		CWorld::pIgnoreEntity = self;
+		bool bLos = CWorld::GetIsLineOfSightClear(muzzlePos, candPos, true, false, false, false, false, true, false);
+		CWorld::pIgnoreEntity = nil;
+		if(!bLos)
+			return;
+		bestScore = score;
+		bestEnt = cand;
+		bestPos = candPos;
+	};
+
+	auto isHostilePed = [&](const CPed *ped) -> bool {
+		return ped && (ped->m_nPedType == PEDTYPE_COP ||
+		               ped->m_pSeekTarget == playerPed || ped->m_pSeekTarget == self);
+	};
+
+	// 1. Vehicles (police cars, boats, CHeli, real/managed enemy aircraft, traffic)
+	int32 vehPoolSize = CPools::GetVehiclePool()->GetSize();
+	for(int32 i = 0; i < vehPoolSize; i++){
+		CVehicle *v = CPools::GetVehiclePool()->GetSlot(i);
+		if(!v || v == self || !v->bIsVisible || !v->m_rwObject)
+			continue;
+		if(v->GetStatus() == STATUS_WRECKED || v->m_fHealth <= 0.0f)
+			continue;
+		int32 tier = 2; // neutral vehicle
+		if(v->IsHeli()){
+			CHeli *h = (CHeli*)v;
+			if(h->m_heliStatus == 2 || h->m_heliStatus == 3) // FLY_AWAY / SHOT_DOWN
+				continue;
+			tier = 0; // hostile police/scripted heli
+		}else if(v->bIsLawEnforcer || v->GetModelIndex() == MI_PREDATOR ||
+		         v->GetModelIndex() == MI_RHINO || v->GetModelIndex() == MI_BARRACKS){
+			tier = 0; // hostile law enforcement / military vehicle
+		}
+#ifdef AIR_UNIT_MANAGER
+		else if(CAirUnitMgr::IsManagedVehicle(v)){
+			tier = 0; // hostile airborne unit
+		}
+#endif
+		else if((v->IsRealHeli() || v->IsRealPlane()) && v->pDriver && !v->pDriver->IsPlayer() &&
+		        isHostilePed(v->pDriver)){
+			tier = 0; // hostile piloted aircraft
+		}
+		evalCandidate(v, v->GetPosition(), tier);
+	}
+
+	// 2. Peds (cops & hostile shooters prioritized over civilians)
+	int32 pedPoolSize = CPools::GetPedPool()->GetSize();
+	for(int32 i = 0; i < pedPoolSize; i++){
+		CPed *p = CPools::GetPedPool()->GetSlot(i);
+		if(!p || p == playerPed || p->DyingOrDead() || p->bInVehicle || p->m_attachedTo == self)
+			continue;
+		int32 tier = isHostilePed(p) ? 1 : 3;
+		evalCandidate(p, p->GetPosition() + CVector(0.0f, 0.0f, 0.25f), tier);
+	}
+
+	if(cacheSlot){
+		cacheSlot->nAutoTargetCacheFrame = curFrame;
+		cacheSlot->vecAutoTargetCacheMuzzle = muzzlePos;
+		cacheSlot->bAutoTargetCacheHit = (bestEnt != nil);
+		cacheSlot->vecAutoTargetCachePos = bestPos;
+		SetHeliSlotAutoTarget(*cacheSlot, bestEnt);
+	}
+
+	if(!bestEnt)
+		return false;
+	outTargetPos = bestPos;
+	if(pOutEntity)
+		*pOutEntity = bestEnt;
 	return true;
 }
 
@@ -1950,25 +2163,26 @@ CVehicle::GetHeliRocketHudStatus(const CVehicle *pHeli, int32 maxRockets, uint32
 	int32 *pOutLeft, bool *pOutReloading, float *pOutReloadProg)
 {
 	int32 cap = Max(1, maxRockets);
-	uint32 relMs = Max(250u, reloadMs);
+	uint32 relMs = Max(500u, reloadMs);
 	int32 left = cap;
 	bool reloading = false;
 	float prog = 1.0f;
 
-	CHeliRuntimeSlot *slot = FindHeliRuntimeSlot(pHeli);
+	const CHeliRuntimeSlot *slot = FindHeliRuntimeSlot(pHeli);
 	if(slot){
 		uint32 nowMs = CTimer::GetTimeInMilliseconds();
+		left = Clamp(slot->nRocketsLeft, 0, cap);
 		if(slot->bRocketReloading){
-			uint32 elapsed = (nowMs >= slot->nRocketReloadStartMs) ? (nowMs - slot->nRocketReloadStartMs) : relMs;
+			uint32 elapsed = nowMs - slot->nRocketReloadStartMs;
 			if(elapsed >= relMs){
-				slot->bRocketReloading = false;
-				slot->nRocketsLeft = cap;
+				left = cap;
+				reloading = false;
+				prog = 1.0f;
 			}else{
 				reloading = true;
 				prog = Clamp((float)elapsed / (float)relMs, 0.0f, 1.0f);
 			}
 		}
-		left = Clamp(slot->nRocketsLeft, 0, cap);
 	}
 	if(pOutLeft) *pOutLeft = left;
 	if(pOutReloading) *pOutReloading = reloading;
@@ -1980,25 +2194,52 @@ CVehicle::ProcessCombatHeliWeapons(const CHeliSpec *pSpec)
 {
 	if(!pSpec || pSpec->bIsRcHeli)
 		return;
-	if(GetStatus() != STATUS_PLAYER)
-		return;
 	CPad *pad = CPad::GetPad(0);
-	if(!pad || pad->ArePlayerControlsDisabled())
+	if(GetStatus() != STATUS_PLAYER || !pad || pad->ArePlayerControlsDisabled()){
+		if(pSpec->bHasGun)
+			CFighterVulcanTracers::SetFiringActive(this, false);
 		return;
+	}
 
 	CHeliRuntimeSlot *slot = GetOrAllocHeliRuntimeSlot(this, pSpec);
 	if(!slot)
 		return;
 	uint32 nowMs = CTimer::GetTimeInMilliseconds();
 
-	// 1) LMB / LCtrl: 30mm M230 / MG with vanilla DoDriveByAutoAiming + 30mm tracers/VFX/audio
+	// C key or Mouse X2 manual tactical reload for both 30mm cannon and rocket pods (avoids 'R' radio station conflict)
+	if(pad->GetCharJustDown('C') || pad->GetMouseX2JustDown()){
+		bool triggered = false;
+		if(pSpec->bHasGun && CFighterVulcanTracers::TriggerManualReload(this, pSpec->nGunMaxAmmo, pSpec->nGunReloadMs))
+			triggered = true;
+		if(pSpec->bHasRockets && !slot->bRocketReloading){
+			int32 cap = Max(1, pSpec->nRocketCapacity);
+			if(slot->nRocketsLeft < cap){
+				slot->bRocketReloading = true;
+				slot->nRocketReloadStartMs = nowMs;
+				slot->nRocketsLeft = 0;
+				triggered = true;
+			}
+		}
+		if(triggered)
+			DMAudio.PlayFrontEndSound(SOUND_FRONTEND_HIGHLIGHT_OPTION, 0);
+	}
+
+	// 1) LMB / LCtrl: 30mm M230 / MG with smart auto-tracking + 30mm tracers/VFX/audio
 	if(pSpec->bHasGun){
 		bool wantGun = (pad->GetCarGunFired() != 0);
-		bool firedThisTick = false;
-		if(wantGun && (nowMs < slot->nLastGunMs || (nowMs - slot->nLastGunMs) >= pSpec->nGunFireIntervalMs)){
-			if(CFighterVulcanTracers::SyncAndConsumeRound(this, pSpec->nGunMaxAmmo, pSpec->nGunReloadMs, true)){
-				slot->nLastGunMs = nowMs;
-				firedThisTick = true;
+		uint32 fireInt = Max(10u, pSpec->nGunFireIntervalMs);
+		bool firedAny = false;
+		if(wantGun){
+			uint32 elapsedGun = nowMs - slot->nLastGunMs;
+			if(elapsedGun >= fireInt * 4u)
+				slot->nLastGunMs = nowMs - fireInt;
+			int32 roundsThisStep = 0;
+			while(roundsThisStep < 4 && (uint32)(nowMs - slot->nLastGunMs) >= fireInt){
+				if(!CFighterVulcanTracers::SyncAndConsumeRound(this, pSpec->nGunMaxAmmo, pSpec->nGunReloadMs, true))
+					break;
+				slot->nLastGunMs += fireInt;
+				roundsThisStep++;
+				firedAny = true;
 				CWeapon gun((eWeaponType)pSpec->nGunWeaponType, 5000);
 				CVector source = GetMatrix() * pSpec->vecGunOffset + m_vecMoveSpeed * CTimer::GetTimeStep();
 				gun.FireInstantHit(this, &source);
@@ -2010,7 +2251,7 @@ CVehicle::ProcessCombatHeliWeapons(const CHeliSpec *pSpec)
 					DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 2.0f);
 			}
 		}
-		if(!firedThisTick)
+		if(!firedAny)
 			CFighterVulcanTracers::SyncAndConsumeRound(this, pSpec->nGunMaxAmmo, pSpec->nGunReloadMs, false);
 
 		int32 roundsLeft = 0;
@@ -2019,21 +2260,22 @@ CVehicle::ProcessCombatHeliWeapons(const CHeliSpec *pSpec)
 		CFighterVulcanTracers::SetFiringActive(this, wantGun && !isReloading && roundsLeft > 0);
 	}
 
-	// 2) Space / Handbrake: 20-round fast alternating L/R unguided rockets along nose axis
+	// 2) Handbrake (default Space): 20-round fast alternating L/R unguided rockets along nose axis
 	if(pSpec->bHasRockets){
 		int32 cap = Max(1, pSpec->nRocketCapacity);
-		uint32 relMs = Max(250u, pSpec->nRocketReloadMs);
+		uint32 relMs = Max(500u, pSpec->nRocketReloadMs);
 		if(slot->bRocketReloading){
-			if(nowMs < slot->nRocketReloadStartMs || (nowMs - slot->nRocketReloadStartMs) >= relMs){
+			if((uint32)(nowMs - slot->nRocketReloadStartMs) >= relMs){
 				slot->bRocketReloading = false;
 				slot->nRocketsLeft = cap;
 			}
 		}
 		slot->nRocketsLeft = Clamp(slot->nRocketsLeft, 0, cap);
 
-		bool wantRocket = pad->GetChar(' ') || (pad->GetHandBrake() != 0);
+		bool wantRocket = (pad->GetHandBrake() != 0);
 		if(wantRocket && !slot->bRocketReloading && slot->nRocketsLeft > 0){
-			if(nowMs < slot->nLastRocketMs || (nowMs - slot->nLastRocketMs) >= pSpec->nRocketIntervalMs){
+			uint32 rktInt = Max(25u, pSpec->nRocketIntervalMs);
+			if((uint32)(nowMs - slot->nLastRocketMs) >= rktInt){
 				slot->nLastRocketMs = nowMs;
 				slot->nRocketsLeft--;
 				if(slot->nRocketsLeft <= 0){
@@ -2064,6 +2306,7 @@ CVehicle::ProcessCombatHeliWeapons(const CHeliSpec *pSpec)
 				}
 
 				float fwdSpeed = Max(0.0f, DotProduct(m_vecMoveSpeed, GetForward()));
+#ifdef FIGHTER_MISSILES
 #ifdef ACE_COMBAT_MISSILE_FCS
 				CFighterMissiles::Spawn(pRocketAtomic, launchMat, launchDir, fwdSpeed, this, pDriver, nil,
 					pSpec->fRocketSpeed, 0.0f, 0.0f, pSpec->fRocketAccel, atomicModelId, true);
@@ -2071,6 +2314,8 @@ CVehicle::ProcessCombatHeliWeapons(const CHeliSpec *pSpec)
 				CFighterMissiles::Spawn(pRocketAtomic, launchMat, launchDir, fwdSpeed, this, pDriver,
 					pSpec->fRocketSpeed, 0.0f, 0.0f, pSpec->fRocketAccel, atomicModelId, true);
 #endif
+#endif
+				CStats::RoundsFiredByPlayer++;
 				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 1.0f);
 			}
 		}
@@ -2080,6 +2325,9 @@ CVehicle::ProcessCombatHeliWeapons(const CHeliSpec *pSpec)
 
 #ifdef GTA_REPLAY
 static int32 s_aAceReplayVehRefs[MAX_ACE_RUNTIME_SLOTS];
+#ifdef COMBAT_HELI_OVERHAUL
+static int32 s_aHeliReplayVehRefs[MAX_HELI_RUNTIME_SLOTS];
+#endif
 static bool s_bAceReplayBackupValid = false;
 
 void
@@ -2093,6 +2341,15 @@ CVehicle::SaveAceRuntimeForReplay(void)
 			ref = CPools::GetVehicleRef(pVeh);
 		s_aAceReplayVehRefs[i] = ref;
 	}
+#ifdef COMBAT_HELI_OVERHAUL
+	for(int32 i = 0; i < MAX_HELI_RUNTIME_SLOTS; i++){
+		int32 ref = -1;
+		CVehicle *pVeh = s_aHeliRuntimeSlots[i].pVeh;
+		if(pVeh && pPool && pPool->GetJustIndex_NoFreeAssert(pVeh) >= 0)
+			ref = CPools::GetVehicleRef(pVeh);
+		s_aHeliReplayVehRefs[i] = ref;
+	}
+#endif
 	s_bAceReplayBackupValid = true;
 }
 
@@ -2113,6 +2370,21 @@ CVehicle::RestoreAceRuntimeAfterReplay(void)
 			s_aAceRuntimeSlots[i].pVeh = nil;
 		}
 	}
+#ifdef COMBAT_HELI_OVERHAUL
+	for(int32 i = 0; i < MAX_HELI_RUNTIME_SLOTS; i++){
+		SetHeliSlotAutoTarget(s_aHeliRuntimeSlots[i], nil);
+		s_aHeliRuntimeSlots[i].nAutoTargetCacheFrame = 0;
+		int32 ref = s_aHeliReplayVehRefs[i];
+		CVehicle *pVeh = (ref >= 0 && CPools::GetVehiclePool()) ? CPools::GetVehicle(ref) : nil;
+		if(pVeh && IsVehiclePointerValid(pVeh)){
+			pVeh->CleanUpOldReference((CEntity**)&s_aHeliRuntimeSlots[i].pVeh);
+			s_aHeliRuntimeSlots[i].pVeh = pVeh;
+			pVeh->RegisterReference((CEntity**)&s_aHeliRuntimeSlots[i].pVeh);
+		}else{
+			s_aHeliRuntimeSlots[i].pVeh = nil;
+		}
+	}
+#endif
 }
 #endif
 
@@ -2710,7 +2982,10 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 
 		bool bRealHeliFlight = IsRealHeli();
 		bool bRcHeli = (flightModel == FLIGHT_MODEL_RCHELI);
-		float dt = Clamp(CTimer::GetTimeStep(), 0.05f, 3.0f);
+		float rawDt = CTimer::GetTimeStep();
+		if (rawDt <= 0.0f)
+			break;
+		float dt = Min(rawDt, 3.0f);
 
 		float fThrustIn = (CPad::GetPad(0)->GetAccelerate() - CPad::GetPad(0)->GetBrake()) / 255.0f;
 		float fRoll, fPitch, fYaw;
@@ -2740,12 +3015,17 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		bool bHornHeld = (CPad::GetPad(0)->GetHorn() != 0);
 		bool bHasCyclicInput = !bHornHeld && (Abs(fPitch) > 0.05f || Abs(fRoll) > 0.05f);
 
-		// RC grounded idle guard: stay parked calmly until throttle/cyclic input
-		if (bRealHeliFlight && bRcHeli && IsCar()) {
+		// Grounded idle guard for ALL real helis: settle firmly on roof/pad/water when collective & cyclic released
+		if (bRealHeliFlight && IsCar()) {
 			CAutomobile *pAuto = (CAutomobile*)this;
-			if ((pAuto->m_nWheelsOnGround >= 2 || bIsInWater) && fThrustIn <= 0.02f && !bHasCyclicInput && Abs(fYaw) < 0.05f) {
-				m_vecMoveSpeed.x *= Pow(0.85f, dt);
-				m_vecMoveSpeed.y *= Pow(0.85f, dt);
+			bool bGrounded = bRcHeli
+				? (pAuto->m_nWheelsOnGround >= 2 || bIsInWater)
+				: (pAuto->m_nWheelsOnGround >= 3 || (GetModelIndex() == MI_SEASPAR && pAuto->bTouchingWater));
+			if (bGrounded && fThrustIn <= 0.02f && !bHasCyclicInput && Abs(fYaw) < 0.05f) {
+				m_vecMoveSpeed.x *= Pow(0.84f, dt);
+				m_vecMoveSpeed.y *= Pow(0.84f, dt);
+				if (m_vecMoveSpeed.z > 0.0f)
+					m_vecMoveSpeed.z *= Pow(0.75f, dt);
 				m_vecTurnSpeed *= Pow(0.80f, dt);
 				break;
 			}
@@ -2810,9 +3090,19 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 			fRoll = Clamp(flyingHandling->fRollStab * DotProduct(m_vecMoveSpeed, GetRight()), -200.0f, 1.3f);
 		} else if (bRealHeliFlight) {
 			// Soft attitude limits so helis don't over-pitch into ground or flip sideways
-			float maxFwdSin = sinf(DEGTORAD(bRcHeli ? 15.0f : 22.0f));
-			float maxBackSin = sinf(DEGTORAD(bRcHeli ? 15.0f : 24.0f));
-			float maxRollSin = sinf(DEGTORAD(bRcHeli ? 22.0f : 34.0f));
+#ifdef COMBAT_HELI_OVERHAUL
+			const CHeliSpec *pLimSpec = GetHeliSpec(this);
+			float maxFwdDeg  = pLimSpec ? Clamp(pLimSpec->fMaxFwdPitchDeg,  10.0f, 45.0f) : (bRcHeli ? 19.0f : 24.0f);
+			float maxBackDeg = pLimSpec ? Clamp(pLimSpec->fMaxBackPitchDeg, 10.0f, 40.0f) : (bRcHeli ? 17.0f : 24.0f);
+			float maxRollDeg = pLimSpec ? Clamp(pLimSpec->fMaxRollDeg,      12.0f, 50.0f) : (bRcHeli ? 22.0f : 34.0f);
+#else
+			float maxFwdDeg  = bRcHeli ? 19.0f : 24.0f;
+			float maxBackDeg = bRcHeli ? 17.0f : 24.0f;
+			float maxRollDeg = bRcHeli ? 22.0f : 34.0f;
+#endif
+			float maxFwdSin  = sinf(DEGTORAD(maxFwdDeg));
+			float maxBackSin = sinf(DEGTORAD(maxBackDeg));
+			float maxRollSin = sinf(DEGTORAD(maxRollDeg));
 			if (GetForward().z < -maxFwdSin && fPitch < 0.0f)
 				fPitch *= Clamp((GetForward().z + maxFwdSin + 0.06f) / 0.06f, 0.0f, 1.0f);
 			else if (GetForward().z > maxBackSin && fPitch > 0.0f)

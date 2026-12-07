@@ -2922,7 +2922,8 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 	m.m_bNoDrop = bUnguidedRocket;
 	SetFighterEntityRef(m.m_pOwnerVeh, pOwnerVeh);
 	SetFighterEntityRef(m.m_pOwnerPed, pOwnerPed);
-	m.m_nOwnerModelId = (atomicOwnerModelId >= 0) ? atomicOwnerModelId : pOwnerVeh->GetModelIndex();
+	m.m_nOwnerModelId = (atomicOwnerModelId >= 0 && atomicOwnerModelId < MODELINFOSIZE)
+		? atomicOwnerModelId : pOwnerVeh->GetModelIndex();
 	CBaseModelInfo *mi = CModelInfo::GetModelInfo(m.m_nOwnerModelId);
 	if(mi)
 		mi->AddRef();
@@ -4356,6 +4357,38 @@ CFighterVulcanTracers::SyncAndConsumeRound(CVehicle *pVeh, int32 maxAmmo, uint32
 		pSlot->m_bReloading = true;
 		pSlot->m_nReloadStartMs = nowMs;
 	}
+	return true;
+}
+
+bool
+CFighterVulcanTracers::TriggerManualReload(CVehicle *pVeh, int32 maxAmmo, uint32 reloadMs)
+{
+	if(!pVeh)
+		return false;
+	maxAmmo  = Max(1, maxAmmo);
+	reloadMs = Max(500u, reloadMs);
+
+	CFighterGunState *pSlot = GetOrAllocGunSlot(pVeh, maxAmmo, reloadMs);
+	if(!pSlot)
+		return false;
+
+	uint32 nowMs = CTimer::GetTimeInMilliseconds();
+	if(pSlot->m_bReloading){
+		if((uint32)(nowMs - pSlot->m_nReloadStartMs) >= reloadMs){
+			pSlot->m_bReloading = false;
+			pSlot->m_nAmmo = maxAmmo;
+		}else{
+			return false;
+		}
+	}
+	pSlot->m_nAmmo = Min(pSlot->m_nAmmo, maxAmmo);
+	if(pSlot->m_nAmmo >= maxAmmo)
+		return false;
+
+	pSlot->m_bReloading = true;
+	pSlot->m_nReloadStartMs = nowMs;
+	pSlot->m_nAmmo = 0;
+	pSlot->m_bFiringNow = false;
 	return true;
 }
 

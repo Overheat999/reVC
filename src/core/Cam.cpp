@@ -41,6 +41,8 @@ bool CCamera::bFreeCam = false;
 int nPreviousMode = -1;
 #endif
 
+static bool IsPlayerHeliCamTarget(CEntity *ent);
+
 void
 CCam::Init(void)
 {
@@ -234,7 +236,7 @@ CCam::Process(void)
 		}
 #endif
 #ifdef FREE_CAM
-		if(CCamera::bFreeCam && !CVehicle::bCheat5)
+		if(CCamera::bFreeCam && !CVehicle::bCheat5 && !IsPlayerHeliCamTarget(CamTargetEntity))
 			Process_FollowCar_SA(CameraTarget, TargetOrientation, SpeedVar, TargetSpeedVar);
 		else
 #endif
@@ -1688,16 +1690,16 @@ CCam::WorkOutCamHeight(const CVector &TargetCoors, float TargetOrientation, floa
 		CarAlpha = DEGTORAD(10.0f);
 	}else if(isHeli){
 		if(IsPlayerHeliCamTarget(CamTargetEntity)){
-			// Gentle forward-looking elevation (~5-8.5 deg max); ignore nose-up reverse pitch so backing up stays level
+			// Clear forward-looking elevation (~9.5-15 deg max); ignore nose-up reverse pitch so backing up stays level
 			float heliFwdZ = CamTargetEntity->GetForward().z;
 			float heliFwdXY = CamTargetEntity->GetForward().Magnitude2D();
 			float fwdPitchDown = (fwdSpeed > 0.0f && heliFwdZ < 0.0f) ? Min(fwdSpeed / 90.0f, 1.0f) : 0.0f;
 			float pitchMix = 0.0f;
 			if(heliFwdXY > 0.001f && heliFwdZ < 0.0f)
-				pitchMix = CGeneral::GetATanOfXY(heliFwdXY, -heliFwdZ) * fwdPitchDown * 0.16f;
-			float maxTotalAlpha = (CamTargetEntity->GetStatus() == STATUS_PLAYER_REMOTE) ? DEGTORAD(11.0f) : DEGTORAD(8.5f);
+				pitchMix = CGeneral::GetATanOfXY(heliFwdXY, -heliFwdZ) * fwdPitchDown * 0.30f;
+			float maxTotalAlpha = (CamTargetEntity->GetStatus() == STATUS_PLAYER_REMOTE) ? DEGTORAD(13.5f) : DEGTORAD(15.0f);
 			AlphaOffset = Clamp(AlphaOffset, DEGTORAD(2.0f), maxTotalAlpha);
-			CarAlpha = Clamp(DEGTORAD(5.0f) + pitchMix - AlphaOffset, 0.0f, Max(0.0f, maxTotalAlpha - AlphaOffset));
+			CarAlpha = Clamp(DEGTORAD(9.5f) + pitchMix - AlphaOffset, 0.0f, Max(0.0f, maxTotalAlpha - AlphaOffset));
 		}else{
 			CarAlpha = 0.0f;
 			float heliFwdZ = CamTargetEntity->GetForward().z;
@@ -1799,9 +1801,12 @@ CCam::RotCamIfInFrontCar(CVector &TargetCoors, float TargetOrientation)
 
 	if(m_bFixingBeta || SetBeta){
 		if(bLockedHeli){
-			float dt = Clamp(CTimer::GetTimeStep(), 0.05f, 3.0f);
-			Beta += DeltaBeta * (1.0f - Pow(0.70f, dt));
-			Beta = CGeneral::LimitRadianAngle(Beta);
+			float rawDt = CTimer::GetTimeStep();
+			if(rawDt > 0.0f){
+				float dt = Min(rawDt, 3.0f);
+				Beta += DeltaBeta * (1.0f - Pow(0.79f, dt));
+				Beta = CGeneral::LimitRadianAngle(Beta);
+			}
 			BetaSpeed = 0.0f;
 			Dist = Clamp(Dist, CA_MIN_DISTANCE, CA_MAX_DISTANCE);
 		}else{
@@ -1935,20 +1940,34 @@ CCam::Process_Cam_On_A_String(const CVector &CameraTarget, float TargetOrientati
 	TheCamera.GetArrPosForVehicleType(appearance, index);
 
 	if(appearance == VEHICLE_APPEARANCE_HELI){
-		float TargetTilt = DotProduct(Front, ((CVehicle*)CamTargetEntity)->GetSpeed(CVector(0.0f, 0.0f, 0.0f)));
-		CVector UpTarget = CamTargetEntity->GetUp();
-		UpTarget.Normalise();
-		int dir = TargetTilt < 0.0f ? -1 : 1;
-		if(m_fTilt != 0.0f)
-			TargetTilt += TiltOverShoot[index]*TargetTilt/m_fTilt * dir;
-		WellBufferMe(TargetTilt, &m_fTilt, &m_fTiltSpeed, TiltTopSpeed[index], TiltSpeedStep[index], false);
+		if(bLockedHeli){
+			// Keep horizon clean & upright during forward, strafe, and reverse flight (no inverted tilt glitch)
+			m_fTilt = 0.0f;
+			m_fTiltSpeed = 0.0f;
+			Up = CVector(0.0f, 0.0f, 1.0f);
+			Front.Normalise();
+			CVector Left = CrossProduct(Up, Front);
+			if(Left.MagnitudeSqr() > 0.0001f){
+				Left.Normalise();
+				Up = CrossProduct(Front, Left);
+				Up.Normalise();
+			}
+		}else{
+			float TargetTilt = DotProduct(Front, ((CVehicle*)CamTargetEntity)->GetSpeed(CVector(0.0f, 0.0f, 0.0f)));
+			CVector UpTarget = CamTargetEntity->GetUp();
+			UpTarget.Normalise();
+			int dir = TargetTilt < 0.0f ? -1 : 1;
+			if(m_fTilt != 0.0f)
+				TargetTilt += TiltOverShoot[index]*TargetTilt/m_fTilt * dir;
+			WellBufferMe(TargetTilt, &m_fTilt, &m_fTiltSpeed, TiltTopSpeed[index], TiltSpeedStep[index], false);
 
-		Up = CVector(0.0f, 0.0f, 1.0f) - (CVector(0.0f, 0.0f, 1.0f) - UpTarget)*m_fTilt;
-		Up.Normalise();
-		Front.Normalise();
-		CVector Left = CrossProduct(Up, Front);
-		Up = CrossProduct(Front, Left);
-		Up.Normalise();
+			Up = CVector(0.0f, 0.0f, 1.0f) - (CVector(0.0f, 0.0f, 1.0f) - UpTarget)*m_fTilt;
+			Up.Normalise();
+			Front.Normalise();
+			CVector Left = CrossProduct(Up, Front);
+			Up = CrossProduct(Front, Left);
+			Up.Normalise();
+		}
 	}else{
 		float TargetRoll;
 		if(CPad::GetPad(0)->GetDPadLeft() || CPad::GetPad(0)->GetDPadRight()){

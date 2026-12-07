@@ -628,9 +628,10 @@ bool LoadINISettings()
 
 	// Fetched in above block, but needs evaluation
 #ifdef PED_CAR_DENSITY_SLIDERS
-	CPopulation::MaxNumberOfPedsInUse = DEFAULT_MAX_NUMBER_OF_PEDS * CIniFile::PedNumberMultiplier;
-	CPopulation::MaxNumberOfPedsInUseInterior = DEFAULT_MAX_NUMBER_OF_PEDS_INTERIOR * CIniFile::PedNumberMultiplier;
-	CCarCtrl::MaxNumberOfCarsInUse = DEFAULT_MAX_NUMBER_OF_CARS * CIniFile::CarNumberMultiplier;
+	const int32 maxSafePeds = Max((int32)DEFAULT_MAX_NUMBER_OF_PEDS, (int32)(NUMPEDS - NUMVEHICLES - 24));
+	CPopulation::MaxNumberOfPedsInUse = Min((int32)(DEFAULT_MAX_NUMBER_OF_PEDS * CIniFile::PedNumberMultiplier), maxSafePeds);
+	CPopulation::MaxNumberOfPedsInUseInterior = Min((int32)(DEFAULT_MAX_NUMBER_OF_PEDS_INTERIOR * CIniFile::PedNumberMultiplier), maxSafePeds);
+	CCarCtrl::MaxNumberOfCarsInUse = Min((int32)(DEFAULT_MAX_NUMBER_OF_CARS * CIniFile::CarNumberMultiplier), (int32)(NUMVEHICLES - 24));
 #endif
 
 	return true;
@@ -1204,7 +1205,7 @@ extern bool gbRenderWorld2;
 // maybe put it back if we have more to reload 
 //		DebugMenuAddCmd("Reload", "HUD.TXD", CHud::ReloadTXD);
 #endif
-#ifdef ACE_COMBAT_FLIGHT_MODEL
+#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 		DebugMenuAddCmd("Debug", "Reload Aircraft Specs", ReloadAircraftSpecsCmd);
 #endif
 #ifdef EXTENDED_RENDER_DISTANCE

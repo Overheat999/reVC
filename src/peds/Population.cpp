@@ -31,12 +31,12 @@
 #include "WaterLevel.h"
 
 #ifdef EXTENDED_RENDER_DISTANCE
-#define MIN_CREATION_DIST		(CGame::IsInInterior() ? 40.0f : 60.0f)
-#define CREATION_RANGE			(CGame::IsInInterior() ? 10.0f : 40.0f)
-#define OFFSCREEN_CREATION_MULT	0.5f
+#define MIN_CREATION_DIST		(CGame::IsInInterior() ? 40.0f : 44.0f)
+#define CREATION_RANGE			(CGame::IsInInterior() ? 10.0f : 38.0f)
+#define OFFSCREEN_CREATION_MULT	0.65f
 #define PED_GEN_DIST_MULT		(CGame::IsInInterior() ? 1.0f : Min(TheCamera.GenerationDistMultiplier, 1.15f))
-#define PED_REMOVE_DIST			(CGame::IsInInterior() ? 51.0f : 140.0f)
-#define PED_REMOVE_DIST_SPECIAL	(CGame::IsInInterior() ? 65.0f : 155.0f)
+#define PED_REMOVE_DIST			(CGame::IsInInterior() ? 51.0f : 108.0f)
+#define PED_REMOVE_DIST_SPECIAL	(CGame::IsInInterior() ? 65.0f : 128.0f)
 #else
 #define MIN_CREATION_DIST		40.0f // not for start of the game (look at the GeneratePedsAtStartOfGame)
 #define CREATION_RANGE			10.0f // added over the MIN_CREATION_DIST.
@@ -389,7 +389,7 @@ CPopulation::Update(bool addPeds)
 			bool bSkipHighAltitudeSpawn = false;
 #ifdef EXTENDED_RENDER_DISTANCE
 			CVehicle *pPlayerVeh = FindPlayerVehicle();
-			if (pPlayerVeh && pPlayerVeh->GetPosition().z > 150.0f &&
+			if (pPlayerVeh && pPlayerVeh->GetPosition().z > 185.0f &&
 			    (pPlayerVeh->IsPlane() || pPlayerVeh->IsHeli() ||
 			     CVehicle::GetAircraftSpec(pPlayerVeh) != nil ||
 			     (pPlayerVeh->pHandling && (pPlayerVeh->pHandling->Flags & (HANDLING_IS_PLANE | HANDLING_IS_HELI)))))
@@ -397,10 +397,15 @@ CPopulation::Update(bool addPeds)
 #endif
 			if (!CCutsceneMgr::IsRunning() && addPeds && !bSkipHighAltitudeSpawn) {
 				float pcdm = PedCreationDistMultiplier();
-				AddToPopulation(pcdm * (MIN_CREATION_DIST * PED_GEN_DIST_MULT),
-					pcdm * ((MIN_CREATION_DIST + CREATION_RANGE) * PED_GEN_DIST_MULT),
-					pcdm * (MIN_CREATION_DIST + CREATION_RANGE) * OFFSCREEN_CREATION_MULT - CREATION_RANGE,
-					pcdm * (MIN_CREATION_DIST + CREATION_RANGE) * OFFSCREEN_CREATION_MULT);
+				float minD = pcdm * (MIN_CREATION_DIST * PED_GEN_DIST_MULT);
+				float maxD = pcdm * ((MIN_CREATION_DIST + CREATION_RANGE) * PED_GEN_DIST_MULT);
+				float minOffD = pcdm * (MIN_CREATION_DIST + CREATION_RANGE) * OFFSCREEN_CREATION_MULT - CREATION_RANGE;
+				float maxOffD = pcdm * (MIN_CREATION_DIST + CREATION_RANGE) * OFFSCREEN_CREATION_MULT;
+				AddToPopulation(minD, maxD, minOffD, maxOffD);
+#ifdef EXTENDED_RENDER_DISTANCE
+				if (!CGame::IsInInterior() && ((int32)ms_nTotalPeds < MaxNumberOfPedsInUse / 2 || pPlayerVeh != nil))
+					AddToPopulation(minD, maxD, minOffD, maxOffD);
+#endif
 			}
 		}
 	}
@@ -597,9 +602,14 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 		missionAndWeatherMult = 1.0f;
 	int selectedMaxPeds = CGame::IsInInterior() ? CPopulation::MaxNumberOfPedsInUseInterior : CPopulation::MaxNumberOfPedsInUse;
 
-	// Yeah, float
+	// Scale area cap under extended spawn/removal radii so expanded view doesn't dilute sidewalk/gang density
+#ifdef EXTENDED_RENDER_DISTANCE
+	float pedAreaScale = CGame::IsInInterior() ? 1.0f : 2.15f;
+#else
+	float pedAreaScale = 1.0f;
+#endif
 	float maxPossiblePedsForArea = (zoneInfo.pedDensity + zoneInfo.carDensity) * playerInfo->m_fRoadDensity * PedDensityMultiplier
-		* (CDarkel::FrenzyOnGoing() ? 1.f : CIniFile::PedNumberMultiplier) * missionAndWeatherMult;
+		* pedAreaScale * (CDarkel::FrenzyOnGoing() ? 1.f : CIniFile::PedNumberMultiplier) * missionAndWeatherMult;
 	maxPossiblePedsForArea = Min(maxPossiblePedsForArea, selectedMaxPeds);
 
 	if (ms_nTotalPeds < maxPossiblePedsForArea || addCop) {
@@ -647,8 +657,15 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 			pedTypeToAdd = m_AllRandomPedsThisType;
 
 		if (pedTypeToAdd >= PEDTYPE_GANG1 && pedTypeToAdd <= PEDTYPE_GANG9 && !isSecurityGuard) {
+#ifdef EXTENDED_RENDER_DISTANCE
+			minDist += 14.0f;
+			maxDist += 14.0f;
+			minDistOffScreen += 10.0f;
+			maxDistOffScreen += 14.0f;
+#else
 			minDist += 30.0f;
 			maxDist += 30.0f;
+#endif
 			pedAmount = ComputeRandomisedGangSize();
 		} else
 			pedAmount = 1;
@@ -1158,6 +1175,21 @@ CPopulation::ManagePopulation(void)
 					}
 				}
 						
+			}
+#elif defined(EXTENDED_RENDER_DISTANCE)
+			// Recycle out-of-sight non-cop peds past ~73m (~86m gangs) so behind-camera peds don't starve forward streets
+			else if (!CGame::IsInInterior() && !ped->bCullExtraFarAway && ped->m_nPedType != PEDTYPE_COP &&
+				dist > PedCreationDistMultiplier() * (PED_REMOVE_DIST * (ped->IsGangMember() ? 0.80f : 0.68f)) * PED_GEN_DIST_MULT) {
+				if (CTimer::GetTimeInMilliseconds() > ped->m_nExtendedRangeTimer && !ped->GetIsOnScreen()) {
+					if (TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_SNIPER
+						&& TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_SNIPER_RUNABOUT
+						&& TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_CAMERA
+						&& !TheCamera.Cams[TheCamera.ActiveCam].LookingLeft
+						&& !TheCamera.Cams[TheCamera.ActiveCam].LookingRight
+						&& !TheCamera.Cams[TheCamera.ActiveCam].LookingBehind) {
+						pedIsFarAway = true;
+					}
+				}
 			}
 #endif
 			else {
