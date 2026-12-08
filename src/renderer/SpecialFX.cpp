@@ -3171,7 +3171,7 @@ CFighterMissiles::Update(void)
 #endif
 		CCoronas::RegisterCorona((uint32)(uintptr)&aMissiles[i] + 201, 255, 195, 105, 255,
 			curTail, 0.85f, 800.0f, CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
-			CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
+			CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
 
 		// Continuous segment collision check after clearing launcher wing
 		bool canCollide = (elapsed >= 80);

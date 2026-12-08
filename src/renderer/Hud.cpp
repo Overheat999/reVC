@@ -1116,8 +1116,13 @@ void CHud::Draw()
 				RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
 				RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
 
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+				const bool bDrawReticle = pHudSpec ? (pHudSpec->bHasGun || pHudSpec->bHasMissiles || pHudSpec->bHasRockets) : true;
+#else
+				const bool bDrawReticle = true;
+#endif
 				// 1. Central boresight reticle projected 800m ahead along nose vector
-				if (Mode == CCam::MODE_CAM_ON_A_STRING || Mode == CCam::MODE_1STPERSON) {
+				if (bDrawReticle && (Mode == CCam::MODE_CAM_ON_A_STRING || Mode == CCam::MODE_1STPERSON)) {
 					if (TheCamera.Cams[TheCamera.ActiveCam].DirectionWasLooking == LOOKING_FORWARD) {
 						CVector aimWorldPos = pFlightVeh->GetPosition() + pFlightVeh->GetForward() * ACE_HUD_BORESIGHT_DIST;
 						RwV3d screenPos;

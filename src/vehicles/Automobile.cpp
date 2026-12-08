@@ -1915,43 +1915,48 @@ CAutomobile::ProcessControl(void)
 	// Turn around at the edge of the world
 	// TODO: make the numbers defines
 #ifdef EXTENDED_AIRSPACE
-	const bool bIgnoreVanillaWorldEdge = (IsRealPlane() || IsRealHeli() || CVehicle::IsFixedWingAircraft(this) ||
-		GetModelIndex() == MI_RCBARON || bAllDodosCheat || bAllCarCheat);
-	if(!bIgnoreVanillaWorldEdge)
+	const CVector &edgePos = GetPosition();
+	if(edgePos.x > 1950.0f-400.0f || edgePos.x < -1950.0f-400.0f || Abs(edgePos.y) > 1950.0f) {
+		const bool bIgnoreVanillaWorldEdge = (IsRealPlane() || IsRealHeli() || CVehicle::IsFixedWingAircraft(this) ||
+			GetModelIndex() == MI_RCBARON || bAllDodosCheat || bAllCarCheat);
+		if(!bIgnoreVanillaWorldEdge)
 #endif
-	{
-		float heading;
-		if(GetPosition().x > 1950.0f-400.0f){
-			if(m_vecMoveSpeed.x > 0.0f)
-				m_vecMoveSpeed.x *= -1.0f;
-			heading = GetForward().Heading();
-			if(heading > 0.0f)	// going west
-				SetHeading(-heading);
-		}else if(GetPosition().x < -1950.0f-400.0f){
-			if(m_vecMoveSpeed.x < 0.0f)
-				m_vecMoveSpeed.x *= -1.0f;
-			heading = GetForward().Heading();
-			if(heading < 0.0f)	// going east
-				SetHeading(-heading);
+		{
+			float heading;
+			if(GetPosition().x > 1950.0f-400.0f){
+				if(m_vecMoveSpeed.x > 0.0f)
+					m_vecMoveSpeed.x *= -1.0f;
+				heading = GetForward().Heading();
+				if(heading > 0.0f)	// going west
+					SetHeading(-heading);
+			}else if(GetPosition().x < -1950.0f-400.0f){
+				if(m_vecMoveSpeed.x < 0.0f)
+					m_vecMoveSpeed.x *= -1.0f;
+				heading = GetForward().Heading();
+				if(heading < 0.0f)	// going east
+					SetHeading(-heading);
+			}
+			if(GetPosition().y > 1950.0f){
+				if(m_vecMoveSpeed.y > 0.0f)
+					m_vecMoveSpeed.y *= -1.0f;
+				heading = GetForward().Heading();
+				if(heading < HALFPI && heading > 0.0f)
+					SetHeading(PI-heading);
+				else if(heading > -HALFPI && heading < 0.0f)
+					SetHeading(-PI-heading);
+			}else if(GetPosition().y < -1950.0f){
+				if(m_vecMoveSpeed.y < 0.0f)
+					m_vecMoveSpeed.y *= -1.0f;
+				heading = GetForward().Heading();
+				if(heading > HALFPI)
+					SetHeading(PI-heading);
+				else if(heading < -HALFPI)
+					SetHeading(-PI-heading);
+			}
 		}
-		if(GetPosition().y > 1950.0f){
-			if(m_vecMoveSpeed.y > 0.0f)
-				m_vecMoveSpeed.y *= -1.0f;
-			heading = GetForward().Heading();
-			if(heading < HALFPI && heading > 0.0f)
-				SetHeading(PI-heading);
-			else if(heading > -HALFPI && heading < 0.0f)
-				SetHeading(-PI-heading);
-		}else if(GetPosition().y < -1950.0f){
-			if(m_vecMoveSpeed.y < 0.0f)
-				m_vecMoveSpeed.y *= -1.0f;
-			heading = GetForward().Heading();
-			if(heading > HALFPI)
-				SetHeading(PI-heading);
-			else if(heading < -HALFPI)
-				SetHeading(-PI-heading);
-		}
+#ifdef EXTENDED_AIRSPACE
 	}
+#endif
 
 	if(bInfiniteMass){
 		m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
@@ -2292,7 +2297,7 @@ CAutomobile::PreRender(void)
 				CCoronas::RegisterCorona((uintptr)this + 60 + nIdx, corR, corG, corB, 255,
 					nozzleWorld, corSize, corDist,
 					CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
-					CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF,
+					CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF,
 					CCoronas::STREAK_OFF, 0.0f);
 
 				if(GetStatus() == STATUS_PLAYER && (CTimer::GetFrameCounter() & 1) == 0 && CWeather::Rain == 0.0f){
@@ -2327,7 +2332,7 @@ CAutomobile::PreRender(void)
 			CCoronas::RegisterCorona((uintptr)this + 60, corR, corG, corB, 255,
 				nozzleWorld, corSize, corDist,
 				CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
-				CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF,
+				CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF,
 				CCoronas::STREAK_OFF, 0.0f);
 
 			if(GetStatus() == STATUS_PLAYER && (CTimer::GetFrameCounter() & 1) == 0 && CWeather::Rain == 0.0f){
@@ -2906,6 +2911,8 @@ CAutomobile::PreRender(void)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_SU27);
 	else if (GetModelIndex() == MI_SU25)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);
+	else if (GetModelIndex() == MI_F5F)
+		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_F5F);
 #endif
 	else if (IsJetAircraft())
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);

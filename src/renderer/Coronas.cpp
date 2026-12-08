@@ -17,6 +17,7 @@
 #include "Shadows.h"
 #include "Clock.h"
 #include "Bridge.h"
+#include "WaterLevel.h"
 #if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
 #include "custompipes.h"
 #endif
@@ -467,14 +468,26 @@ CCoronas::RenderReflections(void)
 			   aCoronas[i].reflection == 0)
 				continue;
 
+			auto computeHeightAboveDryGround = [&](const CVector &hitPos, float coronaZ) -> float {
+				float waterZ = 0.0f;
+				bool bOverWater = CWaterLevel::GetWaterLevelNoWaves(hitPos.x, hitPos.y, hitPos.z + 2.0f, &waterZ)
+#ifdef EXTENDED_AIRSPACE
+					|| CWaterLevel::GetOpenSeaLevelNoWaves(hitPos.x, hitPos.y, hitPos.z + 2.0f, &waterZ)
+#endif
+					;
+				if(bOverWater && waterZ >= hitPos.z - 0.1f)
+					return 999.0f;
+				return coronaZ - hitPos.z;
+			};
+
 			// check if we want a reflection on this corona
 			if(aCoronas[i].renderReflection){
 				if(((CTimer::GetFrameCounter() + i) & 0xF) == 0 &&
 				   CWorld::ProcessVerticalLine(aCoronas[i].coors, -1000.0f, point, entity, true, false, false, false, true, false, nil))
-					aCoronas[i].heightAboveRoad = aCoronas[i].coors.z - point.point.z;
+					aCoronas[i].heightAboveRoad = computeHeightAboveDryGround(point.point, aCoronas[i].coors.z);
 			}else{
 				if(CWorld::ProcessVerticalLine(aCoronas[i].coors, -1000.0f, point, entity, true, false, false, false, true, false, nil)){
-					aCoronas[i].heightAboveRoad = aCoronas[i].coors.z - point.point.z;
+					aCoronas[i].heightAboveRoad = computeHeightAboveDryGround(point.point, aCoronas[i].coors.z);
 					aCoronas[i].renderReflection = true;
 				}
 			}

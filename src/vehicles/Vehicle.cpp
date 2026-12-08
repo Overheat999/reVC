@@ -977,6 +977,83 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fCamFovMaxAdd      = 14.0f;
 		s.fCamSpeedPullback  = 2.05f;
 	}
+	// 9. F5F (MI_F5F) - Northrop F-5F Tiger II Unarmed Trainer/Aggressor (with RWR & Flares)
+	{
+		CAircraftSpec &s = s_aAircraftSpecs[s_nNumAircraftSpecs++];
+		s = s_aAircraftSpecs[0];
+		memset(s.szName, 0, sizeof(s.szName));
+		strncpy(s.szName, "F5F", sizeof(s.szName) - 1);
+#ifdef FIGHTER_PLANE
+		s.nModelId = MI_F5F;
+#else
+		s.nModelId = -1;
+#endif
+		s.bInstantEntry      = true;
+		s.fExplosionDamageScale = 0.24f;
+		s.fGroundSpoolRate   = 0.0125f;
+		s.fGroundThrust      = 0.0056f;
+		s.fRotateSpeed       = 0.54f;
+		s.fTakeoffSpeed      = 0.88f;
+		s.fRotatePitchMult   = 0.86f;
+		s.fLowSpeedSteerDeg  = 34.0f;
+		s.fGearGroundZ       = -2.140f;
+		s.fMaxAirSpeed       = 2.20f;
+		s.fThrustAccel       = 0.0099f;
+		s.fCruiseSpeed       = 0.86f;
+		s.fStallSpeed        = 0.58f;
+		s.fRollRate          = 0.0400f;
+		s.fPitchRate         = 0.0176f;
+		s.fYawRate           = 0.0044f;
+		s.fRollDamping       = 0.78f;
+		s.fPitchDamping      = 0.78f;
+		s.fYawDamping        = 0.84f;
+		s.fVelAlignRate      = 0.058f;
+		s.fInducedDrag       = 0.0049f;
+		s.fClimbPenalty      = 0.0025f;
+		s.fAirbrakeQuad      = 0.0034f;
+		s.fAirbrakeBase      = 0.0010f;
+		s.fIdleThrottle      = 0.14f;
+		s.fIdleDecay         = 0.0065f;
+		s.fMaxAltitude       = 4400.0f;
+
+		s.bHasMissiles       = false;
+		s.nPylonCount        = 0;
+		s.fMissileSpeed      = 0.0f;
+		s.fMissileAccel      = 0.0f;
+		s.fSeekerFovDeg      = 0.0f;
+		s.fMissileMaxTurnRate = 0.0f;
+		s.fLockRange         = 0.0f;
+		s.fDetectRange       = 0.0f;
+		s.fLockConeDeg       = 0.0f;
+		s.bHasGun            = false;
+		s.nGunMaxAmmo        = 0;
+		s.bHasRockets        = false;
+		s.nRocketStations    = 0;
+
+		s.bHasRwr            = true;
+		s.bHasFlares         = true;
+		s.nFlareSalvos       = 3;
+		s.nFlareReloadMs     = 40000;
+		s.nFlareCooldownMs   = 2000;
+
+		s.bHasJetExhaust     = true;
+		s.nExhaustNozzles    = 2;
+		s.fExhaustSpacingX   = 0.273f;
+		s.vecExhaustOffset   = CVector(0.011f, -6.31f, -0.311f);
+		s.fExhaustRadius     = 0.20f;
+		s.fCruiseFlameLen    = 0.55f;
+		s.fAbFlameLen        = 3.10f;
+		s.fAbThreshold       = 0.65f;
+		s.bHasJetAudio       = true;
+		memset(s.szCruiseAudioWav, 0, sizeof(s.szCruiseAudioWav));
+		strncpy(s.szCruiseAudioWav, "audio/jet_cruise.wav", sizeof(s.szCruiseAudioWav) - 1);
+		memset(s.szAfterburnerAudioWav, 0, sizeof(s.szAfterburnerAudioWav));
+		strncpy(s.szAfterburnerAudioWav, "audio/jet_afterburner.wav", sizeof(s.szAfterburnerAudioWav) - 1);
+		s.fVfxMaxSpeed       = 2.20f;
+		s.fCamRollCoupling   = 0.20f;
+		s.fCamFovMaxAdd      = 16.0f;
+		s.fCamSpeedPullback  = 2.05f;
+	}
 }
 
 static char *
@@ -1008,6 +1085,8 @@ ResolveAircraftModelIdByName(const char *name)
 		return MI_SHAMAL;
 	if(CGeneral::faststricmp(name, "SU25") == 0)
 		return MI_SU25;
+	if(CGeneral::faststricmp(name, "F5F") == 0)
+		return MI_F5F;
 #endif
 	if(CGeneral::faststricmp(name, "SKIMMER") == 0)
 		return MI_SKIMMER;
@@ -2984,7 +3063,7 @@ CVehicle::IsJetAircraft(const CVehicle *pVeh)
 #endif
 #ifdef FIGHTER_PLANE
 	int16 mi = pVeh->GetModelIndex();
-	return (mi == MI_FIGHTER || mi == MI_F18 || mi == MI_SU27 || mi == MI_MIG29 || mi == MI_SHAMAL || mi == MI_SU25);
+	return (mi == MI_FIGHTER || mi == MI_F18 || mi == MI_SU27 || mi == MI_MIG29 || mi == MI_SHAMAL || mi == MI_SU25 || mi == MI_F5F);
 #else
 	return false;
 #endif

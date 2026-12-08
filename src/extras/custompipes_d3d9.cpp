@@ -725,32 +725,51 @@ RenderBlendPass(int pass)
 #include "Camera.h"
 #include "Timer.h"
 
+namespace rw {
+namespace d3d {
+void addDynamicVB(uint32 length, uint32 fvf, IDirect3DVertexBuffer9 **buf);
+void removeDynamicVB(IDirect3DVertexBuffer9 **buf);
+void addDynamicIB(uint32 length, IDirect3DIndexBuffer9 **buf);
+void removeDynamicIB(IDirect3DIndexBuffer9 **buf);
+}
+}
+
 namespace CustomPipes {
+
+enum {
+	OCEAN_MAX_VERTS = 512,
+	OCEAN_MAX_INDICES = 1024
+};
 
 bool OceanShaderEnable = true;
 static void *ocean_VS = nil;
 static void *ocean_PS = nil;
 static void *oceanDecl = nil;
-static void *oceanVB = nil;
-static void *oceanIB = nil;
-static int32 oceanVBCap = 0;
-static int32 oceanIBCap = 0;
+static IDirect3DVertexBuffer9 *oceanVB = nil;
+static IDirect3DIndexBuffer9 *oceanIB = nil;
 static rw::Texture *oceanNormalTex = nil;
+static rw::Texture *oceanShoreTex = nil;
 static float s_fOceanPhase = 0.0f;
 static uint32 s_uLastOceanFrame = 0xFFFFFFFFU;
+static bool s_bOceanBackendFailed = false;
+static float s_fOceanWaveAngle = 0.0f;
+static float s_fOceanWindAmp = 0.0f;
+static float s_fOceanFadeEndDist = 0.0f;
+static float s_fOceanInvFadeSpan = 0.0f;
 
-static void
-CreateOceanResources(int32 needVerts, int32 needIndices)
+static bool
+EnsureOceanResources(void)
 {
+	if(s_bOceanBackendFailed)
+		return false;
+
 	if(ocean_VS == nil){
 #include "shaders/obj/ocean_VS.inc"
 		ocean_VS = rw::d3d::createVertexShader(ocean_VS_cso);
-		assert(ocean_VS);
 	}
 	if(ocean_PS == nil){
 #include "shaders/obj/ocean_PS.inc"
 		ocean_PS = rw::d3d::createPixelShader(ocean_PS_cso);
-		assert(ocean_PS);
 	}
 	if(oceanDecl == nil){
 		static rw::d3d9::VertexElement elements[5] = {
@@ -761,27 +780,48 @@ CreateOceanResources(int32 needVerts, int32 needIndices)
 			D3DDECL_END()
 		};
 		oceanDecl = rw::d3d9::createVertexDeclaration(elements);
-		assert(oceanDecl);
 	}
-	if(oceanVB == nil || oceanVBCap < needVerts){
+	if(oceanVB == nil){
+		oceanVB = (IDirect3DVertexBuffer9*)rw::d3d::createVertexBuffer(OCEAN_MAX_VERTS * sizeof(rw::d3d::Im3DVertex), 0, true);
 		if(oceanVB)
-			rw::d3d::destroyVertexBuffer(oceanVB);
-		oceanVBCap = Max(needVerts, 512);
-		oceanVB = rw::d3d::createVertexBuffer(oceanVBCap * sizeof(rw::d3d::Im3DVertex), 0, false);
-		assert(oceanVB);
+			rw::d3d::addDynamicVB(OCEAN_MAX_VERTS * sizeof(rw::d3d::Im3DVertex), 0, &oceanVB);
 	}
-	if(oceanIB == nil || oceanIBCap < needIndices){
+	if(oceanIB == nil){
+		oceanIB = (IDirect3DIndexBuffer9*)rw::d3d::createIndexBuffer(OCEAN_MAX_INDICES * sizeof(uint16), true);
 		if(oceanIB)
-			rw::d3d::destroyIndexBuffer(oceanIB);
-		oceanIBCap = Max(needIndices, 1024);
-		oceanIB = rw::d3d::createIndexBuffer(oceanIBCap * sizeof(uint16), false);
-		assert(oceanIB);
+			rw::d3d::addDynamicIB(OCEAN_MAX_INDICES * sizeof(uint16), &oceanIB);
 	}
+
+	if(ocean_VS == nil || ocean_PS == nil || oceanDecl == nil || oceanVB == nil || oceanIB == nil){
+		debug("OceanShader: failed to create D3D9 SM3.0/dynamic resources, falling back to fixed-function water.\n");
+		DestroyOceanShaders();
+		s_bOceanBackendFailed = true;
+		return false;
+	}
+	return true;
 }
 
 void
 DestroyOceanShaders(void)
 {
+	rw::d3d::setStreamSource(0, nil, 0, 0);
+	rw::d3d::setIndices(nil);
+	rw::d3d::setVertexDeclaration(nil);
+	rw::d3d::setVertexShader(nil);
+	rw::d3d::setPixelShader(nil);
+	rw::d3d::setTexture(1, nil);
+	rw::d3d::setTexture(2, nil);
+
+	if(oceanVB){
+		rw::d3d::removeDynamicVB(&oceanVB);
+		rw::d3d::destroyVertexBuffer(oceanVB);
+		oceanVB = nil;
+	}
+	if(oceanIB){
+		rw::d3d::removeDynamicIB(&oceanIB);
+		rw::d3d::destroyIndexBuffer(oceanIB);
+		oceanIB = nil;
+	}
 	if(ocean_VS){
 		rw::d3d::destroyVertexShader(ocean_VS);
 		ocean_VS = nil;
@@ -794,18 +834,9 @@ DestroyOceanShaders(void)
 		rw::d3d9::destroyVertexDeclaration(oceanDecl);
 		oceanDecl = nil;
 	}
-	if(oceanVB){
-		rw::d3d::destroyVertexBuffer(oceanVB);
-		oceanVB = nil;
-		oceanVBCap = 0;
-	}
-	if(oceanIB){
-		rw::d3d::destroyIndexBuffer(oceanIB);
-		oceanIB = nil;
-		oceanIBCap = 0;
-	}
 	s_fOceanPhase = 0.0f;
 	s_uLastOceanFrame = 0xFFFFFFFFU;
+	s_bOceanBackendFailed = false;
 }
 
 void
@@ -814,53 +845,74 @@ SetOceanNormalTexture(rw::Texture *tex)
 	oceanNormalTex = tex;
 }
 
+void
+SetOceanShoreTexture(rw::Texture *tex)
+{
+	oceanShoreTex = tex;
+}
+
 bool
 IsOceanShaderActive(void)
 {
-	return OceanShaderEnable && oceanNormalTex != nil;
+	if(!OceanShaderEnable || oceanNormalTex == nil || s_bOceanBackendFailed)
+		return false;
+	return EnsureOceanResources();
 }
 
 void
+SetOceanNearWaveParams(float waveAngle, float windAmp, float fadeEndDist, float invFadeSpan)
+{
+	s_fOceanWaveAngle = waveAngle;
+	s_fOceanWindAmp = windAmp;
+	s_fOceanFadeEndDist = fadeEndDist;
+	s_fOceanInvFadeSpan = invFadeSpan;
+}
+
+void
+AdvanceOceanPhase(void)
+{
+	uint32 curFrame = CTimer::GetFrameCounter();
+	if(s_uLastOceanFrame == curFrame)
+		return;
+	s_uLastOceanFrame = curFrame;
+	if(!CTimer::GetIsPaused()){
+		float windClamp = Clamp(CWeather::Wind, 0.0f, 1.5f);
+		float dt = Clamp(CTimer::GetTimeStepInSeconds(), 0.0f, 0.1f);
+		float windScale = 0.85f + 0.55f * windClamp;
+		s_fOceanPhase += dt * windScale;
+		if(s_fOceanPhase >= 1000.0f)
+			s_fOceanPhase -= 1000.0f;
+	}
+}
+
+bool
 RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int32 numIndices)
 {
-	if(numVerts <= 0 || numIndices < 3 || oceanNormalTex == nil)
-		return;
+	if(numVerts <= 0 || numIndices < 3 || numVerts > OCEAN_MAX_VERTS || numIndices > OCEAN_MAX_INDICES || !IsOceanShaderActive())
+		return false;
 
-	CreateOceanResources(numVerts, numIndices);
-	if(ocean_VS == nil || ocean_PS == nil || oceanDecl == nil || oceanVB == nil || oceanIB == nil)
-		return;
-
-	uint8 *lockedVerts = rw::d3d::lockVertices(oceanVB, 0, numVerts * sizeof(rw::d3d::Im3DVertex), 0);
+	uint8 *lockedVerts = rw::d3d::lockVertices(oceanVB, 0, numVerts * sizeof(rw::d3d::Im3DVertex), D3DLOCK_DISCARD);
 	if(lockedVerts == nil)
-		return;
+		return false;
 	memcpy(lockedVerts, verts, numVerts * sizeof(rw::d3d::Im3DVertex));
 	rw::d3d::unlockVertices(oceanVB);
 
-	uint16 *lockedIdx = rw::d3d::lockIndices(oceanIB, 0, numIndices * sizeof(uint16), 0);
+	uint16 *lockedIdx = rw::d3d::lockIndices(oceanIB, 0, numIndices * sizeof(uint16), D3DLOCK_DISCARD);
 	if(lockedIdx == nil)
-		return;
+		return false;
 	memcpy(lockedIdx, indices, numIndices * sizeof(uint16));
 	rw::d3d::unlockIndices(oceanIB);
 
 	const CVector &camPos = TheCamera.GetPosition();
 	float windClamp = Clamp(CWeather::Wind, 0.0f, 1.5f);
-	uint32 curFrame = CTimer::GetFrameCounter();
-	if(s_uLastOceanFrame != curFrame){
-		s_uLastOceanFrame = curFrame;
-		if(!CTimer::GetIsPaused()){
-			float dt = Clamp(CTimer::GetTimeStepInSeconds(), 0.0f, 0.1f);
-			float windScale = 0.85f + 0.55f * windClamp;
-			s_fOceanPhase += dt * windScale;
-			if(s_fOceanPhase >= 1000.0f)
-				s_fOceanPhase -= 1000.0f;
-		}
-	}
 	float timeSec = s_fOceanPhase;
 
 	CVector sunDir = CTimeCycle::GetSunDirection();
 	float sunHorizonVis = Clamp((sunDir.z + 0.05f) / 0.20f, 0.0f, 1.0f);
-	if(sunDir.z < 0.0f)
-		sunDir.z = 0.02f;
+	if(sunDir.MagnitudeSqr() > 0.001f)
+		sunDir.Normalise();
+	else
+		sunDir = CVector(0.0f, 1.0f, 0.0f);
 	float overcast = Clamp(Max(CWeather::Rain, Max(CWeather::CloudCoverage, CWeather::Foggyness * 0.85f)), 0.0f, 1.0f);
 	float weatherCalm = 1.0f - 0.78f * overcast;
 
@@ -879,15 +931,20 @@ RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int3
 	float skyLum = 0.299f * skyBotR + 0.587f * skyBotG + 0.114f * skyBotB;
 	float dayScale = Clamp(skyLum * 1.45f, 0.16f, 1.05f);
 
-	float c[8 * 4] = {
+	float moonFactor = 0.0f;
+	if(sunHorizonVis < 0.05f && overcast < 0.55f)
+		moonFactor = (1.0f - sunHorizonVis / 0.05f) * (1.0f - overcast);
+	float windFoamGain = Clamp((windClamp - 0.45f) * 0.85f, 0.0f, 0.65f);
+
+	float c[9 * 4] = {
 		// c1: camPosTime
 		camPos.x, camPos.y, camPos.z, timeSec,
 		// c2: sunDirWeather
 		sunDir.x, sunDir.y, sunDir.z, weatherCalm,
 		// c3: skyHorizon
 		skyBotR, skyBotG, skyBotB, altBlend,
-		// c4: skyZenith
-		skyTopR, skyTopG, skyTopB, 0.0f,
+		// c4: skyZenith (w = dayScale for shallow tint)
+		skyTopR, skyTopG, skyTopB, dayScale,
 		// c5: sunCol
 		sunR, sunG, sunB, sunHorizonVis,
 		// c6: deepOceanCol + F0
@@ -895,7 +952,16 @@ RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int3
 		// c7: waveScales + fresnelPow
 		1.0f / 36.0f, 1.0f / 128.0f, 1.0f / 440.0f, 5.2f,
 		// c8: waveSpeeds (phase already wind-integrated on CPU -> x=1.0, wideGain, sparkGain, bumpStrength)
-		1.0f, 0.48f, 1.30f, 0.96f + 0.25f * Min(windClamp, 1.2f)
+		1.0f, 0.48f, 1.30f, 0.96f + 0.25f * Min(windClamp, 1.2f),
+		// c9: oceanExtra (x = overcast, y = windFoamGain, z = moonFactor, w = unused)
+		overcast, windFoamGain, moonFactor, 0.0f
+	};
+
+	float vsC[2 * 4] = {
+		// c41: oceanWaveVS (waveAngle, windAmp, fadeEndDist, invFadeSpan)
+		s_fOceanWaveAngle, s_fOceanWindAmp, s_fOceanFadeEndDist, s_fOceanInvFadeSpan,
+		// c42: oceanCamXY
+		camPos.x, camPos.y, 0.0f, 0.0f
 	};
 
 	rw::d3d::uploadMatrices();
@@ -905,10 +971,14 @@ RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int3
 	rw::d3d::setVertexShader(ocean_VS);
 	rw::d3d::setPixelShader(ocean_PS);
 	rw::d3d::setTexture(1, oceanNormalTex);
+	rw::d3d::setTexture(2, oceanShoreTex ? oceanShoreTex : gpWhiteTexture);
 	rw::d3d::flushCache();
-	rw::d3d::d3ddevice->SetPixelShaderConstantF(1, c, 8);
+	rw::d3d::d3ddevice->SetVertexShaderConstantF(41, vsC, 2);
+	rw::d3d::d3ddevice->SetPixelShaderConstantF(1, c, 9);
 	rw::d3d::d3ddevice->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, numVerts, 0, numIndices / 3);
 	rw::d3d::setTexture(1, nil);
+	rw::d3d::setTexture(2, nil);
+	return true;
 }
 
 }

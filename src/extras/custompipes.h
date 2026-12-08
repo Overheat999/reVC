@@ -143,13 +143,16 @@ void AtomicFullyTransparent(RpAtomic *atomic, int pass, int fadeAlpha);
 void RenderBlendPass(int pass);
 }
 
-#ifdef ACE_OCEAN_SHADER
+#if defined(ACE_OCEAN_SHADER) && defined(RW_D3D9)
 namespace CustomPipes {
 extern bool OceanShaderEnable;
 void SetOceanNormalTexture(rw::Texture *tex);
+void SetOceanShoreTexture(rw::Texture *tex);
 void DestroyOceanShaders(void);
 bool IsOceanShaderActive(void);
-void RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int32 numIndices);
+void AdvanceOceanPhase(void);
+void SetOceanNearWaveParams(float waveAngle, float windAmp, float fadeEndDist, float invFadeSpan);
+bool RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int32 numIndices);
 }
 #endif
 

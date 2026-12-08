@@ -87,6 +87,7 @@ static const HangarAircraftEntry s_aHangarAircraft[] = {
 	{ MI_MIG29,   4, true,  "MIG-29"     },
 	{ MI_SHAMAL,  5, true,  "CIVIL JET"  },
 	{ MI_SU25,    6, true,  "SU-25"      },
+	{ MI_F5F,     7, true,  "F-5F"       },
 	// Example for future mission-unlocked aircraft:
 	// { MI_HUNTER, 7, false, "AH-64D" },
 };
@@ -270,25 +271,51 @@ CPickups::GetSelectedHangarAircraftModel()
 	return GetValidSelectedHangarModel();
 }
 
+static void
+LogHangarSelectFailure(const char *stage, int32 modelId, int32 genIdx)
+{
+	CBaseModelInfo *pInfo = (modelId >= 0 && modelId < MODELINFOSIZE) ? CModelInfo::GetModelInfo(modelId) : nil;
+	int32 txdSlot = pInfo ? pInfo->GetTxdSlot() : -1;
+	int32 txdLoaded = (txdSlot >= 0) ? (CStreaming::HasTxdLoaded(txdSlot) ? 1 : 0) : -1;
+	int32 cdSize = (modelId >= 0 && modelId < MODELINFOSIZE) ? (int32)CStreaming::ms_aInfoForModel[modelId].GetCdSize() : -1;
+	int32 loadState = (modelId >= 0 && modelId < MODELINFOSIZE) ? (int32)CStreaming::ms_aInfoForModel[modelId].m_loadState : -1;
+	int32 txdCdSize = (txdSlot >= 0) ? (int32)CStreaming::ms_aInfoForModel[txdSlot + STREAM_OFFSET_TXD].GetCdSize() : -1;
+	int32 txdState = (txdSlot >= 0) ? (int32)CStreaming::ms_aInfoForModel[txdSlot + STREAM_OFFSET_TXD].m_loadState : -1;
+	int32 freePool = CPools::GetVehiclePool() ? (int32)CPools::GetVehiclePool()->GetNoOfFreeSpaces() : -1;
+	debug("[Hangar] Select fail stage=%s model=%d pInfo=%p type=%d loaded=%d state=%d cd=%d txd=%d txdLoaded=%d txdState=%d txdCd=%d gen=%d freeVeh=%d\n",
+		stage, modelId, pInfo, pInfo ? pInfo->GetModelType() : -1,
+		(modelId >= 0 && modelId < MODELINFOSIZE) ? (int32)CStreaming::HasModelLoaded(modelId) : -1,
+		loadState, cdSize, txdSlot, txdLoaded, txdState, txdCdSize, genIdx, freePool);
+}
+
 bool
 CPickups::SetSelectedHangarAircraft(int32 modelId, bool spawnNow)
 {
 	int32 idx = FindHangarAircraftIndex(modelId);
-	if (idx < 0 || !IsHangarEntryUnlocked(idx) || !IsHangarVehicleModelValid(modelId))
+	if (idx < 0 || !IsHangarEntryUnlocked(idx) || !IsHangarVehicleModelValid(modelId)) {
+		LogHangarSelectFailure("invalid_or_locked", modelId, -1);
 		return false;
+	}
 
 	if (spawnNow && IsAirportSafehouseOwned()) {
 		if (!CStreaming::HasModelLoaded(modelId)) {
-			CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY);
+			CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_PRIORITY);
+			CStreaming::LoadAllRequestedModels(true);
+		}
+		if (!CStreaming::HasModelLoaded(modelId)) {
+			CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_PRIORITY);
 			CStreaming::LoadAllRequestedModels(false);
 		}
-		if (!CStreaming::HasModelLoaded(modelId))
+		if (!CStreaming::HasModelLoaded(modelId)) {
+			LogHangarSelectFailure("streaming_load_failed", modelId, -1);
 			return false;
+		}
 
 		int32 prevModel = s_hangarSelectedModel;
 		s_hangarSelectedModel = modelId;
 		int32 genIdx = EnsureAirportHangarCarGen(true);
 		if (genIdx < 0 || CTheCarGenerators::SpawnOrReplaceAtCarGenerator(genIdx) == nil) {
+			LogHangarSelectFailure("cargen_spawn_failed", modelId, genIdx);
 			s_hangarSelectedModel = prevModel;
 			EnsureAirportHangarCarGen(true);
 			return false;
