@@ -42,6 +42,7 @@ CPlayerInfo::Clear(void)
 {
 	m_pPed = nil;
 	m_pRemoteVehicle = nil;
+	CRemote::bFreeRoamMode = false;
 	if (m_pVehicleEx) {
 		m_pVehicleEx->bUsingSpecialColModel = false;
 		m_pVehicleEx = nil;
@@ -337,7 +338,12 @@ CPlayerInfo::Process(void)
 						m_pPed->bTryingToReachDryLand = true;
 					}
 				}
+			} else if (CRemote::bFreeRoamMode && !m_bInRemoteMode && CPad::GetPad(0)->ExitVehicleJustDown()) {
+				CRemote::TakeRemoteControlledCarFromPlayer(false);
 			}
+		} else if (m_pRemoteVehicle) {
+			if (CRemote::bFreeRoamMode && !m_bInRemoteMode && CPad::GetPad(0)->ExitVehicleJustDown())
+				CRemote::TakeRemoteControlledCarFromPlayer(false);
 		} else {
 			// Enter vehicle
 			if (CPad::GetPad(0)->ExitVehicleJustDown()) {
@@ -433,6 +439,7 @@ CPlayerInfo::Process(void)
 				CTimer::Update();
 			}
 			m_bInRemoteMode = false;
+			CRemote::bFreeRoamMode = false;
 			CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle->bRemoveFromWorld = true;
 			CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle = nil;
 			if (FindPlayerVehicle()) {

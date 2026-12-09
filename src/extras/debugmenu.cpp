@@ -1009,6 +1009,18 @@ updateMouse(void)
 	pad->NewMouseControllerState.y = 0.0f;
 }
 
+static bool wasMenuOn = false;
+
+void
+DebugMenuClose(void)
+{
+	if(menuOn){
+		menuOn = 0;
+		CPad::GetPad(0)->SetEnablePlayerControls(PLAYERCONTROL_DEBUGMENU);
+		wasMenuOn = false;
+	}
+}
+
 void
 DebugMenuProcess(void)
 {
@@ -1017,10 +1029,16 @@ DebugMenuProcess(void)
 	CPad *pad = CPad::GetPad(0);
 	if(CTRLJUSTDOWN('M'))
 		menuOn = !menuOn;
-	if(!menuOn)
+	if(!menuOn){
+		if(wasMenuOn){
+			pad->SetEnablePlayerControls(PLAYERCONTROL_DEBUGMENU);
+			wasMenuOn = false;
+		}
 		return;
+	}
 
-	pad->DisablePlayerControls = 1;
+	pad->SetDisablePlayerControls(PLAYERCONTROL_DEBUGMENU);
+	wasMenuOn = true;
 	// TODO: this could happen earlier
 	if(!menuInitialized)
 		DebugMenuInit();

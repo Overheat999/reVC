@@ -4738,6 +4738,8 @@ CPed::GetPositionToOpenCarDoor(CVehicle *veh, uint32 component)
 			vehDoorOffset = vecPedVanRearDoorAnimOffset;
 		} else {
 			seatOffset = veh->pHandling->fSeatOffsetDistance;
+			if (veh->GetModelIndex() == MI_F15E)
+				seatOffset += 0.75f;
 			if (veh->bLowVehicle) {
 				vehDoorOffset = vecPedCarDoorLoAnimOffset;
 			} else {
@@ -5952,7 +5954,7 @@ CPed::GetLocalPositionToOpenCarDoor(CVehicle *veh, uint32 component, float seatP
 			seatOffset = 0.0f;
 			vehDoorOffset = vecPedVanRearDoorAnimOffset;
 		} else {
-			seatOffset = veh->pHandling->fSeatOffsetDistance * seatPosMult;
+			seatOffset = (veh->pHandling->fSeatOffsetDistance + (veh->GetModelIndex() == MI_F15E ? 0.75f : 0.0f)) * seatPosMult;
 			if (veh->bLowVehicle) {
 				vehDoorOffset = vecPedCarDoorLoAnimOffset;
 			} else {

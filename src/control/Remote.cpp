@@ -9,13 +9,19 @@
 #include "PlayerInfo.h"
 #include "Vehicle.h"
 
+bool CRemote::bFreeRoamMode = false;
+
 void
 CRemote::GivePlayerRemoteControlledCar(float x, float y, float z, float rot, uint16 model)
 {
 	CAutomobile *car = new CAutomobile(model, MISSION_VEHICLE);
-	bool found;
+	bool found = false;
+	float groundZ = CWorld::FindGroundZFor3DCoord(x, y, z + 2.0f, &found);
+	if (!found)
+		groundZ = z;
 
-	z = car->GetDistanceFromCentreOfMassToBaseOfModel() + CWorld::FindGroundZFor3DCoord(x, y, z + 2.0f, &found);
+	z = car->GetDistanceFromCentreOfMassToBaseOfModel() + groundZ;
+	bFreeRoamMode = false;
 
 	car->GetMatrix().SetRotateZOnly(rot);
 	car->SetPosition(x, y, z);
@@ -45,6 +51,8 @@ CRemote::GivePlayerRemoteControlledCar(float x, float y, float z, float rot, uin
 void
 CRemote::TakeRemoteControlledCarFromPlayer(bool blowUp)
 {
+	if (!CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle)
+		return;
 	if (CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle->VehicleCreatedBy == MISSION_VEHICLE) {
 		CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle->VehicleCreatedBy = RANDOM_VEHICLE;
 		CCarCtrl::NumMissionCars--;

@@ -6,6 +6,7 @@
 #include "Fire.h"
 #include "DMAudio.h"
 #include "Pad.h"
+#include "PlayerInfo.h"
 #include "Camera.h"
 #include "WeaponEffects.h"
 #include "ModelIndices.h"
@@ -1776,6 +1777,16 @@ CPlayerPed::ProcessControl(void)
 				}
 			}
 		}
+		return;
+	}
+	if (GetPlayerInfoForThisPlayerPed() && GetPlayerInfoForThisPlayerPed()->m_pRemoteVehicle) {
+		ClearWeaponTarget();
+		m_fMoveSpeed = 0.0f;
+		SetMoveState(PEDMOVE_STILL);
+		SetRealMoveAnim();
+		ProcessAnimGroups();
+		if (!bIsVisible)
+			UpdateRpHAnim();
 		return;
 	}
 	if (m_objective == OBJECTIVE_NONE)

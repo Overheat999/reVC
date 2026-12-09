@@ -132,7 +132,7 @@ CText::Get(const char *key)
 #else
 		outstr = mission_keyArray.Search(key, &result);
 #endif
-	if (!result && key && (strcmp(key, "F18") == 0 || strcmp(key, "SU27") == 0 || strcmp(key, "MIG29") == 0 || strcmp(key, "SHAMAL") == 0 || strcmp(key, "SU25") == 0 || strcmp(key, "F5F") == 0)) {
+	if (!result && key && (strcmp(key, "F18") == 0 || strcmp(key, "SU27") == 0 || strcmp(key, "MIG29") == 0 || strcmp(key, "SHAMAL") == 0 || strcmp(key, "SU25") == 0 || strcmp(key, "F5F") == 0 || strcmp(key, "F15E") == 0)) {
 		// Match loaded GXT language (e.g. Chinese patch vs English) without non-ASCII source comments.
 		bool bUseChinese = false;
 		uint8 bFoundFighter = 0;
@@ -173,6 +173,11 @@ CText::Get(const char *key)
 			static wchar s_f5fNameZh[] = { 'F', '-', '5', 'F', ' ', 0x864E, ' ', 'I', 'I', 0 }; // "F-5F Tiger II" (Chinese UTF-16)
 			static wchar s_f5fNameEn[] = { 'F', '-', '5', 'F', ' ', 'T', 'i', 'g', 'e', 'r', ' ', 'I', 'I', 0 };
 			return bUseChinese ? s_f5fNameZh : s_f5fNameEn;
+		}
+		if (strcmp(key, "F15E") == 0) {
+			static wchar s_f15eNameZh[] = { 'F', '-', '1', '5', 'E', ' ', 0x653B, 0x51FB, 0x9E70, 0 }; // "F-15E Strike Eagle" (Chinese UTF-16)
+			static wchar s_f15eNameEn[] = { 'F', '-', '1', '5', 'E', ' ', 'S', 't', 'r', 'i', 'k', 'e', ' ', 'E', 'a', 'g', 'l', 'e', 0 };
+			return bUseChinese ? s_f15eNameZh : s_f15eNameEn;
 		}
 		static wchar s_mig29NameZh[] = { 'M', 'i', 'G', '-', '2', '9', ' ', 0x652F, 0x70B9, 0 }; // "MiG-29 Fulcrum" (Chinese UTF-16)
 		static wchar s_mig29NameEn[] = { 'M', 'i', 'G', '-', '2', '9', ' ', 'F', 'u', 'l', 'c', 'r', 'u', 'm', 0 };

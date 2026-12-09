@@ -49,6 +49,7 @@
 #include "Population.h"
 #include "IniFile.h"
 #include "Zones.h"
+#include "Remote.h"
 
 #include "crossplatform.h"
 
@@ -813,6 +814,33 @@ SpawnCar(int id)
 }
 
 static void
+SpawnRemoteVehicle(int id)
+{
+	if(id < 0 || id >= MODELINFOSIZE)
+		return;
+	if(CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle || CWorld::Players[CWorld::PlayerInFocus].m_bInRemoteMode)
+		return;
+	CStreaming::RequestModel(id, STREAMFLAGS_DEPENDENCY);
+	CStreaming::LoadAllRequestedModels(false);
+	if(CStreaming::HasModelLoaded(id)){
+		CPlayerPed *ped = FindPlayerPed();
+		CVector pos = ped ? (ped->GetPosition() + ped->GetForward() * 3.0f) : TheCamera.GetPosition();
+		float rot = ped ? ped->GetForward().Heading() : 0.0f;
+		CRemote::GivePlayerRemoteControlledCar(pos.x, pos.y, pos.z, rot, (uint16)id);
+		CRemote::bFreeRoamMode = true;
+		DebugMenuClose();
+	}
+}
+
+static void
+StopRemoteVehicle(void)
+{
+	if(CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle && !CWorld::Players[CWorld::PlayerInFocus].m_bInRemoteMode)
+		CRemote::TakeRemoteControlledCarFromPlayer(false);
+	DebugMenuClose();
+}
+
+static void
 FixCar(void)
 {
 	CVehicle *veh = FindPlayerVehicle();
@@ -1072,10 +1100,14 @@ DebugMenuPopulate(void)
 		DebugMenuAddCmd("Spawn", "Spawn Voodoo", [](){ SpawnCar(MI_VOODOO); });
 		DebugMenuAddCmd("Spawn", "Spawn BF injection", [](){ SpawnCar(MI_BFINJECT); });
 		DebugMenuAddCmd("Spawn", "Spawn Maverick", [](){ SpawnCar(MI_MAVERICK); });
+		DebugMenuAddCmd("Spawn", "Spawn Police Maverick", [](){ SpawnCar(MI_POLMAV); });
 		DebugMenuAddCmd("Spawn", "Spawn VCN Maverick", [](){ SpawnCar(MI_VCNMAV); });
 		DebugMenuAddCmd("Spawn", "Spawn Sparrow", [](){ SpawnCar(MI_SPARROW); });
 		DebugMenuAddCmd("Spawn", "Spawn Sea Sparrow", [](){ SpawnCar(MI_SEASPAR); });
 		DebugMenuAddCmd("Spawn", "Spawn Hunter", [](){ SpawnCar(MI_HUNTER); });
+		DebugMenuAddCmd("Spawn", "Spawn RC Goblin (Remote)", [](){ SpawnRemoteVehicle(MI_RCGOBLIN); });
+		DebugMenuAddCmd("Spawn", "Spawn RC Raider (Remote)", [](){ SpawnRemoteVehicle(MI_RCRAIDER); });
+		DebugMenuAddCmd("Spawn", "Stop RC Remote", StopRemoteVehicle);
 		DebugMenuAddCmd("Spawn", "Spawn Rhino", [](){ SpawnCar(MI_RHINO); });
 		DebugMenuAddCmd("Spawn", "Spawn Firetruck", [](){ SpawnCar(MI_FIRETRUCK); });
 		DebugMenuAddCmd("Spawn", "Spawn Predator", [](){ SpawnCar(MI_PREDATOR); });
@@ -1093,6 +1125,7 @@ DebugMenuPopulate(void)
 		DebugMenuAddCmd("Spawn", "Spawn Shamal Business Jet", [](){ SpawnCar(MI_SHAMAL); });
 		DebugMenuAddCmd("Spawn", "Spawn Su-25 Frogfoot", [](){ SpawnCar(MI_SU25); });
 		DebugMenuAddCmd("Spawn", "Spawn F-5F Tiger II", [](){ SpawnCar(MI_F5F); });
+		DebugMenuAddCmd("Spawn", "Spawn F-15E Strike Eagle", [](){ SpawnCar(MI_F15E); });
 #endif
 
 		DebugMenuAddVarBool8("Render", "Draw hud", &CHud::m_Wants_To_Draw_Hud, nil);

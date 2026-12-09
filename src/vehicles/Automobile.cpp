@@ -415,9 +415,9 @@ CAutomobile::ProcessControl(void)
 	switch(GetStatus()){
 	case STATUS_PLAYER_REMOTE:
 #ifdef FIX_BUGS
-		if(CPad::GetPad(0)->CarGunJustDown() && !bDisableRemoteDetonation){
+		if(CPad::GetPad(0)->CarGunJustDown() && !bDisableRemoteDetonation && !CRemote::bFreeRoamMode){
 #else
-		if(CPad::GetPad(0)->WeaponJustDown() && !bDisableRemoteDetonation){
+		if(CPad::GetPad(0)->WeaponJustDown() && !bDisableRemoteDetonation && !CRemote::bFreeRoamMode){
 #endif
 			BlowUpCar(FindPlayerPed());
 			CRemote::TakeRemoteControlledCarFromPlayer();
@@ -2913,6 +2913,8 @@ CAutomobile::PreRender(void)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);
 	else if (GetModelIndex() == MI_F5F)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_F5F);
+	else if (GetModelIndex() == MI_F15E)
+		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_F15E);
 #endif
 	else if (IsJetAircraft())
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);
@@ -4704,7 +4706,7 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 			m_fHealth = Max(m_fHealth - 4.0f*CTimer::GetTimeStep(), 0.0f);
 	}
 
-	float minImpulse = GetModelIndex() == MI_RCRAIDER || GetModelIndex() == MI_RCGOBLIN ? 1.0f : 25.0f;
+	float minImpulse = GetModelIndex() == MI_RCRAIDER || GetModelIndex() == MI_RCGOBLIN ? 3.5f : 25.0f;
 	if(impulse > minImpulse && GetStatus() != STATUS_WRECKED){
 		if(bIsLawEnforcer &&
 		   FindPlayerVehicle() && FindPlayerVehicle() == m_pDamageEntity &&

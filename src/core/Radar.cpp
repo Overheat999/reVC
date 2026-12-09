@@ -831,12 +831,14 @@ CRadar::DrawAceAirRadarScope()
 
 	CVehicle *pVeh = FindPlayerVehicle();
 	const CAircraftSpec *pSpec = pVeh ? CVehicle::GetAircraftSpec(pVeh) : nil;
-	float coneRad = DEGTORAD((pSpec && pSpec->fLockConeDeg > 2.0f) ? pSpec->fLockConeDeg : 19.0f);
-	const CRGBA coneCol(85, 255, 145, 115);
-	float sx = Sin(coneRad) * radX * 0.95f;
-	float cy = Cos(coneRad) * radY * 0.95f;
-	DrawRadarLine2D(center.x, center.y, center.x - sx, center.y - cy, 0.75f, coneCol);
-	DrawRadarLine2D(center.x, center.y, center.x + sx, center.y - cy, 0.75f, coneCol);
+	if (pSpec && pSpec->bHasMissiles) {
+		float coneRad = DEGTORAD((pSpec->fLockConeDeg > 2.0f) ? pSpec->fLockConeDeg : 19.0f);
+		const CRGBA coneCol(85, 255, 145, 115);
+		float sx = Sin(coneRad) * radX * 0.95f;
+		float cy = Cos(coneRad) * radY * 0.95f;
+		DrawRadarLine2D(center.x, center.y, center.x - sx, center.y - cy, 0.75f, coneCol);
+		DrawRadarLine2D(center.x, center.y, center.x + sx, center.y - cy, 0.75f, coneCol);
+	}
 
 	float sweepAng = (float)(CTimer::GetTimeInMilliseconds() % 2400) * (TWOPI / 2400.0f);
 	const int32 kTrailSteps = 4;
@@ -869,8 +871,15 @@ CRadar::DrawAceAirRadarContacts()
 	const float playerZ = pVeh->GetPosition().z;
 	const uint32 nowMs = CTimer::GetTimeInMilliseconds();
 
+	float fRadarDetectRange = 2500.0f;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	if (const CAircraftSpec *pSpec = CVehicle::GetAircraftSpec(pVeh)) {
+		if (pSpec->fDetectRange > 10.0f)
+			fRadarDetectRange = Max(2500.0f, pSpec->fDetectRange);
+	}
+#endif
 	CFighterMissiles::CAirRadarContact contacts[24];
-	int32 nContacts = CFighterMissiles::GetAirRadarContacts(pVeh, contacts, 24, 2500.0f);
+	int32 nContacts = CFighterMissiles::GetAirRadarContacts(pVeh, contacts, 24, fRadarDetectRange);
 	for (int32 i = 0; i < nContacts; i++) {
 		CVector2D in, out;
 		TransformRealWorldPointToRadarSpace(in, CVector2D(contacts[i].pos.x, contacts[i].pos.y));

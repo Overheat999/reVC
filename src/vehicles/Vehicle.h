@@ -259,6 +259,11 @@ struct CHeliSpec
 	float  fMaxFwdPitchDeg;
 	float  fMaxBackPitchDeg;
 	float  fMaxRollDeg;
+
+	float  fYawCmdScale;
+	float  fYawBrakePow;
+	float  fYawRampSec;
+	float  fDescendThrustMult;
 };
 #endif
 

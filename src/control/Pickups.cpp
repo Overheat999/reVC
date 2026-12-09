@@ -80,16 +80,21 @@ struct HangarAircraftEntry {
 
 // Manual aircraft table: add new aircraft here anytime; set bDefaultUnlocked = false for mission rewards.
 static const HangarAircraftEntry s_aHangarAircraft[] = {
-	{ MI_FIGHTER, 0, true,  "F-16C"      },
-	{ MI_F18,     1, true,  "F/A-18C"    },
-	{ MI_DODO,    2, true,  "CESSNA 152" },
-	{ MI_SU27,    3, true,  "SU-27"      },
-	{ MI_MIG29,   4, true,  "MIG-29"     },
-	{ MI_SHAMAL,  5, true,  "CIVIL JET"  },
-	{ MI_SU25,    6, true,  "SU-25"      },
-	{ MI_F5F,     7, true,  "F-5F"       },
-	// Example for future mission-unlocked aircraft:
-	// { MI_HUNTER, 7, false, "AH-64D" },
+	{ MI_FIGHTER,  0, true,  "F-16C"      },
+	{ MI_F18,      1, true,  "F/A-18C"    },
+	{ MI_DODO,     2, true,  "CESSNA 152" },
+	{ MI_SU27,     3, true,  "SU-27"      },
+	{ MI_MIG29,    4, true,  "MIG-29"     },
+	{ MI_SHAMAL,   5, true,  "CIVIL JET"  },
+	{ MI_SU25,     6, true,  "SU-25"      },
+	{ MI_F5F,      7, true,  "F-5F"       },
+	{ MI_F15E,     8, true,  "F-15E"      },
+	{ MI_HUNTER,   9, true,  "AH-64D"     },
+	{ MI_SEASPAR, 10, true,  "ARMED HELI" },
+	{ MI_SPARROW, 11, true,  "SCOUT HELI" },
+	{ MI_MAVERICK,12, true,  "CIVIL HELI" },
+	{ MI_POLMAV,  13, true,  "POLICE"     },
+	{ MI_VCNMAV,  14, true,  "NEWS HELI"  },
 };
 static const int32 NUM_HANGAR_AIRCRAFT = (int32)(sizeof(s_aHangarAircraft) / sizeof(s_aHangarAircraft[0]));
 
@@ -410,7 +415,7 @@ CPickups::DrawAirportHangarMenu()
 		firstRow = Clamp(s_hangarMenuCursor - maxVisRows / 2, 0, NUM_HANGAR_AIRCRAFT - maxVisRows);
 
 	const float panelLeft   = 30.0f;
-	const float panelRight  = 286.0f;
+	const float panelRight  = 304.0f;
 	const float panelTop    = 112.0f;
 	const float rowStartY   = 152.0f;
 	const float rowStepY    = 28.0f;

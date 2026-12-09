@@ -4,6 +4,7 @@
 class CRemote
 {
 public:
+	static bool bFreeRoamMode;
 	static void GivePlayerRemoteControlledCar(float, float, float, float, uint16);
 	static void TakeRemoteControlledCarFromPlayer(bool blowUp = true);
 };

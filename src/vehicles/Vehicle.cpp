@@ -1054,6 +1054,96 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fCamFovMaxAdd      = 16.0f;
 		s.fCamSpeedPullback  = 2.05f;
 	}
+	// 10. F15E (MI_F15E) - McDonnell Douglas F-15E Strike Eagle (Twin F100-PW-229 BVR Strike Fighter)
+	{
+		CAircraftSpec &s = s_aAircraftSpecs[s_nNumAircraftSpecs++];
+		s = s_aAircraftSpecs[0];
+		memset(s.szName, 0, sizeof(s.szName));
+		strncpy(s.szName, "F15E", sizeof(s.szName) - 1);
+#ifdef FIGHTER_PLANE
+		s.nModelId = MI_F15E;
+#else
+		s.nModelId = -1;
+#endif
+		s.bInstantEntry      = true;
+		s.fExplosionDamageScale = 0.16f;
+		s.fGroundSpoolRate   = 0.013f;
+		s.fGroundThrust      = 0.0063f;
+		s.fRotateSpeed       = 0.60f;
+		s.fTakeoffSpeed      = 0.98f;
+		s.fRotatePitchMult   = 0.84f;
+		s.fLowSpeedSteerDeg  = 32.0f;
+		s.fGearGroundZ       = -3.052f;
+		s.fMaxAirSpeed       = 2.66f;
+		s.fThrustAccel       = 0.0128f;
+		s.fCruiseSpeed       = 0.96f;
+		s.fStallSpeed        = 0.64f;
+		s.fRollRate          = 0.0305f;
+		s.fPitchRate         = 0.0162f;
+		s.fYawRate           = 0.0044f;
+		s.fRollDamping       = 0.85f;
+		s.fPitchDamping      = 0.83f;
+		s.fYawDamping        = 0.86f;
+		s.fVelAlignRate      = 0.056f;
+		s.fInducedDrag       = 0.0044f;
+		s.fClimbPenalty      = 0.0017f;
+		s.fAirbrakeQuad      = 0.0038f;
+		s.fAirbrakeBase      = 0.0011f;
+		s.fIdleThrottle      = 0.13f;
+		s.fIdleDecay         = 0.0062f;
+		s.fMaxAltitude       = 5000.0f;
+
+		s.bHasMissiles       = true;
+		s.bIndependentMissiles = true;
+		s.nPylonCount        = 2;
+		s.aPylonNodes[0]     = 14;
+		s.aPylonNodes[1]     = 10;
+		s.aPylonOffsets[0]   = CVector(-3.63f, -2.68f, -0.83f);
+		s.aPylonOffsets[1]   = CVector(3.63f, -2.68f, -0.83f);
+		s.fMissileSpeed      = 6.00f;
+		s.fMissileAccel      = 0.350f;
+		s.fSeekerFovDeg      = 54.0f;
+		s.fMissileMaxTurnRate = 52.0f;
+		s.nMissileReloadMs   = 3800;
+		s.fLockRange         = 1950.0f;
+		s.fDetectRange       = 2900.0f;
+		s.fLockConeDeg       = 20.0f;
+		s.bHasGun            = true;
+		s.nGunFireIntervalMs = 30;
+		s.nGunWeaponType     = 35;
+		s.fGunRange          = 320.0f;
+		s.fGunDamage         = 135.0f;
+		s.nGunMaxAmmo        = 510;
+		s.nGunReloadMs       = 15000;
+		s.vecGunOffset       = CVector(1.75f, 2.20f, -0.20f);
+		memset(s.szGunLoopAudioWav, 0, sizeof(s.szGunLoopAudioWav));
+		strncpy(s.szGunLoopAudioWav, "audio/jet_vulcan_loop.wav", sizeof(s.szGunLoopAudioWav) - 1);
+		memset(s.szGunEndAudioWav, 0, sizeof(s.szGunEndAudioWav));
+		strncpy(s.szGunEndAudioWav, "audio/jet_vulcan_end.wav", sizeof(s.szGunEndAudioWav) - 1);
+		s.bHasRwr            = true;
+		s.bHasFlares         = true;
+		s.nFlareSalvos       = 5;
+		s.nFlareReloadMs     = 45000;
+		s.nFlareCooldownMs   = 2000;
+
+		s.bHasJetExhaust     = true;
+		s.nExhaustNozzles    = 2;
+		s.fExhaustSpacingX   = 0.753f;
+		s.vecExhaustOffset   = CVector(0.000f, -8.37f, -0.668f);
+		s.fExhaustRadius     = 0.40f;
+		s.fCruiseFlameLen    = 0.85f;
+		s.fAbFlameLen        = 4.90f;
+		s.fAbThreshold       = 0.65f;
+		s.bHasJetAudio       = true;
+		memset(s.szCruiseAudioWav, 0, sizeof(s.szCruiseAudioWav));
+		strncpy(s.szCruiseAudioWav, "audio/jet_cruise.wav", sizeof(s.szCruiseAudioWav) - 1);
+		memset(s.szAfterburnerAudioWav, 0, sizeof(s.szAfterburnerAudioWav));
+		strncpy(s.szAfterburnerAudioWav, "audio/jet_afterburner.wav", sizeof(s.szAfterburnerAudioWav) - 1);
+		s.fVfxMaxSpeed       = 2.66f;
+		s.fCamRollCoupling   = 0.16f;
+		s.fCamFovMaxAdd      = 19.0f;
+		s.fCamSpeedPullback  = 2.65f;
+	}
 }
 
 static char *
@@ -1087,6 +1177,8 @@ ResolveAircraftModelIdByName(const char *name)
 		return MI_SU25;
 	if(CGeneral::faststricmp(name, "F5F") == 0)
 		return MI_F5F;
+	if(CGeneral::faststricmp(name, "F15E") == 0)
+		return MI_F15E;
 #endif
 	if(CGeneral::faststricmp(name, "SKIMMER") == 0)
 		return MI_SKIMMER;
@@ -1513,6 +1605,10 @@ SetDefaultHeliSpec(CHeliSpec *s, const char *name)
 	s->fMaxFwdPitchDeg = 24.0f;
 	s->fMaxBackPitchDeg = 24.0f;
 	s->fMaxRollDeg = 34.0f;
+	s->fYawCmdScale = 0.85f;
+	s->fYawBrakePow = 0.82f;
+	s->fYawRampSec = 0.15f;
+	s->fDescendThrustMult = 1.45f;
 }
 
 static CHeliSpec *
@@ -1557,12 +1653,14 @@ InitBuiltinHeliSpecs(void)
 		sparrow->fMaxFwdPitchDeg = 27.0f;
 		sparrow->fMaxBackPitchDeg = 25.0f;
 		sparrow->fMaxRollDeg = 38.0f;
+		sparrow->fYawCmdScale = 0.80f;
 	}
 	CHeliSpec *seaspar = FindOrAddHeliSpecByName("SEASPAR");
 	if(seaspar && sparrow){
 		*seaspar = *sparrow;
 		strncpy(seaspar->szName, "SEASPAR", sizeof(seaspar->szName) - 1);
 		seaspar->nModelId = MI_SEASPAR;
+		seaspar->fYawRampSec = 0.16f;
 		seaspar->bHasGun = true;
 		seaspar->nGunFireIntervalMs = 55;
 		seaspar->nGunWeaponType = WEAPONTYPE_M4;
@@ -1607,6 +1705,7 @@ InitBuiltinHeliSpecs(void)
 		hunter->fMaxFwdPitchDeg = 31.0f;
 		hunter->fMaxBackPitchDeg = 25.0f;
 		hunter->fMaxRollDeg = 40.0f;
+		hunter->fYawCmdScale = 0.88f;
 	}
 	CHeliSpec *rcgob = FindOrAddHeliSpecByName("RCGOBLIN");
 	if(rcgob && mav){
@@ -1619,12 +1718,19 @@ InitBuiltinHeliSpecs(void)
 		rcgob->fMaxFwdPitchDeg = 19.0f;
 		rcgob->fMaxBackPitchDeg = 17.0f;
 		rcgob->fMaxRollDeg = 22.0f;
+		rcgob->fYawCmdScale = 0.65f;
+		rcgob->fYawBrakePow = 0.78f;
+		rcgob->fYawRampSec = 0.16f;
+		rcgob->fDescendThrustMult = 1.35f;
 	}
 	CHeliSpec *rcraid = FindOrAddHeliSpecByName("RCRAIDER");
 	if(rcraid && rcgob){
 		*rcraid = *rcgob;
 		strncpy(rcraid->szName, "RCRAIDER", sizeof(rcraid->szName) - 1);
 		rcraid->nModelId = MI_RCRAIDER;
+		// default.ide maps rcraider to $ RCCOPTER (fYaw = -0.002 vs RCGOBLIN -0.001, TurnRes.z = 0.998)
+		rcraid->fYawCmdScale = 0.36f;
+		rcraid->fYawBrakePow = 0.76f;
 	}
 }
 
@@ -1696,6 +1802,10 @@ ApplyHeliSpecKeyValue(CHeliSpec *s, const char *key, const char *val)
 	if(CGeneral::faststricmp(key, "fMaxFwdPitchDeg") == 0) { s->fMaxFwdPitchDeg = fVal; return; }
 	if(CGeneral::faststricmp(key, "fMaxBackPitchDeg") == 0) { s->fMaxBackPitchDeg = fVal; return; }
 	if(CGeneral::faststricmp(key, "fMaxRollDeg") == 0) { s->fMaxRollDeg = fVal; return; }
+	if(CGeneral::faststricmp(key, "fYawCmdScale") == 0) { s->fYawCmdScale = fVal; return; }
+	if(CGeneral::faststricmp(key, "fYawBrakePow") == 0) { s->fYawBrakePow = fVal; return; }
+	if(CGeneral::faststricmp(key, "fYawRampSec") == 0) { s->fYawRampSec = fVal; return; }
+	if(CGeneral::faststricmp(key, "fDescendThrustMult") == 0) { s->fDescendThrustMult = fVal; return; }
 }
 
 static void
@@ -1724,6 +1834,10 @@ SanitizeHeliSpec(CHeliSpec *s)
 	s->fMaxFwdPitchDeg      = finiteClamp(s->fMaxFwdPitchDeg, 10.0f, 45.0f, 24.0f);
 	s->fMaxBackPitchDeg     = finiteClamp(s->fMaxBackPitchDeg, 10.0f, 40.0f, 24.0f);
 	s->fMaxRollDeg          = finiteClamp(s->fMaxRollDeg, 12.0f, 50.0f, 34.0f);
+	s->fYawCmdScale         = finiteClamp(s->fYawCmdScale, 0.20f, 2.0f, 0.85f);
+	s->fYawBrakePow         = finiteClamp(s->fYawBrakePow, 0.55f, 0.99f, 0.82f);
+	s->fYawRampSec          = finiteClamp(s->fYawRampSec, 0.0f, 0.50f, 0.15f);
+	s->fDescendThrustMult   = finiteClamp(s->fDescendThrustMult, 0.80f, 2.50f, 1.45f);
 }
 
 static void
@@ -2386,7 +2500,7 @@ CVehicle::ProcessPlayerAircraftRockets(const CAircraftSpec *pSpec)
 #endif // ACE_COMBAT_FLIGHT_MODEL
 
 #ifdef COMBAT_HELI_OVERHAUL
-#define MAX_HELI_RUNTIME_SLOTS 8
+#define MAX_HELI_RUNTIME_SLOTS 12
 struct CHeliRuntimeSlot
 {
 	CVehicle *pVeh;
@@ -2398,6 +2512,7 @@ struct CHeliRuntimeSlot
 	CVector vecAutoTargetCacheMuzzle;
 	CVector vecAutoTargetCachePos;
 	CEntity *pAutoTargetCacheEnt;
+	float fYawCmdRamp;
 };
 static CHeliRuntimeSlot s_aHeliRuntimeSlots[MAX_HELI_RUNTIME_SLOTS];
 
@@ -3063,7 +3178,7 @@ CVehicle::IsJetAircraft(const CVehicle *pVeh)
 #endif
 #ifdef FIGHTER_PLANE
 	int16 mi = pVeh->GetModelIndex();
-	return (mi == MI_FIGHTER || mi == MI_F18 || mi == MI_SU27 || mi == MI_MIG29 || mi == MI_SHAMAL || mi == MI_SU25 || mi == MI_F5F);
+	return (mi == MI_FIGHTER || mi == MI_F18 || mi == MI_SU27 || mi == MI_MIG29 || mi == MI_SHAMAL || mi == MI_SU25 || mi == MI_F5F || mi == MI_F15E);
 #else
 	return false;
 #endif
@@ -3366,6 +3481,9 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 
 		bool bRealHeliFlight = IsRealHeli();
 		bool bRcHeli = (flightModel == FLIGHT_MODEL_RCHELI);
+#ifdef COMBAT_HELI_OVERHAUL
+		const CHeliSpec *pHeliSpec = bRealHeliFlight ? GetHeliSpec(this) : nil;
+#endif
 		float rawDt = CTimer::GetTimeStep();
 		if (rawDt <= 0.0f)
 			break;
@@ -3411,14 +3529,23 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 				if (m_vecMoveSpeed.z > 0.0f)
 					m_vecMoveSpeed.z *= Pow(0.75f, dt);
 				m_vecTurnSpeed *= Pow(0.80f, dt);
+#ifdef COMBAT_HELI_OVERHAUL
+				if (CHeliRuntimeSlot *pGroundedSlot = FindHeliRuntimeSlot(this))
+					pGroundedSlot->fYawCmdRamp = 0.0f;
+#endif
 				break;
 			}
 		}
 
 		float fUpSpeed = DotProduct(m_vecMoveSpeed, GetUp());
 		float fThrust = fThrustIn;
+#ifdef COMBAT_HELI_OVERHAUL
+		float descendMult = pHeliSpec ? pHeliSpec->fDescendThrustMult : (bRcHeli ? 1.35f : 1.45f);
+#else
+		float descendMult = bRcHeli ? 1.35f : 1.45f;
+#endif
 		if(fThrust < 0.0f)
-			fThrust *= 2.0f;
+			fThrust *= descendMult;
 		float fTiltComp = (bRealHeliFlight && GetUp().z > 0.25f) ? (1.0f / Clamp(GetUp().z, 0.55f, 1.0f)) : 1.0f;
 		if(flightModel == FLIGHT_MODEL_RCHELI){
 			fThrust = flyingHandling->fThrust * fThrust + (bRealHeliFlight ? 0.50f * fTiltComp : 0.45f);
@@ -3427,7 +3554,7 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 			fThrust = flyingHandling->fThrust * fThrust + (bRealHeliFlight ? fTiltComp : 0.95f);
 
 		if (bRealHeliFlight && Abs(fThrustIn) < 0.05f)
-			fThrust -= Clamp(m_vecMoveSpeed.z * (bRcHeli ? 5.5f : 3.5f), -0.45f, 0.45f);
+			fThrust -= Clamp(m_vecMoveSpeed.z * (bRcHeli ? 5.5f : 3.5f), -0.60f, 0.60f);
 		else
 			fThrust -= flyingHandling->fThrustFallOff * fUpSpeed;
 #ifdef EXTENDED_AIRSPACE
@@ -3503,11 +3630,43 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		float fSideSlipAccel = flyingHandling->fSideSlip * fSideSpeed * Abs(fSideSpeed);
 		ApplyMoveForce(m_fMass * GetRight() * fSideSlipAccel * dt);
 		float yawStabScale = bRealHeliFlight ? 0.15f : 1.0f;
-		float yawCmdScale = bRealHeliFlight ? (bRcHeli ? 1.35f : 1.25f) : 1.0f;
-		float fYawAccel = flyingHandling->fYawStab * yawStabScale * fSideSpeed * Abs(fSideSpeed) + flyingHandling->fYaw * fYaw * yawCmdScale;
+		float yawCmdScale = 1.0f;
+		float yawBrakePow = 1.0f;
+		float yawRampSec = 0.0f;
+		if (bRealHeliFlight) {
+#ifdef COMBAT_HELI_OVERHAUL
+			yawCmdScale = pHeliSpec ? pHeliSpec->fYawCmdScale : (bRcHeli ? 0.65f : 0.85f);
+			yawBrakePow = pHeliSpec ? pHeliSpec->fYawBrakePow : (bRcHeli ? 0.78f : 0.82f);
+			yawRampSec  = pHeliSpec ? pHeliSpec->fYawRampSec  : 0.15f;
+#else
+			yawCmdScale = bRcHeli ? 0.65f : 0.85f;
+			yawBrakePow = bRcHeli ? 0.78f : 0.82f;
+			yawRampSec  = 0.15f;
+#endif
+		}
+
+		float fYawEff = fYaw;
+		bool bDigitalYaw = !bHornHeld && bRealHeliFlight && Abs(fYaw) > 0.05f &&
+			(!CPad::IsAffectedByController || CPad::GetPad(0)->GetLookLeft() || CPad::GetPad(0)->GetLookRight());
+#ifdef COMBAT_HELI_OVERHAUL
+		if (CHeliRuntimeSlot *pYawSlot = (bRealHeliFlight && pHeliSpec) ? GetOrAllocHeliRuntimeSlot(this, pHeliSpec) : nil) {
+			if (bHornHeld || Abs(fYaw) <= 0.05f) {
+				pYawSlot->fYawCmdRamp = 0.0f;
+			} else if (bDigitalYaw && yawRampSec > 0.005f) {
+				float stepSec = dt / 50.0f; // CTimer::GetTimeStep() uses 1/50s tick units
+				pYawSlot->fYawCmdRamp = Min(1.0f, pYawSlot->fYawCmdRamp + stepSec / yawRampSec);
+				float rampMult = 0.28f + 0.72f * pYawSlot->fYawCmdRamp;
+				fYawEff = fYaw * rampMult;
+			} else {
+				pYawSlot->fYawCmdRamp = 1.0f;
+			}
+		}
+#endif
+
+		float fYawAccel = flyingHandling->fYawStab * yawStabScale * fSideSpeed * Abs(fSideSpeed) + flyingHandling->fYaw * fYawEff * yawCmdScale;
 		ApplyTurnForce(fYawAccel * GetRight() * m_fTurnMass * dt, -GetForward());
 
-		ApplyTurnForce(fYaw * yawCmdScale * GetForward() * flyingHandling->fYaw * m_fTurnMass * dt, GetRight());
+		ApplyTurnForce(fYawEff * yawCmdScale * GetForward() * flyingHandling->fYaw * m_fTurnMass * dt, GetRight());
 
 		float rX = Pow(flyingHandling->vecTurnRes.x, CTimer::GetTimeStep());
 		float rY = Pow(flyingHandling->vecTurnRes.y, CTimer::GetTimeStep());
@@ -3520,6 +3679,11 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		vecTurnSpeed.z *= fResistanceMultiplier;
 		m_vecTurnSpeed = Multiply3x3(GetMatrix(), vecTurnSpeed);
 		ApplyTurnForce(-GetRight() * fResistance * m_fTurnMass, GetForward() + Multiply3x3(GetMatrix(), m_vecCentreOfMass));
+		if (bRealHeliFlight && (bHornHeld || Abs(fYaw) <= 0.05f) && yawBrakePow < 0.999f) {
+			CVector localTurn = Multiply3x3(m_vecTurnSpeed, GetMatrix());
+			localTurn.z *= Pow(yawBrakePow, dt);
+			m_vecTurnSpeed = Multiply3x3(GetMatrix(), localTurn);
+		}
 #ifdef EXTENDED_AIRSPACE
 		ApplyAirspaceSoftBoundary(this);
 #endif
