@@ -1,0 +1,22 @@
+6
+3400.00 -6600.00 580.00
+2561.93 -3966.97 580.00
+2149.57 -1235.56 580.00
+2222.74 1525.34 580.00
+2789.44 4228.65 580.00
+3800.00 6800.00 580.00
+
+# ============================================================================
+# Corridor ID   : 5 - route_e_offshore_bvr.dat
+# Route         : R5 东南外海 → 东岸远海 → 东北外海
+# Waypoints     : 6 pts (one-way curved corridor, loop=false)
+# 2D / 3D Len   : 13.81 km (13812 m) / 13.81 km
+# Heading Start : 342.3 deg -> End: 21.5 deg (0=N, 90=E)
+# Max Turn/Seg  : 10.32 deg
+# Base Altitude : 580 m (纯外海高空)
+# Aircraft Fit  : 大型运输机+护航机 / Shamal / 战略侦察机
+# Mission Match : 类型2(远海双机护航截击首选)
+# Speed ETA Ref : Dodo(175km/h) ~4.7m | Shamal/Transport(290km/h) ~2.9m | Su-25(330km/h) ~2.5m
+# Notes         : 全程位于东岸 X>=2100 开阔外海，地形零遮挡、转弯平滑，最适合远距离雷达发现(BVR)与护航战斗机缠斗。
+# Usage Note    : Line 1 = node count; lines 2..(N+1) = X Y Z. Adjust speed / alt offset in slot config.
+# ============================================================================

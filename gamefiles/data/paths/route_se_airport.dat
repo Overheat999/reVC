@@ -1,0 +1,22 @@
+6
+6200.00 -4600.00 540.00
+3666.48 -3637.84 515.00
+1103.03 -2758.69 480.00
+-1493.99 -1984.59 440.00
+-4127.93 -1348.12 405.00
+-6800.00 -900.00 380.00
+
+# ============================================================================
+# Corridor ID   : 1 - route_se_airport.dat
+# Route         : R1 东南外海 -> 机场南湾进近 -> 西外海
+# Waypoints     : 6 pts (one-way curved corridor, loop=false)
+# 2D / 3D Len   : 13.55 km (13549 m) / 13.55 km
+# Heading Start : 290.8 deg -> End: 279.5 deg (0=N, 90=E)
+# Max Turn/Seg  : 4.06 deg
+# Base Altitude : 540 -> 440 -> 380 m (高进近缓降)
+# Aircraft Fit  : Shamal 公务机 / 未来大型运输机 / 轰炸机
+# Mission Match : 类型1(过境拦截) & 类型2(双机护航拦截)
+# Speed ETA Ref : Dodo(175km/h) ~4.6m | Shamal/Transport(290km/h) ~2.8m | Su-25(330km/h) ~2.5m
+# Notes         : 从东南远海沿温和弧线抵近 Escobar 机场南侧海域再折向西外海，避开市区高楼，适合机场起飞迎头或侧翼切入拦截。
+# Usage Note    : Line 1 = node count; lines 2..(N+1) = X Y Z. Adjust speed / alt offset in slot config.
+# ============================================================================

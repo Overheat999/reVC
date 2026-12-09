@@ -1,0 +1,23 @@
+7
+-5800.00 5600.00 760.00
+-3502.82 4260.78 795.00
+-1372.19 2667.32 825.00
+637.92 923.56 840.00
+2557.69 -919.45 825.00
+4407.11 -2833.16 795.00
+6200.00 -4800.00 760.00
+
+# ============================================================================
+# Corridor ID   : 6 - route_nw_se_high.dat
+# Route         : R6 西北外海 → 虾岛北湾斜穿 → 东南外海
+# Waypoints     : 7 pts (one-way curved corridor, loop=false)
+# 2D / 3D Len   : 15.96 km (15965 m) / 15.97 km
+# Heading Start : 120.2 deg -> End: 137.6 deg (0=N, 90=E)
+# Max Turn/Seg  : 6.55 deg
+# Base Altitude : 760 → 840 → 760 m (高空爬-平-降横穿)
+# Aircraft Fit  : 未来重型轰炸机 / 高空侦察机 / 大型战略运输机
+# Mission Match : 类型1(高空战略目标拦截) & 类型2(重型护航)
+# Speed ETA Ref : Dodo(175km/h) ~5.5m | Shamal/Transport(290km/h) ~3.3m | Su-25(330km/h) ~2.9m
+# Notes         : 高空斜穿全图北湾（经 Prawn Island 北侧海面），高度远超最高建筑物与大桥，全程约 15.8 km，体现战略机过境纵深感。
+# Usage Note    : Line 1 = node count; lines 2..(N+1) = X Y Z. Adjust speed / alt offset in slot config.
+# ============================================================================

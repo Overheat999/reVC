@@ -40,9 +40,12 @@ RwTexture *gpShadowHeliTex;
 RwTexture *gpShadowBikeTex;
 RwTexture *gpShadowBaronTex;
 RwTexture *gpShadowFighterTex;
+RwTexture *gpShadowF18Tex;
 RwTexture *gpShadowDodoTex;
+RwTexture *gpShadowShamalTex;
 RwTexture *gpShadowMig29Tex;
 RwTexture *gpShadowSu27Tex;
+RwTexture *gpShadowSu25Tex;
 RwTexture *gpShadowF5FTex;
 RwTexture *gpShadowF15ETex;
 RwTexture *gpShadowExplosionTex;
@@ -99,6 +102,15 @@ CShadows::Init(void)
 	gpShadowF15ETex       = RwTextureRead("shad_f15e", nil);
 	if (gpShadowF15ETex == nil)
 		gpShadowF15ETex = gpShadowFighterTex;
+	gpShadowF18Tex        = RwTextureRead("shad_f18", nil);
+	if (gpShadowF18Tex == nil)
+		gpShadowF18Tex = gpShadowFighterTex;
+	gpShadowShamalTex     = RwTextureRead("shad_shamal", nil);
+	if (gpShadowShamalTex == nil)
+		gpShadowShamalTex = gpShadowDodoTex;
+	gpShadowSu25Tex       = RwTextureRead("shad_su25", nil);
+	if (gpShadowSu25Tex == nil)
+		gpShadowSu25Tex = gpShadowFighterTex;
 	gpShadowExplosionTex  = RwTextureRead("shad_exp",     nil);
 	gpShadowHeadLightsTex = RwTextureRead("headlight",    nil);
 	gpOutline1Tex         = RwTextureRead("outline_64",   nil);
@@ -212,6 +224,15 @@ CShadows::Shutdown(void)
 	RwTextureDestroy(gpShadowHeliTex);
 	RwTextureDestroy(gpShadowBikeTex);
 	RwTextureDestroy(gpShadowBaronTex);
+	if (gpShadowF18Tex != nil && gpShadowF18Tex != gpShadowFighterTex && gpShadowF18Tex != gpShadowBaronTex)
+		RwTextureDestroy(gpShadowF18Tex);
+	gpShadowF18Tex = nil;
+	if (gpShadowSu25Tex != nil && gpShadowSu25Tex != gpShadowFighterTex && gpShadowSu25Tex != gpShadowBaronTex)
+		RwTextureDestroy(gpShadowSu25Tex);
+	gpShadowSu25Tex = nil;
+	if (gpShadowShamalTex != nil && gpShadowShamalTex != gpShadowDodoTex && gpShadowShamalTex != gpShadowBaronTex)
+		RwTextureDestroy(gpShadowShamalTex);
+	gpShadowShamalTex = nil;
 	if (gpShadowSu27Tex != nil && gpShadowSu27Tex != gpShadowFighterTex && gpShadowSu27Tex != gpShadowBaronTex)
 		RwTextureDestroy(gpShadowSu27Tex);
 	gpShadowSu27Tex = nil;
@@ -546,9 +567,12 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 			case VEH_SHD_TYPE_SEAPLANE:
 			case VEH_SHD_TYPE_RCPLANE:
 			case VEH_SHD_TYPE_FIGHTER:
+			case VEH_SHD_TYPE_F18:
 			case VEH_SHD_TYPE_DODO:
+			case VEH_SHD_TYPE_SHAMAL:
 			case VEH_SHD_TYPE_MIG29:
 			case VEH_SHD_TYPE_SU27:
+			case VEH_SHD_TYPE_SU25:
 			case VEH_SHD_TYPE_F5F:
 			case VEH_SHD_TYPE_F15E:
 				fDrawDistance = 144.0f;
@@ -699,6 +723,24 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 					fVehicleHeight *= 1.13f;
 					fVehicleWidth  *= 1.13f;
 					break;
+
+				case VEH_SHD_TYPE_F18:
+					tex = gpShadowF18Tex;
+					fVehicleHeight *= 1.13f;
+					fVehicleWidth  *= 1.13f;
+					break;
+
+				case VEH_SHD_TYPE_SHAMAL:
+					tex = gpShadowShamalTex;
+					fVehicleHeight *= 1.13f;
+					fVehicleWidth  *= 1.13f;
+					break;
+
+				case VEH_SHD_TYPE_SU25:
+					tex = gpShadowSu25Tex;
+					fVehicleHeight *= 1.13f;
+					fVehicleWidth  *= 1.13f;
+					break;
 				
 				case VEH_SHD_TYPE_CAR:
 					tex = gpShadowCarTex;
@@ -734,9 +776,12 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 					break;
 
 				case VEH_SHD_TYPE_FIGHTER:
+				case VEH_SHD_TYPE_F18:
 				case VEH_SHD_TYPE_DODO:
+				case VEH_SHD_TYPE_SHAMAL:
 				case VEH_SHD_TYPE_MIG29:
 				case VEH_SHD_TYPE_SU27:
+				case VEH_SHD_TYPE_SU25:
 				case VEH_SHD_TYPE_F5F:
 				case VEH_SHD_TYPE_F15E:
 					if ( Abs(pCar->GetRight().z) > 0.82f )
@@ -752,7 +797,7 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 					break;
 			}
 
-			float fZDistance = (type == VEH_SHD_TYPE_FIGHTER || type == VEH_SHD_TYPE_DODO || type == VEH_SHD_TYPE_MIG29 || type == VEH_SHD_TYPE_SU27 || type == VEH_SHD_TYPE_F5F || type == VEH_SHD_TYPE_F15E) ? 25.0f : 4.5f;
+			float fZDistance = (type == VEH_SHD_TYPE_FIGHTER || type == VEH_SHD_TYPE_F18 || type == VEH_SHD_TYPE_DODO || type == VEH_SHD_TYPE_SHAMAL || type == VEH_SHD_TYPE_MIG29 || type == VEH_SHD_TYPE_SU27 || type == VEH_SHD_TYPE_SU25 || type == VEH_SHD_TYPE_F5F || type == VEH_SHD_TYPE_F15E) ? 25.0f : 4.5f;
 
 			bool bDrawOnBuildings = false;
 			if (   pCar->GetModelIndex() == MI_RCBANDIT

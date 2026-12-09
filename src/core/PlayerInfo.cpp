@@ -420,9 +420,16 @@ CPlayerInfo::Process(void)
 		}
 	}
 
-	if (CRemote::bFreeRoamMode && !m_bInRemoteMode && m_pRemoteVehicle &&
-	    (m_pRemoteVehicle->GetStatus() == STATUS_WRECKED || m_pRemoteVehicle->bIsInWater)) {
-		CRemote::TakeRemoteControlledCarFromPlayer(false);
+	if (CRemote::bFreeRoamMode && !m_bInRemoteMode) {
+		if (!m_pRemoteVehicle) {
+			// Remote entity vanished unexpectedly: enter fast exit path to restore camera & original vehicle
+			m_nTimeLostRemoteCar = CTimer::GetTimeInMilliseconds();
+			m_bInRemoteMode = true;
+			field_D5 = false;
+			field_D6 = true;
+		} else if (m_pRemoteVehicle->GetStatus() == STATUS_WRECKED || m_pRemoteVehicle->bIsInWater) {
+			CRemote::TakeRemoteControlledCarFromPlayer(false);
+		}
 	}
 
 	if (m_bInRemoteMode) {

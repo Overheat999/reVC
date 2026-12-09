@@ -79,6 +79,10 @@ ResetHeliYawRampState(CVehicle *pMatchVeh = nil)
 static void
 BindHeliYawRampVehicle(CVehicle *pVeh)
 {
+#ifdef GTA_REPLAY
+	if(CReplay::IsPlayingBack())
+		return;
+#endif
 	if(s_heliYawRamp.pVeh == pVeh)
 		return;
 	ResetHeliYawRampState();
@@ -278,8 +282,8 @@ CVehicle::~CVehicle()
 #ifdef COMBAT_HELI_OVERHAUL
 		ClearHeliRuntimeSlot(this);
 #endif
+		ResetHeliYawRampState(this);
 	}
-	ResetHeliYawRampState(this);
 }
 
 void
@@ -491,8 +495,8 @@ PopulateBuiltinAircraftSpecs(void)
 		s.nPylonCount        = 2;
 		s.aPylonNodes[0]     = CAR_WING_LR;
 		s.aPylonNodes[1]     = CAR_WING_RR;
-		s.aPylonOffsets[0]   = CVector(-3.1f, -0.5f, -0.25f);
-		s.aPylonOffsets[1]   = CVector( 3.1f, -0.5f, -0.25f);
+		s.aPylonOffsets[0]   = CVector(-3.26f, -4.46f, -1.00f);
+		s.aPylonOffsets[1]   = CVector( 3.36f, -4.61f, -0.99f);
 		s.fMissileSpeed      = 5.50f;   // 275 m/s
 		s.fMissileAccel      = 0.32f;
 		s.fSeekerFovDeg      = 52.0f;
@@ -693,6 +697,7 @@ PopulateBuiltinAircraftSpecs(void)
 #else
 		s.nModelId           = -1;
 #endif
+		s.fExplosionDamageScale = 0.18f;
 		// Carrier takeoff & low-speed envelope
 		s.fGroundThrust      = 0.0064f;
 		s.fRotateSpeed       = 0.50f;   // ~90 km/h
@@ -718,8 +723,14 @@ PopulateBuiltinAircraftSpecs(void)
 
 		// Outer underwing missile pylons & upper-nose Vulcan cannon (CAR_WING_LR / CAR_WING_RR)
 		s.bIndependentMissiles = true;
-		s.aPylonOffsets[0]   = CVector(-4.18f, -3.00f, -0.98f);
-		s.aPylonOffsets[1]   = CVector( 4.09f, -3.08f, -0.98f);
+		s.aPylonOffsets[0]   = CVector(-4.18f, -3.00f, -0.88f);
+		s.aPylonOffsets[1]   = CVector( 4.09f, -3.08f, -0.88f);
+		s.fMissileSpeed      = 5.45f;
+		s.fSeekerFovDeg      = 56.0f;
+		s.fMissileMaxTurnRate= 64.0f;
+		s.fLockRange         = 1550.0f;
+		s.fDetectRange       = 2400.0f;
+		s.fLockConeDeg       = 22.0f;
 		s.vecGunOffset       = CVector(0.04f, 5.25f, 0.27f);
 
 		// Twin side-by-side afterburner nozzles
@@ -744,6 +755,7 @@ PopulateBuiltinAircraftSpecs(void)
 #else
 		s.nModelId           = -1;
 #endif
+		s.fExplosionDamageScale = 0.16f;
 		s.fGroundThrust      = 0.0058f;
 		s.fRotateSpeed       = 0.54f;   // ~97 km/h
 		s.fTakeoffSpeed      = 0.88f;   // ~158 km/h
@@ -767,6 +779,14 @@ PopulateBuiltinAircraftSpecs(void)
 		s.bIndependentMissiles = true;
 		s.aPylonOffsets[0]   = CVector(-3.47f, -2.36f, -0.44f);
 		s.aPylonOffsets[1]   = CVector( 3.48f, -2.50f, -0.44f);
+		s.fMissileSpeed      = 5.85f;
+		s.fMissileAccel      = 0.340f;
+		s.fSeekerFovDeg      = 54.0f;
+		s.fMissileMaxTurnRate= 56.0f;
+		s.nMissileReloadMs   = 3900;
+		s.fLockRange         = 1850.0f;
+		s.fDetectRange       = 2800.0f;
+		s.fLockConeDeg       = 19.0f;
 		s.nGunFireIntervalMs = 45;      // 30mm GSh-30-1 heavy cannon
 		s.fGunRange          = 330.0f;
 		s.fGunDamage         = 215.0f;
@@ -819,6 +839,14 @@ PopulateBuiltinAircraftSpecs(void)
 		s.bIndependentMissiles = true;
 		s.aPylonOffsets[0]   = CVector(-3.52f, -2.35f, -0.86f);
 		s.aPylonOffsets[1]   = CVector( 3.52f, -2.29f, -0.91f);
+		s.fMissileSpeed      = 5.40f;
+		s.fMissileAccel      = 0.330f;
+		s.fSeekerFovDeg      = 60.0f;
+		s.fMissileMaxTurnRate= 66.0f;
+		s.nMissileReloadMs   = 3900;
+		s.fLockRange         = 1450.0f;
+		s.fDetectRange       = 2300.0f;
+		s.fLockConeDeg       = 24.0f;
 		s.nGunFireIntervalMs = 45;      // 30mm GSh-30-1 heavy cannon
 		s.fGunRange          = 330.0f;
 		s.fGunDamage         = 215.0f;
@@ -965,12 +993,12 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fRocketSpread      = 0.014f;
 		s.vecRocketPodOffset = CVector(3.15f, -1.34f, -0.72f);
 		s.nRocketStations    = 6;
-		s.aRocketStations[0] = CVector(-1.135f, -1.18f, -0.645f); // pod_in_l_in muzzle
-		s.aRocketStations[1] = CVector( 2.535f, -1.24f, -0.629f); // pod_in_r_in muzzle
-		s.aRocketStations[2] = CVector(-2.102f, -1.37f, -0.664f); // pod_in_l_out muzzle
-		s.aRocketStations[3] = CVector( 3.497f, -1.35f, -0.635f); // pod_in_r_out muzzle
-		s.aRocketStations[4] = CVector(-3.126f, -1.37f, -0.903f); // pod_mid_l muzzle
-		s.aRocketStations[5] = CVector( 4.373f, -1.37f, -0.903f); // pod_mid_r muzzle
+		s.aRocketStations[0] = CVector(-1.906f, -1.18f, -0.645f); // pod_in_l_in muzzle
+		s.aRocketStations[1] = CVector( 1.764f, -1.24f, -0.629f); // pod_in_r_in muzzle
+		s.aRocketStations[2] = CVector(-2.873f, -1.37f, -0.664f); // pod_in_l_out muzzle
+		s.aRocketStations[3] = CVector( 2.726f, -1.35f, -0.635f); // pod_in_r_out muzzle
+		s.aRocketStations[4] = CVector(-3.801f, -1.37f, -0.903f); // pod_mid_l muzzle
+		s.aRocketStations[5] = CVector( 3.697f, -1.37f, -0.903f); // pod_mid_r muzzle
 
 		s.bHasGun            = true;
 		s.nGunFireIntervalMs = 28;
@@ -2854,6 +2882,7 @@ static int32 s_aAceReplayVehRefs[MAX_ACE_RUNTIME_SLOTS];
 #ifdef COMBAT_HELI_OVERHAUL
 static int32 s_aHeliReplayVehRefs[MAX_HELI_RUNTIME_SLOTS];
 #endif
+static int32 s_heliYawRampReplayRef = -1;
 static bool s_bAceReplayBackupValid = false;
 
 void
@@ -2876,6 +2905,9 @@ CVehicle::SaveAceRuntimeForReplay(void)
 		s_aHeliReplayVehRefs[i] = ref;
 	}
 #endif
+	s_heliYawRampReplayRef = -1;
+	if(s_heliYawRamp.pVeh && pPool && pPool->GetJustIndex_NoFreeAssert(s_heliYawRamp.pVeh) >= 0)
+		s_heliYawRampReplayRef = CPools::GetVehicleRef(s_heliYawRamp.pVeh);
 	s_bAceReplayBackupValid = true;
 }
 
@@ -2911,7 +2943,15 @@ CVehicle::RestoreAceRuntimeAfterReplay(void)
 		}
 	}
 #endif
-	ResetHeliYawRampState();
+	if(s_heliYawRampReplayRef >= 0 && CPools::GetVehiclePool()){
+		CVehicle *pRampVeh = CPools::GetVehicle(s_heliYawRampReplayRef);
+		if(pRampVeh && IsVehiclePointerValid(pRampVeh))
+			pRampVeh->CleanUpOldReference((CEntity**)&s_heliYawRamp.pVeh);
+	}
+	s_heliYawRampReplayRef = -1;
+	s_heliYawRamp.pVeh = nil;
+	s_heliYawRamp.fRamp = 0.0f;
+	s_heliYawRamp.nSign = 0;
 }
 #endif
 

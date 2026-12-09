@@ -2903,15 +2903,19 @@ CAutomobile::PreRender(void)
 
 	if (IsRealHeli())
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_HELI);
-	else if (GetModelIndex() == MI_DODO || GetModelIndex() == MI_SHAMAL)
+	else if (GetModelIndex() == MI_DODO)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_DODO);
 #ifdef FIGHTER_PLANE
+	else if (GetModelIndex() == MI_F18)
+		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_F18);
+	else if (GetModelIndex() == MI_SHAMAL)
+		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_SHAMAL);
 	else if (GetModelIndex() == MI_MIG29)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_MIG29);
 	else if (GetModelIndex() == MI_SU27)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_SU27);
 	else if (GetModelIndex() == MI_SU25)
-		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);
+		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_SU25);
 	else if (GetModelIndex() == MI_F5F)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_F5F);
 	else if (GetModelIndex() == MI_F15E)
@@ -3202,54 +3206,7 @@ CAutomobile::PreRender(void)
 			mat.UpdateRW();
 		}
 
-		// Flight control surfaces (ailerons, elevators, rudder)
-		float rollCtrl = 0.0f, pitchCtrl = 0.0f, yawCtrl = 0.0f;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
-		if(GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE){
-			CVehicle::GetAceControlDeflections(this, &rollCtrl, &pitchCtrl, &yawCtrl);
-		}else{
-			rollCtrl = Clamp(-m_fSteerAngle / DEGTORAD(20.0f), -1.0f, 1.0f);
-			yawCtrl = rollCtrl;
-		}
-#else
-		rollCtrl = Clamp(-m_fSteerAngle / DEGTORAD(20.0f), -1.0f, 1.0f);
-		yawCtrl = rollCtrl;
-#endif
-		if(m_aCarNodes[CAR_AILERON_L]){
-			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_AILERON_L]));
-			pos = mat.GetPosition();
-			mat.SetRotateX(rollCtrl * DEGTORAD(20.0f));
-			mat.Translate(pos);
-			mat.UpdateRW();
-		}
-		if(m_aCarNodes[CAR_AILERON_R]){
-			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_AILERON_R]));
-			pos = mat.GetPosition();
-			mat.SetRotateX(-rollCtrl * DEGTORAD(20.0f));
-			mat.Translate(pos);
-			mat.UpdateRW();
-		}
-		if(m_aCarNodes[CAR_ELEVATOR_L]){
-			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_ELEVATOR_L]));
-			pos = mat.GetPosition();
-			mat.SetRotateX(-pitchCtrl * DEGTORAD(22.0f));
-			mat.Translate(pos);
-			mat.UpdateRW();
-		}
-		if(m_aCarNodes[CAR_ELEVATOR_R]){
-			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_ELEVATOR_R]));
-			pos = mat.GetPosition();
-			mat.SetRotateX(-pitchCtrl * DEGTORAD(22.0f));
-			mat.Translate(pos);
-			mat.UpdateRW();
-		}
-		if(m_aCarNodes[CAR_RUDDER]){
-			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_RUDDER]));
-			pos = mat.GetPosition();
-			mat.SetRotateZ(yawCtrl * DEGTORAD(24.0f));
-			mat.Translate(pos);
-			mat.UpdateRW();
-		}else if(Damage.GetDoorStatus(DOOR_BOOT) != DOOR_STATUS_MISSING && m_aCarNodes[CAR_BOOT]){
+		if(!m_aCarNodes[CAR_RUDDER] && Damage.GetDoorStatus(DOOR_BOOT) != DOOR_STATUS_MISSING && m_aCarNodes[CAR_BOOT]){
 			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_BOOT]));
 			pos = mat.GetPosition();
 			mat.SetRotate(0.0f, 0.0f, -m_fSteerAngle);
@@ -3406,6 +3363,62 @@ CAutomobile::PreRender(void)
 		ProcessSwingingDoor(CAR_DOOR_RR, DOOR_REAR_RIGHT);
 		ProcessSwingingDoor(CAR_BONNET, DOOR_BONNET);
 		ProcessSwingingDoor(CAR_BOOT, DOOR_BOOT);
+	}
+
+	// Flight control surfaces for ANY fixed-wing aircraft (Dodo, Shamal, Su-25, F-16C, F-5F, Su-27, MiG-29, F-15E)
+	if(m_aCarNodes[CAR_AILERON_L] || m_aCarNodes[CAR_AILERON_R] ||
+	   m_aCarNodes[CAR_ELEVATOR_L] || m_aCarNodes[CAR_ELEVATOR_R] ||
+	   m_aCarNodes[CAR_RUDDER] || m_aCarNodes[CAR_RUDDER_L] || m_aCarNodes[CAR_RUDDER_R]){
+		float rollCtrl = 0.0f, pitchCtrl = 0.0f, yawCtrl = 0.0f;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		if(GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE){
+			CVehicle::GetAceControlDeflections(this, &rollCtrl, &pitchCtrl, &yawCtrl);
+		}else{
+			rollCtrl = Clamp(-m_fSteerAngle / DEGTORAD(20.0f), -1.0f, 1.0f);
+			yawCtrl = rollCtrl;
+		}
+#else
+		rollCtrl = Clamp(-m_fSteerAngle / DEGTORAD(20.0f), -1.0f, 1.0f);
+		yawCtrl = rollCtrl;
+#endif
+		if(m_aCarNodes[CAR_AILERON_L]){
+			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_AILERON_L]));
+			pos = mat.GetPosition();
+			mat.SetRotateX(rollCtrl * DEGTORAD(20.0f));
+			mat.Translate(pos);
+			mat.UpdateRW();
+		}
+		if(m_aCarNodes[CAR_AILERON_R]){
+			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_AILERON_R]));
+			pos = mat.GetPosition();
+			mat.SetRotateX(-rollCtrl * DEGTORAD(20.0f));
+			mat.Translate(pos);
+			mat.UpdateRW();
+		}
+		if(m_aCarNodes[CAR_ELEVATOR_L]){
+			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_ELEVATOR_L]));
+			pos = mat.GetPosition();
+			mat.SetRotateX(-pitchCtrl * DEGTORAD(22.0f));
+			mat.Translate(pos);
+			mat.UpdateRW();
+		}
+		if(m_aCarNodes[CAR_ELEVATOR_R]){
+			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_ELEVATOR_R]));
+			pos = mat.GetPosition();
+			mat.SetRotateX(-pitchCtrl * DEGTORAD(22.0f));
+			mat.Translate(pos);
+			mat.UpdateRW();
+		}
+		static const int32 kRudderNodes[3] = { CAR_RUDDER, CAR_RUDDER_L, CAR_RUDDER_R };
+		for(int32 ri = 0; ri < 3; ri++){
+			if(m_aCarNodes[kRudderNodes[ri]]){
+				mat.Attach(RwFrameGetMatrix(m_aCarNodes[kRudderNodes[ri]]));
+				pos = mat.GetPosition();
+				mat.SetRotateZ(yawCtrl * DEGTORAD(24.0f));
+				mat.Translate(pos);
+				mat.UpdateRW();
+			}
+		}
 	}
 
 	if((GetModelIndex() == MI_PHEONIX || GetModelIndex() == MI_BFINJECT) &&

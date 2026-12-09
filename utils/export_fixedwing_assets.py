@@ -69,12 +69,16 @@ def main():
     )
 
     # Export companion configs/collisions + reference gta3.dir index
-    sync_rels = list(COMPANION_FILES) + [REFERENCE_INDEX_REL]
-    for rel in sync_rels:
+    for rel in COMPANION_FILES:
         src = os.path.join(args.release_dir, rel)
         dst = os.path.join(args.gamefiles_dir, rel)
         status = copy_if_changed(src, dst, dry_run=args.dry_run)
         print(f'  [{status.upper():10s}] {rel}')
+
+    ref_src = os.path.join(args.release_dir, 'models', 'gta3.dir')
+    ref_dst = os.path.join(args.gamefiles_dir, REFERENCE_INDEX_REL)
+    ref_status = copy_if_changed(ref_src, ref_dst, dry_run=args.dry_run)
+    print(f'  [{ref_status.upper():10s}] {REFERENCE_INDEX_REL}')
 
 
 if __name__ == '__main__':

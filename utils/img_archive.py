@@ -38,7 +38,7 @@ COMPANION_FILES = (
     os.path.join('TEXT', 'american.gxt'),
 )
 
-REFERENCE_INDEX_REL = os.path.join('models', 'gta3.dir')
+REFERENCE_INDEX_REL = os.path.join('gta3_models', 'gta3.dir.ref')
 
 
 def read_dir(dir_path):
@@ -57,15 +57,19 @@ def read_dir(dir_path):
 
 
 def write_dir(dir_path, entries):
-    """Serialize 32-byte IMG directory records."""
+    """Serialize 32-byte IMG directory records atomically."""
     out = bytearray()
     for e in entries:
         name_bytes = e['name'].encode('ascii')
         if len(name_bytes) > 23:
             raise ValueError(f"IMG entry name exceeds 23 bytes: {e['name']!r}")
         out.extend(struct.pack('<II24s', e['off_sec'], e['sz_sec'], name_bytes.ljust(24, b'\x00')))
-    with open(dir_path, 'wb') as f:
+    tmp_path = dir_path + '.tmp'
+    with open(tmp_path, 'wb') as f:
         f.write(out)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp_path, dir_path)
 
 
 def validate_rw_payload(name, data):
@@ -141,8 +145,23 @@ def install_img_entries(img_path, dir_path, files_by_name, dry_run=False):
     appended at a 2048-byte aligned offset and registered in gta3.dir.
     """
     entries = read_dir(dir_path)
-    by_lower = {e['name'].lower(): idx for idx, e in enumerate(entries)}
     dir_dirty = False
+    target_keys = {name.lower() for name in files_by_name}
+    seen_targets = set()
+    deduped_rev = []
+    for e in reversed(entries):
+        k = e['name'].lower()
+        if k in target_keys:
+            if k in seen_targets:
+                dir_dirty = True
+                continue
+            seen_targets.add(k)
+        deduped_rev.append(e)
+    if dir_dirty:
+        entries = list(reversed(deduped_rev))
+        for idx, e in enumerate(entries):
+            e['index'] = idx
+    by_lower = {e['name'].lower(): idx for idx, e in enumerate(entries)}
     stats = {'unchanged': 0, 'in_place': 0, 'appended': 0}
 
     mode = 'rb' if dry_run else 'r+b'
@@ -158,7 +177,8 @@ def install_img_entries(img_path, dir_path, files_by_name, dry_run=False):
 
             if key in by_lower:
                 entry = entries[by_lower[key]]
-                if needed_sec <= entry['sz_sec']:
+                slot_end = (entry['off_sec'] + entry['sz_sec']) * SECTOR_SIZE
+                if needed_sec <= entry['sz_sec'] and slot_end <= img_end:
                     # Check if already identical in IMG (comparing exact RW bytes)
                     try:
                         current = extract_rw_entry(img, entry)

@@ -1,0 +1,22 @@
+6
+-4600.00 6200.00 480.00
+-3527.98 3756.80 480.00
+-2996.36 1144.59 480.00
+-3126.83 -1516.81 480.00
+-3906.98 -4066.03 480.00
+-5200.00 -6400.00 480.00
+
+# ============================================================================
+# Corridor ID   : 4 - route_w_baxter_coast.dat
+# Route         : R4 西北外海 → Fort Baxter 西岸 → 西南外海
+# Waypoints     : 6 pts (one-way curved corridor, loop=false)
+# 2D / 3D Len   : 13.33 km (13333 m) / 13.33 km
+# Heading Start : 156.3 deg -> End: 209.0 deg (0=N, 90=E)
+# Max Turn/Seg  : 14.31 deg
+# Base Altitude : 480 m (中空海岸警戒线)
+# Aircraft Fit  : Su-25 / Dodo 海岸巡逻 / 轰炸机外围绕飞编队
+# Mission Match : 类型1(军事区外围拦截) & 类型2(护航巡线)
+# Speed ETA Ref : Dodo(175km/h) ~4.6m | Shamal/Transport(290km/h) ~2.8m | Su-25(330km/h) ~2.4m
+# Notes         : 沿 Fort Baxter 军事基地以西 X≈-2900 海面上空缓弯南下，距军事基地起飞点仅约 1.2 km，可实现快速应急升空拦截。
+# Usage Note    : Line 1 = node count; lines 2..(N+1) = X Y Z. Adjust speed / alt offset in slot config.
+# ============================================================================

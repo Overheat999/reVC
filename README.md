@@ -138,9 +138,14 @@ You **must** own a legal copy of [GTA: Vice City](https://store.steampowered.com
 1. **Build (Windows x64 D3D9 + OpenAL)**:
    - Open [`build/reVC.sln`](build/reVC.sln) in Visual Studio / MSBuild and build **`Release | win-amd64-librw_d3d9-oal`** (`bin/win-amd64-librw_d3d9-oal/Release/reVC.exe`).
 2. **Deploy Runtime Assets**:
-   - Copy updated files from [`gamefiles/`](gamefiles/) into your GTA Vice City directory: `data/aircraft.cfg`, `data/heli.cfg`, `data/freeroam_miami.scm`, `audio/*.wav` (engine, Shamal turbofan, Su-25 dry turbojet & GSh-30-2, Vulcan, M230 chain gun, flares, RWR, `comms_*.wav`), `TEXT/*.gxt`, `models/fonts_r.txd`, and `models/particle.txd` (contains `shad_fighter`, `shad_dodo`, `shad_su27`, `shad_mig29`, `shad_f5f`, `shad_f15e`, and `ocean_normal`).
-   - Ensure `data/handling.cfg` includes the **`FIGHTER`** and **`SHAMAL`** handling entries, `data/default.ide` registers `fighter` (`248`), `f18` (`249`), `dodo` (`4800`), `su27` (`4801`), `mig29` (`4802`), `shamal` (`4803`), `su25` (`4804`), `f5f` (`4805`), and `f15e` (`4806`), `data/carcols.dat` includes `shamal`, `su25`, `f5f`, and `f15e` entries, and `models/gta3.img` + `models/coll/vehicles.col` include their `.dff/.txd/.col` assets alongside vanilla `FSfa.dff/.txd` (`FileLoader.cpp` and `WeaponInfo.cpp` automatically apply runtime fallbacks for vanilla `sniper`/`laser` IDE entries and vanilla `data/weapon.dat` parameters, so manual `weapon.dat` edits remain optional overrides).
+   - Run the built-in deployment script to inject all 10 fixed-wing `.dff`/`.txd` models from [`gamefiles/gta3_models/`](gamefiles/gta3_models/) into your `models/gta3.img` + `models/gta3.dir` and sync companion runtime files (`data/default.ide`, `handling.cfg`, `carcols.dat`, `aircraft.cfg`, `heli.cfg`, `models/coll/vehicles.col`, `models/particle.txd`, `TEXT/american.gxt`, `audio/*.wav`, `data/freeroam_miami.scm`, `models/fonts_r.txd`):
+     ```bash
+     python utils/install_fixedwing_assets.py --release-dir "<Your GTA Vice City Dir>"
+     ```
+   - If your local game directory already has third-party vehicle mods, back up `data/default.ide`, `data/handling.cfg`, `data/carcols.dat`, and `models/coll/vehicles.col` before running the installer. **Never overwrite your local `models/gta3.dir` with the reference index [`gamefiles/gta3_models/gta3.dir.ref`](gamefiles/gta3_models/gta3.dir.ref)**.
+   - Ensure `models/particle.txd` includes `shad_fighter`, `shad_f18`, `shad_dodo`, `shad_shamal`, `shad_mig29`, `shad_su27`, `shad_su25`, `shad_f5f`, `shad_f15e`, and `ocean_normal` (`FileLoader.cpp` and `WeaponInfo.cpp` automatically apply runtime fallbacks for vanilla `sniper`/`laser` IDE entries and vanilla `data/weapon.dat` parameters, so manual `weapon.dat` edits remain optional overrides).
    - See [utils/gxt/gxt_tool.py](utils/gxt/gxt_tool.py) for rebuilding GXT language tables (`american_en.json` + `zh_cn_ui.json`).
+   - See [gamefiles/README.md](gamefiles/README.md) for the complete asset tree (models, configs, audio, GXT, path data) and how each entry is deployed.
 
 ---
 
