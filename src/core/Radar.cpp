@@ -773,6 +773,19 @@ DrawRadarLine2D(float x0, float y0, float x1, float y1, float halfW, const CRGBA
 		col);
 }
 
+static float
+GetAceAirRadarRange(CVehicle *pVeh)
+{
+	float fRange = 2500.0f;
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	if (const CAircraftSpec *pSpec = pVeh ? CVehicle::GetAircraftSpec(pVeh) : nil) {
+		if (pSpec->fDetectRange > 10.0f)
+			fRange = Max(2500.0f, pSpec->fDetectRange);
+	}
+#endif
+	return fRange;
+}
+
 bool
 CRadar::IsAceAirRadarActive()
 {
@@ -871,13 +884,7 @@ CRadar::DrawAceAirRadarContacts()
 	const float playerZ = pVeh->GetPosition().z;
 	const uint32 nowMs = CTimer::GetTimeInMilliseconds();
 
-	float fRadarDetectRange = 2500.0f;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
-	if (const CAircraftSpec *pSpec = CVehicle::GetAircraftSpec(pVeh)) {
-		if (pSpec->fDetectRange > 10.0f)
-			fRadarDetectRange = Max(2500.0f, pSpec->fDetectRange);
-	}
-#endif
+	float fRadarDetectRange = GetAceAirRadarRange(pVeh);
 	CFighterMissiles::CAirRadarContact contacts[24];
 	int32 nContacts = CFighterMissiles::GetAirRadarContacts(pVeh, contacts, 24, fRadarDetectRange);
 	for (int32 i = 0; i < nContacts; i++) {
@@ -932,7 +939,7 @@ void CRadar::DrawMap()
 		CalculateCachedSinCos();
 #if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
 		if (IsAceAirRadarActive()) {
-			m_radarRange = 2000.0f;
+			m_radarRange = GetAceAirRadarRange(FindPlayerVehicle());
 			vec2DRadarOrigin = CVector2D(FindPlayerCentreOfWorld_NoSniperShift());
 			if (FrontEndMenuManager.m_PrefsRadarMode != 1)
 				DrawAceAirRadarScope();

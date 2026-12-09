@@ -432,7 +432,8 @@ CAutomobile::ProcessControl(void)
 			}
 		}
 
-		if(CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle == this)
+		if(CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle == this &&
+		   !CWorld::Players[CWorld::PlayerInFocus].m_bInRemoteMode)
 			playerRemote = true;
 		// fall through
 	case STATUS_PLAYER:

@@ -381,6 +381,8 @@ CPickups::DrawAirportHangarMenu()
 	static const wchar s_activeEn[] = { '[','A','C','T','I','V','E',']', 0 };
 	static const wchar s_lockedZh[] = { '[', 0x672A, 0x89E3, 0x9501, ']', 0 }; // [Locked]
 	static const wchar s_lockedEn[] = { '[','L','O','C','K','E','D',']', 0 };
+	static const wchar s_missingZh[] = { '[', 0x672A, 0x5B89, 0x88C5, ']', 0 }; // [Not installed]
+	static const wchar s_missingEn[] = { '[','N','/','A',']', 0 };
 
 	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
 	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
@@ -415,7 +417,7 @@ CPickups::DrawAirportHangarMenu()
 		firstRow = Clamp(s_hangarMenuCursor - maxVisRows / 2, 0, NUM_HANGAR_AIRCRAFT - maxVisRows);
 
 	const float panelLeft   = 30.0f;
-	const float panelRight  = 304.0f;
+	const float panelRight  = 326.0f;
 	const float panelTop    = 112.0f;
 	const float rowStartY   = 152.0f;
 	const float rowStepY    = 28.0f;
@@ -458,21 +460,40 @@ CPickups::DrawAirportHangarMenu()
 	CFont::SetColor(CRGBA(255, 150, 225, 255));
 	CFont::PrintString(SCREEN_SCALE_X(panelLeft + 14.0f), SCREEN_SCALE_Y(panelTop + 8.0f), (wchar *)(bZh ? s_titleZh : s_titleEn));
 
+	if (NUM_HANGAR_AIRCRAFT > maxVisRows) {
+		char pageAscii[20];
+		wchar pageUni[20];
+		sprintf(pageAscii, "%s%d/%d%s",
+			firstRow > 0 ? "^ " : "",
+			s_hangarMenuCursor + 1, NUM_HANGAR_AIRCRAFT,
+			(firstRow + visRows < NUM_HANGAR_AIRCRAFT) ? " v" : "");
+		AsciiToUnicode(pageAscii, pageUni);
+		CFont::SetRightJustifyOn();
+		CFont::SetRightJustifyWrap(SCREEN_SCALE_X(panelLeft + 10.0f));
+		CFont::SetFontStyle(FONT_STANDARD);
+		CFont::SetScale(SCREEN_SCALE_X(0.46f), SCREEN_SCALE_Y(0.90f));
+		CFont::SetColor(CRGBA(180, 225, 255, 230));
+		CFont::PrintString(SCREEN_SCALE_X(panelRight - 14.0f), SCREEN_SCALE_Y(panelTop + 14.0f), pageUni);
+		CFont::SetRightJustifyOff();
+	}
+
 	// 4. Aircraft list rows
 	const int32 activeModel = GetValidSelectedHangarModel();
 	for (int32 v = 0; v < visRows; v++) {
 		int32 idx = firstRow + v;
 		const HangarAircraftEntry &entry = s_aHangarAircraft[idx];
 		const bool bSelected = (idx == s_hangarMenuCursor);
+		const bool bModelValid = IsHangarVehicleModelValid(entry.modelId);
 		const bool bUnlocked = IsHangarEntryUnlocked(idx);
-		const bool bStationed = bUnlocked && (entry.modelId == activeModel);
+		const bool bAvailable = bModelValid && bUnlocked;
+		const bool bStationed = bAvailable && (entry.modelId == activeModel);
 		const float ry = rowStartY + v * rowStepY;
 
 		wchar nameFallback[32];
 		const wchar *dispName = GetHangarEntryDisplayName(idx, nameFallback);
 
 		CRGBA leftCol;
-		if (!bUnlocked)
+		if (!bAvailable)
 			leftCol = bSelected ? CRGBA(190, 190, 190, 240) : CRGBA(135, 135, 135, 205);
 		else if (bSelected)
 			leftCol = CRGBA(255, 235, 250, 255);
@@ -488,11 +509,14 @@ CPickups::DrawAirportHangarMenu()
 		CFont::SetColor(leftCol);
 		CFont::PrintString(SCREEN_SCALE_X(panelLeft + 16.0f), SCREEN_SCALE_Y(ry), (wchar *)dispName);
 
-		// Right status badge: [ACTIVE] / roleTag / [LOCKED]
+		// Right status badge: [ACTIVE] / roleTag / [LOCKED] / [N/A]
 		wchar tagBuf[24];
 		const wchar *rightBadge = nil;
 		CRGBA rightCol;
-		if (!bUnlocked) {
+		if (!bModelValid) {
+			rightBadge = bZh ? s_missingZh : s_missingEn;
+			rightCol = CRGBA(155, 155, 155, 215);
+		} else if (!bUnlocked) {
 			rightBadge = bZh ? s_lockedZh : s_lockedEn;
 			rightCol = CRGBA(155, 155, 155, 215);
 		} else if (bStationed) {
@@ -1666,9 +1690,10 @@ CPickups::Update()
 		const bool bSuppressFrontendEdge = s_bWasFrontendBusyForHangar;
 		s_bWasFrontendBusyForHangar = bFrontendBusy;
 
-		// Safety bail-out if player died, got busted, entered a vehicle, or started a mission
+		// Safety bail-out if player died, got busted, entered a vehicle, started a mission, or entered RC mode
 		if ((s_bHangarMenuActive || s_bHangarShowcaseHold) &&
-		    (!pPed || pPed->bInVehicle || pPed->DyingOrDead() || pPed->GetPedState() == PED_ARRESTED || CTheScripts::IsPlayerOnAMission())) {
+		    (!pPed || pPed->bInVehicle || pPed->DyingOrDead() || pPed->GetPedState() == PED_ARRESTED || CTheScripts::IsPlayerOnAMission() ||
+		     CWorld::Players[CWorld::PlayerInFocus].IsPlayerInRemoteMode())) {
 			CloseAirportHangarMenu(true);
 		} else if (s_bHangarShowcaseHold && !bFrontendBusy) {
 			// Post-confirm 0.9s showcase hold on newly spawned aircraft (any key skips early)
@@ -1729,7 +1754,8 @@ CPickups::Update()
 				SPHERE_MARKER_R, SPHERE_MARKER_G, SPHERE_MARKER_B, SPHERE_MARKER_A,
 				SPHERE_MARKER_PULSE_PERIOD, SPHERE_MARKER_PULSE_FRACTION, 0);
 
-			if (pPed && !pPed->bInVehicle && !pPed->DyingOrDead() && pPed->GetPedState() != PED_ARRESTED) {
+			if (pPed && !pPed->bInVehicle && !pPed->DyingOrDead() && pPed->GetPedState() != PED_ARRESTED &&
+			    !CWorld::Players[CWorld::PlayerInFocus].IsPlayerInRemoteMode()) {
 				float dx = pPed->GetPosition().x - markerPos.x;
 				float dy = pPed->GetPosition().y - markerPos.y;
 				float dz = Abs(pPed->GetPosition().z - markerPos.z);

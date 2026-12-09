@@ -31,6 +31,7 @@
 #include "MBlur.h"
 #include "screendroplets.h"
 #include "SaveBuf.h"
+#include "Remote.h"
 
 uint8 CGameLogic::ActivePlayers;
 uint8 CGameLogic::ShortCutState;
@@ -357,6 +358,7 @@ void
 CGameLogic::RestorePlayerStuffDuringResurrection(CPlayerPed *pPlayerPed, CVector pos, float angle)
 {
 	ClearShortCut();
+	CRemote::CleanupRemoteOnResurrection();
 	CPlayerInfo* pPlayerInfo = pPlayerPed->GetPlayerInfoForThisPlayerPed();
 	pPlayerPed->m_fHealth = pPlayerInfo->m_nMaxHealth;
 	pPlayerPed->m_fArmour = 0.0f;

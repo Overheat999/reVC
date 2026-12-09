@@ -11,10 +11,12 @@
 
 bool CRemote::bFreeRoamMode = false;
 
-void
+bool
 CRemote::GivePlayerRemoteControlledCar(float x, float y, float z, float rot, uint16 model)
 {
 	CAutomobile *car = new CAutomobile(model, MISSION_VEHICLE);
+	if (!car)
+		return false;
 	bool found = false;
 	float groundZ = CWorld::FindGroundZFor3DCoord(x, y, z + 2.0f, &found);
 	if (!found)
@@ -46,6 +48,7 @@ CRemote::GivePlayerRemoteControlledCar(float x, float y, float z, float rot, uin
 		TheCamera.SetZoomValueCamStringScript(0);
 	} else
 		TheCamera.TakeControl(car, CCam::MODE_BEHINDCAR, INTERPOLATION, CAMCONTROL_SCRIPT);
+	return true;
 }
 
 void
@@ -63,4 +66,24 @@ CRemote::TakeRemoteControlledCarFromPlayer(bool blowUp)
 	CWorld::Players[CWorld::PlayerInFocus].m_bInRemoteMode = true;
 	CWorld::Players[CWorld::PlayerInFocus].field_D5 = blowUp;
 	CWorld::Players[CWorld::PlayerInFocus].field_D6 = true;
+}
+
+void
+CRemote::CleanupRemoteOnResurrection(void)
+{
+	CPlayerInfo &pi = CWorld::Players[CWorld::PlayerInFocus];
+	if (pi.m_pRemoteVehicle) {
+		CVehicle *pRc = pi.m_pRemoteVehicle;
+		if (pRc->VehicleCreatedBy == MISSION_VEHICLE) {
+			pRc->VehicleCreatedBy = RANDOM_VEHICLE;
+			CCarCtrl::NumMissionCars--;
+			CCarCtrl::NumRandomCars++;
+		}
+		pRc->bIsLocked = false;
+		pRc->bRemoveFromWorld = true;
+		pRc->CleanUpOldReference((CEntity**)&pi.m_pRemoteVehicle);
+		pi.m_pRemoteVehicle = nil;
+	}
+	pi.m_bInRemoteMode = false;
+	bFreeRoamMode = false;
 }

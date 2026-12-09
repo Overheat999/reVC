@@ -25,6 +25,7 @@
 #include "PedPlacement.h"
 #include "VarConsole.h"
 #include "SaveBuf.h"
+#include "Remote.h"
 
 #define PAD_MOVE_TO_GAME_WORLD_MOVE 60.0f
 
@@ -1706,6 +1707,10 @@ CPlayerPed::ProcessControl(void)
 		return;
 
 	CPad *padUsed = GetPadFromPlayer(this);
+	CPlayerInfo *pPlayerInfo = GetPlayerInfoForThisPlayerPed();
+	const bool bFreeRoamRemote = (CRemote::bFreeRoamMode && pPlayerInfo && pPlayerInfo->m_pRemoteVehicle != nil);
+	if (bFreeRoamRemote)
+		padUsed = nil;
 	m_pWanted->Update();
 	PruneReferences();
 
@@ -1717,7 +1722,7 @@ CPlayerPed::ProcessControl(void)
 				m_fGunSpinSpeed = Min(0.45f, m_fGunSpinSpeed + CTimer::GetTimeStep() * 0.013f);
 			}
 
-			if (padUsed->GetWeapon() && GetWeapon()->m_nAmmoTotal > 0 && fireAnim->currentTime >= weaponInfo->m_fAnimLoopStart) {
+			if (padUsed && padUsed->GetWeapon() && GetWeapon()->m_nAmmoTotal > 0 && fireAnim->currentTime >= weaponInfo->m_fAnimLoopStart) {
 				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_MINIGUN_ATTACK, 0.0f);
 			} else {
 				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_MINIGUN_2, m_fGunSpinSpeed * (20.f / 9));
@@ -1779,15 +1784,13 @@ CPlayerPed::ProcessControl(void)
 		}
 		return;
 	}
-	if (GetPlayerInfoForThisPlayerPed() && GetPlayerInfoForThisPlayerPed()->m_pRemoteVehicle) {
+	if (bFreeRoamRemote) {
 		ClearWeaponTarget();
 		m_fMoveSpeed = 0.0f;
 		SetMoveState(PEDMOVE_STILL);
 		SetRealMoveAnim();
-		ProcessAnimGroups();
 		if (!bIsVisible)
 			UpdateRpHAnim();
-		return;
 	}
 	if (m_objective == OBJECTIVE_NONE)
 		m_nMoveState = PEDMOVE_STILL;
@@ -1919,8 +1922,9 @@ CPlayerPed::ProcessControl(void)
 		default:
 			break;
 	}
-	if (padUsed && IsPedShootable() && m_nPedState != PED_ANSWER_MOBILE && m_nLastPedState != PED_ANSWER_MOBILE) {
-		ProcessWeaponSwitch(padUsed);
+	if (IsPedShootable() && m_nPedState != PED_ANSWER_MOBILE && m_nLastPedState != PED_ANSWER_MOBILE) {
+		if (padUsed)
+			ProcessWeaponSwitch(padUsed);
 		GetWeapon()->Update(m_audioEntityId, this);
 	}
 	ProcessAnimGroups();

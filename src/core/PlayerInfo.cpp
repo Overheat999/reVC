@@ -420,17 +420,27 @@ CPlayerInfo::Process(void)
 		}
 	}
 
+	if (CRemote::bFreeRoamMode && !m_bInRemoteMode && m_pRemoteVehicle &&
+	    (m_pRemoteVehicle->GetStatus() == STATUS_WRECKED || m_pRemoteVehicle->bIsInWater)) {
+		CRemote::TakeRemoteControlledCarFromPlayer(false);
+	}
+
 	if (m_bInRemoteMode) {
+		const bool bFastFreeRoamExit = (CRemote::bFreeRoamMode && !field_D5);
+		const uint32 fadeStartMs = bFastFreeRoamExit ? 1 : 1000;
+		const uint32 restoreMs = bFastFreeRoamExit ? 500 : 2000;
+		const float fadeSec = bFastFreeRoamExit ? 0.5f : 1.0f;
 		uint32 timeWithoutRemoteCar = CTimer::GetTimeInMilliseconds() - m_nTimeLostRemoteCar;
-		if (CTimer::GetPreviousTimeInMilliseconds() - m_nTimeLostRemoteCar < 1000 && timeWithoutRemoteCar >= 1000 && m_WBState == WBSTATE_PLAYING && field_D6) {
+		int32 prevWithoutRemoteCar = (int32)(CTimer::GetPreviousTimeInMilliseconds() - m_nTimeLostRemoteCar);
+		if (prevWithoutRemoteCar < (int32)fadeStartMs && timeWithoutRemoteCar >= fadeStartMs && m_WBState == WBSTATE_PLAYING && field_D6) {
 			TheCamera.SetFadeColour(0, 0, 0);
-			TheCamera.Fade(1.0f, FADE_OUT);
+			TheCamera.Fade(fadeSec, FADE_OUT);
 		}
-		if (timeWithoutRemoteCar > 2000) {
+		if (timeWithoutRemoteCar > restoreMs) {
 			if (m_WBState == WBSTATE_PLAYING && field_D6) {
 				TheCamera.RestoreWithJumpCut();
 				TheCamera.SetFadeColour(0, 0, 0);
-				TheCamera.Fade(1.0f, FADE_IN);
+				TheCamera.Fade(fadeSec, FADE_IN);
 				TheCamera.Process();
 				CTimer::Stop();
 				CCullZones::ForceCullZoneCoors(TheCamera.GetPosition());
@@ -440,10 +450,15 @@ CPlayerInfo::Process(void)
 			}
 			m_bInRemoteMode = false;
 			CRemote::bFreeRoamMode = false;
-			CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle->bRemoveFromWorld = true;
-			CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle = nil;
-			if (FindPlayerVehicle()) {
-				FindPlayerVehicle()->SetStatus(STATUS_PLAYER);
+			if (m_pRemoteVehicle) {
+				CVehicle *pRc = m_pRemoteVehicle;
+				pRc->bRemoveFromWorld = true;
+				pRc->CleanUpOldReference((CEntity**)&m_pRemoteVehicle);
+				m_pRemoteVehicle = nil;
+			}
+			CVehicle *pOrigVeh = FindPlayerVehicle();
+			if (pOrigVeh && pOrigVeh->GetStatus() == STATUS_PLAYER_DISABLED) {
+				pOrigVeh->SetStatus(STATUS_PLAYER);
 			}
 		}
 	}

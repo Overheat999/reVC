@@ -56,6 +56,37 @@ static void ClearAceRuntimeSlot(CVehicle *pVeh);
 static void ClearHeliRuntimeSlot(CVehicle *pVeh);
 #endif
 
+struct CHeliYawRampState
+{
+	CVehicle *pVeh;
+	float fRamp;
+	int8 nSign;
+};
+static CHeliYawRampState s_heliYawRamp = { nil, 0.0f, 0 };
+
+static void
+ResetHeliYawRampState(CVehicle *pMatchVeh = nil)
+{
+	if(pMatchVeh && s_heliYawRamp.pVeh != pMatchVeh)
+		return;
+	if(s_heliYawRamp.pVeh)
+		s_heliYawRamp.pVeh->CleanUpOldReference((CEntity**)&s_heliYawRamp.pVeh);
+	s_heliYawRamp.pVeh = nil;
+	s_heliYawRamp.fRamp = 0.0f;
+	s_heliYawRamp.nSign = 0;
+}
+
+static void
+BindHeliYawRampVehicle(CVehicle *pVeh)
+{
+	if(s_heliYawRamp.pVeh == pVeh)
+		return;
+	ResetHeliYawRampState();
+	s_heliYawRamp.pVeh = pVeh;
+	if(pVeh)
+		pVeh->RegisterReference((CEntity**)&s_heliYawRamp.pVeh);
+}
+
 bool CVehicle::bWheelsOnlyCheat;
 bool CVehicle::bAllDodosCheat;
 bool CVehicle::bCheat3;
@@ -248,6 +279,7 @@ CVehicle::~CVehicle()
 		ClearHeliRuntimeSlot(this);
 #endif
 	}
+	ResetHeliYawRampState(this);
 }
 
 void
@@ -2500,7 +2532,7 @@ CVehicle::ProcessPlayerAircraftRockets(const CAircraftSpec *pSpec)
 #endif // ACE_COMBAT_FLIGHT_MODEL
 
 #ifdef COMBAT_HELI_OVERHAUL
-#define MAX_HELI_RUNTIME_SLOTS 12
+#define MAX_HELI_RUNTIME_SLOTS 8
 struct CHeliRuntimeSlot
 {
 	CVehicle *pVeh;
@@ -2512,7 +2544,6 @@ struct CHeliRuntimeSlot
 	CVector vecAutoTargetCacheMuzzle;
 	CVector vecAutoTargetCachePos;
 	CEntity *pAutoTargetCacheEnt;
-	float fYawCmdRamp;
 };
 static CHeliRuntimeSlot s_aHeliRuntimeSlots[MAX_HELI_RUNTIME_SLOTS];
 
@@ -2603,6 +2634,7 @@ CVehicle::ResetCombatHeliState(void)
 		SetHeliSlotVehicle(s_aHeliRuntimeSlots[i], nil);
 	}
 	memset(s_aHeliRuntimeSlots, 0, sizeof(s_aHeliRuntimeSlots));
+	ResetHeliYawRampState();
 }
 
 bool
@@ -2879,6 +2911,7 @@ CVehicle::RestoreAceRuntimeAfterReplay(void)
 		}
 	}
 #endif
+	ResetHeliYawRampState();
 }
 #endif
 
@@ -3476,8 +3509,13 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		float rm = Pow(flyingHandling->fMoveRes, CTimer::GetTimeStep());
 #endif
 		m_vecMoveSpeed *= rm;
-		if (GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE)
+		bool bActiveRemote = (GetStatus() == STATUS_PLAYER_REMOTE &&
+		                      CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle == this &&
+		                      !CWorld::Players[CWorld::PlayerInFocus].m_bInRemoteMode);
+		if (GetStatus() != STATUS_PLAYER && !bActiveRemote) {
+			ResetHeliYawRampState(this);
 			return;
+		}
 
 		bool bRealHeliFlight = IsRealHeli();
 		bool bRcHeli = (flightModel == FLIGHT_MODEL_RCHELI);
@@ -3491,23 +3529,28 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 
 		float fThrustIn = (CPad::GetPad(0)->GetAccelerate() - CPad::GetPad(0)->GetBrake()) / 255.0f;
 		float fRoll, fPitch, fYaw;
+		bool bDigitalYaw = false;
 		if (bCheat5) {
 			fPitch = CPad::GetPad(0)->GetSteeringUpDown() / 128.0f;
 			fRoll = CPad::GetPad(0)->GetLookLeft();
 			if (CPad::GetPad(0)->GetLookRight())
 				fRoll = -1.0f;
 			fYaw = CPad::GetPad(0)->GetSteeringLeftRight() / 128.0f;
+			bDigitalYaw = !CPad::IsAffectedByController;
 		} else {
 			fPitch = CPad::GetPad(0)->GetSteeringUpDown() / 128.0f;
 			fRoll = -CPad::GetPad(0)->GetSteeringLeftRight() / 128.0f;
 			fYaw = CPad::GetPad(0)->GetLookRight();
 			if (CPad::GetPad(0)->GetLookLeft())
 				fYaw = -1.0f;
+			bDigitalYaw = (Abs(fYaw) > 0.05f);
 #ifdef FREE_CAM
 			if (!CCamera::bFreeCam || (CCamera::bFreeCam && !CPad::IsAffectedByController))
 #endif
-			if(Abs(CPad::GetPad(0)->GetCarGunLeftRight()) > 1.0f)
+			if(Abs(CPad::GetPad(0)->GetCarGunLeftRight()) > 1.0f) {
 				fYaw = CPad::GetPad(0)->GetCarGunLeftRight() / 128.0f;
+				bDigitalYaw = !CPad::IsAffectedByController;
+			}
 		}
 #ifdef FREE_CAM
 		if(!CCamera::bFreeCam || (CCamera::bFreeCam && !CPad::IsAffectedByController))
@@ -3529,21 +3572,21 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 				if (m_vecMoveSpeed.z > 0.0f)
 					m_vecMoveSpeed.z *= Pow(0.75f, dt);
 				m_vecTurnSpeed *= Pow(0.80f, dt);
-#ifdef COMBAT_HELI_OVERHAUL
-				if (CHeliRuntimeSlot *pGroundedSlot = FindHeliRuntimeSlot(this))
-					pGroundedSlot->fYawCmdRamp = 0.0f;
-#endif
+				ResetHeliYawRampState(this);
 				break;
 			}
 		}
 
 		float fUpSpeed = DotProduct(m_vecMoveSpeed, GetUp());
 		float fThrust = fThrustIn;
+		float descendMult = 2.0f;
+		if (bRealHeliFlight) {
 #ifdef COMBAT_HELI_OVERHAUL
-		float descendMult = pHeliSpec ? pHeliSpec->fDescendThrustMult : (bRcHeli ? 1.35f : 1.45f);
+			descendMult = pHeliSpec ? pHeliSpec->fDescendThrustMult : (bRcHeli ? 1.35f : 1.45f);
 #else
-		float descendMult = bRcHeli ? 1.35f : 1.45f;
+			descendMult = bRcHeli ? 1.35f : 1.45f;
 #endif
+		}
 		if(fThrust < 0.0f)
 			fThrust *= descendMult;
 		float fTiltComp = (bRealHeliFlight && GetUp().z > 0.25f) ? (1.0f / Clamp(GetUp().z, 0.55f, 1.0f)) : 1.0f;
@@ -3646,22 +3689,25 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		}
 
 		float fYawEff = fYaw;
-		bool bDigitalYaw = !bHornHeld && bRealHeliFlight && Abs(fYaw) > 0.05f &&
-			(!CPad::IsAffectedByController || CPad::GetPad(0)->GetLookLeft() || CPad::GetPad(0)->GetLookRight());
-#ifdef COMBAT_HELI_OVERHAUL
-		if (CHeliRuntimeSlot *pYawSlot = (bRealHeliFlight && pHeliSpec) ? GetOrAllocHeliRuntimeSlot(this, pHeliSpec) : nil) {
-			if (bHornHeld || Abs(fYaw) <= 0.05f) {
-				pYawSlot->fYawCmdRamp = 0.0f;
+		if (bRealHeliFlight) {
+			BindHeliYawRampVehicle(this);
+			int8 yawSign = (fYaw > 0.05f) ? 1 : ((fYaw < -0.05f) ? -1 : 0);
+			if (bHornHeld || yawSign == 0) {
+				s_heliYawRamp.fRamp = 0.0f;
+				s_heliYawRamp.nSign = 0;
 			} else if (bDigitalYaw && yawRampSec > 0.005f) {
+				if (s_heliYawRamp.nSign != 0 && s_heliYawRamp.nSign != yawSign)
+					s_heliYawRamp.fRamp = 0.0f;
+				s_heliYawRamp.nSign = yawSign;
 				float stepSec = dt / 50.0f; // CTimer::GetTimeStep() uses 1/50s tick units
-				pYawSlot->fYawCmdRamp = Min(1.0f, pYawSlot->fYawCmdRamp + stepSec / yawRampSec);
-				float rampMult = 0.28f + 0.72f * pYawSlot->fYawCmdRamp;
+				s_heliYawRamp.fRamp = Min(1.0f, s_heliYawRamp.fRamp + stepSec / yawRampSec);
+				float rampMult = 0.28f + 0.72f * s_heliYawRamp.fRamp;
 				fYawEff = fYaw * rampMult;
 			} else {
-				pYawSlot->fYawCmdRamp = 1.0f;
+				s_heliYawRamp.fRamp = 1.0f;
+				s_heliYawRamp.nSign = yawSign;
 			}
 		}
-#endif
 
 		float fYawAccel = flyingHandling->fYawStab * yawStabScale * fSideSpeed * Abs(fSideSpeed) + flyingHandling->fYaw * fYawEff * yawCmdScale;
 		ApplyTurnForce(fYawAccel * GetRight() * m_fTurnMass * dt, -GetForward());

@@ -50,6 +50,10 @@
 #include "IniFile.h"
 #include "Zones.h"
 #include "Remote.h"
+#include "Replay.h"
+#include "CutsceneMgr.h"
+#include "Pickups.h"
+#include "Pools.h"
 
 #include "crossplatform.h"
 
@@ -816,26 +820,64 @@ SpawnCar(int id)
 static void
 SpawnRemoteVehicle(int id)
 {
-	if(id < 0 || id >= MODELINFOSIZE)
+	if (id < 0 || id >= MODELINFOSIZE)
 		return;
-	if(CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle || CWorld::Players[CWorld::PlayerInFocus].m_bInRemoteMode)
+	CBaseModelInfo *pMi = CModelInfo::GetModelInfo(id);
+	if (!pMi || pMi->GetModelType() != MITYPE_VEHICLE)
 		return;
+
+	CPlayerInfo &pi = CWorld::Players[CWorld::PlayerInFocus];
+	if (pi.IsPlayerInRemoteMode() || pi.m_WBState != WBSTATE_PLAYING)
+		return;
+	if (CReplay::IsPlayingBack() || CCutsceneMgr::IsRunning() || CTheScripts::IsPlayerOnAMission())
+		return;
+	if (TheCamera.WhoIsInControlOfTheCamera != CAMCONTROL_GAME)
+		return;
+	if ((CPad::GetPad(0)->DisablePlayerControls & ~PLAYERCONTROL_DEBUGMENU) != PLAYERCONTROL_ENABLED)
+		return;
+#ifdef AIRPORT_SAFEHOUSE
+	if (CPickups::IsAirportHangarMenuActive())
+		return;
+#endif
+	CPlayerPed *ped = FindPlayerPed();
+	if (!ped || ped->DyingOrDead() || ped->GetPedState() == PED_ARRESTED)
+		return;
+	if (ped->m_nPedState == PED_ANSWER_MOBILE || ped->m_nPedState == PED_SNIPER_MODE || ped->m_nPedState == PED_ROCKET_MODE)
+		return;
+	if (ped->bInVehicle) {
+		CVehicle *curVeh = FindPlayerVehicle();
+		if (!curVeh || curVeh->IsRealPlane() || curVeh->IsRealHeli() || curVeh->bIsInWater ||
+		    curVeh->m_vecMoveSpeed.MagnitudeSqr() > SQR(0.08f))
+			return;
+	}
+	if (!CPools::GetVehiclePool() || CPools::GetVehiclePool()->GetNoOfFreeSpaces() == 0)
+		return;
+
 	CStreaming::RequestModel(id, STREAMFLAGS_DEPENDENCY);
 	CStreaming::LoadAllRequestedModels(false);
-	if(CStreaming::HasModelLoaded(id)){
-		CPlayerPed *ped = FindPlayerPed();
-		CVector pos = ped ? (ped->GetPosition() + ped->GetForward() * 3.0f) : TheCamera.GetPosition();
-		float rot = ped ? ped->GetForward().Heading() : 0.0f;
-		CRemote::GivePlayerRemoteControlledCar(pos.x, pos.y, pos.z, rot, (uint16)id);
-		CRemote::bFreeRoamMode = true;
-		DebugMenuClose();
+	if (CStreaming::HasModelLoaded(id)) {
+		CVector basePos = ped->GetPosition();
+		CVector targetPos = basePos + ped->GetForward() * 3.0f;
+		CColPoint colPt;
+		CEntity *hitEnt = nil;
+		if (CWorld::ProcessLineOfSight(basePos + CVector(0.0f, 0.0f, 0.5f), targetPos + CVector(0.0f, 0.0f, 0.5f),
+		    colPt, hitEnt, true, true, false, true, false, false, false)) {
+			targetPos = basePos + (colPt.point - basePos) * 0.6f;
+			targetPos.z = basePos.z;
+		}
+		float rot = ped->GetForward().Heading();
+		if (CRemote::GivePlayerRemoteControlledCar(targetPos.x, targetPos.y, targetPos.z, rot, (uint16)id)) {
+			CRemote::bFreeRoamMode = true;
+			DebugMenuClose();
+		}
 	}
 }
 
 static void
 StopRemoteVehicle(void)
 {
-	if(CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle && !CWorld::Players[CWorld::PlayerInFocus].m_bInRemoteMode)
+	CPlayerInfo &pi = CWorld::Players[CWorld::PlayerInFocus];
+	if (CRemote::bFreeRoamMode && pi.m_pRemoteVehicle && !pi.m_bInRemoteMode)
 		CRemote::TakeRemoteControlledCarFromPlayer(false);
 	DebugMenuClose();
 }

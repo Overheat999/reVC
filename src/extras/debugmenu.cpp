@@ -814,6 +814,7 @@ DebugMenuInit(void)
 void
 DebugMenuShutdown(void)
 {
+	DebugMenuClose();
 	if(menuInitialized){
 		destroyMenuFont();
 		RwRasterDestroy(cursor);

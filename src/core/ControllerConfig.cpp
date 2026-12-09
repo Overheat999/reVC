@@ -718,6 +718,16 @@ void CControllerConfigManager::AffectControllerStateOn_ButtonDown(int32 button, 
 			}
 		}
 
+		if (!playerDriving)
+		{
+			const CPlayerInfo &pi = CWorld::Players[CWorld::PlayerInFocus];
+			if (pi.m_pRemoteVehicle != NULL &&
+			    !pi.m_bInRemoteMode &&
+			    !pi.m_pRemoteVehicle->bRemoveFromWorld &&
+			    pi.m_pRemoteVehicle->GetStatus() == STATUS_PLAYER_REMOTE)
+				playerDriving = true;
+		}
+
 		int16 mode = TheCamera.Cams[TheCamera.ActiveCam].Mode;
 		if (   mode == CCam::MODE_1STPERSON
 			|| mode == CCam::MODE_SNIPER
