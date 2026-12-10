@@ -2510,10 +2510,11 @@
     "AIRV_PS": "AIRSPACE CLEAR: $~1~",
     "AIRV_CN": "~r~Air Vigilante mission cancelled!",
     "AIRV_TM": "~r~Time up! Airspace patrol ended!",
-    "AIRV_RT": "~y~Return to an armed fighter within ~1~ seconds!",
+    "AIRV_RT": "~y~Return to a fighter jet within ~1~ seconds!",
     "AIRV_12": "~g~ALL 12 WAVES CLEARED! ENDLESS PATROL UNLOCKED",
-    "AIRV_HP": "~y~Saving is disabled during Air Vigilante. Press CapsLock/+ to cancel.",
-    "AIRV_KL": "TARGETS:"
+    "AIRV_HP": "Press ~h~CapsLock~w~ or ~h~+~w~ to start Air Vigilante.",
+    "AIRV_KL": "TARGETS:",
+    "AIRV_NS": "~y~Saving is disabled during Air Vigilante. Press CapsLock/+ to cancel."
   },
   "AMBULAE": {
     "ALEVEL": "Paramedic Mission Level ~1~",

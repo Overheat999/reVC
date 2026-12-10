@@ -2,6 +2,7 @@
 
 #ifdef AIR_UNIT_MANAGER
 
+#include <cmath>
 #include "AirUnitMgr.h"
 #include "Automobile.h"
 #include "Boat.h"
@@ -568,7 +569,8 @@ LoadAirPathSafe(const char *filename, int32 &outNumNodes, float &outTotalLen, bo
 			return nil;
 		}
 		float x = 0.0f, y = 0.0f, z = 0.0f;
-		if(sscanf(ptr, "%f %f %f", &x, &y, &z) != 3){
+		if(sscanf(ptr, "%f %f %f", &x, &y, &z) != 3 ||
+		   !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)){
 			delete[] nodes;
 			return nil;
 		}
@@ -940,12 +942,28 @@ HasGearKeywordCI(const char *name)
 	        strstr(low, "strut") != nil || strstr(low, "tyre") != nil || strstr(low, "tire") != nil);
 }
 
-static RpAtomic *
-HideF18GearNamedAtomicsCB(RpAtomic *atomic, void *)
+static bool
+ShouldHideAiLandingGear(CAutomobile *pAuto)
 {
+	if(!pAuto || pAuto->IsRealHeli())
+		return false;
+	switch(pAuto->GetModelIndex()){
+	case MI_FIGHTER: case MI_F18:  case MI_SU27: case MI_MIG29:
+	case MI_SHAMAL:  case MI_SU25: case MI_F5F:  case MI_F15E:
+		return true;
+	default:
+		return false; // Keep fixed gear on MI_DODO, MI_SKIMMER, and all helis
+	}
+}
+
+static RpAtomic *
+HideAiGearNamedAtomicsCB(RpAtomic *atomic, void *data)
+{
+	const bool bIsShamal = (data != nil);
 	RwFrame *f = RpAtomicGetFrame(atomic);
 	for(int32 depth = 0; f && depth < 3; depth++, f = RwFrameGetParent(f)){
-		if(HasGearKeywordCI(GetFrameNodeName(f))){
+		const char *nm = GetFrameNodeName(f);
+		if(HasGearKeywordCI(nm) || (bIsShamal && nm && CGeneral::faststricmp(nm, "misc_a") == 0)){
 			RpAtomicSetFlags(atomic, 0);
 			break;
 		}
@@ -954,19 +972,20 @@ HideF18GearNamedAtomicsCB(RpAtomic *atomic, void *)
 }
 
 static void
-HideAiF18LandingGear(CAutomobile *pJet)
+HideAiAircraftLandingGear(CAutomobile *pAuto)
 {
-	if(!pJet || !pJet->m_rwObject)
+	if(!ShouldHideAiLandingGear(pAuto) || !pAuto->m_rwObject)
 		return;
 	static const int32 kAllWheelNodes[6] = {
 		CAR_WHEEL_RF, CAR_WHEEL_RM, CAR_WHEEL_RB,
 		CAR_WHEEL_LF, CAR_WHEEL_LM, CAR_WHEEL_LB
 	};
 	for(int32 w = 0; w < 6; w++){
-		if(pJet->m_aCarNodes[kAllWheelNodes[w]])
-			HideFrameHierarchyRecursive(pJet->m_aCarNodes[kAllWheelNodes[w]], nil);
+		if(pAuto->m_aCarNodes[kAllWheelNodes[w]])
+			HideFrameHierarchyRecursive(pAuto->m_aCarNodes[kAllWheelNodes[w]], nil);
 	}
-	RpClumpForAllAtomics((RpClump*)pJet->m_rwObject, HideF18GearNamedAtomicsCB, nil);
+	RpClumpForAllAtomics((RpClump*)pAuto->m_rwObject, HideAiGearNamedAtomicsCB,
+		(pAuto->GetModelIndex() == MI_SHAMAL) ? (void*)pAuto : nil);
 }
 
 static void
@@ -1303,15 +1322,26 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 		if(!pAuto)
 			return false;
 		pAuto->m_nDoorLock = CARLOCK_LOCKED;
-		if(bIsFighterJet || !pAuto->IsRealHeli()){
-			HideAiF18LandingGear(pAuto);
+		if(ShouldHideAiLandingGear(pAuto)){
+			HideAiAircraftLandingGear(pAuto);
 			bHideFixedWingGear = true;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
-			CVehicle::SetAceCombatThrottle(pAuto, bIsFighterJet ? 0.92f : 0.85f);
-#endif
-		}else{
-			pAuto->m_aWheelSpeed[1] = 0.22f;
 		}
+		if(pAuto->IsRealHeli()){
+			pAuto->m_aWheelSpeed[1] = 0.22f;
+			spawnPos.z = Min(spawnPos.z, 220.0f);
+			fwd.z -= 0.20f;
+			if(fwd.MagnitudeSqr() > 0.001f)
+				fwd.Normalise();
+			right = CrossProduct(fwd, CVector(0.0f, 0.0f, 1.0f));
+			if(right.MagnitudeSqr() > 0.001f) right.Normalise(); else right = CVector(1.0f, 0.0f, 0.0f);
+			up = CrossProduct(right, fwd);
+			up.Normalise();
+		}
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+		else{
+			CVehicle::SetAceCombatThrottle(pAuto, bIsFighterJet ? 0.92f : 0.85f);
+		}
+#endif
 		pVeh = pAuto;
 	}else{
 		return false;
@@ -1725,11 +1755,8 @@ CAirUnitMgr::Update(void)
 			if(pReboundVeh && pReboundVeh->GetModelIndex() == slot.m_profile.m_nVehModelId){
 				pReboundVeh->CleanUpOldReference((CEntity**)&slot.m_pVehicle);
 				SetAirUnitEntityRef(slot.m_pVehicle, pReboundVeh);
-				if(IsFighterJetRole(slot.m_profile.m_eRole) ||
-				   (slot.m_profile.m_eRole == AIRUNIT_ROLE_ROUTE_PATROL &&
-				    pReboundVeh->GetModelIndex() != MI_SKIMMER &&
-				    !((CAutomobile*)pReboundVeh)->IsRealHeli())){
-					HideAiF18LandingGear((CAutomobile*)pReboundVeh);
+				if(pReboundVeh->IsCar() && ShouldHideAiLandingGear((CAutomobile*)pReboundVeh)){
+					HideAiAircraftLandingGear((CAutomobile*)pReboundVeh);
 					slot.m_pGearHiddenRwObj = pReboundVeh->m_rwObject;
 				}
 				CPed *pReboundPilot = (slot.m_nSavedPilotRef != -1) ? CPools::GetPed(slot.m_nSavedPilotRef) : pReboundVeh->pDriver;
@@ -1923,6 +1950,14 @@ AdvanceCorridorKinematics(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec, const
 		}
 	}
 
+	bool bIsHeli = (pVeh->IsCar() && ((CAutomobile*)pVeh)->IsRealHeli());
+	if(bIsHeli){
+		curPos.z = Min(curPos.z, 220.0f);
+		fwd.z -= 0.20f;
+		if(fwd.MagnitudeSqr() > 0.001f)
+			fwd.Normalise();
+	}
+
 	if(bBurning){
 		fwd.z -= 0.14f;
 		if(fwd.MagnitudeSqr() > 0.001f)
@@ -2045,8 +2080,8 @@ ProcessManagedRouteAutomobileFlight(CAutomobile *pAuto, CAirUnitSlot &slot)
 		return true;
 
 	bool bIsHeli = pAuto->IsRealHeli();
-	if(!bIsHeli && pAuto->m_rwObject && pAuto->m_rwObject != slot.m_pGearHiddenRwObj){
-		HideAiF18LandingGear(pAuto);
+	if(ShouldHideAiLandingGear(pAuto) && pAuto->m_rwObject && pAuto->m_rwObject != slot.m_pGearHiddenRwObj){
+		HideAiAircraftLandingGear(pAuto);
 		slot.m_pGearHiddenRwObj = pAuto->m_rwObject;
 	}
 
@@ -2090,8 +2125,8 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 	if(dtSec <= 0.0f)
 		return true;
 
-	if(pJet->m_rwObject && pJet->m_rwObject != pSlot->m_pGearHiddenRwObj){
-		HideAiF18LandingGear(pJet);
+	if(ShouldHideAiLandingGear(pJet) && pJet->m_rwObject && pJet->m_rwObject != pSlot->m_pGearHiddenRwObj){
+		HideAiAircraftLandingGear(pJet);
 		pSlot->m_pGearHiddenRwObj = pJet->m_rwObject;
 	}
 

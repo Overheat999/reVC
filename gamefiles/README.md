@@ -62,10 +62,10 @@ python utils/install_fixedwing_assets.py --release-dir "<你的 GTA Vice City �
 
 | 文件 | 大小 | SHA-256（前 16 位） | 来源 / 走廊模式 |
 | :--- | ---: | :--- | :--- |
-| `flight.dat` | 8,376 B | `46E1AFB8EB8CC7C5` | 原版 GTA VC 路径数据（LF；Windows CRLF 亦兼容） |
-| `flight2.dat` | 3,614 B | `CF2DDD832513E985` | 原版 GTA VC 路径数据 |
-| `flight3.dat` | 12,290 B | `060CD5FAD77377DA` | 原版 GTA VC 路径数据 |
-| `spath0.dat` | 1,886 B | `327FCFA5B3C12D2F` | 原版 GTA VC 路径数据 |
+| `flight.dat` | 8,040 B | `A6892555704B5F03` | 原版 GTA VC 路径数据（LF；Windows CRLF 亦兼容） |
+| `flight2.dat` | 3,455 B | `9FB15464EA51A429` | 原版 GTA VC 路径数据 |
+| `flight3.dat` | 11,804 B | `7CFBCB61033EDBE3` | 原版 GTA VC 路径数据 |
+| `spath0.dat` | 1,806 B | `ABFE9DA7E06A302B` | 原版 GTA VC 路径数据 |
 | `route_se_airport.dat` | 1,897 B | `9E1AA5E510AB2534` | 自制 `R1`：东南外海→机场南湾→西外海（29 点，单向 `loop=false`） |
 | `route_n_to_s_eastbay.dat` | 1,837 B | `DBA25D3F9426115C` | 自制 `R2`：北外海→东岸海湾→南外海（29 点，单向 `loop=false`） |
 | `route_sw_port_low.dat` | 1,850 B | `4729DBACF5CFCE7F` | 自制 `R3`：西南外海→港口低空→东南外海（27 点，单向 `loop=false`） |

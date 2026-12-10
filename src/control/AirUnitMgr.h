@@ -39,6 +39,7 @@ enum eAirUnitRole
 	AIRUNIT_ROLE_ROUTE_PATROL
 };
 
+// 0-based corridor indices (0..9); route bitmasks use (1u << corridorId) within 0x3FFu
 enum eAirCorridorId
 {
 	AIR_CORRIDOR_NONE = -1,
@@ -157,9 +158,12 @@ public:
 	static const char *GetCorridorFilename(int32 corridorId);
 	static CVector SampleCorridorPoint(int32 corridorId, float distAlong, float altOffset, bool bReverse, int32 &inOutNodeHint, bool *pOutCompleted = nil);
 	static float FindCorridorEntryDist(int32 corridorId, const CVector &refPos, float upstreamDist, bool bReverse);
+	// Note: bDespawnOnEnd = true auto-retires ambient corridors (clears slot on despawn);
+	// event/mission callers polling IsSlotRouteCompleted() should keep bDespawnOnEnd = false
+	// and reclaim via ClearRouteUnits() once handled.
 	static int32 SpawnRouteUnit(int32 corridorId, int32 vehModelId, float cruiseSpeedKmh,
 		float altOffset = 0.0f, bool bReverse = false, float entryDist = 0.0f,
-		bool bNoRespawn = true, bool bDespawnOnEnd = true, float maxHealth = 1000.0f,
+		bool bNoRespawn = true, bool bDespawnOnEnd = false, float maxHealth = 1000.0f,
 		float expDamageScale = 0.78f, const char *szHudTag = "TGT",
 		int32 pilotModelId = MI_MALE01, uint32 respawnMs = 60000);
 	static void ClearRouteUnits(bool bImmediate = false);
