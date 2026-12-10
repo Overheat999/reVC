@@ -999,6 +999,11 @@ _GetWavyDrawDist()
 inline void
 _GetCamBounds(bool *bUseCamStartY, bool *bUseCamEndY, bool *bUseCamStartX, bool *bUseCamEndX)
 {
+#ifdef EXTENDED_AIRSPACE
+	// Flight cameras can see tiles behind or beside their XY position. Let the frustum cull them.
+	if ( TheCamera.GetPosition().z > 25.0f || TheCamera.GetForward().z < -0.20f )
+		return;
+#endif
 	if ( TheCamera.GetForward().z > -0.8f )
 	{
 		if ( Abs(TheCamera.GetForward().x) > Abs(TheCamera.GetForward().y) )
@@ -1019,7 +1024,22 @@ _GetCamBounds(bool *bUseCamStartY, bool *bUseCamEndY, bool *bUseCamStartX, bool 
 }
 
 
-inline bool 
+static float
+GetHugeWaterSectorHeight(int32 x, int32 y)
+{
+	float height = 0.0f;
+	// Preserve the flat huge sector's selection order when more than one child contains water.
+	for ( int32 dy = 0; dy < 2; dy++ )
+		for ( int32 dx = 0; dx < 2; dx++ )
+		{
+			int32 block = CWaterLevel::aWaterBlockList[2*x+dx][2*y+dy];
+			if ( block >= 0 )
+				height = CWaterLevel::ms_aWaterZs[block];
+		}
+	return height;
+}
+
+inline bool
 _IsColideWithBlock(int32 x, int32 y, int32 &block)
 {
 	block = CWaterLevel::aWaterFineBlockList[x + 0][y + 0];
@@ -1255,27 +1275,13 @@ CWaterLevel::RenderWater()
 				
 				if ( fHugeSectorMaxRenderDistSqr > fHugeSectorDistToCamSqr )
 				{
-					if ( TheCamera.IsSphereVisible(CVector(vecHugeSectorCentre.x, vecHugeSectorCentre.y, 0.0f), SectorRadius(HUGE_SECTOR_SIZE)) )
+					const float fZ = GetHugeWaterSectorHeight(x, y);
+					if ( TheCamera.IsSphereVisible(CVector(vecHugeSectorCentre.x, vecHugeSectorCentre.y, fZ), SectorRadius(HUGE_SECTOR_SIZE)) )
 					{
 #ifndef PC_WATER
 						WavesCalculatedThisFrame = true;
 #endif
 
-
-						float fZ;
-
-						if ( aWaterBlockList[2*x+0][2*y+0] >= 0 )
-							fZ = ms_aWaterZs[ aWaterBlockList[2*x+0][2*y+0] ];
-
-						if ( aWaterBlockList[2*x+1][2*y+0] >= 0 )
-							fZ = ms_aWaterZs[ aWaterBlockList[2*x+1][2*y+0] ];
-
-						if ( aWaterBlockList[2*x+0][2*y+1] >= 0 )
-							fZ = ms_aWaterZs[ aWaterBlockList[2*x+0][2*y+1] ];
-
-						if ( aWaterBlockList[2*x+1][2*y+1] >= 0 )
-							fZ = ms_aWaterZs[ aWaterBlockList[2*x+1][2*y+1] ];
-						
 						if ( fHugeSectorDistToCamSqr >= SQR(500.0f) )
 						{
 							RenderOneFlatHugeWaterPoly(fX, fY, fZ, color);
@@ -1662,7 +1668,8 @@ CWaterLevel::RenderTransparentWater(void)
 				
 				if ( fHugeSectorMaxRenderDistSqr > fHugeSectorDistToCamSqr )
 				{
-					if ( TheCamera.IsSphereVisible(CVector(vecHugeSectorCentre.x, vecHugeSectorCentre.y, 0.0f), SectorRadius(HUGE_SECTOR_SIZE)) )
+					const float fHugeZ = GetHugeWaterSectorHeight(x, y);
+					if ( TheCamera.IsSphereVisible(CVector(vecHugeSectorCentre.x, vecHugeSectorCentre.y, fHugeZ), SectorRadius(HUGE_SECTOR_SIZE)) )
 					{
 						if ( fHugeSectorDistToCamSqr >= SQR(500.0f) )
 						{
@@ -1686,7 +1693,8 @@ CWaterLevel::RenderTransparentWater(void)
 										
 										if ( fLargeSectorDistToCamSqr < fHugeSectorMaxRenderDistSqr )
 										{
-											if ( TheCamera.IsSphereVisible(CVector(vecLargeSectorCentre.x, vecLargeSectorCentre.y, 0.0f), SectorRadius(LARGE_SECTOR_SIZE)) )
+											const float fLargeZ = ms_aWaterZs[aWaterBlockList[x2][y2]];
+											if ( TheCamera.IsSphereVisible(CVector(vecLargeSectorCentre.x, vecLargeSectorCentre.y, fLargeZ), SectorRadius(LARGE_SECTOR_SIZE)) )
 											{
 												// Render four small(32x32) sectors, or one large(64x64).
 

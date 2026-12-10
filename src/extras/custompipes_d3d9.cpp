@@ -731,7 +731,26 @@ RenderBlendPass(int pass)
 #include "Camera.h"
 #include "Timer.h"
 
+#if defined(__has_include)
+#if __has_include("src/d3d/rwd3dimpl.h")
+#define ACE_HAS_LIBRW_D3D_IMPL_H 1
 #include "src/d3d/rwd3dimpl.h"
+#endif
+#else
+#define ACE_HAS_LIBRW_D3D_IMPL_H 1
+#include "src/d3d/rwd3dimpl.h"
+#endif
+
+#ifndef ACE_HAS_LIBRW_D3D_IMPL_H
+namespace rw {
+namespace d3d {
+void addDynamicVB(uint32 length, uint32 fvf, IDirect3DVertexBuffer9 **buf);
+void removeDynamicVB(IDirect3DVertexBuffer9 **buf);
+void addDynamicIB(uint32 length, IDirect3DIndexBuffer9 **buf);
+void removeDynamicIB(IDirect3DIndexBuffer9 **buf);
+}
+}
+#endif
 
 namespace CustomPipes {
 
@@ -798,20 +817,34 @@ EnsureOceanResources(void)
 
 	const UINT vertexBytes = OCEAN_MAX_VERTS * sizeof(Im3DVertex);
 	const UINT indexBytes = OCEAN_MAX_INDICES * sizeof(uint16);
+#ifdef ACE_HAS_LIBRW_D3D_IMPL_H
 	const DWORD usage = D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC;
+#endif
 	if(!oceanVB){
+#ifdef ACE_HAS_LIBRW_D3D_IMPL_H
 		if(FAILED(d3ddevice->CreateVertexBuffer(vertexBytes, usage, 0, D3DPOOL_DEFAULT, &oceanVB, nil)))
 			return false;
 		++d3d9Globals.numVertexBuffers;
+#else
+		oceanVB = static_cast<IDirect3DVertexBuffer9*>(createVertexBuffer(vertexBytes, 0, true));
+		if(!oceanVB)
+			return false;
+#endif
 		if(!s_bOceanVBRegistered){
 			addDynamicVB(vertexBytes, 0, &oceanVB);
 			s_bOceanVBRegistered = true;
 		}
 	}
 	if(!oceanIB){
+#ifdef ACE_HAS_LIBRW_D3D_IMPL_H
 		if(FAILED(d3ddevice->CreateIndexBuffer(indexBytes, usage, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &oceanIB, nil)))
 			return false;
 		++d3d9Globals.numIndexBuffers;
+#else
+		oceanIB = static_cast<IDirect3DIndexBuffer9*>(createIndexBuffer(indexBytes, true));
+		if(!oceanIB)
+			return false;
+#endif
 		if(!s_bOceanIBRegistered){
 			addDynamicIB(indexBytes, &oceanIB);
 			s_bOceanIBRegistered = true;
@@ -948,9 +981,20 @@ RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int3
 	float skyTopB = CTimeCycle::GetSkyTopBlue() / 255.0f;
 	float altBlend = Clamp((camPos.z - 60.0f) / 340.0f, 0.0f, 1.0f);
 
-	float sunR = (CTimeCycle::GetSunCoreRed() + CTimeCycle::GetSunCoronaRed()) * (0.5f / 255.0f) * 1.25f;
-	float sunG = (CTimeCycle::GetSunCoreGreen() + CTimeCycle::GetSunCoronaGreen()) * (0.5f / 255.0f) * 1.25f;
-	float sunB = (CTimeCycle::GetSunCoreBlue() + CTimeCycle::GetSunCoronaBlue()) * (0.5f / 255.0f) * 1.25f;
+	// Keep the sunset tint near the horizon and fade to warm-white daylight as the sun rises.
+	const float highSun = Clamp((sunDir.z - 0.28f) / 0.35f, 0.0f, 1.0f);
+	const float coreR = CTimeCycle::GetSunCoreRed() / 255.0f;
+	const float coreG = CTimeCycle::GetSunCoreGreen() / 255.0f;
+	const float coreB = CTimeCycle::GetSunCoreBlue() / 255.0f;
+	const float sunsetR = (CTimeCycle::GetSunCoreRed() + CTimeCycle::GetSunCoronaRed()) * (0.5f / 255.0f) * 1.25f;
+	const float sunsetG = (CTimeCycle::GetSunCoreGreen() + CTimeCycle::GetSunCoronaGreen()) * (0.5f / 255.0f) * 1.25f;
+	const float sunsetB = (CTimeCycle::GetSunCoreBlue() + CTimeCycle::GetSunCoronaBlue()) * (0.5f / 255.0f) * 1.25f;
+	const float coreLum = Clamp(0.299f * coreR + 0.587f * coreG + 0.114f * coreB, 0.35f, 1.0f);
+	const float sunR = sunsetR + (coreLum * 1.02f - sunsetR) * highSun;
+	const float sunG = sunsetG + (coreLum * 0.99f - sunsetG) * highSun;
+	const float sunB = sunsetB + (coreLum * 0.93f - sunsetB) * highSun;
+	const float wideGain = 0.48f + (0.14f - 0.48f) * highSun;
+	const float sparkGain = 1.30f + (0.95f - 1.30f) * highSun;
 
 	float skyLum = 0.299f * skyBotR + 0.587f * skyBotG + 0.114f * skyBotB;
 	float dayScale = Clamp(skyLum * 1.45f, 0.16f, 1.05f);
@@ -976,7 +1020,7 @@ RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int3
 		// c7: waveScales + fresnelPow
 		1.0f / 36.0f, 1.0f / 128.0f, 1.0f / 440.0f, 5.2f,
 		// c8: waveSpeeds (phase already wind-integrated on CPU -> x=1.0, wideGain, sparkGain, bumpStrength)
-		1.0f, 0.48f, 1.30f, 0.96f + 0.25f * Min(windClamp, 1.2f),
+		1.0f, wideGain, sparkGain, 0.96f + 0.25f * Min(windClamp, 1.2f),
 		// c9: oceanExtra (x = overcast, y = windFoamGain, z = moonFactor, w = unused)
 		overcast, windFoamGain, moonFactor, 0.0f
 	};

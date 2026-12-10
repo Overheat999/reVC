@@ -1273,9 +1273,10 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 		}
 		CBaseModelInfo *pSpecMi = CModelInfo::GetModelInfo(MI_SPECIAL21);
 		const bool isFsfa = CGeneral::faststricmp(pSpecMi->GetModelName(), "FSfa") == 0;
+		const uint8 specState = CStreaming::ms_aInfoForModel[MI_SPECIAL21].m_loadState;
 		const bool bSlotOwnedByOther = !isFsfa &&
 			(pSpecMi->GetNumRefs() > 0 || !CStreaming::CanRemoveModel(MI_SPECIAL21) ||
-			 CStreaming::ms_aInfoForModel[MI_SPECIAL21].m_loadState != STREAMSTATE_NOTLOADED);
+			 (specState != STREAMSTATE_NOTLOADED && specState != STREAMSTATE_LOADED));
 		if(CStreaming::ms_pExtraObjectsDir && s_nFsfaInDir == 1 && !CCutsceneMgr::IsRunning() && !bSlotOwnedByOther){
 			if(isFsfa && CStreaming::HasModelLoaded(MI_SPECIAL21))
 				bPilotLoaded = true;

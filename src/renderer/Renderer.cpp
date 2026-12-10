@@ -24,8 +24,10 @@
 #include "Occlusion.h"
 #include "Renderer.h"
 #include "Timecycle.h"
-#ifdef EXTENDED_AIRSPACE
+#if defined(EXTENDED_AIRSPACE) || defined(AIR_UNIT_MANAGER)
 #include "PlayerPed.h"
+#endif
+#ifdef EXTENDED_AIRSPACE
 extern int32 islandLODmainland;
 extern int32 islandLODbeach;
 #endif
@@ -884,8 +886,12 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 
 #ifdef EXTENDED_AIRSPACE
 	CVector vecDiff = ms_vecCameraPosition - ent->GetPosition();
+	// A steep dive must not drop the LOD before its detailed counterpart is in 3D range.
+	const bool bDiving = TheCamera.GetForward().z < -0.45f;
+	const float physicalDist = bDiving ? vecDiff.Magnitude() : 0.0f;
 	vecDiff.z *= 0.1f;
 	float dist = vecDiff.Magnitude();
+	const float handoffDist = bDiving ? physicalDist : dist;
 	bool bIsIslandLOD = (ent->GetModelIndex() == islandLODmainland || ent->GetModelIndex() == islandLODbeach);
 	float evalDist = dist;
 	float fFarClip = CTimeCycle::GetFarClip();
@@ -896,13 +902,14 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 #else
 	float dist = (ms_vecCameraPosition-ent->GetPosition()).Magnitude();
 	float evalDist = dist;
+	const float handoffDist = dist;
 #endif
 	CSimpleModelInfo *nonLOD = mi->GetRelatedModel();
 
 	// Find out whether to draw below near distance.
 	// This is only the case if there is a non-LOD which is either not
 	// loaded or not completely faded in yet.
-	if(dist < mi->GetNearDistance() && dist < LOD_DISTANCE){
+	if(handoffDist < mi->GetNearDistance() && handoffDist < LOD_DISTANCE){
 		// No non-LOD or non-LOD is completely visible.
 		if(nonLOD == nil ||
 		   nonLOD->GetRwObject() && nonLOD->m_alpha == 255)
@@ -1169,7 +1176,39 @@ CRenderer::ScanWorld(void)
 				poly[2].y = CWorld::GetSectorY(vectors[CORNER_FAR_TOPRIGHT].y);
 				ScanSectorPoly(poly, 3, ScanSectorList);
 			}
-			
+
+			// The triangle misses some ground under a steep dive and can collapse in a climb.
+			if(Abs(cammatrix->at.z) > 0.45f){
+				const CVector &camPos = vectors[CORNER_CAM];
+				CRect sectorBounds;
+				sectorBounds.ContainPoint(camPos);
+				if(cammatrix->at.z < 0.0f){
+					const float maxRange = Min(f, (float)LOD_DISTANCE);
+					const float maxFrac = f > 1.0f ? maxRange / f : 1.0f;
+					const int farCorners[] = {
+						CORNER_FAR_TOPLEFT, CORNER_FAR_TOPRIGHT,
+						CORNER_FAR_BOTRIGHT, CORNER_FAR_BOTLEFT
+					};
+					for(int corner : farCorners){
+						const CVector ray = vectors[corner] - camPos;
+						float t = maxFrac;
+						if(camPos.z > 0.0f && ray.z < -0.05f)
+							t = Min(t, -camPos.z / ray.z);
+						CVector pt = camPos + ray * t;
+						pt.x = Clamp(pt.x, camPos.x - maxRange, camPos.x + maxRange);
+						pt.y = Clamp(pt.y, camPos.y - maxRange, camPos.y + maxRange);
+						sectorBounds.ContainPoint(pt);
+					}
+				}
+				const int x1 = Max(CWorld::GetSectorIndexX(sectorBounds.left) - 1, 0);
+				const int x2 = Min(CWorld::GetSectorIndexX(sectorBounds.right) + 1, NUMSECTORS_X - 1);
+				const int y1 = Max(CWorld::GetSectorIndexY(sectorBounds.top) - 1, 0);
+				const int y2 = Min(CWorld::GetSectorIndexY(sectorBounds.bottom) + 1, NUMSECTORS_Y - 1);
+				for(int sx = x1; sx <= x2; sx++)
+					for(int sy = y1; sy <= y2; sy++)
+						ScanSectorList(CWorld::GetSector(sx, sy)->m_lists);
+			}
+
 #ifdef NO_ISLAND_LOADING
 			if (FrontEndMenuManager.m_PrefsIslandLoading == CMenuManager::ISLAND_LOADING_HIGH) {
 				ScanBigBuildingList(CWorld::GetBigBuildingList(LEVEL_BEACH));
@@ -1233,9 +1272,11 @@ CRenderer::ScanWorld(void)
 		CPtrNode *node;
 		for(node = CWorld::GetMovingEntityList().first; node; node = node->next)
 			scanExtendedEntity((CEntity*)node->item);
-		scanExtendedEntity(FindPlayerVehicle());
-		scanExtendedEntity(FindPlayerPed());
 	}
+#endif
+#if defined(EXTENDED_AIRSPACE) || defined(AIR_UNIT_MANAGER)
+	scanExtendedEntity(FindPlayerVehicle());
+	scanExtendedEntity(FindPlayerPed());
 #endif
 #ifdef AIR_UNIT_MANAGER
 	for(int32 au = 0; au < MAX_AIR_UNITS; au++){
@@ -1401,6 +1442,18 @@ CRenderer::ScanSectorPoly(RwV2d *poly, int32 numVertices, void (*scanfunc)(CPtrL
 	int a1, a2, b1, b2;
 	float deltaA, deltaB;
 	float xA, xB;
+
+	RwV2d localPoly[3];
+	if(numVertices == 3){
+		const float cross = (poly[1].x - poly[0].x) * (poly[2].y - poly[0].y) -
+		                    (poly[1].y - poly[0].y) * (poly[2].x - poly[0].x);
+		if(cross < 0.0f){
+			localPoly[0] = poly[0];
+			localPoly[1] = poly[2];
+			localPoly[2] = poly[1];
+			poly = localPoly;
+		}
+	}
 
 	miny = poly[0].y;
 	maxy = poly[0].y;

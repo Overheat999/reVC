@@ -310,6 +310,7 @@ public:
 	inline bool IsGuardCommsPlaying(void) { return false; }
 	inline bool IsGuardCommsRwrBusy(void) { return false; }
 	inline void StopGuardCommsAudio(void) {}
+	inline void StopAircraftAudio(void) {}
 #endif
 #endif
 };
