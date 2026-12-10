@@ -2987,14 +2987,16 @@ cSampleManager::UpdateJetRwrAudio(int32 threatLevel, float missileUrgency01, boo
 	}
 }
 
-#define GUARD_COMMS_CACHE_CAP 16
+#define GUARD_COMMS_CACHE_CAP 32
 struct GuardCommsBufEntry
 {
 	char   path[96];
 	ALuint buf;
+	uint32 lastUsedSeq;
 };
 static GuardCommsBufEntry s_aGuardCommsBufCache[GUARD_COMMS_CACHE_CAP];
 static int32  s_nGuardCommsBufCount = 0;
+static uint32 s_nGuardCommsLruSeq   = 0;
 static ALuint s_alGuardCommsSrc     = AL_NONE;
 static bool8  s_bGuardCommsTried    = FALSE;
 static bool8  s_bGuardCommsReady    = FALSE;
@@ -3009,8 +3011,10 @@ DestroyGuardCommsAudio(bool resetTriedInit)
 			s_aGuardCommsBufCache[i].buf = AL_NONE;
 		}
 		s_aGuardCommsBufCache[i].path[0] = '\0';
+		s_aGuardCommsBufCache[i].lastUsedSeq = 0;
 	}
 	s_nGuardCommsBufCount = 0;
+	s_nGuardCommsLruSeq = 0;
 	s_bGuardCommsReady = FALSE;
 	if (resetTriedInit)
 		s_bGuardCommsTried = FALSE;
@@ -3051,8 +3055,10 @@ GetOrLoadGuardCommsBuffer(const char *wavPath)
 	if (!wavPath || !wavPath[0])
 		return AL_NONE;
 	for (int32 i = 0; i < s_nGuardCommsBufCount; i++) {
-		if (strcmp(s_aGuardCommsBufCache[i].path, wavPath) == 0)
+		if (strcmp(s_aGuardCommsBufCache[i].path, wavPath) == 0) {
+			s_aGuardCommsBufCache[i].lastUsedSeq = ++s_nGuardCommsLruSeq;
 			return s_aGuardCommsBufCache[i].buf;
+		}
 	}
 	ALuint buf = AL_NONE;
 	if (!LoadPcmWavToALBuffer(wavPath, &buf) || buf == AL_NONE)
@@ -3060,23 +3066,28 @@ GetOrLoadGuardCommsBuffer(const char *wavPath)
 
 	int32 slotIdx = s_nGuardCommsBufCount;
 	if (slotIdx >= GUARD_COMMS_CACHE_CAP) {
-		// Evict slot 0 only if cache exceeds expected clip count; detach source first if bound
+		// Evict least-recently-used entry; detach source first if bound
 		slotIdx = 0;
+		for (int32 i = 1; i < GUARD_COMMS_CACHE_CAP; i++) {
+			if (s_aGuardCommsBufCache[i].lastUsedSeq < s_aGuardCommsBufCache[slotIdx].lastUsedSeq)
+				slotIdx = i;
+		}
 		ALint boundBuf = AL_NONE;
 		if (s_alGuardCommsSrc != AL_NONE)
 			alGetSourcei(s_alGuardCommsSrc, AL_BUFFER, &boundBuf);
-		if ((ALuint)boundBuf == s_aGuardCommsBufCache[0].buf) {
+		if ((ALuint)boundBuf == s_aGuardCommsBufCache[slotIdx].buf) {
 			alSourceStop(s_alGuardCommsSrc);
 			alSourcei(s_alGuardCommsSrc, AL_BUFFER, 0);
 		}
-		if (s_aGuardCommsBufCache[0].buf != AL_NONE)
-			alDeleteBuffers(1, &s_aGuardCommsBufCache[0].buf);
+		if (s_aGuardCommsBufCache[slotIdx].buf != AL_NONE)
+			alDeleteBuffers(1, &s_aGuardCommsBufCache[slotIdx].buf);
 	} else {
 		s_nGuardCommsBufCount++;
 	}
 	memset(s_aGuardCommsBufCache[slotIdx].path, 0, sizeof(s_aGuardCommsBufCache[slotIdx].path));
 	strncpy(s_aGuardCommsBufCache[slotIdx].path, wavPath, sizeof(s_aGuardCommsBufCache[slotIdx].path) - 1);
 	s_aGuardCommsBufCache[slotIdx].buf = buf;
+	s_aGuardCommsBufCache[slotIdx].lastUsedSeq = ++s_nGuardCommsLruSeq;
 	return buf;
 }
 

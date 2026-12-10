@@ -136,6 +136,11 @@ Dodo and Skimmer stay fixed-gear. This section records the model and collision l
 You **must** own a legal copy of [GTA: Vice City](https://store.steampowered.com/app/12110/Grand_Theft_Auto_Vice_City/). Original game assets are not tracked in Git.
 
 1. **Build (Windows x64 D3D9 + OpenAL)**:
+   - On a fresh clone (`build/` is git-ignored), initialize submodules and generate the Visual Studio solution first:
+     ```powershell
+     git submodule update --init --recursive
+     .\premake5.exe --with-librw vs2022
+     ```
    - Open [`build/reVC.sln`](build/reVC.sln) in Visual Studio / MSBuild and build **`Release | win-amd64-librw_d3d9-oal`** (`bin/win-amd64-librw_d3d9-oal/Release/reVC.exe`).
 2. **Deploy Runtime Assets**:
    - Run the built-in deployment script to inject all 10 fixed-wing `.dff`/`.txd` models from [`gamefiles/gta3_models/`](gamefiles/gta3_models/) into your `models/gta3.img` + `models/gta3.dir` and sync companion runtime files (`data/default.ide`, `handling.cfg`, `carcols.dat`, `aircraft.cfg`, `heli.cfg`, `models/coll/vehicles.col`, `models/particle.txd`, `TEXT/american.gxt`, `audio/*.wav`, `data/freeroam_miami.scm`, `models/fonts_r.txd`):

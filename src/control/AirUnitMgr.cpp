@@ -11,8 +11,10 @@
 #include "CutsceneMgr.h"
 #include "Directory.h"
 #include "DMAudio.h"
+#include "FileMgr.h"
 #include "Font.h"
 #include "General.h"
+#include "main.h"
 #include "Messages.h"
 #include "ModelInfo.h"
 #include "ModelIndices.h"
@@ -49,6 +51,7 @@
 
 static bool          s_bWantedDogfightEnabled = true;
 static bool          s_bAmbientPatrolEnabled  = true;
+static bool          s_bRouteTrafficEnabled   = false;
 static uint32        s_nAirborneQualifiedMs   = 0;
 static uint32        s_nLastFixedWingActiveMs = 0;
 static bool          s_bScrambleEngaged       = false;
@@ -314,6 +317,36 @@ static CPlaneNode *s_pLoopPathNodes = nil;
 static int32 s_nLoopPathNodes = 0;
 static float s_fLoopPathTotalLen = 0.0f;
 
+struct CAirCorridorSpec
+{
+	const char *szPath;
+	bool        bLoop;
+};
+
+struct CAirCorridorData
+{
+	CPlaneNode *pNodes;
+	int32       nNodes;
+	float       fTotalLen;
+	bool        bLoop;
+	bool        bLoadAttempted;
+};
+
+static const CAirCorridorSpec s_aCorridorSpecs[NUM_AIR_CORRIDORS] = {
+	{ "data\\paths\\route_se_airport.dat",          false }, // AIR_CORRIDOR_R1_SE_AIRPORT
+	{ "data\\paths\\route_n_to_s_eastbay.dat",      false }, // AIR_CORRIDOR_R2_N_TO_S_EASTBAY
+	{ "data\\paths\\route_sw_port_low.dat",         false }, // AIR_CORRIDOR_R3_SW_PORT_LOW
+	{ "data\\paths\\route_w_baxter_coast.dat",      false }, // AIR_CORRIDOR_R4_W_BAXTER_COAST
+	{ "data\\paths\\route_e_offshore_bvr.dat",      false }, // AIR_CORRIDOR_R5_E_OFFSHORE_BVR
+	{ "data\\paths\\route_nw_se_high.dat",          false }, // AIR_CORRIDOR_R6_NW_SE_HIGH
+	{ "data\\paths\\route_central_bay_low.dat",     false }, // AIR_CORRIDOR_R7_CENTRAL_BAY_LOW
+	{ "data\\paths\\route_east_beach_low.dat",      false }, // AIR_CORRIDOR_R8_EAST_BEACH_LOW
+	{ "data\\paths\\route_orbit_airport_west.dat",  true  }, // AIR_CORRIDOR_R9_ORBIT_AIRPORT_WEST
+	{ "data\\paths\\route_orbit_eastbay_cap.dat",   true  }, // AIR_CORRIDOR_R10_ORBIT_EASTBAY_CAP
+};
+
+static CAirCorridorData s_aCorridors[NUM_AIR_CORRIDORS];
+
 static void
 SetProfileHudTag(CAirUnitProfile &profile, const char *szTag)
 {
@@ -338,6 +371,10 @@ ConfigureDefaultSlots(CAirUnitSlot *aSlots)
 		aSlots[i].m_profile.m_fAltOffset = 40.0f;
 		aSlots[i].m_profile.m_nRespawnMs = 120000;
 		aSlots[i].m_profile.m_bNoRespawn = false;
+		aSlots[i].m_profile.m_nCorridorId = AIR_CORRIDOR_NONE;
+		aSlots[i].m_profile.m_bCorridorReverse = false;
+		aSlots[i].m_profile.m_bDespawnOnRouteEnd = true;
+		aSlots[i].m_profile.m_fEntryPathDist = 0.0f;
 		SetProfileHudTag(aSlots[i].m_profile, "TGT");
 	}
 
@@ -375,6 +412,41 @@ ConfigureDefaultSlots(CAirUnitSlot *aSlots)
 		aSlots[s].m_nWingIndex = s - 1;
 	}
 #endif
+
+	// Slots 3..5: Optional ambient corridor patrols on R1/R7/R9 (dormant unless SetRouteTrafficEnabled(true))
+	struct CAmbientCorridorPreset {
+		int32 corridorId;
+		int32 vehModelId;
+		float cruiseKmh;
+		float altOffset;
+		float entryDist;
+		const char *hudTag;
+	};
+	static const CAmbientCorridorPreset kPresets[3] = {
+		{ AIR_CORRIDOR_R1_SE_AIRPORT,         MI_SHAMAL,  280.0f,  0.0f,  0.0f, "SHM" },
+		{ AIR_CORRIDOR_R7_CENTRAL_BAY_LOW,    MI_DODO,    175.0f,  0.0f,  0.0f, "DOD" },
+		{ AIR_CORRIDOR_R9_ORBIT_AIRPORT_WEST, MI_SKIMMER, 165.0f,  0.0f, -1.0f, "SKM" },
+	};
+	for(int32 p = 0; p < 3; p++){
+		CAirUnitSlot &cSlot = aSlots[3 + p];
+		cSlot.m_bConfigured = true;
+		cSlot.m_profile.m_eRole = AIRUNIT_ROLE_ROUTE_PATROL;
+		cSlot.m_profile.m_nVehModelId = kPresets[p].vehModelId;
+		cSlot.m_profile.m_nPilotModelId = MI_MALE01;
+		cSlot.m_profile.m_nPilotPedType = PEDTYPE_CIVMALE;
+		cSlot.m_profile.m_fMaxHealth = 1000.0f;
+		cSlot.m_profile.m_fExplosionDamageScale = 0.78f;
+		cSlot.m_profile.m_fCruiseSpeedKmh = kPresets[p].cruiseKmh;
+		cSlot.m_profile.m_fAltOffset = kPresets[p].altOffset;
+		cSlot.m_profile.m_nRespawnMs = 45000;
+		cSlot.m_profile.m_bNoRespawn = false;
+		cSlot.m_profile.m_nCorridorId = kPresets[p].corridorId;
+		cSlot.m_profile.m_bCorridorReverse = false;
+		cSlot.m_profile.m_bDespawnOnRouteEnd = true;
+		cSlot.m_profile.m_fEntryPathDist = kPresets[p].entryDist;
+		SetProfileHudTag(cSlot.m_profile, kPresets[p].hudTag);
+		cSlot.m_nWingIndex = 0;
+	}
 }
 
 template<typename T>
@@ -393,9 +465,13 @@ SetAirUnitEntityRef(T *&slotPtr, T *newPtr)
 void
 CAirUnitMgr::ResetSlotRuntime(CAirUnitSlot &slot)
 {
+	int32 slotIdx = (int32)(&slot - s_aSlots);
+	bool bIsAmbientCorridor = (slotIdx >= 0 && slotIdx < AIR_EVENT_SLOT_BEGIN && slot.m_profile.m_eRole == AIRUNIT_ROLE_ROUTE_PATROL);
 	if(IsFighterJetRole(slot.m_profile.m_eRole))
 		slot.m_eState = AIRSLOT_EMPTY;
 	else if(slot.m_profile.m_eRole == AIRUNIT_ROLE_AMBIENT_PATROL && !s_bAmbientPatrolEnabled)
+		slot.m_eState = AIRSLOT_EMPTY;
+	else if(bIsAmbientCorridor && !s_bRouteTrafficEnabled)
 		slot.m_eState = AIRSLOT_EMPTY;
 	else
 		slot.m_eState = slot.m_bConfigured ? AIRSLOT_REQUESTING : AIRSLOT_EMPTY;
@@ -424,6 +500,7 @@ CAirUnitMgr::ResetSlotRuntime(CAirUnitSlot &slot)
 	slot.m_vecCustomSpawnFwd = CVector(0.0f, 1.0f, 0.0f);
 	slot.m_bEventForceDisengage = false;
 	slot.m_bPendingDespawn = false;
+	slot.m_bRouteCompleted = false;
 	slot.m_nSavedVehRef = -1;
 	slot.m_nSavedPilotRef = -1;
 	slot.m_pGearHiddenRwObj = nil;
@@ -461,11 +538,215 @@ CAirUnitMgr::CleanupSlotEntities(CAirUnitSlot &slot)
 	}
 }
 
+static CPlaneNode *
+LoadAirPathSafe(const char *filename, int32 &outNumNodes, float &outTotalLen, bool bLoop)
+{
+	outNumNodes = 0;
+	outTotalLen = 0.0f;
+	if(!filename || !filename[0])
+		return nil;
+
+	ssize_t len = CFileMgr::LoadFile(filename, work_buff, sizeof(work_buff) - 1, "r");
+	if(len <= 0)
+		return nil;
+	work_buff[len] = '\0';
+
+	const char *ptr = (const char *)work_buff;
+	int32 parsedCount = 0;
+	if(sscanf(ptr, "%d", &parsedCount) != 1 || parsedCount < 2 || parsedCount > 512)
+		return nil;
+
+	while(*ptr && *ptr != '\n')
+		ptr++;
+	if(*ptr == '\n')
+		ptr++;
+
+	CPlaneNode *nodes = new CPlaneNode[parsedCount];
+	for(int32 i = 0; i < parsedCount; i++){
+		if(!*ptr){
+			delete[] nodes;
+			return nil;
+		}
+		float x = 0.0f, y = 0.0f, z = 0.0f;
+		if(sscanf(ptr, "%f %f %f", &x, &y, &z) != 3){
+			delete[] nodes;
+			return nil;
+		}
+		nodes[i].p = CVector(x, y, z);
+		nodes[i].t = 0.0f;
+		nodes[i].bOnGround = false;
+		while(*ptr && *ptr != '\n')
+			ptr++;
+		if(*ptr == '\n')
+			ptr++;
+	}
+
+	float totalLen = 0.0f;
+	for(int32 i = 0; i < parsedCount; i++){
+		nodes[i].t = totalLen;
+		float segLen = (nodes[(i + 1) % parsedCount].p - nodes[i].p).Magnitude2D();
+		if(!bLoop && i == parsedCount - 1)
+			segLen = 0.0f;
+		totalLen += segLen;
+	}
+	if(totalLen <= 1.0f){
+		delete[] nodes;
+		return nil;
+	}
+
+	outNumNodes = parsedCount;
+	outTotalLen = totalLen;
+	return nodes;
+}
+
+static CVector
+SamplePathNodes(const CPlaneNode *nodes, int32 numNodes, float totalLen, bool bLoop,
+	float distAlong, float altOffset, bool bReverse, int32 &inOutNodeHint, bool *pOutCompleted)
+{
+	if(pOutCompleted)
+		*pOutCompleted = false;
+	if(!nodes || numNodes < 2 || totalLen <= 1.0f)
+		return CVector(0.0f, 0.0f, 120.0f);
+
+	float rawDist = 0.0f;
+	if(bLoop){
+		float wrapped = fmodf(distAlong, totalLen);
+		if(wrapped < 0.0f)
+			wrapped += totalLen;
+		rawDist = bReverse ? (totalLen - wrapped) : wrapped;
+		if(rawDist >= totalLen)
+			rawDist -= totalLen;
+	}else{
+		if(pOutCompleted && distAlong >= totalLen)
+			*pOutCompleted = true;
+		float clamped = Clamp(distAlong, 0.0f, totalLen);
+		rawDist = bReverse ? (totalLen - clamped) : clamped;
+	}
+
+	const int32 numSegs = bLoop ? numNodes : (numNodes - 1);
+	auto matchSeg = [&](int32 segIdx) -> bool {
+		float t0 = nodes[segIdx].t;
+		float t1 = (segIdx + 1 < numNodes) ? nodes[segIdx + 1].t : totalLen;
+		return (rawDist >= t0 && rawDist <= t1);
+	};
+
+	int32 seg = Clamp(inOutNodeHint, 0, numSegs - 1);
+	if(!matchSeg(seg)){
+		int32 nextSeg = (seg + 1) % numSegs;
+		int32 prevSeg = (seg + numSegs - 1) % numSegs;
+		if(matchSeg(nextSeg)){
+			seg = nextSeg;
+		}else if(matchSeg(prevSeg)){
+			seg = prevSeg;
+		}else{
+			int32 lo = 0;
+			int32 hi = numSegs - 1;
+			while(lo < hi){
+				int32 mid = (lo + hi + 1) / 2;
+				if(nodes[mid].t <= rawDist)
+					lo = mid;
+				else
+					hi = mid - 1;
+			}
+			seg = lo;
+		}
+	}
+
+	inOutNodeHint = seg;
+	int32 nextNode = (seg + 1) % numNodes;
+	float t0 = nodes[seg].t;
+	float t1 = (seg + 1 < numNodes) ? nodes[seg + 1].t : totalLen;
+	float segLen = t1 - t0;
+	float f = (segLen > 0.001f) ? Clamp((rawDist - t0) / segLen, 0.0f, 1.0f) : 0.0f;
+	CVector pt = (1.0f - f) * nodes[seg].p + f * nodes[nextNode].p;
+	pt.z += altOffset;
+	return pt;
+}
+
+static void
+SamplePathFrame(const CPlaneNode *nodes, int32 numNodes, float totalLen, bool bLoop,
+	float distAlong, float altOffset, bool bReverse, int32 &inOutNodeHint,
+	CVector &outPos, CVector &outFwd, CVector &outAheadFwd, bool *pOutCompleted)
+{
+	bool bDone = false;
+	CVector basePos = SamplePathNodes(nodes, numNodes, totalLen, bLoop, distAlong, altOffset, bReverse, inOutNodeHint, &bDone);
+	if(pOutCompleted)
+		*pOutCompleted = bDone;
+
+	if(bLoop){
+		int32 h1 = inOutNodeHint;
+		CVector frontPos = SamplePathNodes(nodes, numNodes, totalLen, true, distAlong + 28.0f, altOffset, bReverse, h1, nil);
+		int32 h2 = h1;
+		CVector aheadPos = SamplePathNodes(nodes, numNodes, totalLen, true, distAlong + 68.0f, altOffset, bReverse, h2, nil);
+		outFwd = frontPos - basePos;
+		if(outFwd.MagnitudeSqr() > 0.001f) outFwd.Normalise(); else outFwd = CVector(0.0f, 1.0f, 0.0f);
+		outAheadFwd = aheadPos - basePos;
+		if(outAheadFwd.MagnitudeSqr() > 0.001f) outAheadFwd.Normalise(); else outAheadFwd = outFwd;
+		outPos = basePos;
+		return;
+	}
+
+	float clampedDist = Clamp(distAlong, 0.0f, totalLen);
+	float lookFront = clampedDist + 28.0f;
+	if(lookFront <= totalLen){
+		int32 h1 = inOutNodeHint;
+		CVector frontPos = SamplePathNodes(nodes, numNodes, totalLen, false, lookFront, altOffset, bReverse, h1, nil);
+		outFwd = frontPos - basePos;
+	}else{
+		int32 hBack = inOutNodeHint;
+		float backDist = Max(0.0f, totalLen - 28.0f);
+		CVector tailBack = SamplePathNodes(nodes, numNodes, totalLen, false, backDist, altOffset, bReverse, hBack, nil);
+		int32 hEnd = hBack;
+		CVector tailEnd = SamplePathNodes(nodes, numNodes, totalLen, false, totalLen, altOffset, bReverse, hEnd, nil);
+		outFwd = tailEnd - tailBack;
+	}
+	if(outFwd.MagnitudeSqr() > 0.001f) outFwd.Normalise(); else outFwd = CVector(0.0f, 1.0f, 0.0f);
+
+	float lookAhead = clampedDist + 68.0f;
+	if(lookAhead <= totalLen){
+		int32 h2 = inOutNodeHint;
+		CVector aheadPos = SamplePathNodes(nodes, numNodes, totalLen, false, lookAhead, altOffset, bReverse, h2, nil);
+		outAheadFwd = aheadPos - basePos;
+		if(outAheadFwd.MagnitudeSqr() > 0.001f) outAheadFwd.Normalise(); else outAheadFwd = outFwd;
+	}else{
+		outAheadFwd = outFwd;
+	}
+
+	// Continue smoothly along the exit tangent once past totalLen rather than hovering motionless
+	outPos = (distAlong > totalLen) ? (basePos + outFwd * (distAlong - totalLen)) : basePos;
+}
+
+static float
+PickSafeRespawnFromNodes(const CPlaneNode *nodes, int32 numNodes, float altOffset)
+{
+	if(!nodes || numNodes < 2)
+		return 0.0f;
+
+	CVector camPos = TheCamera.GetPosition();
+	int32 startIdx = CGeneral::GetRandomNumber() % numNodes;
+	float bestDistSq = -1.0f;
+	float bestPathT = nodes[startIdx].t;
+
+	for(int32 k = 0; k < numNodes; k++){
+		int32 idx = (startIdx + k * 7) % numNodes;
+		CVector pt = nodes[idx].p;
+		pt.z += altOffset;
+		float dSq = (pt - camPos).MagnitudeSqr2D();
+		if(dSq > SQR(AIR_UNIT_RESPAWN_SAFE_DIST))
+			return nodes[idx].t;
+		if(dSq > bestDistSq){
+			bestDistSq = dSq;
+			bestPathT = nodes[idx].t;
+		}
+	}
+	return bestPathT;
+}
+
 void
 CAirUnitMgr::EnsurePatrolPathLoaded(void)
 {
 	if(s_pLoopPathNodes == nil){
-		s_pLoopPathNodes = CPlane::LoadPath("data\\paths\\flight2.dat", s_nLoopPathNodes, s_fLoopPathTotalLen, true);
+		s_pLoopPathNodes = LoadAirPathSafe("data\\paths\\flight2.dat", s_nLoopPathNodes, s_fLoopPathTotalLen, true);
 	}
 }
 
@@ -480,67 +761,148 @@ CAirUnitMgr::FreePatrolPath(void)
 	s_fLoopPathTotalLen = 0.0f;
 }
 
+static void
+FreeCorridors(void)
+{
+	for(int32 i = 0; i < NUM_AIR_CORRIDORS; i++){
+		if(s_aCorridors[i].pNodes){
+			delete[] s_aCorridors[i].pNodes;
+			s_aCorridors[i].pNodes = nil;
+		}
+		s_aCorridors[i].nNodes = 0;
+		s_aCorridors[i].fTotalLen = 0.0f;
+		s_aCorridors[i].bLoop = s_aCorridorSpecs[i].bLoop;
+		s_aCorridors[i].bLoadAttempted = false;
+	}
+}
+
+bool
+CAirUnitMgr::EnsureCorridorsLoaded(void)
+{
+	bool bAllLoaded = true;
+	for(int32 i = 0; i < NUM_AIR_CORRIDORS; i++){
+		CAirCorridorData &cor = s_aCorridors[i];
+		if(cor.pNodes == nil && !cor.bLoadAttempted){
+			cor.bLoadAttempted = true;
+			cor.bLoop = s_aCorridorSpecs[i].bLoop;
+			cor.pNodes = LoadAirPathSafe(s_aCorridorSpecs[i].szPath, cor.nNodes, cor.fTotalLen, cor.bLoop);
+		}
+		if(!cor.pNodes || cor.nNodes < 2 || cor.fTotalLen <= 1.0f)
+			bAllLoaded = false;
+	}
+	return bAllLoaded;
+}
+
+bool
+CAirUnitMgr::IsCorridorLoaded(int32 corridorId)
+{
+	if(corridorId < 0 || corridorId >= NUM_AIR_CORRIDORS)
+		return false;
+	if(!s_aCorridors[corridorId].pNodes && !s_aCorridors[corridorId].bLoadAttempted)
+		EnsureCorridorsLoaded();
+	const CAirCorridorData &cor = s_aCorridors[corridorId];
+	return (cor.pNodes != nil && cor.nNodes >= 2 && cor.fTotalLen > 1.0f);
+}
+
+bool
+CAirUnitMgr::IsCorridorLoop(int32 corridorId)
+{
+	if(corridorId < 0 || corridorId >= NUM_AIR_CORRIDORS)
+		return false;
+	return s_aCorridorSpecs[corridorId].bLoop;
+}
+
+float
+CAirUnitMgr::GetCorridorTotalLength(int32 corridorId)
+{
+	if(!IsCorridorLoaded(corridorId))
+		return 0.0f;
+	return s_aCorridors[corridorId].fTotalLen;
+}
+
+int32
+CAirUnitMgr::GetCorridorNodeCount(int32 corridorId)
+{
+	if(!IsCorridorLoaded(corridorId))
+		return 0;
+	return s_aCorridors[corridorId].nNodes;
+}
+
+const char *
+CAirUnitMgr::GetCorridorFilename(int32 corridorId)
+{
+	if(corridorId < 0 || corridorId >= NUM_AIR_CORRIDORS)
+		return "";
+	return s_aCorridorSpecs[corridorId].szPath;
+}
+
+CVector
+CAirUnitMgr::SampleCorridorPoint(int32 corridorId, float distAlong, float altOffset, bool bReverse,
+	int32 &inOutNodeHint, bool *pOutCompleted)
+{
+	if(!IsCorridorLoaded(corridorId)){
+		if(pOutCompleted)
+			*pOutCompleted = false;
+		return CVector(0.0f, 0.0f, 120.0f);
+	}
+	const CAirCorridorData &cor = s_aCorridors[corridorId];
+	return SamplePathNodes(cor.pNodes, cor.nNodes, cor.fTotalLen, cor.bLoop,
+		distAlong, altOffset, bReverse, inOutNodeHint, pOutCompleted);
+}
+
+float
+CAirUnitMgr::FindCorridorEntryDist(int32 corridorId, const CVector &refPos, float upstreamDist, bool bReverse)
+{
+	if(!IsCorridorLoaded(corridorId))
+		return 0.0f;
+	const CAirCorridorData &cor = s_aCorridors[corridorId];
+	const int32 numSegs = cor.bLoop ? cor.nNodes : (cor.nNodes - 1);
+	float bestDistSq = 1e18f;
+	float bestRawDist = 0.0f;
+
+	for(int32 s = 0; s < numSegs; s++){
+		int32 next = (s + 1) % cor.nNodes;
+		CVector p0 = cor.pNodes[s].p;
+		CVector p1 = cor.pNodes[next].p;
+		CVector seg(p1.x - p0.x, p1.y - p0.y, 0.0f);
+		float segSq = seg.MagnitudeSqr2D();
+		float t = (segSq > 0.001f)
+			? Clamp(((refPos.x - p0.x) * seg.x + (refPos.y - p0.y) * seg.y) / segSq, 0.0f, 1.0f)
+			: 0.0f;
+		CVector proj(p0.x + seg.x * t, p0.y + seg.y * t, 0.0f);
+		float dx = refPos.x - proj.x;
+		float dy = refPos.y - proj.y;
+		float dSq = dx * dx + dy * dy;
+		if(dSq < bestDistSq){
+			bestDistSq = dSq;
+			float t0 = cor.pNodes[s].t;
+			float t1 = (s + 1 < cor.nNodes) ? cor.pNodes[s + 1].t : cor.fTotalLen;
+			bestRawDist = t0 + (t1 - t0) * t;
+		}
+	}
+
+	float distAlong = bReverse ? (cor.fTotalLen - bestRawDist) : bestRawDist;
+	float entryDist = distAlong - Max(0.0f, upstreamDist);
+	if(cor.bLoop){
+		float wrapped = fmodf(entryDist, cor.fTotalLen);
+		if(wrapped < 0.0f)
+			wrapped += cor.fTotalLen;
+		return wrapped;
+	}
+	return Clamp(entryDist, 0.0f, cor.fTotalLen);
+}
+
 CVector
 CAirUnitMgr::SamplePatrolPoint(float pathDist, float altOffset, int32 &inOutNodeHint)
 {
-	if(!s_pLoopPathNodes || s_nLoopPathNodes < 2 || s_fLoopPathTotalLen <= 1.0f)
-		return CVector(0.0f, 0.0f, 120.0f);
-
-	while(pathDist < 0.0f)
-		pathDist += s_fLoopPathTotalLen;
-	while(pathDist >= s_fLoopPathTotalLen)
-		pathDist -= s_fLoopPathTotalLen;
-
-	int32 cur = inOutNodeHint;
-	if(cur < 0 || cur >= s_nLoopPathNodes)
-		cur = 0;
-
-	int32 guard = 0;
-	while(guard < s_nLoopPathNodes){
-		int32 next = (cur + 1) % s_nLoopPathNodes;
-		float t0 = s_pLoopPathNodes[cur].t;
-		float t1 = (next > 0) ? s_pLoopPathNodes[next].t : s_fLoopPathTotalLen;
-		if(pathDist >= t0 && pathDist <= t1){
-			inOutNodeHint = cur;
-			float segLen = t1 - t0;
-			float f = (segLen > 0.001f) ? Clamp((pathDist - t0) / segLen, 0.0f, 1.0f) : 0.0f;
-			CVector p = (1.0f - f) * s_pLoopPathNodes[cur].p + f * s_pLoopPathNodes[next].p;
-			p.z += altOffset;
-			return p;
-		}
-		cur = next;
-		guard++;
-	}
-
-	CVector fallback = s_pLoopPathNodes[0].p;
-	fallback.z += altOffset;
-	return fallback;
+	return SamplePathNodes(s_pLoopPathNodes, s_nLoopPathNodes, s_fLoopPathTotalLen, true,
+		pathDist, altOffset, false, inOutNodeHint, nil);
 }
 
 float
 CAirUnitMgr::PickSafeRespawnPathDist(float altOffset)
 {
-	if(!s_pLoopPathNodes || s_nLoopPathNodes < 2 || s_fLoopPathTotalLen <= 1.0f)
-		return 0.0f;
-
-	CVector camPos = TheCamera.GetPosition();
-	int32 startIdx = CGeneral::GetRandomNumber() % s_nLoopPathNodes;
-	float bestDistSq = -1.0f;
-	float bestPathT = s_pLoopPathNodes[startIdx].t;
-
-	for(int32 k = 0; k < s_nLoopPathNodes; k++){
-		int32 idx = (startIdx + k * 7) % s_nLoopPathNodes;
-		CVector pt = s_pLoopPathNodes[idx].p;
-		pt.z += altOffset;
-		float dSq = (pt - camPos).MagnitudeSqr2D();
-		if(dSq > SQR(AIR_UNIT_RESPAWN_SAFE_DIST))
-			return s_pLoopPathNodes[idx].t;
-		if(dSq > bestDistSq){
-			bestDistSq = dSq;
-			bestPathT = s_pLoopPathNodes[idx].t;
-		}
-	}
-	return bestPathT;
+	return PickSafeRespawnFromNodes(s_pLoopPathNodes, s_nLoopPathNodes, altOffset);
 }
 
 static RwObject *
@@ -816,7 +1178,12 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 		return false;
 
 	bool bIsFighterJet = IsFighterJetRole(slot.m_profile.m_eRole);
-	if(!bIsFighterJet){
+	bool bIsRoutePatrol = (slot.m_profile.m_eRole == AIRUNIT_ROLE_ROUTE_PATROL);
+	if(bIsRoutePatrol){
+		EnsureCorridorsLoaded();
+		if(!IsCorridorLoaded(slot.m_profile.m_nCorridorId))
+			return false;
+	}else if(!bIsFighterJet){
 		EnsurePatrolPathLoaded();
 		if(!s_pLoopPathNodes || s_nLoopPathNodes < 2)
 			return false;
@@ -880,6 +1247,25 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 		}else{
 			ComputeF18PairSpawnTransform(slot.m_nWingIndex, spawnPos, fwd);
 		}
+	}else if(bIsRoutePatrol){
+		const CAirCorridorData &cor = s_aCorridors[slot.m_profile.m_nCorridorId];
+		if(slot.m_profile.m_fEntryPathDist >= 0.0f){
+			if(cor.bLoop){
+				startPathDist = fmodf(slot.m_profile.m_fEntryPathDist, cor.fTotalLen);
+				if(startPathDist < 0.0f)
+					startPathDist += cor.fTotalLen;
+			}else{
+				startPathDist = Clamp(slot.m_profile.m_fEntryPathDist, 0.0f, Max(0.0f, cor.fTotalLen - 60.0f));
+			}
+		}else{
+			startPathDist = cor.bLoop
+				? PickSafeRespawnFromNodes(cor.pNodes, cor.nNodes, slot.m_profile.m_fAltOffset)
+				: 0.0f;
+		}
+		CVector aheadFwd;
+		SamplePathFrame(cor.pNodes, cor.nNodes, cor.fTotalLen, cor.bLoop,
+			startPathDist, slot.m_profile.m_fAltOffset, slot.m_profile.m_bCorridorReverse,
+			nodeHint, spawnPos, fwd, aheadFwd, nil);
 	}else{
 		startPathDist = PickSafeRespawnPathDist(slot.m_profile.m_fAltOffset);
 		spawnPos = SamplePatrolPoint(startPathDist, slot.m_profile.m_fAltOffset, nodeHint);
@@ -901,6 +1287,7 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	up.Normalise();
 
 	CVehicle *pVeh = nil;
+	bool bHideFixedWingGear = false;
 	if(vehModel == MI_SKIMMER){
 		CBoat *pBoat = new CBoat(vehModel, MISSION_VEHICLE);
 		if(!pBoat)
@@ -911,15 +1298,20 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 		pBoat->bTouchingWater = false;
 		pBoat->m_bIsAnchored = false;
 		pVeh = pBoat;
-	}else if(bIsFighterJet){
+	}else if(bIsFighterJet || (bIsRoutePatrol && CModelInfo::IsCarModel(vehModel))){
 		CAutomobile *pAuto = new CAutomobile(vehModel, MISSION_VEHICLE);
 		if(!pAuto)
 			return false;
 		pAuto->m_nDoorLock = CARLOCK_LOCKED;
-		HideAiF18LandingGear(pAuto);
+		if(bIsFighterJet || !pAuto->IsRealHeli()){
+			HideAiF18LandingGear(pAuto);
+			bHideFixedWingGear = true;
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-		CVehicle::SetAceCombatThrottle(pAuto, 0.92f);
+			CVehicle::SetAceCombatThrottle(pAuto, bIsFighterJet ? 0.92f : 0.85f);
 #endif
+		}else{
+			pAuto->m_aWheelSpeed[1] = 0.22f;
+		}
 		pVeh = pAuto;
 	}else{
 		return false;
@@ -987,7 +1379,7 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	SetAirUnitEntityRef(slot.m_pPilot, pPilot);
 	slot.m_nSavedVehRef = CPools::GetVehicleRef(pVeh);
 	slot.m_nSavedPilotRef = CPools::GetPedRef(pPilot);
-	slot.m_pGearHiddenRwObj = bIsFighterJet ? pVeh->m_rwObject : nil;
+	slot.m_pGearHiddenRwObj = bHideFixedWingGear ? pVeh->m_rwObject : nil;
 	slot.m_fPathDist = startPathDist;
 	slot.m_nCurPathNode = nodeHint;
 	slot.m_fCurrentBank = 0.0f;
@@ -996,6 +1388,7 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	slot.m_nWreckTimeMs = 0;
 	slot.m_nRespawnReadyMs = 0;
 	slot.m_bPilotLost = false;
+	slot.m_bRouteCompleted = false;
 	uint32 nowSpawnMs = CTimer::GetTimeInMilliseconds();
 	slot.m_eTactic = AI_TAC_INTERCEPT;
 	slot.m_nTacticEndMs = nowSpawnMs + 2500;
@@ -1032,10 +1425,12 @@ CAirUnitMgr::Init(void)
 
 	s_bWantedDogfightEnabled = true;
 	s_bAmbientPatrolEnabled = true;
+	s_bRouteTrafficEnabled = false;
 	ConfigureDefaultSlots(s_aSlots);
 	for(int32 i = 0; i < MAX_AIR_UNITS; i++)
 		ResetSlotRuntime(s_aSlots[i]);
 	EnsurePatrolPathLoaded();
+	EnsureCorridorsLoaded();
 	s_nAirborneQualifiedMs = 0;
 	s_nLastFixedWingActiveMs = 0;
 	s_bScrambleEngaged = false;
@@ -1084,6 +1479,134 @@ bool
 CAirUnitMgr::IsAmbientPatrolEnabled(void)
 {
 	return s_bAmbientPatrolEnabled;
+}
+
+void
+CAirUnitMgr::SetRouteTrafficEnabled(bool bEnabled)
+{
+	s_bRouteTrafficEnabled = bEnabled;
+	if(!s_bInitialised)
+		return;
+	for(int32 i = 0; i < AIR_EVENT_SLOT_BEGIN; i++){
+		CAirUnitSlot &slot = s_aSlots[i];
+		if(!slot.m_bConfigured || slot.m_profile.m_eRole != AIRUNIT_ROLE_ROUTE_PATROL)
+			continue;
+		if(bEnabled){
+			if(slot.m_eState == AIRSLOT_EMPTY)
+				slot.m_eState = AIRSLOT_REQUESTING;
+		}else{
+			if(slot.m_eState == AIRSLOT_REQUESTING || slot.m_eState == AIRSLOT_COOLDOWN){
+				slot.m_eState = AIRSLOT_EMPTY;
+				slot.m_nRespawnReadyMs = 0;
+			}
+		}
+	}
+}
+
+bool
+CAirUnitMgr::IsRouteTrafficEnabled(void)
+{
+	return s_bRouteTrafficEnabled;
+}
+
+int32
+CAirUnitMgr::SpawnRouteUnit(int32 corridorId, int32 vehModelId, float cruiseSpeedKmh,
+	float altOffset, bool bReverse, float entryDist, bool bNoRespawn, bool bDespawnOnEnd,
+	float maxHealth, float expDamageScale, const char *szHudTag, int32 pilotModelId, uint32 respawnMs)
+{
+	if(!s_bInitialised || vehModelId < 0 || vehModelId >= MODELINFOSIZE || !CModelInfo::GetModelInfo(vehModelId))
+		return -1;
+	if(vehModelId != MI_SKIMMER && !CModelInfo::IsCarModel(vehModelId))
+		return -1;
+	if(!IsCorridorLoaded(corridorId))
+		return -1;
+
+	for(int32 s = AIR_EVENT_SLOT_BEGIN; s < MAX_AIR_UNITS; s++){
+		CAirUnitSlot &slot = s_aSlots[s];
+		if(slot.m_bConfigured || slot.m_eState != AIRSLOT_EMPTY)
+			continue;
+		slot.m_bConfigured = true;
+		slot.m_profile.m_eRole = AIRUNIT_ROLE_ROUTE_PATROL;
+		slot.m_profile.m_eAiDifficulty = AI_DIFF_NORMAL;
+		slot.m_profile.m_nVehModelId = vehModelId;
+		slot.m_profile.m_nPilotModelId = (pilotModelId >= 0) ? pilotModelId : MI_MALE01;
+		slot.m_profile.m_nPilotPedType = PEDTYPE_CIVMALE;
+		slot.m_profile.m_fMaxHealth = Max(100.0f, maxHealth);
+		slot.m_profile.m_fExplosionDamageScale = Max(0.05f, expDamageScale);
+		slot.m_profile.m_fCruiseSpeedKmh = Max(40.0f, cruiseSpeedKmh);
+		slot.m_profile.m_fAltOffset = altOffset;
+		slot.m_profile.m_nRespawnMs = respawnMs;
+		slot.m_profile.m_bNoRespawn = bNoRespawn;
+		slot.m_profile.m_nCorridorId = corridorId;
+		slot.m_profile.m_bCorridorReverse = bReverse;
+		slot.m_profile.m_bDespawnOnRouteEnd = bDespawnOnEnd;
+		slot.m_profile.m_fEntryPathDist = entryDist;
+		SetProfileHudTag(slot.m_profile, szHudTag ? szHudTag : "TGT");
+		slot.m_nWingIndex = 0;
+		ResetSlotRuntime(slot);
+		slot.m_eState = AIRSLOT_REQUESTING;
+		return s;
+	}
+	return -1;
+}
+
+void
+CAirUnitMgr::ClearRouteUnits(bool bImmediate)
+{
+	if(!s_bInitialised)
+		return;
+	for(int32 s = AIR_EVENT_SLOT_BEGIN; s < MAX_AIR_UNITS; s++){
+		CAirUnitSlot &slot = s_aSlots[s];
+		if(!slot.m_bConfigured || slot.m_profile.m_eRole != AIRUNIT_ROLE_ROUTE_PATROL)
+			continue;
+		if(bImmediate || slot.m_eState != AIRSLOT_ACTIVE){
+			CleanupSlotEntities(slot);
+			slot.m_bConfigured = false;
+			slot.m_eState = AIRSLOT_EMPTY;
+			slot.m_nRespawnReadyMs = 0;
+			slot.m_bPendingDespawn = false;
+			slot.m_bRouteCompleted = false;
+		}else{
+			slot.m_profile.m_bNoRespawn = true;
+			slot.m_bPendingDespawn = true;
+		}
+	}
+}
+
+int32
+CAirUnitMgr::GetActiveRouteUnitCount(void)
+{
+	if(!s_bInitialised)
+		return 0;
+	int32 count = 0;
+	for(int32 s = AIR_EVENT_SLOT_BEGIN; s < MAX_AIR_UNITS; s++){
+		const CAirUnitSlot &slot = s_aSlots[s];
+		if(slot.m_bConfigured && slot.m_profile.m_eRole == AIRUNIT_ROLE_ROUTE_PATROL &&
+		   (slot.m_eState == AIRSLOT_REQUESTING || slot.m_eState == AIRSLOT_ACTIVE))
+			count++;
+	}
+	return count;
+}
+
+bool
+CAirUnitMgr::IsSlotRouteCompleted(int32 slotIdx)
+{
+	if(!s_bInitialised || slotIdx < 0 || slotIdx >= MAX_AIR_UNITS)
+		return false;
+	return s_aSlots[slotIdx].m_bConfigured && s_aSlots[slotIdx].m_bRouteCompleted;
+}
+
+CVehicle *
+CAirUnitMgr::GetSlotVehicle(int32 slotIdx)
+{
+	if(!s_bInitialised || slotIdx < 0 || slotIdx >= MAX_AIR_UNITS)
+		return nil;
+	const CAirUnitSlot &slot = s_aSlots[slotIdx];
+	if(!slot.m_bConfigured || (slot.m_eState != AIRSLOT_ACTIVE && slot.m_eState != AIRSLOT_WRECKED))
+		return nil;
+	if(!slot.m_pVehicle || !IsVehiclePointerValid(slot.m_pVehicle))
+		return nil;
+	return slot.m_pVehicle;
 }
 
 int32
@@ -1176,6 +1699,7 @@ CAirUnitMgr::Shutdown(void)
 		s_aSlots[i].m_eState = AIRSLOT_EMPTY;
 	}
 	FreePatrolPath();
+	FreeCorridors();
 	s_bInitialised = false;
 }
 
@@ -1201,7 +1725,10 @@ CAirUnitMgr::Update(void)
 			if(pReboundVeh && pReboundVeh->GetModelIndex() == slot.m_profile.m_nVehModelId){
 				pReboundVeh->CleanUpOldReference((CEntity**)&slot.m_pVehicle);
 				SetAirUnitEntityRef(slot.m_pVehicle, pReboundVeh);
-				if(IsFighterJetRole(slot.m_profile.m_eRole)){
+				if(IsFighterJetRole(slot.m_profile.m_eRole) ||
+				   (slot.m_profile.m_eRole == AIRUNIT_ROLE_ROUTE_PATROL &&
+				    pReboundVeh->GetModelIndex() != MI_SKIMMER &&
+				    !((CAutomobile*)pReboundVeh)->IsRealHeli())){
 					HideAiF18LandingGear((CAutomobile*)pReboundVeh);
 					slot.m_pGearHiddenRwObj = pReboundVeh->m_rwObject;
 				}
@@ -1224,11 +1751,17 @@ CAirUnitMgr::Update(void)
 		case AIRSLOT_ACTIVE: {
 			if(slot.m_bPendingDespawn){
 				CleanupSlotEntities(slot);
-				if(slot.m_profile.m_bNoRespawn || slot.m_bEventForceDisengage)
-					slot.m_bConfigured = false;
+				bool bShouldRetire = (slot.m_profile.m_bNoRespawn || slot.m_bEventForceDisengage);
 				slot.m_bEventForceDisengage = false;
 				slot.m_bPendingDespawn = false;
-				slot.m_eState = AIRSLOT_EMPTY;
+				slot.m_bRouteCompleted = false;
+				if(bShouldRetire){
+					slot.m_bConfigured = false;
+					slot.m_eState = AIRSLOT_EMPTY;
+				}else{
+					slot.m_eState = AIRSLOT_COOLDOWN;
+					slot.m_nRespawnReadyMs = now + slot.m_profile.m_nRespawnMs;
+				}
 				break;
 			}
 			if(!slot.m_pVehicle || !IsVehiclePointerValid(slot.m_pVehicle)){
@@ -1278,8 +1811,10 @@ CAirUnitMgr::Update(void)
 				}
 			}
 
-			// If ambient patrol disabled mid-flight, despawn cleanly once away from camera
-			if(slot.m_profile.m_eRole == AIRUNIT_ROLE_AMBIENT_PATROL && !s_bAmbientPatrolEnabled){
+			// If ambient patrol or ambient corridor traffic disabled mid-flight, despawn cleanly once away from camera
+			bool bAmbientDisabled = (slot.m_profile.m_eRole == AIRUNIT_ROLE_AMBIENT_PATROL && !s_bAmbientPatrolEnabled) ||
+			                        (i < AIR_EVENT_SLOT_BEGIN && slot.m_profile.m_eRole == AIRUNIT_ROLE_ROUTE_PATROL && !s_bRouteTrafficEnabled);
+			if(bAmbientDisabled){
 				float camDistSq = (pVeh->GetPosition() - TheCamera.GetPosition()).MagnitudeSqr();
 				if(!pVeh->GetIsOnScreen() || camDistSq > SQR(220.0f)){
 					CleanupSlotEntities(slot);
@@ -1332,6 +1867,9 @@ CAirUnitMgr::Update(void)
 			}else if(slot.m_profile.m_eRole == AIRUNIT_ROLE_AMBIENT_PATROL && !s_bAmbientPatrolEnabled){
 				slot.m_eState = AIRSLOT_EMPTY;
 				slot.m_nRespawnReadyMs = 0;
+			}else if(i < AIR_EVENT_SLOT_BEGIN && slot.m_profile.m_eRole == AIRUNIT_ROLE_ROUTE_PATROL && !s_bRouteTrafficEnabled){
+				slot.m_eState = AIRSLOT_EMPTY;
+				slot.m_nRespawnReadyMs = 0;
 			}else if(now >= slot.m_nRespawnReadyMs ||
 			   (slot.m_nRespawnReadyMs > slot.m_profile.m_nRespawnMs &&
 			    now < slot.m_nRespawnReadyMs - slot.m_profile.m_nRespawnMs)){
@@ -1343,6 +1881,125 @@ CAirUnitMgr::Update(void)
 			break;
 		}
 	}
+}
+
+static bool
+AdvanceCorridorKinematics(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec, const CPlaneNode *nodes,
+	int32 numNodes, float totalLen, bool bLoop, bool bReverse)
+{
+	if(!nodes || numNodes < 2 || totalLen <= 1.0f)
+		return false;
+
+	float cruiseMps = slot.m_profile.m_fCruiseSpeedKmh / 3.6f;
+	bool bBurning = (pVeh->m_fHealth < 250.0f);
+	if(bBurning){
+		cruiseMps *= 0.85f;
+		slot.m_fBurnPitchOffset = Min(slot.m_fBurnPitchOffset + dtSec * 14.0f, 35.0f);
+	}else{
+		slot.m_fBurnPitchOffset = 0.0f;
+	}
+
+	slot.m_fPathDist += cruiseMps * dtSec;
+	if(bLoop){
+		slot.m_fPathDist = fmodf(slot.m_fPathDist, totalLen);
+		if(slot.m_fPathDist < 0.0f)
+			slot.m_fPathDist += totalLen;
+	}
+
+	float altOff = slot.m_profile.m_fAltOffset - slot.m_fBurnPitchOffset;
+	CVector curPos, fwd, fwd2;
+	bool bCompleted = false;
+	SamplePathFrame(nodes, numNodes, totalLen, bLoop, slot.m_fPathDist, altOff, bReverse,
+		slot.m_nCurPathNode, curPos, fwd, fwd2, &bCompleted);
+
+	if(!bLoop && bCompleted){
+		slot.m_bRouteCompleted = true;
+		if(slot.m_profile.m_bDespawnOnRouteEnd){
+			float camDistSq = (curPos - TheCamera.GetPosition()).MagnitudeSqr();
+			if(!pVeh->GetIsOnScreen() || camDistSq > SQR(1400.0f) || slot.m_fPathDist > totalLen + 1500.0f){
+				slot.m_bPendingDespawn = true;
+				return true;
+			}
+		}
+	}
+
+	if(bBurning){
+		fwd.z -= 0.14f;
+		if(fwd.MagnitudeSqr() > 0.001f)
+			fwd.Normalise();
+	}
+
+	CVector turnCross = CrossProduct(fwd, fwd2);
+	float targetBank = Clamp(turnCross.z * 3.8f, -0.55f, 0.55f);
+	if(bBurning){
+		float wobble = Sin((float)(CTimer::GetTimeInMilliseconds() % 6283) * 0.005f) * 0.25f;
+		targetBank += wobble;
+	}
+	float bankLerp = Min(1.0f, dtSec * 3.2f);
+	slot.m_fCurrentBank += (targetBank - slot.m_fCurrentBank) * bankLerp;
+
+	CVector baseRight = CrossProduct(fwd, CVector(0.0f, 0.0f, 1.0f));
+	if(baseRight.MagnitudeSqr() > 0.001f)
+		baseRight.Normalise();
+	else
+		baseRight = CVector(1.0f, 0.0f, 0.0f);
+	CVector baseUp = CrossProduct(baseRight, fwd);
+	baseUp.Normalise();
+	float sinBank = Sin(slot.m_fCurrentBank);
+	float cosBank = Cos(slot.m_fCurrentBank);
+	CVector right = baseRight * cosBank + baseUp * sinBank;
+	right.Normalise();
+	CVector up = CrossProduct(right, fwd);
+	up.Normalise();
+
+	pVeh->GetMatrix().GetRight() = right;
+	pVeh->GetMatrix().GetForward() = fwd;
+	pVeh->GetMatrix().GetUp() = up;
+	pVeh->GetMatrix().GetPosition() = curPos;
+
+	float speedGameUnits = cruiseMps / 50.0f;
+	pVeh->m_vecMoveSpeed = fwd * speedGameUnits;
+	pVeh->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
+	pVeh->bEngineOn = true;
+	pVeh->bHasContacted = false;
+	pVeh->bIsInSafePosition = true;
+	pVeh->bWasPostponed = false;
+	pVeh->bHasHitWall = false;
+	pVeh->m_nCollisionRecords = 0;
+	pVeh->bHasCollided = false;
+	pVeh->m_nDamagePieceType = 0;
+	pVeh->m_fDamageImpulse = 0.0f;
+	pVeh->m_pDamageEntity = nil;
+
+	pVeh->GetMatrix().UpdateRW();
+	pVeh->UpdateRwFrame();
+	pVeh->RemoveAndAdd();
+
+	if(pVeh->pDriver && pVeh->pDriver->IsPointerValid()){
+		pVeh->pDriver->SetPedPositionInCar();
+		pVeh->pDriver->GetMatrix().UpdateRW();
+		pVeh->pDriver->UpdateRwFrame();
+		pVeh->pDriver->RemoveAndAdd();
+		pVeh->pDriver->bIsInSafePosition = true;
+	}
+
+	slot.m_fCurrentMps = cruiseMps;
+	return true;
+}
+
+static bool
+AdvanceSlotCorridorFlight(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec)
+{
+	if(slot.m_profile.m_eRole == AIRUNIT_ROLE_ROUTE_PATROL){
+		int32 corId = slot.m_profile.m_nCorridorId;
+		if(!CAirUnitMgr::IsCorridorLoaded(corId))
+			return false;
+		const CAirCorridorData &cor = s_aCorridors[corId];
+		return AdvanceCorridorKinematics(slot, pVeh, dtSec,
+			cor.pNodes, cor.nNodes, cor.fTotalLen, cor.bLoop, slot.m_profile.m_bCorridorReverse);
+	}
+	return AdvanceCorridorKinematics(slot, pVeh, dtSec,
+		s_pLoopPathNodes, s_nLoopPathNodes, s_fLoopPathTotalLen, true, false);
 }
 
 bool
@@ -1359,112 +2016,57 @@ CAirUnitMgr::ProcessManagedBoatFlight(CBoat *pBoat)
 	if(pBoat->GetStatus() == STATUS_WRECKED || pSlot->m_bPilotLost)
 		return false;
 
-	if(!s_pLoopPathNodes || s_nLoopPathNodes < 2 || s_fLoopPathTotalLen <= 1.0f)
-		return false;
-
 	float dtSec = CTimer::GetTimeStepInSeconds();
 	if(dtSec <= 0.0f)
 		return true;
 
-	float cruiseMps = pSlot->m_profile.m_fCruiseSpeedKmh / 3.6f;
-	bool bBurning = (pBoat->m_fHealth < 250.0f);
-	if(bBurning){
-		cruiseMps *= 0.85f;
-		pSlot->m_fBurnPitchOffset = Min(pSlot->m_fBurnPitchOffset + dtSec * 14.0f, 35.0f);
-	}else{
-		pSlot->m_fBurnPitchOffset = 0.0f;
-	}
+	if(!AdvanceSlotCorridorFlight(*pSlot, pBoat, dtSec))
+		return false;
+	if(pSlot->m_bPendingDespawn)
+		return true;
 
-	pSlot->m_fPathDist += cruiseMps * dtSec;
-	while(pSlot->m_fPathDist >= s_fLoopPathTotalLen)
-		pSlot->m_fPathDist -= s_fLoopPathTotalLen;
-
-	float altOff = pSlot->m_profile.m_fAltOffset - pSlot->m_fBurnPitchOffset;
-	CVector curPos = SamplePatrolPoint(pSlot->m_fPathDist, altOff, pSlot->m_nCurPathNode);
-	int32 h1 = pSlot->m_nCurPathNode;
-	CVector frontPos = SamplePatrolPoint(pSlot->m_fPathDist + 28.0f, altOff, h1);
-	int32 h2 = h1;
-	CVector aheadPos = SamplePatrolPoint(pSlot->m_fPathDist + 68.0f, altOff, h2);
-
-	CVector fwd = frontPos - curPos;
-	if(fwd.MagnitudeSqr() > 0.001f)
-		fwd.Normalise();
-	else
-		fwd = pBoat->GetForward();
-
-	if(bBurning){
-		fwd.z -= 0.14f;
-		fwd.Normalise();
-	}
-
-	CVector fwd2 = aheadPos - curPos;
-	if(fwd2.MagnitudeSqr() > 0.001f)
-		fwd2.Normalise();
-	else
-		fwd2 = fwd;
-
-	CVector turnCross = CrossProduct(fwd, fwd2);
-	float targetBank = Clamp(turnCross.z * 3.8f, -0.55f, 0.55f);
-	if(bBurning){
-		float wobble = Sin((float)(CTimer::GetTimeInMilliseconds() % 6283) * 0.005f) * 0.25f;
-		targetBank += wobble;
-	}
-	float bankLerp = Min(1.0f, dtSec * 3.2f);
-	pSlot->m_fCurrentBank += (targetBank - pSlot->m_fCurrentBank) * bankLerp;
-
-	CVector baseRight = CrossProduct(fwd, CVector(0.0f, 0.0f, 1.0f));
-	if(baseRight.MagnitudeSqr() > 0.001f)
-		baseRight.Normalise();
-	else
-		baseRight = CVector(1.0f, 0.0f, 0.0f);
-	CVector baseUp = CrossProduct(baseRight, fwd);
-	baseUp.Normalise();
-	float sinBank = Sin(pSlot->m_fCurrentBank);
-	float cosBank = Cos(pSlot->m_fCurrentBank);
-	CVector right = baseRight * cosBank + baseUp * sinBank;
-	right.Normalise();
-	CVector up = CrossProduct(right, fwd);
-	up.Normalise();
-
-	pBoat->GetMatrix().GetRight() = right;
-	pBoat->GetMatrix().GetForward() = fwd;
-	pBoat->GetMatrix().GetUp() = up;
-	pBoat->GetMatrix().GetPosition() = curPos;
-
-	float speedGameUnits = cruiseMps / 50.0f;
-	pBoat->m_vecMoveSpeed = fwd * speedGameUnits;
-	pBoat->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 	pBoat->m_fMovingSpeed = 0.25f;
 	pBoat->m_fGasPedal = 1.0f;
 	pBoat->m_fSteerAngle = Clamp(-pSlot->m_fCurrentBank * 0.7f, -0.5f, 0.5f);
 	pBoat->bBoatInWater = false;
 	pBoat->bPropellerInWater = false;
 	pBoat->bIsInWater = false;
-	pBoat->bEngineOn = true;
+	return true;
+}
 
-	// Update sector placement without mutating ms_listMovingEntityPtrs mid-traversal
-	pBoat->bHasContacted = false;
-	pBoat->bIsInSafePosition = true;
-	pBoat->bWasPostponed = false;
-	pBoat->bHasHitWall = false;
-	pBoat->m_nCollisionRecords = 0;
-	pBoat->bHasCollided = false;
-	pBoat->m_nDamagePieceType = 0;
-	pBoat->m_fDamageImpulse = 0.0f;
-	pBoat->m_pDamageEntity = nil;
+static bool
+ProcessManagedRouteAutomobileFlight(CAutomobile *pAuto, CAirUnitSlot &slot)
+{
+	if(pAuto->GetStatus() == STATUS_WRECKED || slot.m_bPilotLost)
+		return false;
 
-	pBoat->GetMatrix().UpdateRW();
-	pBoat->UpdateRwFrame();
-	pBoat->RemoveAndAdd();
+	float dtSec = CTimer::GetTimeStepInSeconds();
+	if(dtSec <= 0.0f)
+		return true;
 
-	if(pBoat->pDriver && pBoat->pDriver->IsPointerValid()){
-		pBoat->pDriver->SetPedPositionInCar();
-		pBoat->pDriver->GetMatrix().UpdateRW();
-		pBoat->pDriver->UpdateRwFrame();
-		pBoat->pDriver->RemoveAndAdd();
-		pBoat->pDriver->bIsInSafePosition = true;
+	bool bIsHeli = pAuto->IsRealHeli();
+	if(!bIsHeli && pAuto->m_rwObject && pAuto->m_rwObject != slot.m_pGearHiddenRwObj){
+		HideAiF18LandingGear(pAuto);
+		slot.m_pGearHiddenRwObj = pAuto->m_rwObject;
 	}
 
+	if(!AdvanceSlotCorridorFlight(slot, pAuto, dtSec))
+		return false;
+	if(slot.m_bPendingDespawn)
+		return true;
+
+	pAuto->m_fGasPedal = 1.0f;
+	pAuto->m_fSteerAngle = Clamp(-slot.m_fCurrentBank * 0.65f, -DEGTORAD(20.0f), DEGTORAD(20.0f));
+	if(bIsHeli){
+		pAuto->m_aWheelSpeed[1] = 0.22f;
+		pAuto->m_aWheelRotation[1] = CGeneral::LimitRadianAngle(pAuto->m_aWheelRotation[1] + 0.55f * CTimer::GetTimeStep());
+		pAuto->m_aWheelRotation[3] = CGeneral::LimitRadianAngle(pAuto->m_aWheelRotation[3] + 0.75f * CTimer::GetTimeStep());
+	}
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	else{
+		CVehicle::SetAceCombatThrottle(pAuto, 0.85f);
+	}
+#endif
 	return true;
 }
 
@@ -1474,7 +2076,11 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 	if(!s_bInitialised || !pJet)
 		return false;
 	CAirUnitSlot *pSlot = FindSlotByVehicle(pJet);
-	if(!pSlot || pSlot->m_eState != AIRSLOT_ACTIVE || !IsFighterJetRole(pSlot->m_profile.m_eRole))
+	if(!pSlot || pSlot->m_eState != AIRSLOT_ACTIVE)
+		return false;
+	if(pSlot->m_profile.m_eRole == AIRUNIT_ROLE_ROUTE_PATROL)
+		return ProcessManagedRouteAutomobileFlight(pJet, *pSlot);
+	if(!IsFighterJetRole(pSlot->m_profile.m_eRole))
 		return false;
 
 	if(pJet->GetStatus() == STATUS_WRECKED || pSlot->m_bPilotLost)

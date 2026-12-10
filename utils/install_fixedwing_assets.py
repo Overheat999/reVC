@@ -35,17 +35,25 @@ def collect_gta3_addons(addons_dir):
 
 
 def collect_gamefiles_runtime_copies(gamefiles_dir):
-    """Collect all runtime files under gamefiles/ excluding gta3_models/ and reference models/gta3.dir."""
+    """Collect runtime files under gamefiles/ excluding gta3_models/, docs (*.md), and vanilla data/paths/ backups."""
     copies = []
     ref_norm = os.path.normpath(REFERENCE_INDEX_REL).lower()
+    paths_rel = os.path.join('data', 'paths')
     for root, dirs, files in os.walk(gamefiles_dir):
         rel_dir = os.path.relpath(root, gamefiles_dir)
-        # Skip raw IMG payloads (handled separately into gta3.img) and VCS/cache dirs
-        top_part = rel_dir.split(os.sep)[0].lower() if rel_dir != '.' else ''
+        rel_dir_norm = os.path.normpath(rel_dir).lower() if rel_dir != '.' else ''
+        # Skip raw IMG payloads (handled separately into gta3.img)
+        top_part = rel_dir_norm.split(os.sep)[0] if rel_dir_norm else ''
         if top_part == 'gta3_models':
             dirs[:] = []
             continue
         for fname in sorted(files, key=str.lower):
+            lower_name = fname.lower()
+            if lower_name.endswith('.md'):
+                continue
+            # Sync only custom corridor routes (route_*.dat) under data/paths/; never overwrite vanilla flight*.dat / spath0.dat
+            if rel_dir_norm == paths_rel and not (lower_name.startswith('route_') and lower_name.endswith('.dat')):
+                continue
             rel = fname if rel_dir == '.' else os.path.join(rel_dir, fname)
             if os.path.normpath(rel).lower() == ref_norm:
                 continue

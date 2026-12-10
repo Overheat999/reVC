@@ -35,7 +35,24 @@ enum eAirUnitRole
 	AIRUNIT_ROLE_AMBIENT_PATROL,
 	AIRUNIT_ROLE_WANTED_HELI,
 	AIRUNIT_ROLE_WANTED_FIGHTER,
-	AIRUNIT_ROLE_EVENT_FIGHTER
+	AIRUNIT_ROLE_EVENT_FIGHTER,
+	AIRUNIT_ROLE_ROUTE_PATROL
+};
+
+enum eAirCorridorId
+{
+	AIR_CORRIDOR_NONE = -1,
+	AIR_CORRIDOR_R1_SE_AIRPORT = 0,
+	AIR_CORRIDOR_R2_N_TO_S_EASTBAY,
+	AIR_CORRIDOR_R3_SW_PORT_LOW,
+	AIR_CORRIDOR_R4_W_BAXTER_COAST,
+	AIR_CORRIDOR_R5_E_OFFSHORE_BVR,
+	AIR_CORRIDOR_R6_NW_SE_HIGH,
+	AIR_CORRIDOR_R7_CENTRAL_BAY_LOW,
+	AIR_CORRIDOR_R8_EAST_BEACH_LOW,
+	AIR_CORRIDOR_R9_ORBIT_AIRPORT_WEST,
+	AIR_CORRIDOR_R10_ORBIT_EASTBAY_CAP,
+	NUM_AIR_CORRIDORS
 };
 
 enum eAirUnitSlotState
@@ -60,6 +77,10 @@ struct CAirUnitProfile
 	float m_fAltOffset;
 	uint32 m_nRespawnMs;
 	bool m_bNoRespawn;
+	int32 m_nCorridorId;
+	bool m_bCorridorReverse;
+	bool m_bDespawnOnRouteEnd;
+	float m_fEntryPathDist;
 	char m_szHudTag[8];
 };
 
@@ -94,6 +115,7 @@ struct CAirUnitSlot
 	CVector m_vecCustomSpawnFwd;
 	bool m_bEventForceDisengage;
 	bool m_bPendingDespawn;
+	bool m_bRouteCompleted;
 	int32 m_nSavedVehRef;
 	int32 m_nSavedPilotRef;
 	RwObject *m_pGearHiddenRwObj;
@@ -125,6 +147,25 @@ public:
 	static bool IsWantedDogfightEnabled(void);
 	static void SetAmbientPatrolEnabled(bool bEnabled);
 	static bool IsAmbientPatrolEnabled(void);
+	static void SetRouteTrafficEnabled(bool bEnabled);
+	static bool IsRouteTrafficEnabled(void);
+	static bool EnsureCorridorsLoaded(void);
+	static bool IsCorridorLoaded(int32 corridorId);
+	static bool IsCorridorLoop(int32 corridorId);
+	static float GetCorridorTotalLength(int32 corridorId);
+	static int32 GetCorridorNodeCount(int32 corridorId);
+	static const char *GetCorridorFilename(int32 corridorId);
+	static CVector SampleCorridorPoint(int32 corridorId, float distAlong, float altOffset, bool bReverse, int32 &inOutNodeHint, bool *pOutCompleted = nil);
+	static float FindCorridorEntryDist(int32 corridorId, const CVector &refPos, float upstreamDist, bool bReverse);
+	static int32 SpawnRouteUnit(int32 corridorId, int32 vehModelId, float cruiseSpeedKmh,
+		float altOffset = 0.0f, bool bReverse = false, float entryDist = 0.0f,
+		bool bNoRespawn = true, bool bDespawnOnEnd = true, float maxHealth = 1000.0f,
+		float expDamageScale = 0.78f, const char *szHudTag = "TGT",
+		int32 pilotModelId = MI_MALE01, uint32 respawnMs = 60000);
+	static void ClearRouteUnits(bool bImmediate = false);
+	static int32 GetActiveRouteUnitCount(void);
+	static bool IsSlotRouteCompleted(int32 slotIdx);
+	static CVehicle *GetSlotVehicle(int32 slotIdx);
 	static int32 SpawnEventFighter(int32 vehModelId, eFighterAiDifficulty diff, int32 wingIdx = 0,
 		bool bNoRespawn = true, float maxHealth = 1200.0f, float expDamageScale = 0.60f,
 		const char *szHudTag = "FTR", int32 pilotModelId = MI_SPECIAL21, uint32 respawnMs = 45000,

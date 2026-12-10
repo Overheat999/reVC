@@ -186,7 +186,14 @@ endif()
 add_subdirectory(src)
 
 if(${PROJECT}_INSTALL)
-    install(DIRECTORY gamefiles/ DESTINATION ".")
+    install(DIRECTORY gamefiles/ DESTINATION "."
+        PATTERN "*.md" EXCLUDE
+        PATTERN "gta3_models" EXCLUDE
+        PATTERN "data/paths" EXCLUDE
+    )
+    install(DIRECTORY gamefiles/data/paths/ DESTINATION "data/paths"
+        FILES_MATCHING PATTERN "route_*.dat"
+    )
     if(LIBRW_PLATFORM_NULL)
         set(platform "-null")
     elseif(LIBRW_PLATFORM_PS2)

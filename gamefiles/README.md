@@ -8,7 +8,7 @@ GTA: Vice City 安装即可还原本 fork 的玩法（战机、武器、海洋�
 
 1. `gta3_models/` 下的 `.dff` / `.txd` → **增量注入** `models/gta3.img`，并更新 `models/gta3.dir`，
    写入后做 1:1 SHA-256 回读校验；
-2. 其余所有文件（`gta3_models/` 与参考索引 `models/gta3.dir` 除外）→ 按相对路径**原样复制**到游戏运行目录。
+2. 其余运行文件（`gta3_models/`、参考索引 `gta3_models/gta3.dir.ref`、`*.md` 说明文档，以及 `data/paths/` 中的原版 `flight*.dat` / `spath0.dat` 除外）→ 按相对路径**原样复制**到游戏运行目录（自制 `data/paths/route_*.dat` 会自动同步）。
 
 ```bash
 python utils/install_fixedwing_assets.py --release-dir "<你的 GTA Vice City 目录>"
@@ -23,7 +23,7 @@ python utils/install_fixedwing_assets.py --release-dir "<你的 GTA Vice City �
 | [`gta3_models/gta3.dir.ref`](gta3_models/gta3.dir.ref) | 原版 `gta3.dir` 参考索引 | **仅参考，禁止覆盖本地 `models/gta3.dir`** |
 | [`models/`](models) | `particle.txd`（`ocean_normal` 海面法线 + 各机型 `shad_*` 剪影）、`fonts_r.txd`、`frontend_*.txd`、`coll/vehicles.col` | 复制 |
 | [`data/`](data) | `aircraft.cfg`、`heli.cfg`、`handling.cfg`、`default.ide`、`carcols.dat`、`freeroam_miami.scm`、`paths/` | 复制（`paths/` 见下） |
-| [`audio/`](audio) | 喷气 / 涡扇 / 机炮 / RWR / 干扰弹 / 121.5 通讯音效（`.wav`） | 复制 |
+| [`audio/`](audio) | 喷气 / 涡扇 / 机炮 / RWR / 干扰弹 / 121.5 Guard（13 条）+ 空战义警 `[VICE RADAR]`（16 条）通讯音效（`.wav`） | 复制 |
 | [`TEXT/`](TEXT) | GXT 语言表（中 / 英等），可用 [`utils/gxt/gxt_tool.py`](../utils/gxt/gxt_tool.py) 重建 | 复制 |
 | [`neo/`](neo) | Neo 渲染管线 tweaking table | 复制 |
 | [`gamecontrollerdb.txt`](gamecontrollerdb.txt) | 手柄映射数据库 | 复制 |
@@ -31,13 +31,12 @@ python utils/install_fixedwing_assets.py --release-dir "<你的 GTA Vice City �
 > 授权：`gta3_models/`、`models/`、`TEXT/*.gxt`、`audio/*.wav` 为本 fork 自制或改造后的资产；
 > 原版 GTA VC 数据（如 `data/paths/flight*.dat`、`spath0.dat`）再分发前请自行确认授权。
 
-## `data/paths/` — 路径数据（分发备份）
+## `data/paths/` — 路径数据（自制走廊 + 原版分发备份）
 
-`paths/` 是游戏 `data\paths\` 的**分发 / 备份副本**。游戏运行时只读自身运行目录下的该文件夹
-（例如 `bin\win-amd64-librw_d3d9-oal\Release\data\paths\`），**不会**直接读取本仓库这一份。
+`paths/` 包含本 fork 自制的 `R1 ~ R10` 空中走廊（`route_*.dat`）以及原版 `data\paths\` 的**分发 / 备份副本**。
+游戏运行时只读自身运行目录下的该文件夹（例如 `bin\win-amd64-librw_d3d9-oal\Release\data\paths\`），**不会**直接读取本仓库这一份。
 
-> 目前 `install_fixedwing_assets.py` 的 `COMPANION_FILES` **不含**本目录，
-> 因此它不会自动同步到 Release，需要手动复制到 `<游戏目录>\data\paths\`。
+> `install_fixedwing_assets.py` 会**自动同步**本目录下的 `route_*.dat` 到 `<游戏目录>\data\paths\`，同时自动跳过原版 `flight*.dat` 与 `spath0.dat`（避免静默覆写玩家本地原版文件）。
 
 ### 实际调用位置
 
@@ -45,31 +44,35 @@ python utils/install_fixedwing_assets.py --release-dir "<你的 GTA Vice City �
 | :--- | :--- | :--- |
 | `flight.dat` | `CPlane::InitPlanes()` — [src/vehicles/Plane.cpp:826](../src/vehicles/Plane.cpp#L826) | `LoadPath(..., loop = true)`，Airtrain 巨型机航线 |
 | `flight2.dat` | `CPlane::InitPlanes()` — [src/vehicles/Plane.cpp:905](../src/vehicles/Plane.cpp#L905) | `loop = true`，Dodo 航线 |
-| `flight2.dat` | `CAirUnitMgr::EnsurePatrolPathLoaded()` — [src/control/AirUnitMgr.cpp:468](../src/control/AirUnitMgr.cpp#L468) | 环境机巡逻，`SamplePatrolPoint` 按距离采样 |
+| `flight2.dat` | `CAirUnitMgr::EnsurePatrolPathLoaded()` — [src/control/AirUnitMgr.cpp](../src/control/AirUnitMgr.cpp) | 环境机巡逻，`SamplePatrolPoint` 按距离采样 |
 | `flight3.dat` | `CPlane::InitPlanes()` — [src/vehicles/Plane.cpp:911](../src/vehicles/Plane.cpp#L911) | `loop = false`，直升机航线 |
 | `spath0.dat` | SCM `COMMAND_INITIALISE_OBJECT_PATH`（[src/control/Script6.cpp:1660](../src/control/Script6.cpp#L1660-L1666)）→ `CScriptPath::InitialiseOne(numNodes)` 拼 `data\paths\spath%d.dat`（[src/renderer/Fluff.cpp:1230](../src/renderer/Fluff.cpp#L1230-L1231)） | 仅当脚本传入 `numNodes = 0` 时命中 `spath0.dat` |
-| `route_*.dat`（6 条） | **当前无代码引用** | AI 空中走廊设计数据（Corridor ID 1–6）；格式与 `CPlane::LoadPath` 完全一致，接入时无需改动格式 |
+| `route_*.dat`（10 条，`R1 ~ R10`） | `CAirUnitMgr::EnsureCorridorsLoaded()` — [src/control/AirUnitMgr.cpp](../src/control/AirUnitMgr.cpp) | `R1 ~ R8` 单向走廊（`loop = false`）、`R9 ~ R10` 闭合盘旋环（`loop = true`），支持 `bReverse` 双向与航线单位驱动接口 |
 
 ### 文件格式
 
-纯文本，由 `CPlane::LoadPath`（[src/vehicles/Plane.cpp:945](../src/vehicles/Plane.cpp#L945-L979)）解析：
+纯文本，由 `CPlane::LoadPath`（[src/vehicles/Plane.cpp:945](../src/vehicles/Plane.cpp#L945-L979)）及 `CAirUnitMgr` 解析：
 
 - 第 1 行：节点数 `N`
 - 第 2 .. N+1 行：`X Y Z`（空格分隔的浮点数）
-- 第 N+2 行起：任意注释；`LoadPath` 读满 N 个节点即停止，**注释永远不会被解析**
+- 第 N+2 行起：任意注释；读满 N 个节点即停止，**注释永远不会被解析**
   （`route_*.dat` 的 UTF-8 中文说明即利用此特性）
 
-### 文件清单
+### 文件清单（仓库内统一为 LF 换行）
 
-| 文件 | 大小 | SHA-256（前 16 位） | 来源 |
+| 文件 | 大小 | SHA-256（前 16 位） | 来源 / 走廊模式 |
 | :--- | ---: | :--- | :--- |
-| `flight.dat` | 8,376 B | `46E1AFB8EB8CC7C5` | 原版 GTA VC 路径数据 |
+| `flight.dat` | 8,376 B | `46E1AFB8EB8CC7C5` | 原版 GTA VC 路径数据（LF；Windows CRLF 亦兼容） |
 | `flight2.dat` | 3,614 B | `CF2DDD832513E985` | 原版 GTA VC 路径数据 |
 | `flight3.dat` | 12,290 B | `060CD5FAD77377DA` | 原版 GTA VC 路径数据 |
 | `spath0.dat` | 1,886 B | `327FCFA5B3C12D2F` | 原版 GTA VC 路径数据 |
-| `route_se_airport.dat` | 1,205 B | `3A642311435B910F` | 自制（Corridor 1） |
-| `route_n_to_s_eastbay.dat` | 1,204 B | `BE6DF0BA2E8269D8` | 自制（Corridor 2） |
-| `route_sw_port_low.dat` | 1,208 B | `F19DCEE851331AC3` | 自制（Corridor 3） |
-| `route_w_baxter_coast.dat` | 1,209 B | `A0157E5CAC0F5AFD` | 自制（Corridor 4） |
-| `route_e_offshore_bvr.dat` | 1,161 B | `74252630BADCC615` | 自制（Corridor 5） |
-| `route_nw_se_high.dat` | 1,257 B | `B85C6FFE03576F28` | 自制（Corridor 6） |
+| `route_se_airport.dat` | 1,897 B | `9E1AA5E510AB2534` | 自制 `R1`：东南外海→机场南湾→西外海（29 点，单向 `loop=false`） |
+| `route_n_to_s_eastbay.dat` | 1,837 B | `DBA25D3F9426115C` | 自制 `R2`：北外海→东岸海湾→南外海（29 点，单向 `loop=false`） |
+| `route_sw_port_low.dat` | 1,850 B | `4729DBACF5CFCE7F` | 自制 `R3`：西南外海→港口低空→东南外海（27 点，单向 `loop=false`） |
+| `route_w_baxter_coast.dat` | 1,828 B | `640235A66496BD52` | 自制 `R4`：西北外海→Fort Baxter 西岸→西南外海（27 点，单向 `loop=false`） |
+| `route_e_offshore_bvr.dat` | 1,837 B | `B41CD70AB3FF6385` | 自制 `R5`：东南外海→东岸远海 BVR→东北外海（29 点，单向 `loop=false`） |
+| `route_nw_se_high.dat` | 2,005 B | `833B590170EA5250` | 自制 `R6`：西北外海→虾岛北湾高空→东南外海（33 点，单向 `loop=false`） |
+| `route_central_bay_low.dat` | 2,104 B | `7D7A8C269EBBE143` | 自制 `R7`：中央水道低空穿岛走廊（35 点，单向 `loop=false`） |
+| `route_east_beach_low.dat` | 1,776 B | `1DE03D40544E4A85` | 自制 `R8`：东海滩外侧掠海走廊（25 点，单向 `loop=false`） |
+| `route_orbit_airport_west.dat` | 2,765 B | `C5213DE92F58B99A` | 自制 `R9`：机场西侧海面跑道型闭合盘旋（60 点，闭合 `loop=true`） |
+| `route_orbit_eastbay_cap.dat` | 2,578 B | `48F55B58888477C7` | 自制 `R10`：东湾高空 CAP 跑道型闭合盘旋（60 点，闭合 `loop=true`） |

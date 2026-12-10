@@ -2504,7 +2504,16 @@
     "WIN_VDM": "Grand Theft Auto VC cannot find enough available video memory",
     "WRONGCD": "Incorrect disc. Please insert correct disc.",
     "YANKEE": "Yankee",
-    "ZEBRA": "Zebra Cab"
+    "ZEBRA": "Zebra Cab",
+    "AIRV_T": "AIR VIGILANTE",
+    "AIRV_LV": "AIR VIGILANTE LEVEL ~1~",
+    "AIRV_PS": "AIRSPACE CLEAR: $~1~",
+    "AIRV_CN": "~r~Air Vigilante mission cancelled!",
+    "AIRV_TM": "~r~Time up! Airspace patrol ended!",
+    "AIRV_RT": "~y~Return to an armed fighter within ~1~ seconds!",
+    "AIRV_12": "~g~ALL 12 WAVES CLEARED! ENDLESS PATROL UNLOCKED",
+    "AIRV_HP": "~y~Saving is disabled during Air Vigilante. Press CapsLock/+ to cancel.",
+    "AIRV_KL": "TARGETS:"
   },
   "AMBULAE": {
     "ALEVEL": "Paramedic Mission Level ~1~",
