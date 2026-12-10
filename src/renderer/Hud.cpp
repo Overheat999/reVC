@@ -1553,7 +1553,7 @@ void CHud::Draw()
 								dy = tScreen.y - cyScreen;
 							} else {
 								CVector rel = targetPos - TheCamera.GetPosition();
-								dx = DotProduct(rel, TheCamera.GetRight());
+								dx = -DotProduct(rel, TheCamera.GetRight());
 								dy = -DotProduct(rel, TheCamera.GetUp());
 							}
 							float dLen = Sqrt(dx * dx + dy * dy);
@@ -1687,7 +1687,7 @@ void CHud::Draw()
 								dy = mScreen.y - cyScreen;
 							} else {
 								CVector rel = rwrPos - TheCamera.GetPosition();
-								dx = DotProduct(rel, TheCamera.GetRight());
+								dx = -DotProduct(rel, TheCamera.GetRight());
 								dy = -DotProduct(rel, TheCamera.GetUp());
 							}
 							float dLen = Sqrt(dx * dx + dy * dy);

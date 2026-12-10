@@ -503,6 +503,7 @@ public:
 	static const CAircraftSpec *GetAircraftSpec(const CVehicle *pVeh);
 	static const CAircraftSpec *GetAircraftSpecByModel(int32 modelId);
 	static bool IsAirborneAceCombatVehicle(const CVehicle *pVeh);
+	bool CanPlayerEjectFromAircraft(void) const;
 	static float GetAceCombatThrottle(const CVehicle *pVeh);
 	static void SetAceCombatThrottle(CVehicle *pVeh, float throttle, float airbrake = 0.0f);
 	static float GetAceCombatAirbrake(const CVehicle *pVeh);

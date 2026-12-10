@@ -135,12 +135,12 @@ public:
 		return GetIsFree(i) ? nil : (T*)&m_entries[i];
 	}
 	T *GetAt(int handle){
-#ifdef FIX_BUGS
-		if (handle == -1)
+		if (handle < 0)
 			return nil;
-#endif
-		return m_flags[handle>>8] == (handle & 0xFF) ?
-		       (T*)&m_entries[handle >> 8] : nil;
+		int32 index = handle >> 8;
+		if (index >= m_size || GetIsFree(index))
+			return nil;
+		return m_flags[index] == (handle & 0xFF) ? (T*)&m_entries[index] : nil;
 	}
 	int32 GetIndex(T* entry) {
 		int i = GetJustIndex_NoFreeAssert(entry);

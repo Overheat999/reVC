@@ -2,6 +2,8 @@
 #include "common.h"
 #include "crossplatform.h"
 
+#include <stdlib.h>
+
 #include "FileMgr.h"
 #include "Font.h"
 #ifdef MORE_LANGUAGES
@@ -53,53 +55,101 @@ C_PcSave::DeleteSlot(int32 slot)
 	return true;
 }
 
+static bool
+CreateSaveTempFile(const char *savePath, char (&tempPath)[MAX_PATH])
+{
+#ifdef _WIN32
+	char directory[MAX_PATH];
+	char *fileName = nil;
+	DWORD length = GetFullPathNameA(savePath, MAX_PATH, directory, &fileName);
+	if (length == 0 || length >= MAX_PATH || !fileName)
+		return false;
+	*fileName = '\0';
+	return GetTempFileNameA(directory, "rvc", 0, tempPath) != 0;
+#else
+	int length = snprintf(tempPath, sizeof(tempPath), "%s.tmp.XXXXXX", savePath);
+	if (length < 0 || length >= (int)sizeof(tempPath))
+		return false;
+	int fd = mkstemp(tempPath);
+	if (fd < 0)
+		return false;
+	if (close(fd) != 0) {
+		unlink(tempPath);
+		return false;
+	}
+	return true;
+#endif
+}
+
 int8
 C_PcSave::SaveSlot(int32 slot)
 {
 	MakeValidSaveName(slot);
-	PcSaveHelper.nErrorCode = SAVESTATUS_SUCCESSFUL;
+	nErrorCode = SAVESTATUS_SUCCESSFUL;
 	_psGetUserFilesFolder();
-	int file = CFileMgr::OpenFile(ValidSaveName, "wb");
-	if (file != 0) {
-#ifdef MISSION_REPLAY
-		if (!IsQuickSave)
-#endif
-			DoGameSpecificStuffBeforeSave();
-		if (GenericSave(file)) {
-			if (!!CFileMgr::CloseFile(file))
-				nErrorCode = SAVESTATUS_ERR_SAVE_CLOSE;
-			return 0;
-		}
 
+	// Use the same path spelling as CFileMgr on case-sensitive systems.
+	char savePath[MAX_PATH];
+#ifdef _WIN32
+	int length = snprintf(savePath, sizeof(savePath), "%s", ValidSaveName);
+#else
+	char *resolvedPath = casepath(ValidSaveName);
+	int length = snprintf(savePath, sizeof(savePath), "%s", resolvedPath ? resolvedPath : ValidSaveName);
+	free(resolvedPath);
+#endif
+	char tempPath[MAX_PATH];
+	if (length < 0 || length >= (int)sizeof(savePath) || !CreateSaveTempFile(savePath, tempPath)) {
+		nErrorCode = SAVESTATUS_ERR_SAVE_CREATE;
 		return 2;
 	}
-	PcSaveHelper.nErrorCode = SAVESTATUS_ERR_SAVE_CREATE;
-	return false;
+
+	int file = CFileMgr::OpenFile(tempPath, "wb");
+	if (file == 0) {
+		remove(tempPath);
+		nErrorCode = SAVESTATUS_ERR_SAVE_CREATE;
+		return 2;
+	}
+
+#ifdef MISSION_REPLAY
+	if (!IsQuickSave)
+#endif
+		DoGameSpecificStuffBeforeSave();
+
+	bool saved = GenericSave(file);
+	if (CFileMgr::CloseFile(file) != 0) {
+		nErrorCode = SAVESTATUS_ERR_SAVE_CLOSE;
+		saved = false;
+	}
+	if (saved) {
+#ifdef _WIN32
+		if (MoveFileExA(tempPath, savePath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+#else
+		if (rename(tempPath, savePath) == 0)
+#endif
+			return 0;
+		nErrorCode = SAVESTATUS_ERR_SAVE_WRITE;
+	}
+	remove(tempPath);
+	return 2;
 }
 
 bool
 C_PcSave::PcClassSaveRoutine(int32 file, uint8 *data, uint32 size)
 {
-	CFileMgr::Write(file, (const char*)&size, sizeof(size));
-	if (CFileMgr::GetErrorReadWrite(file)) {
+	const size_t paddedSize = align4bytes(size);
+	if (CFileMgr::Write(file, (const char*)&size, sizeof(size)) != sizeof(size) ||
+	    CFileMgr::Write(file, (const char*)data, paddedSize) != paddedSize) {
 		nErrorCode = SAVESTATUS_ERR_SAVE_WRITE;
-		strncpy(SaveFileNameJustSaved, ValidSaveName, sizeof(ValidSaveName) - 1);
+		strncpy(SaveFileNameJustSaved, ValidSaveName, sizeof(SaveFileNameJustSaved) - 1);
 		return false;
 	}
 
-	CFileMgr::Write(file, (const char*)data, align4bytes(size));
 	CheckSum += (uint8) size;
 	CheckSum += (uint8) (size >> 8);
 	CheckSum += (uint8) (size >> 16);
 	CheckSum += (uint8) (size >> 24);
-	for (int i = 0; i < align4bytes(size); i++) {
-		CheckSum += *data++;
-	}
-	if (CFileMgr::GetErrorReadWrite(file)) {
-		nErrorCode = SAVESTATUS_ERR_SAVE_WRITE;
-		strncpy(SaveFileNameJustSaved, ValidSaveName, sizeof(ValidSaveName) - 1);
-		return false;
-	}
+	for (size_t i = 0; i < paddedSize; i++)
+		CheckSum += data[i];
 
 	return true;
 }

@@ -442,13 +442,8 @@ GenericSave(int file)
 	}
 #endif
 	
-	// Write checksum and close
-	CFileMgr::Write(file, (const char *) &CheckSum, sizeof(CheckSum));
-	if (CFileMgr::GetErrorReadWrite(file)) {
+	if (CFileMgr::Write(file, (const char *)&CheckSum, sizeof(CheckSum)) != sizeof(CheckSum)) {
 		PcSaveHelper.nErrorCode = SAVESTATUS_ERR_SAVE_WRITE;
-		if (!CloseFile(file))
-			PcSaveHelper.nErrorCode = SAVESTATUS_ERR_SAVE_CLOSE;
-
 		return false;
 	}
 

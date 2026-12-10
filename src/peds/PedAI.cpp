@@ -1849,7 +1849,11 @@ CPed::ProcessObjective(void)
 			case OBJECTIVE_LEAVE_CAR:
 				if (CTimer::GetTimeInMilliseconds() > m_leaveCarTimer) {
 					if (InVehicle() &&
-						(FindPlayerPed() != this || !CPad::GetPad(0)->GetAccelerate() || bBusJacked)) {
+						(FindPlayerPed() != this || !CPad::GetPad(0)->GetAccelerate() || bBusJacked
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+						 || (m_pMyVehicle->pDriver == this && m_pMyVehicle->CanPlayerEjectFromAircraft())
+#endif
+						)) {
 
 						if (m_nPedState != PED_EXIT_CAR && m_nPedState != PED_DRAG_FROM_CAR && m_nPedState != PED_EXIT_TRAIN
 							&& (m_nPedType != PEDTYPE_COP
@@ -4205,8 +4209,13 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 	bool teleportNeeded = false;
 	bool isLow = !!veh->bLowVehicle;
 
-	bool canJumpOut = false;
-	if (!veh->CanPedExitCar(false) && !bBusJacked) {
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	const bool bAirborneBailout = IsPlayer() && veh->pDriver == this && veh->CanPlayerEjectFromAircraft();
+#else
+	const bool bAirborneBailout = false;
+#endif
+	bool canJumpOut = bAirborneBailout;
+	if (!canJumpOut && !veh->CanPedExitCar(false) && !bBusJacked) {
 		if (IsPlayer()) {
 			canJumpOut = veh->IsBike() ? veh->CanPedJumpOffBike() : veh->CanPedJumpOutCar();
 		}
@@ -4427,7 +4436,7 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 			}
 		}
 
-		if (!teleportNeeded && veh->IsOnItsSide()) {
+		if (!teleportNeeded && !bAirborneBailout && veh->IsOnItsSide()) {
 			m_vehDoor = optedDoorNode;
 			PositionPedOutOfCollision();
 			teleportNeeded = true;
@@ -4435,16 +4444,18 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 		bool bRestoreAirborneEject = false;
 		CVector ejectVel(0.0f, 0.0f, 0.0f);
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-		if (!teleportNeeded && CVehicle::GetAircraftSpec(veh) && CVehicle::GetAircraftSpec(veh)->bInstantEntry) {
+		const CAircraftSpec *spec = CVehicle::GetAircraftSpec(veh);
+		if (!teleportNeeded && spec && spec->bInstantEntry) {
 			m_vehDoor = optedDoorNode;
-			bool bAirborneBailout = CVehicle::IsAirborneAceCombatVehicle(veh) ||
-				(!veh->m_pCurGroundEntity && !veh->bIsInWater && veh->m_vecMoveSpeed.MagnitudeSqr() > SQR(0.35f));
 			if (bAirborneBailout) {
-				CVector ejectPos = veh->GetPosition() + veh->GetUp() * 2.4f;
+				const bool useWorldUp = veh->GetUp().z < 0.25f;
+				const CVector ejectUp = useWorldUp ? CVector(0.0f, 0.0f, 1.0f) : veh->GetUp();
+				CVector ejectPos = veh->GetPosition() + ejectUp * (useWorldUp ? 3.4f : 2.4f);
 				CWorld::Remove(this);
 				SetPosition(ejectPos);
 				CWorld::Add(this);
-				ejectVel = veh->m_vecMoveSpeed * 0.85f + veh->GetUp() * 0.32f;
+				ejectVel = veh->m_vecMoveSpeed * 0.85f + ejectUp * 0.32f;
+				ejectVel.z = Max(ejectVel.z, ejectUp.z * 0.32f);
 				m_vecMoveSpeed = ejectVel;
 				bIsInTheAir = true;
 				bRestoreAirborneEject = true;

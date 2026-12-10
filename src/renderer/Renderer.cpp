@@ -612,9 +612,7 @@ CRenderer::ClearForFrame(void)
 	ms_nNoOfInVisibleEntities = 0;
 	gSortedVehiclesAndPeds.Clear();
 
-	WorldRender::numBlendInsts[PASS_NOZ] = 0;
-	WorldRender::numBlendInsts[PASS_ADD] = 0;
-	WorldRender::numBlendInsts[PASS_BLEND] = 0;
+	WorldRender::ClearForFrame();
 }
 #endif
 

@@ -56,6 +56,9 @@
 #define MAX_SUBSYSTEMS		(16)
 
 static RwBool		  ForegroundApp = TRUE;
+#ifdef AUDIO_OAL
+static bool s_bAppActiveForAudio = true;
+#endif
 
 static RwBool		  RwInitialised = FALSE;
 
@@ -1188,6 +1191,11 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 
 		case WM_ACTIVATEAPP:
 		{
+#ifdef AUDIO_OAL
+			s_bAppActiveForAudio = wParam != FALSE;
+			if (!s_bAppActiveForAudio || ForegroundApp)
+				RsEventHandler(rsACTIVATE, s_bAppActiveForAudio ? (void *)TRUE : nil);
+#endif
 			switch ( gGameState )
 			{
 				case GS_LOGO_MPEG:
@@ -2268,6 +2276,14 @@ ReVCCrashHandler(EXCEPTION_POINTERS *pExceptionInfo)
 		CloseHandle(hDumpFile);
 	}
 
+#ifdef _MSC_VER
+	__try {
+		DMAudio.ReleaseDigitalHandle();
+	} __except(EXCEPTION_EXECUTE_HANDLER) {
+	}
+#else
+	DMAudio.ReleaseDigitalHandle();
+#endif
 	if(PSGLOBAL(window))
 		ShowWindow(PSGLOBAL(window), SW_MINIMIZE);
 
@@ -2781,7 +2797,10 @@ WinMain(HINSTANCE instance,
 				{
 					RwCameraEndUpdate(Scene.camera);
 					ForegroundApp = TRUE;
-					RsEventHandler(rsACTIVATE, (void *)TRUE);
+#ifdef AUDIO_OAL
+					if (s_bAppActiveForAudio)
+#endif
+						RsEventHandler(rsACTIVATE, (void *)TRUE);
 				}
 				
 				WaitMessage();

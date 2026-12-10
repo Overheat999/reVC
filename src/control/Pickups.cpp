@@ -316,15 +316,12 @@ CPickups::SetSelectedHangarAircraft(int32 modelId, bool spawnNow)
 			return false;
 		}
 
-		int32 prevModel = s_hangarSelectedModel;
-		s_hangarSelectedModel = modelId;
 		int32 genIdx = EnsureAirportHangarCarGen(true);
-		if (genIdx < 0 || CTheCarGenerators::SpawnOrReplaceAtCarGenerator(genIdx) == nil) {
+		if (genIdx < 0 || CTheCarGenerators::SpawnOrReplaceAtCarGenerator(genIdx, modelId) == nil) {
 			LogHangarSelectFailure("cargen_spawn_failed", modelId, genIdx);
-			s_hangarSelectedModel = prevModel;
-			EnsureAirportHangarCarGen(true);
 			return false;
 		}
+		s_hangarSelectedModel = modelId;
 		return true;
 	}
 
@@ -536,6 +533,8 @@ CPickups::DrawAirportHangarMenu()
 	}
 
 	CFont::SetRightJustifyOff();
+	CFont::SetWrapx(SCREEN_WIDTH);
+	CFont::SetRightJustifyWrap(0.0f);
 	CFont::SetDropShadowPosition(0);
 }
 
@@ -1075,7 +1074,8 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 			case PICKUP_ONCE_TIMEOUT_SLOW:
 #ifdef AIRPORT_SAFEHOUSE
 				if (m_pObject->GetModelIndex() == MI_PICKUP_SAVEGAME && strncmp(m_sTextKey, "AIRSAVE", 7) == 0) {
-					if (!s_bWaitAirportSaveStepOut && !FrontEndMenuManager.m_bMenuActive && !FrontEndMenuManager.m_bActivateSaveMenu) {
+					if (!CWorld::Players[playerId].IsPlayerInRemoteMode() && !s_bWaitAirportSaveStepOut &&
+					    !FrontEndMenuManager.m_bMenuActive && !FrontEndMenuManager.m_bActivateSaveMenu) {
 						if (!CTheScripts::IsPlayerOnAMission()) {
 							s_bWaitAirportSaveStepOut = true;
 							FrontEndMenuManager.m_bActivateSaveMenu = true;

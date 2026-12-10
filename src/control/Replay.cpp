@@ -1,5 +1,8 @@
 #include "common.h"
 #ifdef GTA_REPLAY
+#ifdef AIR_UNIT_MANAGER
+#include "AirUnitMgr.h"
+#endif
 #include "AnimBlendAssocGroup.h"
 #include "AnimBlendAssociation.h"
 #include "Bike.h"
@@ -129,7 +132,7 @@ int CReplay::ms_nNumGang7_Stored;
 int CReplay::ms_nNumGang8_Stored;
 int CReplay::ms_nNumGang9_Stored;
 int CReplay::ms_nNumDummy_Stored;
-int CReplay::ms_nTotalCarPassengerPeds_Stored;
+uint32 CReplay::ms_nTotalCarPassengerPeds_Stored;
 int CReplay::ms_nTotalCivPeds_Stored;
 int CReplay::ms_nTotalGangPeds_Stored;
 int CReplay::ms_nTotalPeds_Stored;
@@ -270,6 +273,8 @@ void PlayReplayFromHD(void);
 void CReplay::Update(void)
 {
 	if (CCutsceneMgr::IsCutsceneProcessing() || CPad::GetPad(0)->ArePlayerControlsDisabled() || CScriptPaths::IsOneActive() || FrontEndMenuManager.GetIsMenuActive()) {
+		if (Mode == MODE_PLAYBACK)
+			FinishPlayback();
 		Init();
 		return;
 	}
@@ -1341,6 +1346,13 @@ void CReplay::StoreStuffInMem(void)
 		if (ped->m_attractor)
 			GetPedAttractorManager()->DeRegisterPed(ped, ped->m_attractor);
 	}
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	// Clear transient targets before copying either entity reference heads or the reference pool.
+	CVehicle::SaveAceRuntimeForReplay();
+#endif
+#ifdef AIR_UNIT_MANAGER
+	CAirUnitMgr::SaveForReplay();
+#endif
 	CPools::GetVehiclePool()->Store(pBuf0, pBuf1);
 	CPools::GetPedPool()->Store(pBuf2, pBuf3);
 	CPools::GetObjectPool()->Store(pBuf4, pBuf5);
@@ -1390,6 +1402,7 @@ void CReplay::StoreStuffInMem(void)
 	ms_nNumGang8_Stored = CPopulation::ms_nNumGang8;
 	ms_nNumGang9_Stored = CPopulation::ms_nNumGang9;
 	ms_nNumDummy_Stored = CPopulation::ms_nNumDummy;
+	ms_nTotalCarPassengerPeds_Stored = CPopulation::ms_nTotalCarPassengerPeds;
 	ms_nTotalCivPeds_Stored = CPopulation::ms_nTotalCivPeds;
 	ms_nTotalGangPeds_Stored = CPopulation::ms_nTotalGangPeds;
 	ms_nTotalPeds_Stored = CPopulation::ms_nTotalPeds;
@@ -1417,7 +1430,6 @@ void CReplay::StoreStuffInMem(void)
 #endif
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	CFighterVulcanTracers::SaveForReplay();
-	CVehicle::SaveAceRuntimeForReplay();
 #endif
 }
 
@@ -1509,14 +1521,14 @@ void CReplay::RestoreStuffFromMem(void)
 				CAutomobile::HideFrameHierarchyAtomics(car->m_aCarNodes[CAR_WHEEL_LF]);
 			}
 			else if (mi == MI_HUNTER) {
-				RpAtomicSetFlags((RpAtomic*)GetFirstObject(car->m_aCarNodes[CAR_WHEEL_LB]), 0);
-				RpAtomicSetFlags((RpAtomic*)GetFirstObject(car->m_aCarNodes[CAR_WHEEL_RB]), 0);
+				CAutomobile::HideFrameHierarchyAtomics(car->m_aCarNodes[CAR_WHEEL_LB]);
+				CAutomobile::HideFrameHierarchyAtomics(car->m_aCarNodes[CAR_WHEEL_RB]);
 			}
 			else if (vehicle->IsRealHeli()) {
-				RpAtomicSetFlags((RpAtomic*)GetFirstObject(car->m_aCarNodes[CAR_WHEEL_LF]), 0);
-				RpAtomicSetFlags((RpAtomic*)GetFirstObject(car->m_aCarNodes[CAR_WHEEL_RF]), 0);
-				RpAtomicSetFlags((RpAtomic*)GetFirstObject(car->m_aCarNodes[CAR_WHEEL_LB]), 0);
-				RpAtomicSetFlags((RpAtomic*)GetFirstObject(car->m_aCarNodes[CAR_WHEEL_RB]), 0);
+				CAutomobile::HideFrameHierarchyAtomics(car->m_aCarNodes[CAR_WHEEL_LF]);
+				CAutomobile::HideFrameHierarchyAtomics(car->m_aCarNodes[CAR_WHEEL_RF]);
+				CAutomobile::HideFrameHierarchyAtomics(car->m_aCarNodes[CAR_WHEEL_LB]);
+				CAutomobile::HideFrameHierarchyAtomics(car->m_aCarNodes[CAR_WHEEL_RB]);
 			}
 		}
 		if (vehicle->IsCar()){
@@ -1608,6 +1620,7 @@ void CReplay::RestoreStuffFromMem(void)
 	CPopulation::ms_nNumGang8 = ms_nNumGang8_Stored;
 	CPopulation::ms_nNumGang9 = ms_nNumGang9_Stored;
 	CPopulation::ms_nNumDummy = ms_nNumDummy_Stored;
+	CPopulation::ms_nTotalCarPassengerPeds = ms_nTotalCarPassengerPeds_Stored;
 	CPopulation::ms_nTotalCivPeds = ms_nTotalCivPeds_Stored;
 	CPopulation::ms_nTotalGangPeds = ms_nTotalGangPeds_Stored;
 	CPopulation::ms_nTotalPeds = ms_nTotalPeds_Stored;
@@ -1634,6 +1647,9 @@ void CReplay::RestoreStuffFromMem(void)
 	delete[] paProjectiles;
 	paProjectiles = nil;
 	CScriptPaths::Load_ForReplay();
+#ifdef AIR_UNIT_MANAGER
+	CAirUnitMgr::RestoreAfterReplay();
+#endif
 #ifdef FIGHTER_MISSILES
 	CFighterMissiles::RestoreAfterReplay();
 	CFighterFlares::RestoreAfterReplay();

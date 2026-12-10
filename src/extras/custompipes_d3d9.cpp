@@ -558,6 +558,8 @@ DestroyRimLightPipes(void)
 #endif
 
 #ifdef NEW_RENDERER
+#include <vector>
+
 #ifndef LIBRW
 #error "Need librw for NEW_PIPELINES"
 #endif
@@ -572,8 +574,14 @@ struct BuildingInst
 	uint8 fadeAlpha;
 	bool lighting;
 };
-BuildingInst blendInsts[3][2000];
-int numBlendInsts[3];
+static std::vector<BuildingInst> blendInsts[3];
+
+void
+ClearForFrame(void)
+{
+	for(auto &pass : blendInsts)
+		pass.clear();
+}
 
 static RwRGBAReal black;
 
@@ -605,22 +613,22 @@ AtomicFirstPass(RpAtomic *atomic, int pass)
 	using namespace rw::d3d;
 	using namespace rw::d3d9;
 
-	BuildingInst *building = &blendInsts[pass][numBlendInsts[pass]];
+	BuildingInst building;
 
 	atomic->getPipeline()->instance(atomic);
-	building->instHeader = (d3d9::InstanceDataHeader*)atomic->geometry->instData;
-	assert(building->instHeader != nil);
-	assert(building->instHeader->platform == PLATFORM_D3D9);
-	building->fadeAlpha = 255;
-	building->lighting = !!(atomic->geometry->flags & rw::Geometry::LIGHT);
+	building.instHeader = (d3d9::InstanceDataHeader*)atomic->geometry->instData;
+	assert(building.instHeader != nil);
+	assert(building.instHeader->platform == PLATFORM_D3D9);
+	building.fadeAlpha = 255;
+	building.lighting = !!(atomic->geometry->flags & rw::Geometry::LIGHT);
 	rw::uint32 flags = atomic->geometry->flags;
 
 	bool setupDone = false;
 	bool defer = false;
-	SetMatrix(building, atomic->getFrame()->getLTM());
+	SetMatrix(&building, atomic->getFrame()->getLTM());
 
-	InstanceData *inst = building->instHeader->inst;
-	for(rw::uint32 i = 0; i < building->instHeader->numMeshes; i++, inst++){
+	InstanceData *inst = building.instHeader->inst;
+	for(rw::uint32 i = 0; i < building.instHeader->numMeshes; i++, inst++){
 		Material *m = inst->material;
 
 		if(inst->vertexAlpha || m->color.alpha != 255 ||
@@ -631,12 +639,12 @@ AtomicFirstPass(RpAtomic *atomic, int pass)
 
 		// alright we're rendering this atomic
 		if(!setupDone){
-			setStreamSource(0, building->instHeader->vertexStream[0].vertexBuffer, 0, building->instHeader->vertexStream[0].stride);
-			setIndices(building->instHeader->indexBuffer);
-			setVertexDeclaration(building->instHeader->vertexDeclaration);
+			setStreamSource(0, building.instHeader->vertexStream[0].vertexBuffer, 0, building.instHeader->vertexStream[0].stride);
+			setIndices(building.instHeader->indexBuffer);
+			setVertexDeclaration(building.instHeader->vertexDeclaration);
 			setVertexShader(default_amb_VS);
-			d3ddevice->SetVertexShaderConstantF(VSLOC_combined, (float*)&building->combinedMat, 4);
-			if(building->lighting)
+			d3ddevice->SetVertexShaderConstantF(VSLOC_combined, (float*)&building.combinedMat, 4);
+			if(building.lighting)
 				setAmbient(pAmbient->color);
 			else
 				setAmbient(black);
@@ -651,10 +659,10 @@ AtomicFirstPass(RpAtomic *atomic, int pass)
 		}else
 			setPixelShader(default_PS);
 
-		drawInst(building->instHeader, inst);
+		drawInst(building.instHeader, inst);
 	}
 	if(defer)
-		numBlendInsts[pass]++;
+		blendInsts[pass].push_back(building);
 }
 
 void
@@ -664,16 +672,16 @@ AtomicFullyTransparent(RpAtomic *atomic, int pass, int fadeAlpha)
 	using namespace rw::d3d;
 	using namespace rw::d3d9;
 
-	BuildingInst *building = &blendInsts[pass][numBlendInsts[pass]];
+	BuildingInst building;
 
 	atomic->getPipeline()->instance(atomic);
-	building->instHeader = (d3d9::InstanceDataHeader*)atomic->geometry->instData;
-	assert(building->instHeader != nil);
-	assert(building->instHeader->platform == PLATFORM_D3D9);
-	building->fadeAlpha = fadeAlpha;
-	building->lighting = !!(atomic->geometry->flags & rw::Geometry::LIGHT);
-	SetMatrix(building, atomic->getFrame()->getLTM());
-	numBlendInsts[pass]++;
+	building.instHeader = (d3d9::InstanceDataHeader*)atomic->geometry->instData;
+	assert(building.instHeader != nil);
+	assert(building.instHeader->platform == PLATFORM_D3D9);
+	building.fadeAlpha = fadeAlpha;
+	building.lighting = !!(atomic->geometry->flags & rw::Geometry::LIGHT);
+	SetMatrix(&building, atomic->getFrame()->getLTM());
+	blendInsts[pass].push_back(building);
 }
 
 void
@@ -685,27 +693,25 @@ RenderBlendPass(int pass)
 
 	setVertexShader(default_amb_VS);
 
-	int i;
-	for(i = 0; i < numBlendInsts[pass]; i++){
-		BuildingInst *building = &blendInsts[pass][i];
+	for(BuildingInst &building : blendInsts[pass]){
 
-		setStreamSource(0, building->instHeader->vertexStream[0].vertexBuffer, 0, building->instHeader->vertexStream[0].stride);
-		setIndices(building->instHeader->indexBuffer);
-		setVertexDeclaration(building->instHeader->vertexDeclaration);
-		d3ddevice->SetVertexShaderConstantF(VSLOC_combined, (float*)&building->combinedMat, 4);
-		if(building->lighting)
+		setStreamSource(0, building.instHeader->vertexStream[0].vertexBuffer, 0, building.instHeader->vertexStream[0].stride);
+		setIndices(building.instHeader->indexBuffer);
+		setVertexDeclaration(building.instHeader->vertexDeclaration);
+		d3ddevice->SetVertexShaderConstantF(VSLOC_combined, (float*)&building.combinedMat, 4);
+		if(building.lighting)
 			setAmbient(pAmbient->color);
 		else
 			setAmbient(black);
 
-		InstanceData *inst = building->instHeader->inst;
-		for(rw::uint32 j = 0; j < building->instHeader->numMeshes; j++, inst++){
+		InstanceData *inst = building.instHeader->inst;
+		for(rw::uint32 j = 0; j < building.instHeader->numMeshes; j++, inst++){
 			Material *m = inst->material;
-			if(!inst->vertexAlpha && m->color.alpha == 255 && !IsTextureTransparent(m->texture) && building->fadeAlpha == 255)
+			if(!inst->vertexAlpha && m->color.alpha == 255 && !IsTextureTransparent(m->texture) && building.fadeAlpha == 255)
 				continue;	// already done this one
 
 			rw::RGBA color = m->color;
-			color.alpha = (color.alpha * building->fadeAlpha)/255;
+			color.alpha = (color.alpha * building.fadeAlpha)/255;
 			setMaterial(color, m->surfaceProps);	// always modulate here
 
 			if(m->texture){
@@ -714,7 +720,7 @@ RenderBlendPass(int pass)
 			}else
 				setPixelShader(default_PS);
 
-			drawInst(building->instHeader, inst);
+			drawInst(building.instHeader, inst);
 		}
 	}
 }
@@ -725,14 +731,7 @@ RenderBlendPass(int pass)
 #include "Camera.h"
 #include "Timer.h"
 
-namespace rw {
-namespace d3d {
-void addDynamicVB(uint32 length, uint32 fvf, IDirect3DVertexBuffer9 **buf);
-void removeDynamicVB(IDirect3DVertexBuffer9 **buf);
-void addDynamicIB(uint32 length, IDirect3DIndexBuffer9 **buf);
-void removeDynamicIB(IDirect3DIndexBuffer9 **buf);
-}
-}
+#include "src/d3d/rwd3dimpl.h"
 
 namespace CustomPipes {
 
@@ -747,6 +746,8 @@ static void *ocean_PS = nil;
 static void *oceanDecl = nil;
 static IDirect3DVertexBuffer9 *oceanVB = nil;
 static IDirect3DIndexBuffer9 *oceanIB = nil;
+static bool s_bOceanVBRegistered = false;
+static bool s_bOceanIBRegistered = false;
 static rw::Texture *oceanNormalTex = nil;
 static rw::Texture *oceanShoreTex = nil;
 static float s_fOceanPhase = 0.0f;
@@ -760,7 +761,12 @@ static float s_fOceanInvFadeSpan = 0.0f;
 static bool
 EnsureOceanResources(void)
 {
+	using namespace rw::d3d;
 	if(s_bOceanBackendFailed)
+		return false;
+	if(ocean_VS && ocean_PS && oceanDecl && oceanVB && oceanIB)
+		return true;
+	if(!d3ddevice || FAILED(d3ddevice->TestCooperativeLevel()))
 		return false;
 
 	if(ocean_VS == nil){
@@ -781,22 +787,35 @@ EnsureOceanResources(void)
 		};
 		oceanDecl = rw::d3d9::createVertexDeclaration(elements);
 	}
-	if(oceanVB == nil){
-		oceanVB = (IDirect3DVertexBuffer9*)rw::d3d::createVertexBuffer(OCEAN_MAX_VERTS * sizeof(rw::d3d::Im3DVertex), 0, true);
-		if(oceanVB)
-			rw::d3d::addDynamicVB(OCEAN_MAX_VERTS * sizeof(rw::d3d::Im3DVertex), 0, &oceanVB);
-	}
-	if(oceanIB == nil){
-		oceanIB = (IDirect3DIndexBuffer9*)rw::d3d::createIndexBuffer(OCEAN_MAX_INDICES * sizeof(uint16), true);
-		if(oceanIB)
-			rw::d3d::addDynamicIB(OCEAN_MAX_INDICES * sizeof(uint16), &oceanIB);
-	}
-
-	if(ocean_VS == nil || ocean_PS == nil || oceanDecl == nil || oceanVB == nil || oceanIB == nil){
-		debug("OceanShader: failed to create D3D9 SM3.0/dynamic resources, falling back to fixed-function water.\n");
+	if(ocean_VS == nil || ocean_PS == nil || oceanDecl == nil){
+		if(FAILED(d3ddevice->TestCooperativeLevel()))
+			return false;
+		debug("OceanShader: failed to create D3D9 shaders or vertex declaration.\n");
 		DestroyOceanShaders();
 		s_bOceanBackendFailed = true;
 		return false;
+	}
+
+	const UINT vertexBytes = OCEAN_MAX_VERTS * sizeof(Im3DVertex);
+	const UINT indexBytes = OCEAN_MAX_INDICES * sizeof(uint16);
+	const DWORD usage = D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC;
+	if(!oceanVB){
+		if(FAILED(d3ddevice->CreateVertexBuffer(vertexBytes, usage, 0, D3DPOOL_DEFAULT, &oceanVB, nil)))
+			return false;
+		++d3d9Globals.numVertexBuffers;
+		if(!s_bOceanVBRegistered){
+			addDynamicVB(vertexBytes, 0, &oceanVB);
+			s_bOceanVBRegistered = true;
+		}
+	}
+	if(!oceanIB){
+		if(FAILED(d3ddevice->CreateIndexBuffer(indexBytes, usage, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &oceanIB, nil)))
+			return false;
+		++d3d9Globals.numIndexBuffers;
+		if(!s_bOceanIBRegistered){
+			addDynamicIB(indexBytes, &oceanIB);
+			s_bOceanIBRegistered = true;
+		}
 	}
 	return true;
 }
@@ -812,16 +831,18 @@ DestroyOceanShaders(void)
 	rw::d3d::setTexture(1, nil);
 	rw::d3d::setTexture(2, nil);
 
-	if(oceanVB){
+	if(s_bOceanVBRegistered){
 		rw::d3d::removeDynamicVB(&oceanVB);
-		rw::d3d::destroyVertexBuffer(oceanVB);
-		oceanVB = nil;
+		s_bOceanVBRegistered = false;
 	}
-	if(oceanIB){
+	if(s_bOceanIBRegistered){
 		rw::d3d::removeDynamicIB(&oceanIB);
-		rw::d3d::destroyIndexBuffer(oceanIB);
-		oceanIB = nil;
+		s_bOceanIBRegistered = false;
 	}
+	rw::d3d::destroyVertexBuffer(oceanVB);
+	rw::d3d::destroyIndexBuffer(oceanIB);
+	oceanVB = nil;
+	oceanIB = nil;
 	if(ocean_VS){
 		rw::d3d::destroyVertexShader(ocean_VS);
 		ocean_VS = nil;
@@ -891,17 +912,20 @@ RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int3
 	if(numVerts <= 0 || numIndices < 3 || numVerts > OCEAN_MAX_VERTS || numIndices > OCEAN_MAX_INDICES || !IsOceanShaderActive())
 		return false;
 
-	uint8 *lockedVerts = rw::d3d::lockVertices(oceanVB, 0, numVerts * sizeof(rw::d3d::Im3DVertex), D3DLOCK_DISCARD);
-	if(lockedVerts == nil)
+	const UINT vertexBytes = numVerts * sizeof(rw::d3d::Im3DVertex);
+	const UINT indexBytes = numIndices * sizeof(uint16);
+	void *locked = nil;
+	if(FAILED(oceanVB->Lock(0, vertexBytes, &locked, D3DLOCK_DISCARD)))
 		return false;
-	memcpy(lockedVerts, verts, numVerts * sizeof(rw::d3d::Im3DVertex));
-	rw::d3d::unlockVertices(oceanVB);
+	memcpy(locked, verts, vertexBytes);
+	if(FAILED(oceanVB->Unlock()))
+		return false;
 
-	uint16 *lockedIdx = rw::d3d::lockIndices(oceanIB, 0, numIndices * sizeof(uint16), D3DLOCK_DISCARD);
-	if(lockedIdx == nil)
+	if(FAILED(oceanIB->Lock(0, indexBytes, &locked, D3DLOCK_DISCARD)))
 		return false;
-	memcpy(lockedIdx, indices, numIndices * sizeof(uint16));
-	rw::d3d::unlockIndices(oceanIB);
+	memcpy(locked, indices, indexBytes);
+	if(FAILED(oceanIB->Unlock()))
+		return false;
 
 	const CVector &camPos = TheCamera.GetPosition();
 	float windClamp = Clamp(CWeather::Wind, 0.0f, 1.5f);
@@ -973,12 +997,18 @@ RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int3
 	rw::d3d::setTexture(1, oceanNormalTex);
 	rw::d3d::setTexture(2, oceanShoreTex ? oceanShoreTex : gpWhiteTexture);
 	rw::d3d::flushCache();
-	rw::d3d::d3ddevice->SetVertexShaderConstantF(41, vsC, 2);
-	rw::d3d::d3ddevice->SetPixelShaderConstantF(1, c, 9);
-	rw::d3d::d3ddevice->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, numVerts, 0, numIndices / 3);
+	IDirect3DDevice9 *device = rw::d3d::d3ddevice;
+	HRESULT hr = device->SetVertexShaderConstantF(41, vsC, 2);
+	if(SUCCEEDED(hr))
+		hr = device->SetPixelShaderConstantF(1, c, 9);
+	if(SUCCEEDED(hr))
+		hr = device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, numVerts, 0, numIndices / 3);
+
 	rw::d3d::setTexture(1, nil);
 	rw::d3d::setTexture(2, nil);
-	return true;
+	rw::d3d::setVertexShader(nil);
+	rw::d3d::setPixelShader(nil);
+	return SUCCEEDED(hr);
 }
 
 }

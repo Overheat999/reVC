@@ -49,7 +49,16 @@ public:
 	static int NumUsed;
 	static bool Initialised;
 	static RwUInt32 *ShadowAtlas;
-	static bool AtlasDirty;
+	static int DirtyY0;
+	static int DirtyY1;
+	static bool FullAtlasDirty;
+
+	static void ClearAtlasDirty()
+	{
+		DirtyY0 = ATLAS_SIZE;
+		DirtyY1 = 0;
+		FullAtlasDirty = false;
+	}
 
 	static void Initialise()
 	{
@@ -57,7 +66,7 @@ public:
 			return;
 		memset(Cache, 0, sizeof(Cache));
 		NumUsed = 0;
-		AtlasDirty = false;
+		ClearAtlasDirty();
 		if (!ShadowAtlas)
 			ShadowAtlas = (RwUInt32 *)calloc((size_t)ATLAS_SIZE * ATLAS_SIZE, sizeof(RwUInt32));
 		else
@@ -99,7 +108,7 @@ public:
 			free(ShadowAtlas);
 			ShadowAtlas = nil;
 		}
-		AtlasDirty = false;
+		ClearAtlasDirty();
 		memset(Cache, 0, sizeof(Cache));
 		NumUsed = 0;
 		Initialised = false;
@@ -116,17 +125,13 @@ public:
 		if (!raster)
 			return false;
 
-		RwUInt8 *pixels = RwRasterLock(raster, 0, rwRASTERLOCKWRITE | rwRASTERLOCKNOFETCH);
-		if (pixels) {
-			memset(pixels, 0, (size_t)raster->stride * ATLAS_SIZE);
-			RwRasterUnlock(raster);
-		}
 		Sprite.m_pTexture = RwTextureCreate(raster);
 		if (!Sprite.m_pTexture) {
 			RwRasterDestroy(raster);
 			return false;
 		}
 		RwTextureSetFilterMode(Sprite.m_pTexture, rwFILTERLINEAR);
+		FullAtlasDirty = true;
 		return true;
 	}
 
@@ -136,22 +141,25 @@ public:
 		NumUsed = 0;
 		if (ShadowAtlas)
 			memset(ShadowAtlas, 0, (size_t)ATLAS_SIZE * ATLAS_SIZE * sizeof(RwUInt32));
-		AtlasDirty = true;
+		FullAtlasDirty = true;
 	}
 
-	static void FlushAtlas()
+	static bool UploadAtlasRows(RwRaster *raster, int firstRow, int endRow, bool fullUpload);
+
+	static bool FlushAtlas()
 	{
-		if (!AtlasDirty || !ShadowAtlas || !EnsureAtlasTexture() || !Sprite.m_pTexture || !Sprite.m_pTexture->raster)
-			return;
-		RwRaster *raster = Sprite.m_pTexture->raster;
-		RwUInt8 *dstBase = RwRasterLock(raster, 0, rwRASTERLOCKWRITE | rwRASTERLOCKNOFETCH);
-		if (dstBase) {
-			const size_t rowBytes = (size_t)ATLAS_SIZE * sizeof(RwUInt32);
-			for (int row = 0; row < ATLAS_SIZE; row++)
-				memcpy(dstBase + (size_t)row * raster->stride, ShadowAtlas + (size_t)row * ATLAS_SIZE, rowBytes);
-			RwRasterUnlock(raster);
-		}
-		AtlasDirty = false;
+		if (!FullAtlasDirty && DirtyY0 >= DirtyY1)
+			return true;
+		if (!ShadowAtlas || !EnsureAtlasTexture() || !Sprite.m_pTexture->raster)
+			return false;
+
+		const int firstRow = FullAtlasDirty ? 0 : DirtyY0;
+		const int endRow = FullAtlasDirty ? ATLAS_SIZE : DirtyY1;
+		if (!UploadAtlasRows(Sprite.m_pTexture->raster, firstRow, endRow, FullAtlasDirty))
+			return false;
+
+		ClearAtlasDirty();
+		return true;
 	}
 
 	static const Glyph *GetGlyph(wchar ch, bool flushIfMissing = false, bool *wasReset = nil)
@@ -244,7 +252,8 @@ public:
 					free(buf);
 			}
 		}
-		AtlasDirty = true;
+		DirtyY0 = Min(DirtyY0, cellY);
+		DirtyY1 = Max(DirtyY1, cellY + CELL_SIZE);
 
 		Glyph &g = Cache[idx];
 		g.ch = ch;
@@ -257,32 +266,28 @@ public:
 		return &g;
 	}
 
-	static float GetAdvanceForGlyph(const Glyph *g, int16 style)
+	static float GetAdvanceForGlyph(const Glyph *g, bool bHeading)
 	{
 		float base = g ? g->advanceBase : (float)FONT_PX;
-		if (style == 2) // FONT_HEADING
+		if (bHeading)
 			return base * (26.0f / (float)FONT_PX);
 		return base * (32.0f / (float)FONT_PX);
 	}
 
-	static float GetAdvance(wchar ch, int16 style)
+	static float GetAdvance(wchar ch, bool bHeading)
 	{
-		return GetAdvanceForGlyph(GetGlyph(ch), style);
+		return GetAdvanceForGlyph(GetGlyph(ch), bHeading);
 	}
 
-	static void PrintChar(float x, float y, const Glyph *g, float scaleX, float scaleY, int16 style, CRGBA color)
+	static void PrintChar(float x, float y, const Glyph *g, float scaleX, float scaleY, bool bHeading, CRGBA color)
 	{
 		if (!g || x < -64.0f || x > SCREEN_WIDTH || y < -64.0f || y > SCREEN_HEIGHT)
 			return;
-		if (AtlasDirty)
-			FlushAtlas();
+		if (!FlushAtlas())
+			return;
 
-		float w = (style == 2)
-			? g->advanceBase * (26.0f / (float)FONT_PX) * scaleX
-			: g->advanceBase * (32.0f / (float)FONT_PX) * scaleX;
-		float h = (style == 2)
-			? 32.0f * scaleY * 0.5f
-			: 40.0f * scaleY * 0.5f;
+		const float w = GetAdvanceForGlyph(g, bHeading) * scaleX;
+		const float h = (bHeading ? 16.0f : 20.0f) * scaleY;
 
 		CSprite2d::AddToBuffer(
 			CRect(x, y, x + w, y + h),
@@ -297,8 +302,8 @@ public:
 	struct Glyph;
 	static void Initialise() {}
 	static void Shutdown() {}
-	static float GetAdvanceForGlyph(const Glyph *, int16) { return 28.0f; }
-	static float GetAdvance(wchar, int16) { return 28.0f; }
+	static float GetAdvanceForGlyph(const Glyph *, bool) { return 28.0f; }
+	static float GetAdvance(wchar, bool) { return 28.0f; }
 #endif
 };
 

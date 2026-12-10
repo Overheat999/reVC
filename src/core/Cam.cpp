@@ -29,6 +29,7 @@
 #include "DMAudio.h"
 #include "Bike.h"
 #include "Pickups.h"
+#include "Pools.h"
 
 bool PrintDebugCode = false;
 int16 DebugCamMode;
@@ -2021,7 +2022,9 @@ CCam::Process_AceCombatPlane(const CVector &CameraTarget, float TargetOrientatio
 	if(dt <= 0.0f)
 		dt = 1.0f;
 
-	static CEntity *s_pLastAceTarget = NULL;
+	static int32 s_nLastAceTarget = -1;
+	const int32 targetRef = CPools::GetVehicleRef(pPlane);
+	const bool resetTracking = ResetStatics || s_nLastAceTarget != targetRef;
 	static CVector s_vecCamOffset(0.0f, -12.0f, 3.0f);
 	static CVector s_vecCamUp(0.0f, 0.0f, 1.0f);
 	static CVector s_vecLookOffset(0.0f, 6.0f, 1.0f);
@@ -2058,37 +2061,45 @@ CCam::Process_AceCombatPlane(const CVector &CameraTarget, float TargetOrientatio
 	CVector vecPlaneUp = pPlane->GetUp();
 	vecPlaneUp.Normalise();
 
-	// Horizon-stable chase Up: normalize world Up perpendicular to flight vector first
-	// so climbing/diving never amplifies roll coupling, and cap bank tilt so barrel rolls never flip the sky/horizon.
-	CVector vecWorldUp(0.0f, 0.0f, 1.0f);
+	// Keep a continuous up direction when the world horizon changes sides at vertical pitch.
+	const CVector vecWorldUp(0.0f, 0.0f, 1.0f);
 	CVector vecHorizonUp = vecWorldUp - vecPlaneFwd * DotProduct(vecWorldUp, vecPlaneFwd);
-	float fHorizonUpLen = vecHorizonUp.Magnitude();
-	if(fHorizonUpLen > 0.15f){
-		vecHorizonUp *= (1.0f / fHorizonUpLen);
-	}else{
-		vecHorizonUp = s_vecCamUp - vecPlaneFwd * DotProduct(s_vecCamUp, vecPlaneFwd);
-		float fFallbackLen = vecHorizonUp.Magnitude();
-		if(fFallbackLen > 0.001f)
-			vecHorizonUp *= (1.0f / fFallbackLen);
-		else
-			vecHorizonUp = vecPlaneUp;
+	const float fHorizonUpLen = vecHorizonUp.Magnitude();
+	CVector vecFallbackUp = resetTracking ? vecPlaneUp : s_vecCamUp;
+	vecFallbackUp -= vecPlaneFwd * DotProduct(vecFallbackUp, vecPlaneFwd);
+	const float fFallbackLen = vecFallbackUp.Magnitude();
+	if(fFallbackLen > 0.001f)
+		vecFallbackUp *= 1.0f / fFallbackLen;
+	else
+		vecFallbackUp = vecPlaneUp;
+
+	CVector vecChaseUp = vecFallbackUp;
+	const float fHorizonBlend = Clamp((fHorizonUpLen - 0.12f) / 0.38f, 0.0f, 1.0f);
+	if(fHorizonBlend > 0.0f){
+		vecHorizonUp *= 1.0f / fHorizonUpLen;
+		if(resetTracking)
+			vecChaseUp = vecHorizonUp;
+		else if(DotProduct(vecFallbackUp, vecHorizonUp) >= 0.0f){
+			vecChaseUp += (vecHorizonUp - vecFallbackUp) * fHorizonBlend;
+			vecChaseUp.Normalise();
+		}
 	}
 
-	CVector vecHorizonLeft = CrossProduct(vecHorizonUp, vecPlaneFwd);
+	CVector vecHorizonLeft = CrossProduct(vecChaseUp, vecPlaneFwd);
 	float fHorizonLeftLen = vecHorizonLeft.Magnitude();
-	CVector vecTargetUp = vecHorizonUp;
+	CVector vecTargetUp = vecChaseUp;
 	if(fHorizonLeftLen > 0.001f){
 		vecHorizonLeft *= (1.0f / fHorizonLeftLen);
 		float fBankSin = Clamp(DotProduct(vecPlaneUp, vecHorizonLeft), -1.0f, 1.0f);
-		vecTargetUp = vecHorizonUp + vecHorizonLeft * (fBankSin * fRollCoupling);
+		vecTargetUp = vecChaseUp + vecHorizonLeft * (fBankSin * fRollCoupling);
 		vecTargetUp.Normalise();
 	}
 
 	CVector vecIdealOffset = -vecPlaneFwd * fFollowDist + vecTargetUp * fHeightOffset;
 	CVector vecIdealLookOffset = vecPlaneFwd * (fVehLen * 0.65f) + vecTargetUp * (fHeightOffset * 0.35f);
 
-	if(ResetStatics || s_pLastAceTarget != CamTargetEntity){
-		s_pLastAceTarget = CamTargetEntity;
+	if(resetTracking){
+		s_nLastAceTarget = targetRef;
 		s_vecCamOffset = vecIdealOffset;
 		s_vecCamUp = vecTargetUp;
 		s_vecLookOffset = vecIdealLookOffset;
@@ -2107,7 +2118,12 @@ CCam::Process_AceCombatPlane(const CVector &CameraTarget, float TargetOrientatio
 			s_vecCamOffset *= (fClampedLen / fCurOffLen);
 		}
 
-		s_vecCamUp += (vecTargetUp - s_vecCamUp) * fUpAlpha;
+		CVector vecUpForInterpolation = vecTargetUp;
+		if(DotProduct(s_vecCamUp, vecTargetUp) < -0.9f){
+			vecUpForInterpolation += pPlane->GetRight() * 0.15f;
+			vecUpForInterpolation.Normalise();
+		}
+		s_vecCamUp += (vecUpForInterpolation - s_vecCamUp) * fUpAlpha;
 		float fSmoothUpLen = s_vecCamUp.Magnitude();
 		if(fSmoothUpLen > 0.001f)
 			s_vecCamUp *= (1.0f / fSmoothUpLen);

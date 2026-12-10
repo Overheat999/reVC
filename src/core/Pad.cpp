@@ -2694,6 +2694,20 @@ int16 CPad::GetBrake(void)
 	return 0;
 }
 
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+static bool
+IsPadDrivingAceAircraft()
+{
+#ifdef DETECT_PAD_INPUT_SWITCH
+	if (!CPad::IsAffectedByController)
+		return false;
+#endif
+	CVehicle *vehicle = FindPlayerVehicle();
+	return vehicle && vehicle->GetStatus() == STATUS_PLAYER && vehicle->pDriver == FindPlayerPed() &&
+		CVehicle::IsFixedWingAircraft(vehicle) && CVehicle::GetAircraftSpec(vehicle);
+}
+#endif
+
 bool CPad::GetExitVehicle(void)
 {
 	if ( ArePlayerControlsDisabled() )
@@ -2716,6 +2730,10 @@ bool CPad::GetExitVehicle(void)
 
 		case 2:
 		{
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+			if (IsPadDrivingAceAircraft())
+				return !!NewState.Triangle;
+#endif
 			return !!NewState.LeftShoulder1;
 
 			break;
@@ -2746,6 +2764,10 @@ bool CPad::ExitVehicleJustDown(void)
 
 		case 2:
 		{
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+			if (IsPadDrivingAceAircraft())
+				return !!(NewState.Triangle && !OldState.Triangle);
+#endif
 			return !!(NewState.LeftShoulder1 && !OldState.LeftShoulder1);
 
 			break;
@@ -2959,6 +2981,10 @@ bool CPad::ChangeStationJustDown(void)
 	if ( ArePlayerControlsDisabled() )
 		return false;
 
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	if (CURMODE != 1 && IsPadDrivingAceAircraft())
+		return false;
+#endif
 	switch (CURMODE)
 	{
 		case 0:

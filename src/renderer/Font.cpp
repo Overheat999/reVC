@@ -1,3 +1,6 @@
+#if defined(_WIN32) && defined(LIBRW) && defined(RW_D3D9)
+#define WITHD3D
+#endif
 #include "common.h"
 
 #include "Sprite2d.h"
@@ -19,7 +22,43 @@ CCjkFont::Glyph CCjkFont::Cache[CCjkFont::HASH_SIZE];
 int CCjkFont::NumUsed = 0;
 bool CCjkFont::Initialised = false;
 RwUInt32 *CCjkFont::ShadowAtlas = nil;
-bool CCjkFont::AtlasDirty = false;
+int CCjkFont::DirtyY0 = CCjkFont::ATLAS_SIZE;
+int CCjkFont::DirtyY1 = 0;
+bool CCjkFont::FullAtlasDirty = false;
+
+bool
+CCjkFont::UploadAtlasRows(RwRaster *raster, int firstRow, int endRow, bool fullUpload)
+{
+	const size_t rowBytes = (size_t)ATLAS_SIZE * sizeof(RwUInt32);
+#if defined(LIBRW) && defined(RW_D3D9)
+	// A native subrectangle limits the dirty region and lets us check both HRESULTs.
+	if (raster->privateFlags & (rw::Raster::PRIVATELOCK_READ | rw::Raster::PRIVATELOCK_WRITE))
+		return false;
+	IDirect3DTexture9 *texture = static_cast<IDirect3DTexture9*>(GETD3DRASTEREXT(raster)->texture);
+	D3DLOCKED_RECT locked = {};
+	const RECT rect = { 0, firstRow, ATLAS_SIZE, endRow };
+	if (!texture || FAILED(texture->LockRect(0, &locked, fullUpload ? nil : &rect, D3DLOCK_NOSYSLOCK)))
+		return false;
+	RwUInt8 *dst = static_cast<RwUInt8*>(locked.pBits);
+	const int pitch = locked.Pitch;
+#else
+	const int flags = rwRASTERLOCKWRITE | (fullUpload ? rwRASTERLOCKNOFETCH : 0);
+	RwUInt8 *pixels = RwRasterLock(raster, 0, flags);
+	if (!pixels)
+		return false;
+	const int pitch = raster->stride;
+	RwUInt8 *dst = pixels + (size_t)firstRow * pitch;
+#endif
+	for (int row = firstRow; row < endRow; row++) {
+		memcpy(dst, ShadowAtlas + (size_t)row * ATLAS_SIZE, rowBytes);
+		dst += pitch;
+	}
+#if defined(LIBRW) && defined(RW_D3D9)
+	return SUCCEEDED(texture->UnlockRect(0));
+#else
+	return RwRasterUnlock(raster) != nil;
+#endif
+}
 #endif
 
 void
@@ -758,13 +797,13 @@ CFont::RenderFontBuffer()
 				CCjkFont::Sprite.SetRenderState();
 				RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
 			}
-			CCjkFont::PrintChar(textPosX, textPosY, g, RenderState.scaleX, RenderState.scaleY, RenderState.style, RenderState.color);
+			CCjkFont::PrintChar(textPosX, textPosY, g, RenderState.scaleX, RenderState.scaleY, RenderState.bFontHalfTexture, RenderState.color);
 			if (bBold) {
-				CCjkFont::PrintChar(textPosX + 1.0f, textPosY, g, RenderState.scaleX, RenderState.scaleY, RenderState.style, RenderState.color);
-				CCjkFont::PrintChar(textPosX + 2.0f, textPosY, g, RenderState.scaleX, RenderState.scaleY, RenderState.style, RenderState.color);
+				CCjkFont::PrintChar(textPosX + 1.0f, textPosY, g, RenderState.scaleX, RenderState.scaleY, RenderState.bFontHalfTexture, RenderState.color);
+				CCjkFont::PrintChar(textPosX + 2.0f, textPosY, g, RenderState.scaleX, RenderState.scaleY, RenderState.bFontHalfTexture, RenderState.color);
 				textPosX += 2.0f;
 			}
-			textPosX += RenderState.scaleX * CCjkFont::GetAdvanceForGlyph(g, RenderState.style);
+			textPosX += RenderState.scaleX * CCjkFont::GetAdvanceForGlyph(g, RenderState.bFontHalfTexture);
 #endif
 			continue;
 		}
@@ -1468,11 +1507,11 @@ CFont::GetStringWidth(wchar *s, bool spaces)
 			}
 			else if (!spaces && CCjkFont::IsCjkChar(c)) {
 				if (hasAscii) break;
-				w += (c > 0xFF) ? (CCjkFont::GetAdvance(c, Details.style) * Details.scaleX) : GetCharacterSize(c - ' ');
+				w += (c > 0xFF) ? (CCjkFont::GetAdvance(c, Details.bFontHalfTexture) * Details.scaleX) : GetCharacterSize(c - ' ');
 				break;
 			}
 			else if (c > 0xFF) {
-				w += CCjkFont::GetAdvance(c, Details.style) * Details.scaleX;
+				w += CCjkFont::GetAdvance(c, Details.bFontHalfTexture) * Details.scaleX;
 				hasAscii = true;
 			}
 			else {

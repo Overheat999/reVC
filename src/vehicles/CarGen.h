@@ -51,7 +51,7 @@ public:
 	static int32 CreateCarGenerator(float x, float y, float z, float angle, int32 mi, int16 color1, int16 color2, uint8 force, uint8 alarm, uint8 lock, uint16 min_delay, uint16 max_delay);
 #ifdef AIRPORT_SAFEHOUSE
 	static int32 EnsureCarGenerator(float x, float y, float z, float angle, int32 mi, bool switchOn);
-	static CVehicle *SpawnOrReplaceAtCarGenerator(int32 genIdx);
+	static CVehicle *SpawnOrReplaceAtCarGenerator(int32 genIdx, int32 mi);
 #endif
 	static void Init();
 	static void SaveAllCarGenerators(uint8 *, uint32 *);

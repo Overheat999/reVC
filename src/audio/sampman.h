@@ -290,6 +290,7 @@ public:
 	bool  IsGuardCommsPlaying(void);
 	bool  IsGuardCommsRwrBusy(void);
 	void  StopGuardCommsAudio(void);
+	void  StopAircraftAudio(void);
 #else
 	inline void SetJetEngineAudioPaths(int32, const char *, const char *) {}
 	inline void UpdateJetEngineAudio(int32, float, float, float, float, float, float, float, bool, float) {}

@@ -2033,6 +2033,21 @@ CVehicle::GetAircraftSpec(const CVehicle *pVeh)
 	return GetAircraftSpecByModel(pVeh->GetModelIndex());
 }
 
+static const CAircraftSpec *
+GetEffectiveAircraftSpec(const CVehicle *pVeh)
+{
+	const CAircraftSpec *spec = CVehicle::GetAircraftSpec(pVeh);
+	if(spec || !pVeh)
+		return spec;
+
+	CVehicle *veh = const_cast<CVehicle*>(pVeh);
+	const bool flyingCar = veh->IsCar() && !veh->IsRealHeli() &&
+		(CVehicle::bAllDodosCheat || (veh->IsRealPlane() && veh->GetModelIndex() != MI_RCBARON));
+	if(flyingCar || (veh->IsBoat() && CVehicle::bCheat8))
+		return CVehicle::GetAircraftSpecByModel(MI_DODO);
+	return nil;
+}
+
 static bool
 AceCloseToGround(const CVehicle *pVeh, float probeUp, float maxAgl)
 {
@@ -2051,7 +2066,7 @@ CVehicle::IsAirborneAceCombatVehicle(const CVehicle *pVeh)
 		return false;
 	if(pVeh->GetStatus() != STATUS_PLAYER && pVeh->GetStatus() != STATUS_PLAYER_REMOTE)
 		return false;
-	if(!GetAircraftSpec(pVeh))
+	if(!GetEffectiveAircraftSpec(pVeh))
 		return false;
 
 	if(pVeh->m_vehType == VEHICLE_TYPE_CAR){
@@ -2898,8 +2913,12 @@ CVehicle::SaveAceRuntimeForReplay(void)
 	}
 #ifdef COMBAT_HELI_OVERHAUL
 	for(int32 i = 0; i < MAX_HELI_RUNTIME_SLOTS; i++){
+		CHeliRuntimeSlot &slot = s_aHeliRuntimeSlots[i];
+		SetHeliSlotAutoTarget(slot, nil);
+		slot.nAutoTargetCacheFrame = 0;
+
 		int32 ref = -1;
-		CVehicle *pVeh = s_aHeliRuntimeSlots[i].pVeh;
+		CVehicle *pVeh = slot.pVeh;
 		if(pVeh && pPool && pPool->GetJustIndex_NoFreeAssert(pVeh) >= 0)
 			ref = CPools::GetVehicleRef(pVeh);
 		s_aHeliReplayVehRefs[i] = ref;
@@ -2930,8 +2949,6 @@ CVehicle::RestoreAceRuntimeAfterReplay(void)
 	}
 #ifdef COMBAT_HELI_OVERHAUL
 	for(int32 i = 0; i < MAX_HELI_RUNTIME_SLOTS; i++){
-		SetHeliSlotAutoTarget(s_aHeliRuntimeSlots[i], nil);
-		s_aHeliRuntimeSlots[i].nAutoTargetCacheFrame = 0;
 		int32 ref = s_aHeliReplayVehRefs[i];
 		CVehicle *pVeh = (ref >= 0 && CPools::GetVehiclePool()) ? CPools::GetVehicle(ref) : nil;
 		if(pVeh && IsVehiclePointerValid(pVeh)){
@@ -2974,11 +2991,7 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 	if(dt <= 0.0f)
 		return;
 
-	const CAircraftSpec *spec = CVehicle::GetAircraftSpec(pVeh);
-	if(!spec)
-		spec = CVehicle::GetAircraftSpecByModel(MI_DODO);
-	if(!spec && s_nNumAircraftSpecs > 0)
-		spec = &s_aAircraftSpecs[s_nNumAircraftSpecs - 1];
+	const CAircraftSpec *spec = GetEffectiveAircraftSpec(pVeh);
 	if(!spec)
 		return;
 
@@ -3014,7 +3027,7 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 			fYawInput = 1.0f;
 	}
 #ifdef XINPUT
-	if(fYawInput == 0.0f && CPad::IsAffectedByController){
+	if(fYawInput == 0.0f && !pad->ArePlayerControlsDisabled() && CPad::IsAffectedByController){
 		if(pad->NewState.LeftShoulder1 && !pad->NewState.RightShoulder1)
 			fYawInput = -1.0f;
 		else if(pad->NewState.RightShoulder1 && !pad->NewState.LeftShoulder1)
@@ -5076,9 +5089,25 @@ CVehicle::CanPedExitCar(bool jumpExit)
 	}
 }
 
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+bool
+CVehicle::CanPlayerEjectFromAircraft(void) const
+{
+	if(GetStatus() != STATUS_PLAYER || !pDriver || !pDriver->IsPlayer())
+		return false;
+
+	const CAircraftSpec *spec = GetAircraftSpec(this);
+	return spec && spec->bInstantEntry && IsAirborneAceCombatVehicle(this);
+}
+#endif
+
 bool
 CVehicle::CanPedJumpOutCar(void)
 {
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	if(CanPlayerEjectFromAircraft())
+		return true;
+#endif
 	if(GetUp().z < 0.3f)
 		return false;
 	float speed = m_vecMoveSpeed.MagnitudeSqr();

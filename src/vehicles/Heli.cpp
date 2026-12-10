@@ -421,9 +421,7 @@ CHeli::ProcessControl(void)
 	if(fTargetDist < 8.0f)
 		targetAngularSpeed = 0.0f;
 	else{
-		float rotationDiff = CGeneral::GetATanOfXY(vTargetDist.x, vTargetDist.y) - m_fRotation;
-		while(rotationDiff < -3.14f) rotationDiff += 6.28f;
-		while(rotationDiff > 3.14f) rotationDiff -= 6.28f;
+		float rotationDiff = remainderf(CGeneral::GetATanOfXY(vTargetDist.x, vTargetDist.y) - m_fRotation, 2.0f * PI);
 		if(Abs(rotationDiff) > 0.4f){
 			if(rotationDiff < 0.0f)
 				targetAngularSpeed = -0.2f;
@@ -440,7 +438,7 @@ CHeli::ProcessControl(void)
 		m_fAngularSpeed -= angularSpeedInc;
 	else
 		m_fAngularSpeed += angularSpeedInc;
-	m_fRotation += m_fAngularSpeed * CTimer::GetTimeStep();
+	m_fRotation = remainderf(m_fRotation + m_fAngularSpeed * CTimer::GetTimeStep(), 2.0f * PI);
 
 	// Set matrix
 	CVector up(3.0f*m_vecMoveSpeed.x, 3.0f*m_vecMoveSpeed.y, 1.0f);
@@ -947,8 +945,10 @@ CHeli::UpdateHelis(void)
 
 				CVector pos = pHelis[i]->GetPosition() - 2.5f*pHelis[i]->GetForward();
 				CExplosion::AddExplosion(pHelis[i], nil, EXPLOSION_HELI2, pos, 0);
-			}else
-				pHelis[i]->m_fAngularSpeed *= 1.03f;
+			}else{
+				float growth = Pow(1.03f, Min(CTimer::GetTimeStep(), 3.0f));
+				pHelis[i]->m_fAngularSpeed = Clamp(pHelis[i]->m_fAngularSpeed * growth, -0.8f, 0.8f);
+			}
 		}
 	}
 

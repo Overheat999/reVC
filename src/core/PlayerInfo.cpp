@@ -105,6 +105,11 @@ CPlayerInfo::Process(void)
 	if (CReplay::IsPlayingBack())
 		return;
 #endif
+	if (!m_pPed) {
+		if (CRemote::bFreeRoamMode)
+			CRemote::CleanupRemoteOnResurrection();
+		return;
+	}
 	// Unused taxi feature. Gives you a dollar for every second with a passenger. Can be toggled via 0x29A opcode.
 	bool startTaxiTimer = true;
 	if (m_bUnusedTaxiThing && m_pPed->bInVehicle) {
@@ -427,7 +432,8 @@ CPlayerInfo::Process(void)
 			m_bInRemoteMode = true;
 			field_D5 = false;
 			field_D6 = true;
-		} else if (m_pRemoteVehicle->GetStatus() == STATUS_WRECKED || m_pRemoteVehicle->bIsInWater) {
+		} else if (m_WBState != WBSTATE_PLAYING || m_pPed->DyingOrDead() || m_pPed->GetPedState() == PED_ARRESTED ||
+		           m_pRemoteVehicle->GetStatus() == STATUS_WRECKED || m_pRemoteVehicle->bIsInWater) {
 			CRemote::TakeRemoteControlledCarFromPlayer(false);
 		}
 	}

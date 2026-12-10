@@ -4502,10 +4502,10 @@ void
 CFighterVulcanTracers::RestoreGunSaveState(int32 vehRef, int32 ammo, bool reloading, uint32 elapsedReloadMs)
 {
 	Init();
-	if(vehRef < 0)
+	if(vehRef < 0 || !CPools::GetVehiclePool())
 		return;
 	CVehicle *pVeh = CPools::GetVehicle(vehRef);
-	if(!pVeh)
+	if(!pVeh || !IsVehiclePointerValid(pVeh))
 		return;
 	uint32 nowMs = CTimer::GetTimeInMilliseconds();
 	ResetGunSlot(aGunStates[0], pVeh, Max(1, ammo), 15000, CTimer::GetFrameCounter());

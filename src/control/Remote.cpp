@@ -8,12 +8,18 @@
 #include "World.h"
 #include "PlayerInfo.h"
 #include "Vehicle.h"
+#include "ModelInfo.h"
 
 bool CRemote::bFreeRoamMode = false;
 
 bool
 CRemote::GivePlayerRemoteControlledCar(float x, float y, float z, float rot, uint16 model)
 {
+	CBaseModelInfo *modelInfo = model < MODELINFOSIZE ? CModelInfo::GetModelInfo(model) : nil;
+	if (!modelInfo || modelInfo->GetModelType() != MITYPE_VEHICLE ||
+	    static_cast<CVehicleModelInfo*>(modelInfo)->m_vehicleType != VEHICLE_TYPE_CAR)
+		return false;
+
 	CAutomobile *car = new CAutomobile(model, MISSION_VEHICLE);
 	if (!car)
 		return false;
@@ -84,6 +90,9 @@ CRemote::CleanupRemoteOnResurrection(void)
 		pRc->CleanUpOldReference((CEntity**)&pi.m_pRemoteVehicle);
 		pi.m_pRemoteVehicle = nil;
 	}
+	CVehicle *originalVehicle = FindPlayerVehicle();
+	if (originalVehicle && originalVehicle->GetStatus() == STATUS_PLAYER_DISABLED)
+		originalVehicle->SetStatus(STATUS_PLAYER);
 	pi.m_bInRemoteMode = false;
 	bFreeRoamMode = false;
 }

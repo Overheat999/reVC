@@ -348,6 +348,9 @@ cAudioManager::ResetTimers(uint32 time)
 		ClearMissionAudio(0);
 		ClearMissionAudio(1);
 		SampleManager.StopChannel(CHANNEL_POLICE_RADIO);
+#if defined(AUDIO_OAL) && defined(JET_ENGINE_SFX)
+		SampleManager.StopAircraftAudio();
+#endif
 		SampleManager.SetEffectsFadeVolume(0);
 		SampleManager.SetMusicFadeVolume(0);
 		MusicManager.ResetMusicAfterReload();
@@ -462,6 +465,9 @@ cAudioManager::SetCurrent3DProvider(uint8 which)
 		m_nActiveQueue = 0;
 	ClearRequestedQueue();
 	ClearActiveSamples();
+#if defined(AUDIO_OAL) && defined(JET_ENGINE_SFX)
+	SampleManager.StopAircraftAudio();
+#endif
 	int8 current = SampleManager.SetCurrent3DProvider(which);
 	if (current > 0) {
 		m_nActiveSamples = SampleManager.GetMaximumSupportedChannels();

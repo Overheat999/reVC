@@ -86,6 +86,8 @@ void CCarGenerator::DoInternalProcessing()
 	CVector pos;
 	if (CModelInfo::IsBoatModel(mi)){
 		CBoat* pBoat = new CBoat(mi, PARKED_VEHICLE);
+		if (!pBoat)
+			return;
 		pos = m_vecPos;
 		pVehicle = pBoat;
 		if (pos.z <= -100.0f)
@@ -111,11 +113,15 @@ void CCarGenerator::DoInternalProcessing()
 		}
 		if (((CVehicleModelInfo*)CModelInfo::GetModelInfo(mi))->m_vehicleType == VEHICLE_TYPE_BIKE) {
 			CBike* pBike = new CBike(mi, PARKED_VEHICLE);
+			if (!pBike)
+				return;
 			pBike->bIsStanding = true;
 			pVehicle = pBike;
 		}
 		else {
 			CAutomobile* pCar = new CAutomobile(mi, PARKED_VEHICLE);
+			if (!pCar)
+				return;
 			pVehicle = pCar;
 		}
 		// pVehicle->GetDistanceFromCentreOfMassToBaseOfModel();
@@ -256,6 +262,13 @@ int32 CTheCarGenerators::CreateCarGenerator(float x, float y, float z, float ang
 }
 
 #ifdef AIRPORT_SAFEHOUSE
+static bool
+CanRemoveHangarVehicle(CVehicle *vehicle)
+{
+	return vehicle && vehicle != FindPlayerVehicle() && !vehicle->pDriver &&
+		vehicle->m_nNumGettingIn == 0 && vehicle->m_nNumPassengers == 0;
+}
+
 int32 CTheCarGenerators::EnsureCarGenerator(float x, float y, float z, float angle, int32 mi, bool switchOn)
 {
 	if (mi < 0 || mi >= MODELINFOSIZE)
@@ -285,7 +298,7 @@ int32 CTheCarGenerators::EnsureCarGenerator(float x, float y, float z, float ang
 		if (gen.m_nModelIndex != mi) {
 			if (gen.m_nVehicleHandle != -1) {
 				CVehicle *pOldVeh = CPools::GetVehiclePool()->GetAt(gen.m_nVehicleHandle);
-				if (pOldVeh && pOldVeh->pDriver == nil && pOldVeh != FindPlayerVehicle()) {
+				if (CanRemoveHangarVehicle(pOldVeh)) {
 					CWorld::Remove(pOldVeh);
 					delete pOldVeh;
 					gen.m_nVehicleHandle = -1;
@@ -309,13 +322,12 @@ int32 CTheCarGenerators::EnsureCarGenerator(float x, float y, float z, float ang
 	return foundIdx;
 }
 
-CVehicle *CTheCarGenerators::SpawnOrReplaceAtCarGenerator(int32 genIdx)
+CVehicle *CTheCarGenerators::SpawnOrReplaceAtCarGenerator(int32 genIdx, int32 mi)
 {
 	if (genIdx < 0 || (uint32)genIdx >= NumOfCarGenerators)
 		return nil;
 
 	CCarGenerator &gen = CarGeneratorArray[genIdx];
-	int32 mi = gen.m_nModelIndex;
 	if (mi < 0 || mi >= MODELINFOSIZE)
 		return nil;
 	CBaseModelInfo *pInfo = CModelInfo::GetModelInfo(mi);
@@ -332,13 +344,16 @@ CVehicle *CTheCarGenerators::SpawnOrReplaceAtCarGenerator(int32 genIdx)
 
 	// Check whether pool has a free slot OR an existing removable vehicle in/tracked by the bay
 	CVehicle *pTracked = (gen.m_nVehicleHandle != -1) ? CPools::GetVehiclePool()->GetAt(gen.m_nVehicleHandle) : nil;
-	bool bCanDeleteTracked = (pTracked && pTracked->pDriver == nil && pTracked != FindPlayerVehicle());
-	bool bHasStrayRemovable = false;
-	if (!bCanDeleteTracked && CPools::GetVehiclePool()->GetNoOfFreeSpaces() == 0) {
+	if (pTracked && !CanRemoveHangarVehicle(pTracked))
+		return nil;
+
+	// An extra aircraft must leave a free slot unless it replaces a vehicle in the bay.
+	if (!pTracked && CPools::GetVehiclePool()->GetNoOfFreeSpaces() <= 1) {
+		bool bHasStrayRemovable = false;
 		int32 poolSz = CPools::GetVehiclePool()->GetSize();
 		for (int32 i = 0; i < poolSz; i++) {
 			CVehicle *pVeh = CPools::GetVehiclePool()->GetSlot(i);
-			if (!pVeh || pVeh == FindPlayerVehicle() || pVeh->pDriver != nil || pVeh->VehicleCreatedBy == MISSION_VEHICLE)
+			if (!CanRemoveHangarVehicle(pVeh) || pVeh->VehicleCreatedBy == MISSION_VEHICLE)
 				continue;
 			float dx = pVeh->GetPosition().x - gen.m_vecPos.x;
 			float dy = pVeh->GetPosition().y - gen.m_vecPos.y;
@@ -353,7 +368,7 @@ CVehicle *CTheCarGenerators::SpawnOrReplaceAtCarGenerator(int32 genIdx)
 	}
 
 	// 2. Remove tracked old vehicle if unoccupied
-	if (bCanDeleteTracked) {
+	if (pTracked) {
 		CWorld::Remove(pTracked);
 		delete pTracked;
 	}
@@ -363,9 +378,7 @@ CVehicle *CTheCarGenerators::SpawnOrReplaceAtCarGenerator(int32 genIdx)
 	int32 poolSz = CPools::GetVehiclePool()->GetSize();
 	for (int32 i = 0; i < poolSz; i++) {
 		CVehicle *pVeh = CPools::GetVehiclePool()->GetSlot(i);
-		if (!pVeh || pVeh == FindPlayerVehicle() || pVeh->pDriver != nil)
-			continue;
-		if (pVeh->VehicleCreatedBy == MISSION_VEHICLE)
+		if (!CanRemoveHangarVehicle(pVeh) || pVeh->VehicleCreatedBy == MISSION_VEHICLE)
 			continue;
 		float dx = pVeh->GetPosition().x - gen.m_vecPos.x;
 		float dy = pVeh->GetPosition().y - gen.m_vecPos.y;
@@ -418,6 +431,7 @@ CVehicle *CTheCarGenerators::SpawnOrReplaceAtCarGenerator(int32 genIdx)
 	pVehicle->m_nDoorLock = CARLOCK_UNLOCKED;
 	CWorld::Add(pVehicle);
 
+	gen.m_nModelIndex = mi;
 	gen.m_nVehicleHandle = CPools::GetVehiclePool()->GetIndex(pVehicle);
 	gen.m_nTimer = gen.CalcNextGen();
 	gen.m_bIsBlocking = false;

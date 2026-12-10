@@ -140,6 +140,10 @@ public:
 	static void Init(void);
 	static void Shutdown(void);
 	static void Update(void);
+#ifdef GTA_REPLAY
+	static void SaveForReplay(void);
+	static void RestoreAfterReplay(void);
+#endif
 
 	static bool ProcessManagedBoatFlight(CBoat *pBoat);
 	static bool ProcessManagedFighterFlight(CAutomobile *pJet);

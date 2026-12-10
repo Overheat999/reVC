@@ -359,6 +359,7 @@ EmitLightQuad(const CVector &center, const CVector &camRight, const CVector &cam
 void
 CDistantCars::Init(void)
 {
+	gbEnabled = true;
 	s_roadSegments.clear();
 	s_visibleCars.clear();
 	for(int32 g = 0; g < kGridDim * kGridDim; g++)

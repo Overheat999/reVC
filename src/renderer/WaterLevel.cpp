@@ -1069,8 +1069,8 @@ SectorRadius(float fSize)
 
 #ifdef EXTENDED_AIRSPACE
 #define OUTER_OCEAN_SUPER_SIZE 1024.0f
-#define OUTER_OCEAN_MIN_SUPER -23
-#define OUTER_OCEAN_MAX_SUPER 27
+#define OUTER_OCEAN_MIN_SUPER -44
+#define OUTER_OCEAN_MAX_SUPER 48
 
 static void
 _RenderOneFlatOceanTile(float fX, float fY, float fSize, float fZ, RwRGBA const &color)
@@ -1608,14 +1608,11 @@ CWaterLevel::RenderTransparentWater(void)
 		float offT = Clamp((edgeDist - 1950.0f) / 400.0f, 0.0f, 1.0f);
 		float tOpaque = Max(altT, offT);
 		colorTrans.alpha = (uint8)Clamp((int32)(colorTrans.alpha + (255.0f - colorTrans.alpha) * tOpaque + 0.5f), 0, 255);
-		if ( colorTrans.alpha >= 254 )
-		{
-			colorTrans.alpha = 255;
-			RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDONE);
-			RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDZERO);
-		}
+		// The shader applies shore opacity after interpolating the vertex alpha.
+		RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
+		RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
 	}
-	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)(uintptr)(colorTrans.alpha < 254 ? TRUE : FALSE));
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)(uintptr)(bOceanShader || colorTrans.alpha < 254));
 	s_bOceanShaderPass = bOceanShader;
 #else
 	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)(uintptr)(colorTrans.alpha < 254 ? TRUE : FALSE));
@@ -1834,6 +1831,9 @@ CWaterLevel::RenderTransparentWater(void)
 	int32 nOuterHugeEndX   = (int32)Floor((camPos.x + 500.0f - fInnerOriginX) / HUGE_SECTOR_SIZE);
 	int32 nOuterHugeStartY = (int32)Floor((camPos.y - 500.0f - fInnerOriginY) / HUGE_SECTOR_SIZE);
 	int32 nOuterHugeEndY   = (int32)Floor((camPos.y + 500.0f - fInnerOriginY) / HUGE_SECTOR_SIZE);
+	const int32 hugePerSuper = (int32)(OUTER_OCEAN_SUPER_SIZE / HUGE_SECTOR_SIZE);
+	const int32 minOuterHuge = OUTER_OCEAN_MIN_SUPER * hugePerSuper;
+	const int32 endOuterHuge = (OUTER_OCEAN_MAX_SUPER + 1) * hugePerSuper;
 
 	for ( int32 hx = nOuterHugeStartX; hx <= nOuterHugeEndX; hx++ )
 	{
@@ -1844,8 +1844,7 @@ CWaterLevel::RenderTransparentWater(void)
 
 			float fHugeX = fInnerOriginX + float(hx) * HUGE_SECTOR_SIZE;
 			float fHugeY = fInnerOriginY + float(hy) * HUGE_SECTOR_SIZE;
-			if ( Abs(fHugeX + HUGE_SECTOR_SIZE * 0.5f) > EXTENDED_AIRSPACE_WATER_LIMIT ||
-			     Abs(fHugeY + HUGE_SECTOR_SIZE * 0.5f) > EXTENDED_AIRSPACE_WATER_LIMIT )
+			if ( hx < minOuterHuge || hx >= endOuterHuge || hy < minOuterHuge || hy >= endOuterHuge )
 				continue;
 
 			CVector2D vecHugeSectorCentre(fHugeX + HUGE_SECTOR_SIZE * 0.5f, fHugeY + HUGE_SECTOR_SIZE * 0.5f);

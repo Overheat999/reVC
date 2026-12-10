@@ -1167,7 +1167,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			}
 #endif
 
-			// Forward direct world-LOS hits on CPlane / CHeli through their dedicated destruction handlers
+			// Route direct world-LOS hits on aircraft to their damage handlers, including hidden AI wheels.
 			if (bestKind == ACE_HIT_WORLD && victim && victim->IsVehicle()) {
 				CVehicle *pVicVeh = (CVehicle*)victim;
 				int16 vicModel = pVicVeh->GetModelIndex();
@@ -1177,6 +1177,11 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				} else if (pVicVeh->IsHeli()) {
 					pHitHeli = (CHeli*)pVicVeh;
 					bestKind = ACE_HIT_HELI;
+#ifdef AIR_UNIT_MANAGER
+				} else if (CAirUnitMgr::IsTargetableVehicle(pVicVeh)) {
+					pHitAir = pVicVeh;
+					bestKind = ACE_HIT_AIRUNIT;
+#endif
 				}
 			}
 

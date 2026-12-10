@@ -68,6 +68,13 @@ int g_iLastProcessedModelIndexAutoEnt = 0;
 
 RwObject *GetCurrentAtomicObjectCB(RwObject *object, void *data);
 
+static bool
+HasMainWheelFrames(RwFrame *const *nodes)
+{
+	return nodes[CAR_WHEEL_LF] && nodes[CAR_WHEEL_RF] &&
+	       nodes[CAR_WHEEL_LB] && nodes[CAR_WHEEL_RB];
+}
+
 void
 CAutomobile::HideFrameHierarchyAtomics(RwFrame *frame)
 {
@@ -268,13 +275,13 @@ CAutomobile::CAutomobile(int32 id, uint8 CreatedBy)
 	if(GetModelIndex() == MI_DODO){
 		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_LF]);
 	}else if(GetModelIndex() == MI_HUNTER){
-		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_LB]), 0);
-		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_RB]), 0);
+		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_LB]);
+		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_RB]);
 	}else if(IsRealHeli()){
-		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_LF]), 0);
-		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_RF]), 0);
-		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_LB]), 0);
-		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_RB]), 0);
+		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_LF]);
+		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_RF]);
+		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_LB]);
+		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_RB]);
 	}
 }
 
@@ -2061,7 +2068,7 @@ CAutomobile::PreRender(void)
 			default: break;
 			}
 		}
-	}else{
+	}else if(HasMainWheelFrames(m_aCarNodes)){
 		if(GetStatus() == STATUS_SIMPLE){
 			CMatrix mat;
 			CVector pos;
@@ -3819,13 +3826,17 @@ CAutomobile::ProcessControlInputs(uint8 pad)
 	}else
 		m_comedyControlState = 0;
 
-	// Brake if player isn't in control
-	// BUG: game always uses pad 0 here
+	// Brake when control is taken away. Opening the debug menu in flight only suppresses input.
 #ifdef FIX_BUGS
-	if(CPad::GetPad(pad)->ArePlayerControlsDisabled()){
+	uint16 disabledControls = CPad::GetPad(pad)->DisablePlayerControls;
 #else
-	if(CPad::GetPad(0)->ArePlayerControlsDisabled()){
+	uint16 disabledControls = CPad::GetPad(0)->DisablePlayerControls;
 #endif
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	if(disabledControls == PLAYERCONTROL_DEBUGMENU && CVehicle::IsAirborneAceCombatVehicle(this))
+		disabledControls = PLAYERCONTROL_ENABLED;
+#endif
+	if(disabledControls != PLAYERCONTROL_ENABLED){
 		m_fBrakePedal = 1.0f;
 		bIsHandbrakeOn = true;
 		m_fGasPedal = 0.0f;
@@ -4827,7 +4838,7 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 				dmgDrawCarCollidingParticles(pos, impulse*damageMultiplier);
 #ifdef FIGHTER_MISSILES
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-				if(!(CVehicle::GetAircraftSpec(this) && CVehicle::GetAircraftSpec(this)->bHasMissiles))
+				if(!CVehicle::IsFixedWingAircraft(this))
 #else
 				if(!IsJetAircraft())
 #endif
@@ -4840,7 +4851,7 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 				dmgDrawCarCollidingParticles(pos, impulse*damageMultiplier);
 #ifdef FIGHTER_MISSILES
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-				if(!(CVehicle::GetAircraftSpec(this) && CVehicle::GetAircraftSpec(this)->bHasMissiles))
+				if(!CVehicle::IsFixedWingAircraft(this))
 #else
 				if(!IsJetAircraft())
 #endif
@@ -4853,7 +4864,7 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 				dmgDrawCarCollidingParticles(pos, impulse*damageMultiplier);
 #ifdef FIGHTER_MISSILES
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-				if(!(CVehicle::GetAircraftSpec(this) && CVehicle::GetAircraftSpec(this)->bHasMissiles))
+				if(!CVehicle::IsFixedWingAircraft(this))
 #else
 				if(!IsJetAircraft())
 #endif
@@ -4866,7 +4877,7 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 				dmgDrawCarCollidingParticles(pos, impulse*damageMultiplier);
 #ifdef FIGHTER_MISSILES
 #ifdef ACE_COMBAT_FLIGHT_MODEL
-				if(!(CVehicle::GetAircraftSpec(this) && CVehicle::GetAircraftSpec(this)->bHasMissiles))
+				if(!CVehicle::IsFixedWingAircraft(this))
 #else
 				if(!IsJetAircraft())
 #endif
@@ -5543,7 +5554,8 @@ CAutomobile::SetUpWheelColModel(CColModel *colModel)
 	CColModel *vehColModel = mi->GetColModel();
 
 	if(GetVehicleAppearance() == VEHICLE_APPEARANCE_HELI ||
-	   GetVehicleAppearance() == VEHICLE_APPEARANCE_PLANE)
+	   GetVehicleAppearance() == VEHICLE_APPEARANCE_PLANE ||
+	   !HasMainWheelFrames(m_aCarNodes))
 		return false;
 
 	colModel->boundingSphere = vehColModel->boundingSphere;
@@ -6167,13 +6179,13 @@ CAutomobile::Fix(void)
 	if(GetModelIndex() == MI_DODO){
 		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_LF]);
 	}else if(GetModelIndex() == MI_HUNTER){
-		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_LB]), 0);
-		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_RB]), 0);
+		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_LB]);
+		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_RB]);
 	}else if(IsRealHeli()){
-		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_LF]), 0);
-		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_RF]), 0);
-		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_LB]), 0);
-		RpAtomicSetFlags((RpAtomic*)GetFirstObject(m_aCarNodes[CAR_WHEEL_RB]), 0);
+		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_LF]);
+		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_RF]);
+		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_LB]);
+		HideFrameHierarchyAtomics(m_aCarNodes[CAR_WHEEL_RB]);
 	}
 }
 

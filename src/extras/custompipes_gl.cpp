@@ -585,6 +585,8 @@ CustomPipeRegisterGL(void)
 #endif
 
 #ifdef NEW_RENDERER
+#include <vector>
+
 #ifndef LIBRW
 #error "Need librw for NEW_PIPELINES"
 #endif
@@ -599,8 +601,14 @@ struct BuildingInst
 	uint8 fadeAlpha;
 	bool lighting;
 };
-BuildingInst blendInsts[3][2000];
-int numBlendInsts[3];
+static std::vector<BuildingInst> blendInsts[3];
+
+void
+ClearForFrame(void)
+{
+	for(auto &pass : blendInsts)
+		pass.clear();
+}
 
 static RwRGBAReal black;
 
@@ -620,31 +628,31 @@ AtomicFirstPass(RpAtomic *atomic, int pass)
 	using namespace rw;
 	using namespace rw::gl3;
 
-	BuildingInst *building = &blendInsts[pass][numBlendInsts[pass]];
+	BuildingInst building;
 
 	atomic->getPipeline()->instance(atomic);
-	building->instHeader = (gl3::InstanceDataHeader*)atomic->geometry->instData;
-	assert(building->instHeader != nil);
-	assert(building->instHeader->platform == PLATFORM_GL3);
-	building->fadeAlpha = 255;
-	building->lighting = !!(atomic->geometry->flags & rw::Geometry::LIGHT);
+	building.instHeader = (gl3::InstanceDataHeader*)atomic->geometry->instData;
+	assert(building.instHeader != nil);
+	assert(building.instHeader->platform == PLATFORM_GL3);
+	building.fadeAlpha = 255;
+	building.lighting = !!(atomic->geometry->flags & rw::Geometry::LIGHT);
 	rw::uint32 flags = atomic->geometry->flags;
 
 	WorldLights lights;
 	lights.numAmbients = 1;
 	lights.numDirectionals = 0;
 	lights.numLocals = 0;
-	if(building->lighting)
+	if(building.lighting)
 		lights.ambient = pAmbient->color;
 	else
 		lights.ambient = black;
 
 	bool setupDone = false;
 	bool defer = false;
-	building->matrix = *atomic->getFrame()->getLTM();
+	building.matrix = *atomic->getFrame()->getLTM();
 
-	InstanceData *inst = building->instHeader->inst;
-	for(rw::uint32 i = 0; i < building->instHeader->numMeshes; i++, inst++){
+	InstanceData *inst = building.instHeader->inst;
+	for(rw::uint32 i = 0; i < building.instHeader->numMeshes; i++, inst++){
 		Material *m = inst->material;
 
 		if(inst->vertexAlpha || m->color.alpha != 255 ||
@@ -656,8 +664,8 @@ AtomicFirstPass(RpAtomic *atomic, int pass)
 		// alright we're rendering this atomic
 		if(!setupDone){
 			defaultShader->use();
-			setWorldMatrix(&building->matrix);
-			setupVertexInput(building->instHeader);
+			setWorldMatrix(&building.matrix);
+			setupVertexInput(building.instHeader);
 			setLights(&lights);
 			setupDone = true;
 		}
@@ -666,11 +674,11 @@ AtomicFirstPass(RpAtomic *atomic, int pass)
 
 		setTexture(0, m->texture);
 
-		drawInst(building->instHeader, inst);
+		drawInst(building.instHeader, inst);
 	}
-	teardownVertexInput(building->instHeader);
+	teardownVertexInput(building.instHeader);
 	if(defer)
-		numBlendInsts[pass]++;
+		blendInsts[pass].push_back(building);
 }
 
 void
@@ -679,16 +687,16 @@ AtomicFullyTransparent(RpAtomic *atomic, int pass, int fadeAlpha)
 	using namespace rw;
 	using namespace rw::gl3;
 
-	BuildingInst *building = &blendInsts[pass][numBlendInsts[pass]];
+	BuildingInst building;
 
 	atomic->getPipeline()->instance(atomic);
-	building->instHeader = (gl3::InstanceDataHeader*)atomic->geometry->instData;
-	assert(building->instHeader != nil);
-	assert(building->instHeader->platform == PLATFORM_GL3);
-	building->fadeAlpha = fadeAlpha;
-	building->lighting = !!(atomic->geometry->flags & rw::Geometry::LIGHT);
-	building->matrix = *atomic->getFrame()->getLTM();
-	numBlendInsts[pass]++;
+	building.instHeader = (gl3::InstanceDataHeader*)atomic->geometry->instData;
+	assert(building.instHeader != nil);
+	assert(building.instHeader->platform == PLATFORM_GL3);
+	building.fadeAlpha = fadeAlpha;
+	building.lighting = !!(atomic->geometry->flags & rw::Geometry::LIGHT);
+	building.matrix = *atomic->getFrame()->getLTM();
+	blendInsts[pass].push_back(building);
 }
 
 void
@@ -703,33 +711,31 @@ RenderBlendPass(int pass)
 	lights.numDirectionals = 0;
 	lights.numLocals = 0;
 
-	int i;
-	for(i = 0; i < numBlendInsts[pass]; i++){
-		BuildingInst *building = &blendInsts[pass][i];
+	for(BuildingInst &building : blendInsts[pass]){
 
-		setupVertexInput(building->instHeader);
-		setWorldMatrix(&building->matrix);
-		if(building->lighting)
+		setupVertexInput(building.instHeader);
+		setWorldMatrix(&building.matrix);
+		if(building.lighting)
 			lights.ambient = pAmbient->color;
 		else
 			lights.ambient = black;
 		setLights(&lights);
 
-		InstanceData *inst = building->instHeader->inst;
-		for(rw::uint32 j = 0; j < building->instHeader->numMeshes; j++, inst++){
+		InstanceData *inst = building.instHeader->inst;
+		for(rw::uint32 j = 0; j < building.instHeader->numMeshes; j++, inst++){
 			Material *m = inst->material;
-			if(!inst->vertexAlpha && m->color.alpha == 255 && !IsTextureTransparent(m->texture) && building->fadeAlpha == 255)
+			if(!inst->vertexAlpha && m->color.alpha == 255 && !IsTextureTransparent(m->texture) && building.fadeAlpha == 255)
 				continue;	// already done this one
 
 			rw::RGBA color = m->color;
-			color.alpha = (color.alpha * building->fadeAlpha)/255;
+			color.alpha = (color.alpha * building.fadeAlpha)/255;
 			setMaterial(color, m->surfaceProps);	// always modulate here
 
 			setTexture(0, m->texture);
 
-			drawInst(building->instHeader, inst);
+			drawInst(building.instHeader, inst);
 		}
-		teardownVertexInput(building->instHeader);
+		teardownVertexInput(building.instHeader);
 	}
 }
 }

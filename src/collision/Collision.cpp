@@ -2044,7 +2044,7 @@ CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA,
 
 	// Process A's spheres against B's collision volumes
 	int numCollisions = 0;
-	for(i = 0; i < numSpheresA; i++){
+	for(i = 0; i < numSpheresA && numCollisions < MAX_COLLISION_POINTS; i++){
 		float coldist = 1.0e24f;
 		bool hasCollided = false;
 

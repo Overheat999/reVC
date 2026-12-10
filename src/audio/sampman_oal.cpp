@@ -66,6 +66,9 @@ int           usingEAX3=0;
 //int         speaker_type=0;
 ALCdevice    *ALDevice = NULL;
 ALCcontext   *ALContext = NULL;
+static bool s_bDigitalHandleReleased = false;
+static ALfloat s_fFocusedListenerGain = 1.0f;
+static LPALCDEVICERESUMESOFT s_resumeAudioDevice = nil;
 unsigned int _maxSamples;
 float        _fPrevEaxRatioDestination; 
 bool         _effectsSupported = false;
@@ -755,14 +758,51 @@ cSampleManager::IsMP3RadioChannelAvailable(void)
 }
 
 
+#ifdef JET_ENGINE_SFX
+void
+cSampleManager::StopAircraftAudio(void)
+{
+	StopJetEngineAudio();
+	StopJetCannonAudio(false);
+	StopJetRwrAudio();
+	StopGuardCommsAudio();
+}
+#endif
+
 void cSampleManager::ReleaseDigitalHandle(void)
 {
-	// TODO? alcSuspendContext
+	if (!ALContext || s_bDigitalHandleReleased)
+		return;
+
+#ifdef JET_ENGINE_SFX
+	StopAircraftAudio();
+#endif
+	// Suspending a context does not guarantee playback stops on every implementation.
+	alGetListenerf(AL_GAIN, &s_fFocusedListenerGain);
+	alListenerf(AL_GAIN, 0.0f);
+	if (ALDevice && alcIsExtensionPresent(ALDevice, "ALC_SOFT_pause_device")) {
+		LPALCDEVICEPAUSESOFT pauseDevice = (LPALCDEVICEPAUSESOFT)alcGetProcAddress(ALDevice, "alcDevicePauseSOFT");
+		LPALCDEVICERESUMESOFT resumeDevice = (LPALCDEVICERESUMESOFT)alcGetProcAddress(ALDevice, "alcDeviceResumeSOFT");
+		if (pauseDevice && resumeDevice) {
+			pauseDevice(ALDevice);
+			s_resumeAudioDevice = resumeDevice;
+		}
+	}
+	alcSuspendContext(ALContext);
+	s_bDigitalHandleReleased = true;
 }
 
 void cSampleManager::ReacquireDigitalHandle(void)
 {
-	// TODO? alcProcessContext
+	if (!ALContext || !s_bDigitalHandleReleased)
+		return;
+
+	alcProcessContext(ALContext);
+	alListenerf(AL_GAIN, s_fFocusedListenerGain);
+	if (s_resumeAudioDevice && ALDevice)
+		s_resumeAudioDevice(ALDevice);
+	s_resumeAudioDevice = nil;
+	s_bDigitalHandleReleased = false;
 }
 
 bool8
@@ -1140,6 +1180,8 @@ cSampleManager::Terminate(void)
 	
 	ALDevice = NULL;
 	ALContext = NULL;
+	s_resumeAudioDevice = nil;
+	s_bDigitalHandleReleased = false;
 	
 	_fPrevEaxRatioDestination = 0.0f;
 	_usingEFX                 = false;

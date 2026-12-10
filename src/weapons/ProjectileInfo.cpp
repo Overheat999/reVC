@@ -237,9 +237,27 @@ CProjectileInfo::AddProjectile(CEntity *entity, eWeaponType weapon, CVector pos,
 	return true;
 }
 
+static void
+DeleteProjectileInSlot(int32 slot)
+{
+	CProjectile *projectile = CProjectileInfo::ms_apProjectile[slot];
+	CProjectileInfo::ms_apProjectile[slot] = nil;
+	gaProjectileInfo[slot].m_bInUse = false;
+#ifdef SQUEEZE_PERFORMANCE
+	projectileInUse--;
+#endif
+	if (projectile) {
+		CWorld::Remove(projectile);
+		delete projectile;
+	}
+}
+
 void
 CProjectileInfo::RemoveProjectile(CProjectileInfo *info, CProjectile *projectile)
 {
+	const auto slot = info - gaProjectileInfo;
+	if (slot < 0 || slot >= NUM_PROJECTILES || !projectile || ms_apProjectile[slot] != projectile)
+		return;
 	// TODO(Miami): New parameter: 1
 	switch (info->m_eWeaponType) {
 		case WEAPONTYPE_GRENADE:
@@ -248,17 +266,15 @@ CProjectileInfo::RemoveProjectile(CProjectileInfo *info, CProjectile *projectile
 		case WEAPONTYPE_MOLOTOV:
 			CExplosion::AddExplosion(nil, info->m_pSource, EXPLOSION_MOLOTOV, projectile->GetPosition(), 0);
 			break;
-		case WEAPONTYPE_ROCKET:
-			CExplosion::AddExplosion(nil, info->m_pSource->IsVehicle() ? ((CVehicle*)info->m_pSource)->pDriver : info->m_pSource, EXPLOSION_ROCKET, projectile->GetPosition(), 0);
+		case WEAPONTYPE_ROCKET: {
+			CEntity *source = info->m_pSource;
+			if (source && source->IsVehicle())
+				source = ((CVehicle*)source)->pDriver;
+			CExplosion::AddExplosion(nil, source, EXPLOSION_ROCKET, projectile->GetPosition(), 0);
 			break;
+		}
 	}
-#ifdef SQUEEZE_PERFORMANCE
-	projectileInUse--;
-#endif
-
-	info->m_bInUse = false;
-	CWorld::Remove(projectile);
-	delete projectile;
+	DeleteProjectileInSlot(static_cast<int32>(slot));
 }
 
 void
@@ -296,11 +312,7 @@ CProjectileInfo::Update()
 			gaProjectileInfo[i].m_pSource = nil;
 
 		if (ms_apProjectile[i] == nil) {
-#ifdef SQUEEZE_PERFORMANCE
-			projectileInUse--;
-#endif
-
-			gaProjectileInfo[i].m_bInUse = false;
+			DeleteProjectileInSlot(i);
 			continue;
 		}
 		if ( (gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE || gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_TEARGAS) && ms_apProjectile[i]->m_fElasticity > 0.1f ) {
@@ -312,11 +324,9 @@ CProjectileInfo::Update()
 		CVector nextPos = CTimer::GetTimeStep() * ms_apProjectile[i]->m_vecMoveSpeed + projectilePos;
 
 		if ( nextPos.x <= PROJECTILE_BOUNDARY_MIN_X || nextPos.x >= PROJECTILE_BOUNDARY_MAX_X || nextPos.y <= PROJECTILE_BOUNDARY_MIN_Y || nextPos.y >= PROJECTILE_BOUNDARY_MAX_Y ) {
-			// Not RemoveProjectile, because we don't want no explosion
-			gaProjectileInfo[i].m_bInUse = false;
-			CWorld::Remove(ms_apProjectile[i]);
-			delete ms_apProjectile[i];
-        	continue;
+			// Projectiles leaving the world bounds disappear without exploding.
+			DeleteProjectileInSlot(i);
+			continue;
 		}
 		if ( gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_TEARGAS && CTimer::GetTimeInMilliseconds() > gaProjectileInfo[i].m_nExplosionTime - 19500 ) {
 			CParticle::AddParticle(PARTICLE_TEARGAS, projectilePos, CVector(0.2f, tearGasOffset, 0.0f), 0, 0.0f, 0, 0, 0, 0);
@@ -357,6 +367,8 @@ CProjectileInfo::Update()
 				}
 #endif
 				CWorld::pIgnoreEntity = nil;
+				if (!gaProjectileInfo[i].m_bInUse || !ms_apProjectile[i])
+					continue;
 				ms_apProjectile[i]->m_vecMoveSpeed *= 1.07f;
 
 			} else if (gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_MOLOTOV) {
@@ -376,7 +388,7 @@ CProjectileInfo::Update()
 		} else {
 			if (gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE) {
 				CEntity *ent = gaProjectileInfo[i].m_pSource;
-				if (ent->IsPed() && ((CPed*)ped)->IsPlayer()) {
+				if (ent && ent->IsPed() && ((CPed*)ent)->IsPlayer()) {
 					CPed *ped = (CPed*)ent;
 					if (ped->GetWeapon(ped->GetWeaponSlot(WEAPONTYPE_DETONATOR)).m_eWeaponType != WEAPONTYPE_DETONATOR
 						|| ped->GetWeapon(ped->GetWeaponSlot(WEAPONTYPE_DETONATOR)).m_nAmmoTotal == 0) {
@@ -388,6 +400,8 @@ CProjectileInfo::Update()
 			}
 		}
 
+		if (!gaProjectileInfo[i].m_bInUse || !ms_apProjectile[i])
+			continue;
 		gaProjectileInfo[i].m_vecPos = ms_apProjectile[i]->GetPosition();
 	}
 }
@@ -402,15 +416,8 @@ CProjectileInfo::IsProjectileInRange(float x1, float x2, float y1, float y2, flo
 				const CVector &pos = ms_apProjectile[i]->GetPosition();
 				if (pos.x >= x1 && pos.x <= x2 && pos.y >= y1 && pos.y <= y2 && pos.z >= z1 && pos.z <= z2) {
 					result = true;
-					if (remove) {
-#ifdef SQUEEZE_PERFORMANCE
-						projectileInUse--;
-#endif
-
-						gaProjectileInfo[i].m_bInUse = false;
-						CWorld::Remove(ms_apProjectile[i]);
-						delete ms_apProjectile[i];
-					}
+					if (remove)
+						DeleteProjectileInSlot(i);
 				}
 			}
 		}
@@ -424,9 +431,7 @@ CProjectileInfo::RemoveDetonatorProjectiles()
 	for (int i = 0; i < ARRAY_SIZE(ms_apProjectile); i++) {
 		if (gaProjectileInfo[i].m_bInUse && gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE) {
 			CExplosion::AddExplosion(nil, gaProjectileInfo[i].m_pSource, EXPLOSION_GRENADE, gaProjectileInfo[i].m_vecPos, 0); // TODO(Miami): New parameter: 1
-			gaProjectileInfo[i].m_bInUse = false;
-			CWorld::Remove(ms_apProjectile[i]);
-			delete ms_apProjectile[i];
+			DeleteProjectileInSlot(i);
 		}
 	}
 }
@@ -441,13 +446,7 @@ CProjectileInfo::RemoveAllProjectiles()
 
 	for (int i = 0; i < ARRAY_SIZE(ms_apProjectile); i++) {
 		if (gaProjectileInfo[i].m_bInUse) {
-#ifdef SQUEEZE_PERFORMANCE
-			projectileInUse--;
-#endif
-
-			gaProjectileInfo[i].m_bInUse = false;
-			CWorld::Remove(ms_apProjectile[i]);
-			delete ms_apProjectile[i];
+			DeleteProjectileInSlot(i);
 		}
 	}
 }
@@ -460,19 +459,11 @@ CProjectileInfo::RemoveIfThisIsAProjectile(CObject *object)
 		return false;
 #endif
 
-	int i = 0;
-	while (ms_apProjectile[i++] != object) {
-		if (i >= ARRAY_SIZE(ms_apProjectile))
-			return false;
+	for (int i = 0; i < NUM_PROJECTILES; i++) {
+		if (gaProjectileInfo[i].m_bInUse && object && ms_apProjectile[i] == object) {
+			DeleteProjectileInSlot(i);
+			return true;
+		}
 	}
-
-#ifdef SQUEEZE_PERFORMANCE
-	projectileInUse--;
-#endif
-
-	gaProjectileInfo[i].m_bInUse = false;
-	CWorld::Remove(ms_apProjectile[i]);
-	delete ms_apProjectile[i];
-	ms_apProjectile[i] = nil;
-	return true;
+	return false;
 }
