@@ -1306,6 +1306,7 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	up.Normalise();
 
 	CVehicle *pVeh = nil;
+	CVector moveFwd = fwd;
 	bool bHideFixedWingGear = false;
 	if(vehModel == MI_SKIMMER){
 		CBoat *pBoat = new CBoat(vehModel, MISSION_VEHICLE);
@@ -1328,7 +1329,14 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 		}
 		if(pAuto->IsRealHeli()){
 			pAuto->m_aWheelSpeed[1] = 0.22f;
-			spawnPos.z = Min(spawnPos.z, 220.0f);
+			if(spawnPos.z > 220.0f){
+				spawnPos.z = 220.0f;
+				if(moveFwd.z > 0.0f){
+					moveFwd.z = 0.0f;
+					if(moveFwd.MagnitudeSqr() > 0.001f)
+						moveFwd.Normalise();
+				}
+			}
 			fwd.z -= 0.20f;
 			if(fwd.MagnitudeSqr() > 0.001f)
 				fwd.Normalise();
@@ -1362,7 +1370,7 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 		? GetFighterDifficultyTuning(slot.m_profile.m_eAiDifficulty).interceptMps
 		: (slot.m_profile.m_fCruiseSpeedKmh / 3.6f);
 	float speedUnits = spawnMps / 50.0f;
-	pVeh->m_vecMoveSpeed = fwd * speedUnits;
+	pVeh->m_vecMoveSpeed = moveFwd * speedUnits;
 	pVeh->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 	pVeh->SetIsStatic(false);
 	pVeh->GetMatrix().UpdateRW();
@@ -1950,9 +1958,17 @@ AdvanceCorridorKinematics(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec, const
 		}
 	}
 
+	CVector moveFwd = fwd;
 	bool bIsHeli = (pVeh->IsCar() && ((CAutomobile*)pVeh)->IsRealHeli());
 	if(bIsHeli){
-		curPos.z = Min(curPos.z, 220.0f);
+		if(curPos.z > 220.0f){
+			curPos.z = 220.0f;
+			if(moveFwd.z > 0.0f){
+				moveFwd.z = 0.0f;
+				if(moveFwd.MagnitudeSqr() > 0.001f)
+					moveFwd.Normalise();
+			}
+		}
 		fwd.z -= 0.20f;
 		if(fwd.MagnitudeSqr() > 0.001f)
 			fwd.Normalise();
@@ -1962,9 +1978,12 @@ AdvanceCorridorKinematics(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec, const
 		fwd.z -= 0.14f;
 		if(fwd.MagnitudeSqr() > 0.001f)
 			fwd.Normalise();
+		moveFwd.z -= 0.14f;
+		if(moveFwd.MagnitudeSqr() > 0.001f)
+			moveFwd.Normalise();
 	}
 
-	CVector turnCross = CrossProduct(fwd, fwd2);
+	CVector turnCross = CrossProduct(moveFwd, fwd2);
 	float targetBank = Clamp(turnCross.z * 3.8f, -0.55f, 0.55f);
 	if(bBurning){
 		float wobble = Sin((float)(CTimer::GetTimeInMilliseconds() % 6283) * 0.005f) * 0.25f;
@@ -1993,7 +2012,7 @@ AdvanceCorridorKinematics(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec, const
 	pVeh->GetMatrix().GetPosition() = curPos;
 
 	float speedGameUnits = cruiseMps / 50.0f;
-	pVeh->m_vecMoveSpeed = fwd * speedGameUnits;
+	pVeh->m_vecMoveSpeed = moveFwd * speedGameUnits;
 	pVeh->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 	pVeh->bEngineOn = true;
 	pVeh->bHasContacted = false;
