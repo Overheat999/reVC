@@ -1516,9 +1516,8 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 	Front.y = Cos(renderAlpha) * -Sin(renderBeta);
 	Front.z = Sin(renderAlpha);
 #ifdef MODERN_TPS_COMBAT
-	if(tps && Abs(Front.z) < .99f) {
-		CVector right = CrossProduct(Front, CVector(0.0f, 0.0f, 1.0f));
-		right.Normalise();
+	if(tps) {
+		const CVector right(-Sin(renderBeta), Cos(renderBeta), 0.0f);
 		float offset = .08f + (profile->shoulder - .08f) * gTpsCombat.aimBlend;
 		CEntity *previousIgnore = CWorld::pIgnoreEntity;
 		CWorld::pIgnoreEntity = player;

@@ -22,6 +22,8 @@ struct CTpsWeaponTuning {
 struct CTpsCombatState {
 	float aimBlend, recoilPitch, recoilYaw, killFov, shoulder, hold, bloom;
 	bool ownsAimPose;
+	bool ownsAimFlags;
+	float aimFlagsHeading;
 };
 
 struct CTpsCombatPrefs {
@@ -41,6 +43,7 @@ void UpdateTpsPlayer(CPlayerPed *player, bool advanceTimers);
 void ResetTpsCamera();
 void ResetTpsCombat();
 void ApplyTpsAimPose(CPlayerPed *player, bool canEnterPose);
+void ReleaseTpsAim(CPlayerPed *player);
 void TpsFireKick(CPlayerPed *player);
 float TpsSpread(CPlayerPed *player);
 void GetTpsAimAngles(float &heading, float &pitch);

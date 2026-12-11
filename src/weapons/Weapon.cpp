@@ -875,6 +875,18 @@ EmitTpsMuzzleFlash(const CVector &muzzle, const CVector &barrelDirection, float 
 		nil, radius * .65f, flashColor, 0, 0, 0, 38);
 }
 
+static CVector
+GetTpsHandBarrelDirection(CPlayerPed *player)
+{
+	CVector hand(0.0f, 0.0f, 0.0f);
+	CVector forward(1.0f, 0.0f, 0.0f);
+	player->TransformToNode(hand, PED_HANDR);
+	player->TransformToNode(forward, PED_HANDR);
+	CVector direction = forward - hand;
+	direction.Normalise();
+	return direction;
+}
+
 static bool
 TraceTpsShot(CEntity *shooter, const CVector &source, const CVector &target, CColPoint &contact, CEntity *&hit)
 {
@@ -1088,19 +1100,25 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 		target = shortBlocked ? bridge : source + TpsConeDirection(tpsDirection, TpsSpread(player)) * info->m_fRange;
 		victim = nil;
 		TraceTpsShot(shooter, source, target, point, victim);
-		if(!shortBlocked) {
-			CVector heliPoint;
-			CHeli *heli = CHeli::FindClosestBulletCollision(&source, &target, &heliPoint);
-			// The legacy radius approximation can detect a helicopter just behind a wall.
-			// Compare its center along the ray against the first real collision.
-			if(heli && (!victim || DotProduct(heli->GetPosition() - point.point, target - source) < 0.0f)) {
-				const int32 damage = (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_MINIGUN) ? 20 : 6;
-				ApplyTpsTaskHeliDamage(heli, damage, shooter, heliPoint);
-				for(int i = 0; i < 16; ++i)
-					CParticle::AddParticle(PARTICLE_SPARK, heliPoint, CVector(0.0f, 0.0f, 0.0f));
-				victim = nil;
-				target = heliPoint;
-			}
+		CVector heliPoint;
+		CHeli *heli = nil;
+		if(victim && victim->IsVehicle() && static_cast<CVehicle *>(victim)->IsHeli()) {
+			// The first physical hit wins, even if another helicopter is closer by the legacy radius test.
+			heli = static_cast<CHeli *>(victim);
+			heliPoint = point.point;
+		} else if(!shortBlocked) {
+			heli = CHeli::FindClosestBulletCollision(&source, &target, &heliPoint);
+			// A radius hit must not reach past a real world obstruction.
+			if(heli && victim && DotProduct(heli->GetPosition() - point.point, target - source) >= 0.0f)
+				heli = nil;
+		}
+		if(heli) {
+			const int32 damage = (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_MINIGUN) ? 20 : 6;
+			ApplyTpsTaskHeliDamage(heli, damage, shooter, heliPoint);
+			for(int i = 0; i < 16; ++i)
+				CParticle::AddParticle(PARTICLE_SPARK, heliPoint, CVector(0.0f, 0.0f, 0.0f));
+			victim = nil;
+			target = heliPoint;
 		}
 		if(victim)
 			CheckForShootingVehicleOccupant(&victim, &point, m_eWeaponType, source, target);
@@ -1553,14 +1571,8 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 	if(tps) {
 		if(m_eWeaponType == WEAPONTYPE_MINIGUN && player->m_pMinigunTopAtomic)
 			player->GetMinigunMuzzle(flashMuzzle, flashDirection);
-		else {
-			CVector localZero(0.0f, 0.0f, 0.0f);
-			CVector localForward(1.0f, 0.0f, 0.0f);
-			player->TransformToNode(localZero, PED_HANDR);
-			player->TransformToNode(localForward, PED_HANDR);
-			flashDirection = localForward - localZero;
-			flashDirection.Normalise();
-		}
+		else
+			flashDirection = GetTpsHandBarrelDirection(player);
 	}
 #endif
 	switch ( m_eWeaponType )
@@ -2160,6 +2172,9 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 {
 #ifdef MODERN_TPS_COMBAT
 	ScopedTpsGunSource shot(shooter);
+	CPlayerPed *player = FindPlayerPed();
+	const CTpsWeaponTuning *tuning = GetTpsWeaponTuning(m_eWeaponType);
+	const bool tps = player && shooter == player && tuning && tuning->isShotgun && IsModernTpsActive(player);
 #endif
 	ASSERT(shooter!=nil);
 	ASSERT(fireSource!=nil);
@@ -2172,14 +2187,21 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 	CVector2D rotOffset(-Sin(angle), Cos(angle));
 	rotOffset.Normalise();
 
-	CVector gunflashPos = *fireSource;
-	gunflashPos += CVector(rotOffset.x*0.1f, rotOffset.y*0.1f, 0.0f);
-	CParticle::AddParticle(PARTICLE_GUNFLASH, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.0f);
-	gunflashPos += CVector(rotOffset.x*0.1f, rotOffset.y*0.1f, 0.0f);
-	CParticle::AddParticle(PARTICLE_GUNFLASH, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.15f);
-	gunflashPos += CVector(rotOffset.x*0.1f, rotOffset.y*0.1f, 0.0f);
-	CParticle::AddParticle(PARTICLE_GUNFLASH, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.2f);
-	CParticle::AddParticle(PARTICLE_GUNFLASH, *fireSource, CVector(0.0f, 0.0f, 0.0f), nil, 0.0f);
+#ifdef MODERN_TPS_COMBAT
+	if(tps)
+		EmitTpsMuzzleFlash(*fireSource, GetTpsHandBarrelDirection(player), .11f);
+	else
+#endif
+	{
+		CVector gunflashPos = *fireSource;
+		gunflashPos += CVector(rotOffset.x*0.1f, rotOffset.y*0.1f, 0.0f);
+		CParticle::AddParticle(PARTICLE_GUNFLASH, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.0f);
+		gunflashPos += CVector(rotOffset.x*0.1f, rotOffset.y*0.1f, 0.0f);
+		CParticle::AddParticle(PARTICLE_GUNFLASH, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.15f);
+		gunflashPos += CVector(rotOffset.x*0.1f, rotOffset.y*0.1f, 0.0f);
+		CParticle::AddParticle(PARTICLE_GUNFLASH, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.2f);
+		CParticle::AddParticle(PARTICLE_GUNFLASH, *fireSource, CVector(0.0f, 0.0f, 0.0f), nil, 0.0f);
+	}
 
 	CVector gunsmokePos = *fireSource;
 	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, CVector(rotOffset.x*0.10f, rotOffset.y*0.10f, 0.0f), nil, 0.1f);
@@ -2226,9 +2248,6 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 			break;
 	}
 #ifdef MODERN_TPS_COMBAT
-	CPlayerPed *player = FindPlayerPed();
-	const CTpsWeaponTuning *tuning = GetTpsWeaponTuning(m_eWeaponType);
-	const bool tps = player && shooter == player && tuning && tuning->isShotgun && IsModernTpsActive(player);
 	CVector bridge, direction;
 	const bool tpsRay = tps && TpsAimRay(*fireSource, bridge, direction);
 	const bool shortBlocked = tpsRay && TpsGunBridgeBlocked(shooter, *fireSource, bridge);

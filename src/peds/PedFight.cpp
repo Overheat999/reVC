@@ -195,6 +195,8 @@ void ApplyTpsAimPose(CPlayerPed *player, bool canEnterPose)
 	player->SetLookFlag(heading, true, true);
 	player->SetAimFlag(heading);
 	player->SetLookTimer(INT32_MAX);
+	gTpsCombat.ownsAimFlags = true;
+	gTpsCombat.aimFlagsHeading = heading;
 	player->m_fFPSMoveHeading = pitch;
 #ifdef FREE_CAM
 	player->m_cachedCamSource = cam.Source;
@@ -943,20 +945,27 @@ CPed::Attack(void)
 			m_pedIK.m_flags &= ~CPedIK::AIMS_WITH_ARM;
 	}
 
+#ifdef MODERN_TPS_COMBAT
+	const bool rifleNotRaised = tps && ourWeapon->m_AnimToPlay == ASSOCGRP_RIFLE && weaponAnimAssoc->blendAmount < .85f;
+#endif
 	if (GetWeapon()->m_eWeaponType != WEAPONTYPE_CHAINSAW
 		|| !meleeAttackStarted && delayBetweenAnimAndFire - 0.5f >= weaponAnimAssoc->currentTime
 		|| weaponAnimAssoc->currentTime - weaponAnimAssoc->timeStep > delayBetweenAnimAndFire) {
 
 		if (GetWeapon()->m_eWeaponType == WEAPONTYPE_CHAINSAW) {
 			DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_CHAINSAW_IDLE, 0.0f);
-		} else if (weaponAnimTime <= delayBetweenAnimAndFire || weaponAnimTime - weaponAnimAssoc->timeStep > delayBetweenAnimAndFire || !weaponAnimAssoc->IsRunning()) {
+		} else if (weaponAnimTime <= delayBetweenAnimAndFire || weaponAnimTime - weaponAnimAssoc->timeStep > delayBetweenAnimAndFire || !weaponAnimAssoc->IsRunning()
+#ifdef MODERN_TPS_COMBAT
+			|| (rifleNotRaised && weaponAnimAssoc->blendDelta < 0.0f)
+#endif
+		) {
 			if (weaponAnimAssoc->speed < 1.0f)
 				weaponAnimAssoc->speed = 1.0f;
 
 		} else {
 #ifdef MODERN_TPS_COMBAT
-			if(tps && ourWeapon->m_AnimToPlay == ASSOCGRP_RIFLE && weaponAnimAssoc->blendAmount < .85f) {
-				// Don't fire from the run/idle pose while the rifle is still being raised.
+			if(rifleNotRaised && weaponAnimAssoc->blendDelta > 0.0f) {
+				// Wait for a rising blend only; fading attacks must keep advancing to their end.
 				weaponAnimAssoc->SetCurrentTime(Max(0.0f, delayBetweenAnimAndFire - .001f));
 				return;
 			}
@@ -2805,7 +2814,7 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 	bool headShot = false;
 #ifdef MODERN_TPS_COMBAT
 	const float tpsHealthBefore = m_fHealth + m_fArmour;
-	const auto reportTpsDamage = [&] { ReportTpsPedDamage(this, damagedBy, method, tpsHealthBefore, headShot); };
+	const auto reportTpsDamage = [&] { ReportTpsPedDamage(this, damagedBy, method, tpsHealthBefore, headShot || pedPiece == PEDPIECE_HEAD); };
 #endif
 	bool willLinger = false;
 	int random;

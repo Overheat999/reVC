@@ -1455,9 +1455,8 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 	if(tps) {
 		if(padUsed->GetTarget() || padUsed->GetWeapon()) {
 			ApplyTpsAimPose(this, m_nPedState != PED_ATTACK && !padUsed->GetWeapon());
-		} else if(gTpsCombat.ownsAimPose && m_nPedState == PED_AIM_GUN) {
-			ClearPointGunAt();
-			gTpsCombat.ownsAimPose = false;
+		} else {
+			ReleaseTpsAim(this);
 		}
 		return;
 	}
@@ -1780,7 +1779,7 @@ CPlayerPed::ProcessControl(void)
 
 			if (playingAttack && padUsed && padUsed->GetWeapon() && GetWeapon()->m_nAmmoTotal > 0 && fireAnim->currentTime >= weaponInfo->m_fAnimLoopStart) {
 				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_MINIGUN_ATTACK, 0.0f);
-			} else if (playingAttack) {
+			} else {
 				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_MINIGUN_2, m_fGunSpinSpeed * (20.f / 9));
 			}
 		} else {

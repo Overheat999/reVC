@@ -61,6 +61,7 @@ static bool
 IsTpsGameplay()
 {
 	return !CTimer::GetIsPaused() && !CReplay::IsPlayingBack() && !CCutsceneMgr::IsRunning()
+		&& !CCutsceneMgr::IsCutsceneProcessing()
 		&& !FrontEndMenuManager.GetIsMenuActive() && !TheCamera.WorldViewerBeingUsed
 		&& TheCamera.WhoIsInControlOfTheCamera == CAMCONTROL_GAME && !TheCamera.m_WideScreenOn;
 }
@@ -113,12 +114,34 @@ ResetTpsCamera()
 }
 
 void
+ReleaseTpsAim(CPlayerPed *player)
+{
+	if(!gTpsCombat.ownsAimFlags && !gTpsCombat.ownsAimPose)
+		return;
+
+	if(player && !player->m_pPointGunAt && !player->m_bHasLockOnTarget
+		&& !player->m_pLookTarget && !player->m_pSeekTarget
+		&& player->m_fLookDirection == gTpsCombat.aimFlagsHeading) {
+		if(player->m_nPedState == PED_ATTACK)
+			return;
+		if(gTpsCombat.ownsAimPose && player->m_nPedState == PED_AIM_GUN) {
+			player->ClearPointGunAt();
+		} else if(gTpsCombat.ownsAimFlags) {
+			player->ClearLookFlag();
+			player->ClearAimFlag();
+		}
+	}
+
+	gTpsCombat.ownsAimPose = false;
+	gTpsCombat.ownsAimFlags = false;
+}
+
+void
 UpdateTpsPlayer(CPlayerPed *player, bool advanceTimers)
 {
 	if(!IsModernTpsActive(player)) {
-		if(player && gTpsCombat.ownsAimPose && !player->m_pPointGunAt && player->m_nPedState == PED_AIM_GUN)
-			player->ClearPointGunAt();
-		gTpsCombat = {};
+		ReleaseTpsAim(player);
+		gTpsCombat.hold = gTpsCombat.bloom = 0.0f;
 		ResetTpsCamera();
 		return;
 	}
@@ -145,12 +168,14 @@ TpsSpread(CPlayerPed *player)
 void
 TpsFireKick(CPlayerPed *player)
 {
-	const CTpsWeaponTuning &tuning = *GetTpsWeaponTuning(player->GetWeapon()->m_eWeaponType);
+	const CTpsWeaponTuning *tuning = player ? GetTpsWeaponTuning(player->GetWeapon()->m_eWeaponType) : nil;
+	if(!tuning || tuning->maxSpread == 0.0f)
+		return;
 	const float brace = 1.0f - .30f * gTpsCombat.aimBlend;
-	gTpsCombat.bloom = Min(tuning.maxSpread, gTpsCombat.bloom + tuning.bloom);
-	gTpsCombat.recoilPitch = Min(DEGTORAD(7.0f), gTpsCombat.recoilPitch + DEGTORAD(tuning.pitchKick * brace));
+	gTpsCombat.bloom = Min(tuning->maxSpread, gTpsCombat.bloom + tuning->bloom);
+	gTpsCombat.recoilPitch = Min(DEGTORAD(7.0f), gTpsCombat.recoilPitch + DEGTORAD(tuning->pitchKick * brace));
 	gTpsCombat.recoilYaw = Clamp(gTpsCombat.recoilYaw
-		+ DEGTORAD(CGeneral::GetRandomNumberInRange(-tuning.yawKick, tuning.yawKick) * brace), -DEGTORAD(3.0f), DEGTORAD(3.0f));
+		+ DEGTORAD(CGeneral::GetRandomNumberInRange(-tuning->yawKick, tuning->yawKick) * brace), -DEGTORAD(3.0f), DEGTORAD(3.0f));
 }
 
 bool
@@ -164,19 +189,27 @@ TpsViewWindow(float &x, float &y)
 	return true;
 }
 
+static RwMatrix *
+TpsRenderedCameraMatrix()
+{
+	RwFrame *frame = Scene.camera ? RwCameraGetFrame(Scene.camera) : nil;
+	return frame ? RwFrameGetLTM(frame) : nil;
+}
+
 static bool
-TpsAimDirection(CVector &direction)
+TpsAimDirection(RwMatrix *camera, CVector &direction)
 {
 	float x, y;
-	if(!TpsViewWindow(x, y))
+	if(!camera || !TpsViewWindow(x, y))
 		return false;
-	const CCam &cam = TheCamera.Cams[TheCamera.ActiveCam];
-	CVector right = CrossProduct(cam.Front, cam.Up);
+	const CVector front = *RwMatrixGetAt(camera);
+	const CVector up = *RwMatrixGetUp(camera);
+	CVector right = CrossProduct(front, up);
 	if(right.MagnitudeSqr() < .001f)
 		return false;
 	right.Normalise();
-	direction = cam.Front + right * ((TheCamera.m_f3rdPersonCHairMultX - .5f) * 2.0f * x)
-		+ cam.Up * ((.5f - TheCamera.m_f3rdPersonCHairMultY) * 2.0f * y);
+	direction = front + right * ((TheCamera.m_f3rdPersonCHairMultX - .5f) * 2.0f * x)
+		+ up * ((.5f - TheCamera.m_f3rdPersonCHairMultY) * 2.0f * y);
 	direction.Normalise();
 	return true;
 }
@@ -184,9 +217,10 @@ TpsAimDirection(CVector &direction)
 bool
 TpsAimRay(const CVector &muzzle, CVector &bridge, CVector &direction)
 {
-	if(!TpsAimDirection(direction))
+	RwMatrix *matrix = TpsRenderedCameraMatrix();
+	if(!TpsAimDirection(matrix, direction))
 		return false;
-	const CVector &camera = TheCamera.Cams[TheCamera.ActiveCam].Source;
+	const CVector camera = *RwMatrixGetPos(matrix);
 	bridge = camera + direction * DotProduct(muzzle - camera, direction);
 	return true;
 }
@@ -195,7 +229,7 @@ void
 GetTpsAimAngles(float &heading, float &pitch)
 {
 	CVector direction;
-	if(TpsAimDirection(direction)) {
+	if(TpsAimDirection(TpsRenderedCameraMatrix(), direction)) {
 		heading = direction.Heading();
 		pitch = -Asin(Clamp(direction.z, -1.0f, 1.0f));
 	} else {

@@ -289,6 +289,11 @@ DrawTpsHitMarker()
 	const float gap = SCREEN_SCALE_Y(5.0f);
 	const float reach = SCREEN_SCALE_Y(marker == TPS_HEADSHOT ? 13.0f : 10.0f);
 	const float thickness = Max(1.0f, SCREEN_SCALE_Y(marker == TPS_HEADSHOT ? 2.0f : 1.2f));
+	void *previousSrcBlend, *previousDestBlend;
+	RwRenderStateGet(rwRENDERSTATESRCBLEND, &previousSrcBlend);
+	RwRenderStateGet(rwRENDERSTATEDESTBLEND, &previousDestBlend);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
 	for(int sideX = -1; sideX <= 1; sideX += 2) {
 		for(int sideY = -1; sideY <= 1; sideY += 2) {
 			const float x1 = x + sideX * gap;
@@ -299,6 +304,8 @@ DrawTpsHitMarker()
 				x2 - thickness, y2, x2 + thickness, y2, color, color, color, color);
 		}
 	}
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, previousSrcBlend);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, previousDestBlend);
 }
 #endif
 

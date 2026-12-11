@@ -16,6 +16,7 @@
 #include "Pad.h"
 #include "PlayerInfo.h"
 #include "PlayerPed.h"
+#include "WeaponInfo.h"
 #endif
 
 RwInt32 ClumpOffset;
@@ -455,6 +456,7 @@ RpAnimBlendNodeUpdateKeyframes(AnimBlendFrameData *frames, AnimBlendFrameUpdateD
 struct TpsAnimFrameUpdate {
 	AnimBlendFrameUpdateData &animation;
 	void (*update)(AnimBlendFrameData *, void *);
+	int weaponAnimGroup;
 };
 
 static bool
@@ -484,7 +486,8 @@ UpdateTpsAnimFrame(AnimBlendFrameData *frame, void *arg)
 	if(IsTpsLocomotionBone(frame->nodeID)) {
 		for(CAnimBlendNode **node = data.animation.nodes; *node; ++node) {
 			CAnimBlendAssociation *assoc = (*node)->association;
-			if(!(*node)->sequence || !assoc->IsPartial() || assoc->animId < ANIM_WEAPON_FIRE || assoc->animId > ANIM_WEAPON_FIRE_3RD)
+			if(!(*node)->sequence || !assoc->IsPartial() || assoc->groupId != data.weaponAnimGroup
+				|| assoc->animId < ANIM_WEAPON_FIRE || assoc->animId > ANIM_WEAPON_FIRE_3RD)
 				continue;
 
 			// Keep the weapon's root and pelvis orientation. Only let walk/run drive the legs.
@@ -549,7 +552,8 @@ RpAnimBlendClumpUpdateAnimations(RpClump *clump, float timeDelta, bool doRender)
 		if(player && player->m_rwObject && player->GetClump() == clump && IsClumpSkinned(clump)
 			&& !player->bIsDucking && IsInTpsCombatStrafe(player) && !IsTpsHeavyFireStance(player)
 			&& (pad->GetPedWalkLeftRight() || pad->GetPedWalkUpDown())) {
-			TpsAnimFrameUpdate tpsUpdate = {updateData, update};
+			const CWeaponInfo *weapon = CWeaponInfo::GetWeaponInfo(player->GetWeapon()->m_eWeaponType);
+			TpsAnimFrameUpdate tpsUpdate = {updateData, update, weapon->m_AnimToPlay};
 			clumpData->ForAllFrames(UpdateTpsAnimFrame, &tpsUpdate);
 			return;
 		}
@@ -574,7 +578,7 @@ RpAnimBlendClumpUpdateAnimations(RpClump *clump, float timeDelta, bool doRender)
 			updateFrames(FrameUpdateCallBackNonSkinned);
 		clumpData->frames[0].flag &= ~AnimBlendFrameData::UPDATE_KEYFRAMES;
 	}else{
-		updateFrames(FrameUpdateCallBackOffscreen);
+		clumpData->ForAllFrames(FrameUpdateCallBackOffscreen, &updateData);
 		clumpData->frames[0].flag |= AnimBlendFrameData::UPDATE_KEYFRAMES;
 	}
 
