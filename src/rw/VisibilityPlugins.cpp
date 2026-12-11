@@ -422,6 +422,18 @@ CVisibilityPlugins::RenderFadingAtomic(RpAtomic *atomic, float camdist)
 
 
 
+static bool
+IsVehicleHiLodInRange(RpAtomic *atomic)
+{
+	if(CVisibilityPlugins::GetAtomicId(atomic) & ATOMIC_FLAG_NO_LOD_CULL)
+		return true;
+#ifdef AIR_UNIT_MANAGER
+	if(IsLongRangeAirClumpCached(RpAtomicGetClump(atomic)))
+		return DistToCameraSq < SQR(AIR_UNIT_HI_DETAIL_DIST);
+#endif
+	return DistToCameraSq < CVisibilityPlugins::ms_vehicleLod0Dist;
+}
+
 RpAtomic*
 CVisibilityPlugins::RenderVehicleHiDetailCB(RpAtomic *atomic)
 {
@@ -429,13 +441,8 @@ CVisibilityPlugins::RenderVehicleHiDetailCB(RpAtomic *atomic)
 	float dot;
 	uint32 flags;
 
-	clumpframe = RpClumpGetFrame(RpAtomicGetClump(atomic));
-#ifdef AIR_UNIT_MANAGER
-	float lod0DistSq = IsLongRangeAirClumpCached(RpAtomicGetClump(atomic)) ? SQR(AIR_UNIT_HI_DETAIL_DIST) : ms_vehicleLod0Dist;
-	if(DistToCameraSq < lod0DistSq){
-#else
-	if(DistToCameraSq < ms_vehicleLod0Dist){
-#endif
+	if(IsVehicleHiLodInRange(atomic)){
+		clumpframe = RpClumpGetFrame(RpAtomicGetClump(atomic));
 		flags = GetAtomicId(atomic);
 		if(DistToCameraSq > ms_cullCompsDist && (flags & ATOMIC_FLAG_NOCULL) == 0 && PitchToCamera < 0.2f){
 			dot = GetDotProductWithCameraVector(RwFrameGetLTM(RpAtomicGetFrame(atomic)),
@@ -455,13 +462,8 @@ CVisibilityPlugins::RenderVehicleHiDetailAlphaCB(RpAtomic *atomic)
 	float dot;
 	uint32 flags;
 
-	clumpframe = RpClumpGetFrame(RpAtomicGetClump(atomic));
-#ifdef AIR_UNIT_MANAGER
-	float lod0DistSq = IsLongRangeAirClumpCached(RpAtomicGetClump(atomic)) ? SQR(AIR_UNIT_HI_DETAIL_DIST) : ms_vehicleLod0Dist;
-	if(DistToCameraSq < lod0DistSq){
-#else
-	if(DistToCameraSq < ms_vehicleLod0Dist){
-#endif
+	if(IsVehicleHiLodInRange(atomic)){
+		clumpframe = RpClumpGetFrame(RpAtomicGetClump(atomic));
 		flags = GetAtomicId(atomic);
 		dot = GetDotProductWithCameraVector(RwFrameGetLTM(RpAtomicGetFrame(atomic)),
 			RwFrameGetLTM(clumpframe), flags);
@@ -527,12 +529,7 @@ CVisibilityPlugins::RenderVehicleHiDetailAlphaCB_BigVehicle(RpAtomic *atomic)
 RpAtomic*
 CVisibilityPlugins::RenderVehicleHiDetailCB_Boat(RpAtomic *atomic)
 {
-#ifdef AIR_UNIT_MANAGER
-	float lod0DistSq = IsLongRangeAirClumpCached(RpAtomicGetClump(atomic)) ? SQR(AIR_UNIT_HI_DETAIL_DIST) : ms_vehicleLod0Dist;
-	if(DistToCameraSq < lod0DistSq)
-#else
-	if(DistToCameraSq < ms_vehicleLod0Dist)
-#endif
+	if(IsVehicleHiLodInRange(atomic))
 		RENDERCALLBACK(atomic);
 	return atomic;
 }
@@ -540,12 +537,7 @@ CVisibilityPlugins::RenderVehicleHiDetailCB_Boat(RpAtomic *atomic)
 RpAtomic*
 CVisibilityPlugins::RenderVehicleHiDetailAlphaCB_Boat(RpAtomic *atomic)
 {
-#ifdef AIR_UNIT_MANAGER
-	float lod0DistSq = IsLongRangeAirClumpCached(RpAtomicGetClump(atomic)) ? SQR(AIR_UNIT_HI_DETAIL_DIST) : ms_vehicleLod0Dist;
-	if(DistToCameraSq < lod0DistSq){
-#else
-	if(DistToCameraSq < ms_vehicleLod0Dist){
-#endif
+	if(IsVehicleHiLodInRange(atomic)){
 		if(GetAtomicId(atomic) & ATOMIC_FLAG_DRAWLAST){
 			if(!InsertAtomicIntoBoatSortedList(atomic, DistToCameraSq))
 				RENDERCALLBACK(atomic);

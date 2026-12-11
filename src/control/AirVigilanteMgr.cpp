@@ -101,6 +101,11 @@ unsigned waveRoutes;
 int waveTravelMs;
 bool placementLocked;
 bool repairPending;
+struct HudBanner {
+	Message *message;
+	uint32 startedAt;
+	uint32 duration;
+} banner;
 struct TargetBlip {
 	int32 id = -1;
 	int32 vehicleRef = -1;
@@ -304,7 +309,8 @@ void PrepareWave()
 	waveRoutes = 0;
 	waveTravelMs = 0;
 	placementLocked = false;
-	PlaceCorridors();
+	if(!PlaceCorridors())
+		return;
 	CMessages::AddBigMessageWithNumber(level.Get(), 1800, 4, waveLevel, -1, -1, -1, -1, -1);
 }
 
@@ -335,7 +341,7 @@ void ResolveResult(CPlayerInfo &player)
 		CStats::HighestLevelVigilanteMission = Max(CStats::HighestLevelVigilanteMission, waveLevel);
 		CMessages::AddBigMessageWithNumber(cleared.Get(), 2200, 4, reward, -1, -1, -1, -1, -1);
 		if(firstL12)
-			CMessages::AddBigMessage(milestone.Get(), 3900, 2);
+			banner = {&milestone, CTimer::GetTimeInMilliseconds(), 3900};
 		const bool mandatory = waveLevel == 1 || waveLevel == 3 || waveLevel == 6 || waveLevel == 9 || waveLevel == 12;
 		if(mandatory || CGeneral::GetRandomTrueFalse())
 			AirVigRadio::Queue(waveLevel == 12 ? AirVig::RadioPool::ClearL12 : AirVig::RadioPool::Clear, mandatory);
@@ -480,6 +486,7 @@ void CAirVigilanteMgr::Shutdown()
 {
 	ReleaseWave();
 	AirVigRadio::Reset();
+	banner = {};
 	if(const uint32 offset = MissionFlagOffsetForSave())
 		WriteMissionFlag(offset, 0);
 	ownedMissionOffset = 0;
@@ -531,7 +538,7 @@ void CAirVigilanteMgr::Update()
 			WriteMissionFlag(offset, 1);
 			ownedMissionOffset = offset;
 		}
-		CMessages::AddBigMessage(title.Get(), 2600, 2);
+		banner = {&title, CTimer::GetTimeInMilliseconds(), 1500};
 		PrepareWave();
 	}else if(!playerOK){
 		run.Finish(AirVig::End::PlayerLost);
@@ -613,6 +620,18 @@ bool CAirVigilanteMgr::GetHudTimer(int &seconds, int &remaining, int &levelNumbe
 	remaining = run.Remaining();
 	levelNumber = waveLevel;
 	return true;
+}
+
+wchar *CAirVigilanteMgr::GetHudBanner(uint8 &alpha)
+{
+	if(!banner.message || !run.IsRunning())
+		return nil;
+	const uint32 elapsed = CTimer::GetTimeInMilliseconds() - banner.startedAt;
+	if(elapsed >= banner.duration)
+		return nil;
+	constexpr uint32 fadeMs = 250;
+	alpha = static_cast<uint8>(Min(banner.duration - elapsed, fadeMs) * 255 / fadeMs);
+	return banner.message->Get();
 }
 
 wchar *CAirVigilanteMgr::TargetsLabel()

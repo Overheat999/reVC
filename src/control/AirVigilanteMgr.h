@@ -18,6 +18,7 @@ public:
 	static void Report(AirVig::Key key, AirVig::Signal signal);
 	static bool RefreshEntry(AirVig::Key key, AirVig::Entry &entry);
 	static bool GetHudTimer(int &seconds, int &remaining, int &level);
+	static wchar *GetHudBanner(uint8 &alpha);
 	static wchar *TargetsLabel();
 	static bool BlockSave();
 	static uint32 MissionFlagOffsetForSave();

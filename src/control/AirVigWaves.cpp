@@ -31,8 +31,8 @@ Unit Jet(M model, G grade, int lead = -1)
 
 Unit Flagship(M model, unsigned routes)
 {
-	return model == M::Su25 ? Lead(model, routes, 305, 1400, 0.55f)
-		: Lead(model, routes, 305, 1800, 0.28f);
+	return model == M::Su25 ? Lead(model, routes, 305, 1500, 0.38f)
+		: Lead(model, routes, 305, 1350, 0.45f);
 }
 
 Wave Make(int seconds, P dispatch, std::initializer_list<Unit> units, char variant = 0)

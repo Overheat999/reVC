@@ -2387,9 +2387,18 @@ static bool IsWithinFcsDetection(float distanceSquared, float detectRange)
 	return distanceSquared >= 1.0f && distanceSquared <= SQR(detectRange);
 }
 
-static bool CanSelectFcsContact(bool mission, bool hostile, bool vigilanteActive, bool airborne)
+static bool IsFcsAirborne(const CVehicle *fighter)
 {
-	return (!mission || airborne) && (!vigilanteActive || hostile);
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	return CVehicle::IsAirborneAceCombatVehicle(fighter);
+#else
+	return fighter != nil;
+#endif
+}
+
+static bool CanSelectFcsContact(bool hostile, bool vigilanteActive)
+{
+	return !vigilanteActive || hostile;
 }
 
 static float
@@ -2435,7 +2444,7 @@ void
 CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded, bool switchTarget)
 {
 	if(!pFighter || !IsVehiclePointerValid(pFighter) ||
-	   !IsFighterFcsCapable(pFighter) || pFighter->GetStatus() != STATUS_PLAYER){
+	   !IsFighterFcsCapable(pFighter) || pFighter->GetStatus() != STATUS_PLAYER || !IsFcsAirborne(pFighter)){
 		ResetFCS();
 		return;
 	}
@@ -2460,10 +2469,8 @@ CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded, bool switch
 	GetFighterFcsEnvelope(pFighter, fDetectRange, fLockMaxRange, fLockConeDeg, fHoldConeDeg);
 
 	bool vigilanteActive = false;
-	bool airborne = true;
 #ifdef AIR_VIGILANTE_MISSION
 	vigilanteActive = CAirVigilanteMgr::IsActive();
-	airborne = CVehicle::IsAirborneAceCombatVehicle(pFighter);
 #endif
 	struct Candidate {
 		CVehicle *vehicle;
@@ -2481,11 +2488,12 @@ CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded, bool switch
 			continue;
 		const CVector offset = vehicle->GetPosition() - fighterPos;
 		const float distanceSquared = offset.MagnitudeSqr();
-		const bool mission = IsFcsMissionTarget(vehicle);
-		const bool hostile = mission || IsFcsHostile(vehicle);
-		const bool selectable = CanSelectFcsContact(mission, hostile, vigilanteActive, airborne);
-		if(vehicle == pCurrent && !selectable)
+		const bool hostile = IsFcsMissionTarget(vehicle) || IsFcsHostile(vehicle);
+		const bool selectable = CanSelectFcsContact(hostile, vigilanteActive);
+		if(vehicle == pCurrent && !selectable){
 			ClearFcsTargetState(s_fcs);
+			pCurrent = nil;
+		}
 		if(!selectable || !IsWithinFcsDetection(distanceSquared, fDetectRange))
 			continue;
 		const float dot = Clamp(DotProduct(fighterFwd, offset) / Sqrt(distanceSquared), -1.0f, 1.0f);
@@ -2684,16 +2692,10 @@ CFighterMissiles::GetFCSHudInfo(CVehicle *pFighter, eFighterLockState *pOutState
 {
 	if(missionTarget)
 		*missionTarget = false;
-	if(!pFighter || s_fcs.m_pOwnerVeh != pFighter || s_fcs.m_eState == FIGHTER_LOCK_NONE)
+	if(!pFighter || s_fcs.m_pOwnerVeh != pFighter || s_fcs.m_eState == FIGHTER_LOCK_NONE || !IsFcsAirborne(pFighter))
 		return false;
 	if(CTimer::GetFrameCounter() - s_fcs.m_nLastUpdateFrame > 2 || !IsValidAirTarget(s_fcs.m_pTarget))
 		return false;
-	const bool mission = IsFcsMissionTarget(s_fcs.m_pTarget);
-#ifdef AIR_VIGILANTE_MISSION
-	if(mission && !CVehicle::IsAirborneAceCombatVehicle(pFighter))
-		return false;
-#endif
-
 	CVector livePos = s_fcs.m_pTarget->GetPosition();
 	const float distanceSquared = (livePos - pFighter->GetPosition()).MagnitudeSqr();
 	if(!IsWithinFcsDetection(distanceSquared, GetFcsDetectRange(pFighter)))
@@ -2707,7 +2709,7 @@ CFighterMissiles::GetFCSHudInfo(CVehicle *pFighter, eFighterLockState *pOutState
 	if(pOutProgress)
 		*pOutProgress = s_fcs.m_fLockProgress;
 	if(missionTarget)
-		*missionTarget = mission;
+		*missionTarget = IsFcsMissionTarget(s_fcs.m_pTarget);
 	if(pOutTag){
 		int16 targetMi = s_fcs.m_pTarget->GetModelIndex();
 		if(targetMi == MI_AIRTRAIN)
@@ -2740,16 +2742,14 @@ int32
 CFighterMissiles::GetSecondaryRadarTargets(CVehicle *pFighter, CFcsHudContact *out, int32 maxOut)
 {
 	if(!pFighter || !out || maxOut <= 0 || s_fcs.m_pOwnerVeh != pFighter ||
-	   CTimer::GetFrameCounter() - s_fcs.m_nLastUpdateFrame > 2)
+	   CTimer::GetFrameCounter() - s_fcs.m_nLastUpdateFrame > 2 || !IsFcsAirborne(pFighter))
 		return 0;
 
 	const float detectRange = GetFcsDetectRange(pFighter);
 	const CVector fighterPos = pFighter->GetPosition();
 	bool vigilanteActive = false;
-	bool airborne = true;
 #ifdef AIR_VIGILANTE_MISSION
 	vigilanteActive = CAirVigilanteMgr::IsActive();
-	airborne = CVehicle::IsAirborneAceCombatVehicle(pFighter);
 #endif
 	int32 count = 0;
 	const auto addContact = [&](CVehicle *vehicle, bool next) {
@@ -2757,7 +2757,7 @@ CFighterMissiles::GetSecondaryRadarTargets(CVehicle *pFighter, CFcsHudContact *o
 		   !IsValidAirTarget(vehicle))
 			return;
 		const bool mission = IsFcsMissionTarget(vehicle);
-		if((mission && !airborne) || (vigilanteActive && !mission && !IsFcsHostile(vehicle)) ||
+		if((vigilanteActive && !mission && !IsFcsHostile(vehicle)) ||
 		   !IsWithinFcsDetection((vehicle->GetPosition() - fighterPos).MagnitudeSqr(), detectRange))
 			return;
 		out[count++] = {vehicle->GetPosition(), mission, next};
@@ -2785,7 +2785,7 @@ CFighterMissiles::GetSecondaryRadarTargets(CVehicle *pFighter, CFcsHudContact *o
 int32
 CFighterMissiles::GetAirRadarContacts(CVehicle *pFighter, CAirRadarContact *pOutContacts, int32 maxOut, float maxRange)
 {
-	if(!pFighter || !pOutContacts || maxOut <= 0)
+	if(!pFighter || !pOutContacts || maxOut <= 0 || !IsFcsAirborne(pFighter))
 		return 0;
 
 	int32 count = 0;
@@ -2860,7 +2860,7 @@ CFighterMissiles::IsTargetThreatenedByPlayer(const CVehicle *pTargetVeh)
 		return false;
 	CVehicle *pPlayerVeh = FindPlayerVehicle();
 	CPed *pPlayerPed = FindPlayerPed();
-	if(pPlayerVeh && s_fcs.m_pOwnerVeh == pPlayerVeh &&
+	if(pPlayerVeh && s_fcs.m_pOwnerVeh == pPlayerVeh && IsFcsAirborne(pPlayerVeh) &&
 	   CTimer::GetFrameCounter() <= s_fcs.m_nLastUpdateFrame + 2 &&
 	   s_fcs.m_pTarget == pTargetVeh && s_fcs.m_eState >= FIGHTER_LOCK_ACQUIRING)
 		return true;

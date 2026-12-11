@@ -117,9 +117,7 @@ void Update(bool eligiblePilot)
 	const Clip &clip = clips[i];
 	if(!TryPlay(Owner::Vigilante, clip.file, clip.duration))
 		return;
-	char text[192];
-	snprintf(text, sizeof(text), "~b~[VICE RADAR]~w~ %s", clip.caption);
-	AsciiToUnicode(text, subtitle);
+	AsciiToUnicode(clip.caption, subtitle);
 	lastClip = i;
 }
 
@@ -133,6 +131,10 @@ wchar *GetSubtitle()
 void Reset()
 {
 	Stop(Owner::Vigilante);
+	if(subtitleOwner == Owner::None){
+		startedAt = 0;
+		duration = 0;
+	}
 	subtitle[0] = 0;
 	lastClip = -1;
 	pending = {};

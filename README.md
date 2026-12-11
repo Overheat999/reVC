@@ -7,6 +7,7 @@ This fork (`Overheat999/reVC`, based on [mrxenginner/reVC](https://github.com/mr
 - **Playable Aircraft Roster**: **F-16C Fighting Falcon** (`MI_FIGHTER = 248`), **F/A-18C Hornet** (`MI_F18 = 249`), **Su-27 Flanker** (`MI_SU27 = 4801`), **MiG-29 Fulcrum** (`MI_MIG29 = 4802`), **Shamal Business Jet** (`MI_SHAMAL = 4803`), **Su-25 Frogfoot** (`MI_SU25 = 4804`), **F-5F Tiger II** (`MI_F5F = 4805`), **F-15E Strike Eagle** (`MI_F15E = 4806`), **Cessna 152 (Dodo)** (`MI_DODO = 4800`), and **Skimmer** (`MI_SKIMMER`), all tuned under a unified `CAircraftSpec` 6-DOF aerodynamics framework.
 - **Avionics, Weapons & Armor Overhaul**: Independent left/right pylon lock-on missiles (`275 m/s` player, `300 m/s` BVR on F-15E, difficulty-scaled AI), target cycling radar (dynamically expanding scope range up to `fDetectRange`), **M61A1 20mm Vulcan**, **GSh-30-1 30mm**, & **GSh-30-2 twin-30mm** boresight autocannons, **`6`-station unguided wing rocket pods with ballistic CCIP pipper (`bHasRockets`)**, **RWR** threat lock/missile warning tones & voice alerts, airborne-only **IR countermeasure flares**, load-factor-calibrated **wingtip vortices**, sea-skimming spray, custom per-aircraft silhouette ground shadows (`shad_fighter`, `shad_dodo`, `shad_su27`, `shad_mig29`, `shad_f5f`, `shad_f15e`), multi-pass volumetric aerial explosions, and **Rhino MBT composite armor (`MI_RHINO`)** with caliber & top-attack penetration tiers.
 - **6-Star Air Intercept AI & Guard 121.5 Radio**: Dual F/A-18 scramble flights with 3-tier energy-conserving combat speeds (`NORMAL` / `HARD` / `ACE`), wingman high-cover separation, IR flares, RWR lock warnings, and randomized Navy emergency radio callouts with native bottom subtitles.
+- **Air Vigilante**: A keyboard-started air patrol with 12 campaign waves, endless play after L12, escort formations across 10 corridors, and dedicated `[VICE RADAR]` radio calls.
 - **Escobar Hangar Safehouse & Aircraft Selector**: Purchasable `$100,000` airport hangar safehouse featuring a persistent vanilla-style mission selector circle, tilted Vice City trapezoid menu UI (`F-16C` through `F-15E` fixed-wing fleet plus all playable helicopters `AH-64D`, `ARMED HELI`, `SCOUT HELI`, `CIVIL HELI`, `POLICE`, `NEWS HELI`), fixed hangar showcase camera, instant bay spawning, and future mission-unlock APIs.
 - **Combat Helicopter Overhaul (`COMBAT_HELI_OVERHAUL`)**: Data-driven [`heli.cfg`](gamefiles/data/heli.cfg) rotorcraft specs (`MI_HUNTER`, `MI_SEASPAR`, Maverick/Sparrow/Police/News/RC variants), per-heli yaw sensitivity/ramping/braking & descent calibration (incl. independent `RCRAIDER` vs `RCGOBLIN` tuning and free-roam RC Debug Menu control), locked pitch-stabilized chase camera, SAS tilt authorities, priority auto-tracking 30mm M230 chain gun / M4 MG, 20-round alternating Hydra rockets with `420 m` CCIP pipper, OpenAL M230 audio, and tactical rotorcraft HUD.
 - **Expanded World, Ocean Shader & Extended Render Distance**: `20 km` airspace (`5,000 m` ceiling, `25 km` unified `6.0 m` open sea, aircraft bypass on the vanilla `±1950 m` world-edge turnback), D3D9 `ACE_OCEAN_SHADER` (`vs_3_0`/`ps_3_0` multi-scale ocean wave normals, Schlick Fresnel sky reflection, and dual-scale sun glint with Debug Menu toggle), `512–1,536 MB` streaming budget, extended-distance ped/gang/traffic density & behind-camera recycling calibration, procedural distant road traffic, dedicated versioned save format (`reVCAcesf`), and batched Simplified Chinese GDI glyph atlas rendering.
@@ -39,8 +40,9 @@ Original reversed GTA: Vice City engine ([mrxenginner/reVC](https://github.com/m
 ### Weapons, Avionics & VFX (`FIGHTER_MISSILES` / `ACE_COMBAT_MISSILE_FCS` / `ACE_COMBAT_FLIGHT_HUD`)
 - **Independent Wing-Pylon Missiles**: Alternating pylon launches (`Space`), `24`-missile pool, independent `4 s` per-pylon reload, maintained FCS lock across firing when the spare pylon is ready, pre-launch vs in-flight G/LOS break-lock envelopes, `5.5 m` proximity fuse, and AI/friendly target isolation.
 - **Radar & Target Cycling**:
-  - Tracks & locks scheduled airliners (`MI_AIRTRAIN` → `AIR`, `5,000.0` HP against autocannon fire), banner biplanes (`MI_DEADDODO` → `DOD`), managed `CAirUnitMgr` units (`SKM`, `F18`), helicopters (`HEL`, excluding RC models `MI_RCBARON`/`MI_RCRAIDER`/`MI_RCGOBLIN`), and `Tab` / Gamepad `R3` target cycling within detection range.
-  - **Tactical scope**: once a missile or RWR fighter is airborne, the corner minimap switches to a heading-up green scope (`Max(2,500 m, fDetectRange)`, hiding the lock cone on unarmed/non-missile aircraft; range rings, lock cone, sweep, hostile/neutral height blips, FCS box, incoming-missile crosses, airport return dot). Street-shop, character, and mission-contact blips are left off that scope. Taxi, landing, the pause map, and aircraft without missiles or RWR keep the Vice City map.
+  - `Tab` / gamepad `R3` selects the contact marked `NEXT`, prioritizing the aircraft nose direction. The selected contact stays in focus when it loses missile lock. In free flight, civilian traffic can be selected manually but is never auto-selected.
+  - Detection, focus, and missile lock are separate. Focus shows the aircraft type and distance; the HUD and radar focus outline use green for tracking, yellow for acquiring, and red for locked. Search and lock are disabled on the ground. Missile hits show `HIT` or `DESTROYED` based on immediate damage, not a later fire or crash.
+  - **Tactical scope**: once a missile or RWR aircraft is airborne, the corner minimap switches to a heading-up air scope with hostile/neutral contact and altitude cues, incoming missiles, and an airport return marker. Its display scale does not extend weapon detection or lock range. Street blips are suppressed on the air scope; taxi, landing, and the pause map keep the Vice City map.
 - **20mm / 30mm Boresight Autocannons**: Per-airframe cannon tuning in `aircraft.cfg` — **M61A1 20mm Vulcan** (`30 ms`, `135.0` dmg; `300 m`, `500` rds on F-16C / F/A-18C; `320 m`, `510` rds on F-15E), **GSh-30-1 30mm** (`45 ms`, `330 m`, `215.0` dmg, `240` / `180` rds on Su-27 / MiG-29), and **GSh-30-2 twin-30mm** (`28 ms`, `420 m`, `210.0` dmg, `250` rds on Su-25) across an **`8`-slot per-aircraft gun state pool** (`MAX_FIGHTER_GUN_SLOTS = 8`), tracer ribbons (`CFighterVulcanTracers`), air/ground/open-sea impacts, `C` / `MXB2` manual reload support, and OpenAL loop/tail audio ([`jet_vulcan_loop.wav`](gamefiles/audio/jet_vulcan_loop.wav), [`jet_vulcan_end.wav`](gamefiles/audio/jet_vulcan_end.wav), [`su25_gsh302_loop.wav`](gamefiles/audio/su25_gsh302_loop.wav), [`su25_gsh302_end.wav`](gamefiles/audio/su25_gsh302_end.wav)).
 - **Fixed-Wing Unguided Rockets (`bHasRockets`)**: Shared ballistic raycast & unguided pod launcher (`ProcessUnguidedRocketPodStep`, `ComputeAircraftRocketCCIP`) supporting either symmetric dual pods or up to `6` explicit pod muzzle coordinates (`nRocketStations` / `fRocketStation0..5*`), rendering `RKT` ammo/reload bars and a `460 m` CCIP impact pipper on the fixed-wing HUD (`Hud.cpp`).
 - **Composite Rhino Tank Armor (`MI_RHINO`)**: Replaces Rhino's vanilla `bBulletProof`/`bExplosionProof` invincibility (`Automobile.cpp`) with `ComputeRhinoArmorDamage` (`Vehicle.cpp`): immune to small arms/rifles/shotguns/melee, `0.06x` chip damage vs Minigun & `20mm` rotary cannons, directional/top-attack `30mm` AP penetration (`0.16x` front glacis, `0.28x` side hull, `0.44x` rear deck, `0.48x` roof or steep `> ~20°` top-attack dive), `0.28x` AT blast attenuation (`~3–4` direct rockets/RPG/AT hits to burn/destroy), and crew bailout suppression until burning (`< 250.0` HP) — while preserving explicit mission script proofs.
@@ -51,6 +53,13 @@ Original reversed GTA: Vice City engine ([mrxenginner/reVC](https://github.com/m
   - Dedicated `128×128` aircraft ground silhouette shadows (`shad_fighter`, `shad_dodo`, `shad_su27`, `shad_mig29`, `shad_f5f`, `shad_f15e` in [`gamefiles/models/particle.txd`](gamefiles/models/particle.txd)) plus hierarchy-aware wheel/landing-gear checks.
   - Two-pass 5-layer volumetric explosions (`1.0x` missiles, `2.35x` aircraft excluding RC models, `3.25x` airliners/`HELI2`) with velocity inheritance, owner-keyed chain coalescing, and full instant-replay (`F1`–`F3`) suspension.
 - **Ace Combat HUD**: Dynamic boresight reticle, `SPD` / `ALT`, pylon `MSL` bars (or `RKT` rocket pod bar + `460 m` CCIP pipper when `bHasRockets = 1`), `GUN` counter/reload bar, `FLR` status, RWR threat diamonds, primary lock box + off-screen indicator, and up to 16 secondary green radar boxes.
+
+### Air Vigilante (`AIR_VIGILANTE_MISSION`)
+
+- **Start or cancel:** Press `Caps Lock` or numpad `+` while piloting an F-16C, F/A-18C, Su-27, MiG-29, or F-15E. You can start on the runway, but the fire-control search comes online only after takeoff. Gamepad `R3` only switches targets; it does not start or cancel the mission.
+- **Progression:** Clear L1–L12 in sequence, then continue through three endless wave templates. All enemies in a wave must be eliminated: if the lead is shot down first, the remaining escorts break formation and keep fighting. Same-wave aircraft are protected from one another's explosions. Clearing a wave repairs the player's aircraft and extinguishes fires without replenishing ammunition. If you leave the aircraft, you have 60 seconds to return to an eligible fighter.
+- **Routes and display:** Eight open corridors and two closed circuits use the bundled [`route_*.dat` files](gamefiles/data/paths/). Distant open-route spawns can add up to 45 seconds of travel time. Beyond detection, mission targets appear only at the edge of the airborne scope. Detected, unselected mission aircraft have a normal green box with a red `TGT` label; type and distance appear only with focus. The opening banner fades after 1.5 seconds. The 16 `[VICE RADAR]` calls use a blue station label and white captions that remain available without the WAV files.
+- **Scripts, saves, and replay:** The patrol is mutually exclusive with other SCM missions and supports both `main.scm` and `freeroam_miami.scm`. Saving is blocked mid-run. The `ACEE` v2 extension stores completion flags, highest cleared wave, and total kills, not the active patrol; it still reads both legacy v1 layouts. Instant replay pauses mission progression and rebinds live target markers on exit.
 
 ### Combat Helicopters, Avionics & Camera (`COMBAT_HELI_OVERHAUL`)
 - **Data-Driven `heli.cfg` + Hot Reload (`MODELINFOSIZE` `O(1)` Lookup)**: Configured in [`gamefiles/data/heli.cfg`](gamefiles/data/heli.cfg) with template inheritance (`MAVERICK`, `POLMAV`, `VCNMAV`, `SPARROW`, `SEASPAR`, `HUNTER`, `RCGOBLIN`, `RCRAIDER`) and hot-reloadable via Debug Menu → **Debug** → **Reload Aircraft Specs**. Tracks `8` concurrent gunship slots (`MAX_HELI_RUNTIME_SLOTS = 8`) with `GTA_REPLAY` entity-ref preservation and per-airframe explosion resistance (`0.35x` on Hunter, `0.85x` on utility helicopters).
@@ -87,10 +96,11 @@ Original reversed GTA: Vice City engine ([mrxenginner/reVC](https://github.com/m
 
 ## Landing gear: AI hide and why a shared retract does not fit
 
-`HideAiF18LandingGear` (`src/control/AirUnitMgr.cpp`) is the only gear hide in the game. It runs for wanted fighters (those slots are `MI_F18`) and for event fighters, at spawn, again if streaming replaces the clump, and again when an instant replay rebinds the aircraft. It clears the render flag on two kinds of atomics:
+[`HideAiAircraftLandingGear`](src/control/AirUnitMgr.cpp) applies to managed F-16C, F/A-18C, Su-27, MiG-29, Shamal, Su-25, F-5F, and F-15E aircraft, including after streaming and instant-replay rebinds. It clears the render flag on these atomics:
 
 - anything under the six car wheel nodes `wheel_rf`, `wheel_rm`, `wheel_rb`, `wheel_lf`, `wheel_lm`, `wheel_lb`;
 - any atomic whose frame, or a parent up to three levels up, has `wheel`, `gear`, `strut`, `tyre`, or `tire` in the name. Names that also contain `chassis`, `body`, `wing`, `tail`, `windscreen`, or `pylon` are skipped.
+- the Shamal nose-gear component under `misc_a`.
 
 The player aircraft is not touched. On the current `f18.dff` the function matches nothing. There are no `wheel_*` frames, so the car loader also does not bolt on a generic wheel. The wheels and struts are inside `body`, whose lowest point is about `z = -2.14 m`, in line with the three collision spheres that actually hold the jet up (`vehicles.col`, bottoms near `-2.15 m`). The separate `bump_front`, `bump_rear`, `bonnet`, and `boot` atomics sit higher, near `z = -1.09 m`, out on the wings. Hiding them would not hide the wheels.
 
@@ -105,7 +115,7 @@ A fade that uses the same name test therefore misses every jet in the roster:
 
 Ground contact is also not the four wheel suspension rays that a `numLines = 0` retract would remove. `fighter`, `f18`, `su27`, and `mig29` in `vehicles.col` all have `numLines = 0`. They sit on spheres: three for the F-16 and the F/A-18, six for the Su-27 and the MiG-29 (two stacked on each leg). Clearing `numLines` leaves those spheres in place, so the jet still rolls on them after the meshes disappear. On the F-16 the three spheres are about `2–3 m` forward of the drawn wheels (`nose` sphere at `y = 2.2`, drawn nose wheel near `y = -0.7`; main spheres at `y = -3.5`, drawn mains near `y = -5.8`).
 
-Dodo and Skimmer stay fixed-gear. This section records the model and collision limits; it does not add a retract.
+Dodo and Skimmer stay fixed-gear. The gear visibility code does not add a physical retract. Separately, fixed-wing clumps without a `_vlo` model keep their high-detail parts through the LOD transition without bypassing whole-aircraft visibility culling. Models with a low-detail mesh, such as Shamal and Skimmer, keep their normal transition.
 
 ---
 
@@ -115,6 +125,7 @@ Dodo and Skimmer stay fixed-gear. This section records the model and collision l
   - **Throttle / Airbrake**: `W` / `S` (or default vehicle accelerate/brake)
   - **Roll / Pitch / Rudder Yaw**: Steering Left/Right + Pitch Up/Down (`Up`/`Down` arrows, numpad pitch keys, or Gamepad `LB`/`RB` yaw)
   - **Cycle Radar Target**: `Tab` or Gamepad `R3`
+  - **Toggle Air Vigilante**: `Caps Lock` or numpad `+` in an eligible fighter
   - **Tactical minimap**: automatic while airborne in a missile or RWR fighter; the pause map stays the street map
   - **Fire Missile / Rocket Salvo / Autocannon**: `Space` or Gamepad `RT` (`MSL` / `bHasRockets` pods; mutually exclusive per airframe) / **Left Mouse Button** or Gamepad `B` (`GUN`)
   - **Manual Tactical Reload**: `C` or Mouse Side Button (`MXB2`) (reloads non-full cannons & rocket pods)
@@ -143,7 +154,7 @@ You **must** own a legal copy of [GTA: Vice City](https://store.steampowered.com
      ```
    - Open [`build/reVC.sln`](build/reVC.sln) in Visual Studio / MSBuild and build **`Release | win-amd64-librw_d3d9-oal`** (`bin/win-amd64-librw_d3d9-oal/Release/reVC.exe`).
 2. **Deploy Runtime Assets**:
-   - Run the built-in deployment script to inject all 10 fixed-wing `.dff`/`.txd` models from [`gamefiles/gta3_models/`](gamefiles/gta3_models/) into your `models/gta3.img` + `models/gta3.dir` and sync companion runtime files (`data/default.ide`, `handling.cfg`, `carcols.dat`, `aircraft.cfg`, `heli.cfg`, `models/coll/vehicles.col`, `models/particle.txd`, `TEXT/american.gxt`, `audio/*.wav`, `data/freeroam_miami.scm`, `models/fonts_r.txd`):
+   - Run the built-in deployment script to inject all 10 fixed-wing `.dff`/`.txd` models from [`gamefiles/gta3_models/`](gamefiles/gta3_models/) into your `models/gta3.img` + `models/gta3.dir` and sync companion runtime files (`data/default.ide`, `handling.cfg`, `carcols.dat`, `aircraft.cfg`, `heli.cfg`, `models/coll/vehicles.col`, `models/particle.txd`, `TEXT/american.gxt`, `audio/*.wav`, `data/paths/route_*.dat`, `data/freeroam_miami.scm`, `models/fonts_r.txd`):
      ```bash
      python utils/install_fixedwing_assets.py --release-dir "<Your GTA Vice City Dir>"
      ```
@@ -151,6 +162,13 @@ You **must** own a legal copy of [GTA: Vice City](https://store.steampowered.com
    - Ensure `models/particle.txd` includes `shad_fighter`, `shad_f18`, `shad_dodo`, `shad_shamal`, `shad_mig29`, `shad_su27`, `shad_su25`, `shad_f5f`, `shad_f15e`, and `ocean_normal` (`FileLoader.cpp` and `WeaponInfo.cpp` automatically apply runtime fallbacks for vanilla `sniper`/`laser` IDE entries and vanilla `data/weapon.dat` parameters, so manual `weapon.dat` edits remain optional overrides).
    - See [utils/gxt/gxt_tool.py](utils/gxt/gxt_tool.py) for rebuilding GXT language tables (`american_en.json` + `zh_cn_ui.json`).
    - See [gamefiles/README.md](gamefiles/README.md) for the complete asset tree (models, configs, audio, GXT, path data) and how each entry is deployed.
+3. **Run the Air Vigilante rule checks (optional)** from a Visual Studio Developer PowerShell after generating `build/`. The checks do not require launching the game:
+   ```powershell
+   Push-Location build
+   cl /nologo /EHsc /std:c++17 /W4 ..\checks\AirVigChecks.cpp ..\src\control\AirVigRules.cpp ..\src\control\AirVigWaves.cpp /Fe:AirVigChecks.exe
+   .\AirVigChecks.exe ..\gamefiles\data\paths
+   Pop-Location
+   ```
 
 ---
 

@@ -410,6 +410,7 @@ static void FindEntries(const Route &route, int corridor, Point player, std::vec
 			} else {
 				preferred = range >= 1200.0f && distance >= logicalNear - 3500.0f && distance <= logicalNear - 2500.0f;
 				score = preferred ? std::abs(distance - (logicalNear - 3000.0f)) : std::abs(range - 3000.0f);
+				travel = static_cast<int>(Clamp((range - 3500.0f) / 65.0f, 0.0f, 45.0f) * 1000.0f);
 			}
 			out.push_back({{corridor, distance, range, reverse, travel}, preferred, score});
 		};

@@ -1643,19 +1643,24 @@ void CHud::Draw()
 						const float py = SCREEN_SCALE_Y(1.2f);
 						const uint8 alpha = static_cast<uint8>(255.0f * hitAlpha);
 						const CRGBA border = hitAge < 110.0f ? CRGBA(200, 255, 214, alpha) : CRGBA(95, 255, 125, alpha);
+						CSprite2d::DrawRect(CRect(x - hx + shX, y - hy + shY, x + hx + shX, y + hy + shY), CRGBA(0, 0, 0, alpha / 2));
 						CSprite2d::DrawRect(CRect(x - hx, y - hy, x + hx, y + hy), CRGBA(6, 22, 10, alpha / 2));
 						CSprite2d::DrawRect(CRect(x - hx, y - hy, x + hx, y - hy + py), border);
 						CSprite2d::DrawRect(CRect(x - hx, y + hy - py, x + hx, y + hy), border);
 						CSprite2d::DrawRect(CRect(x - hx, y - hy, x - hx + px, y + hy), border);
 						CSprite2d::DrawRect(CRect(x + hx - px, y - hy, x + hx, y + hy), border);
 						CFont::SetFontStyle(FONT_STANDARD);
+						CFont::SetPropOn();
 						CFont::SetRightJustifyOff();
 						CFont::SetCentreOn();
+						CFont::SetDropColor(CRGBA(0, 0, 0, alpha));
+						CFont::SetDropShadowPosition(1);
 						CFont::SetColor(border);
 						CFont::SetScale(SCREEN_SCALE_X(0.35f), SCREEN_SCALE_Y(0.61f));
 						AsciiToUnicode(destroyed ? "DESTROYED" : "HIT", wBuf);
 						CFont::PrintString(x, y - SCREEN_SCALE_Y(6.0f), wBuf);
 						CFont::SetCentreOff();
+						CFont::SetDropShadowPosition(0);
 					}
 				}
 #endif
@@ -2169,6 +2174,17 @@ void CHud::Draw()
 		/*
 			DrawSubtitles
 		*/
+		// Reserve the radar column even during its brief HUD flash-off frames.
+		const bool reserveRadarSpace = m_Wants_To_Draw_Hud && !TheCamera.m_WideScreenOn &&
+			FrontEndMenuManager.m_PrefsRadarMode != 2 && !m_HideRadar;
+		const float subtitleLeft = reserveRadarSpace ? SCREEN_SCALE_X_FIX(RADAR_LEFT) + SCREEN_SCALE_X(RADAR_WIDTH + 14.0f)
+			: SCREEN_SCALE_X(30.0f);
+		const float subtitleRight = SCREEN_WIDTH - SCREEN_SCALE_X(reserveRadarSpace ? 28.0f : 30.0f);
+		const float subtitleWidth = Max(1.0f, subtitleRight - subtitleLeft);
+		const float subtitleCenter = subtitleLeft + subtitleWidth * 0.5f;
+#ifdef AIR_VIGILANTE_MISSION
+		float radioSubtitleBottom = SCREEN_SCALE_FROM_BOTTOM(112.0f);
+#endif
 		if (m_Message[0] && !m_BigMessage[2][0]) {
 			if (m_VehicleState != 0)
 				m_VehicleState = 3;
@@ -2178,7 +2194,9 @@ void CHud::Draw()
 			CFont::SetJustifyOff();
 			CFont::SetBackgroundOff();
 			CFont::SetBackgroundColor(CRGBA(0, 0, 0, 128));
+			CFont::SetRightJustifyOff();
 			CFont::SetCentreOn();
+			CFont::SetCentreSize(subtitleWidth);
 			CFont::SetPropOn();
 #ifdef CUTSCENE_BORDERS_SWITCH
 			if (!FrontEndMenuManager.m_PrefsCutsceneBorders) {
@@ -2192,14 +2210,14 @@ void CHud::Draw()
 			CFont::SetColor(CRGBA(225, 225, 225, 255));
 
 			static bool onceItWasWidescreen = false;
+			const float subtitleTop = SCREEN_SCALE_FROM_BOTTOM(TheCamera.m_WideScreenOn ? 80.0f : 107.0f);
 
 			if (TheCamera.m_WideScreenOn) {
 				onceItWasWidescreen = true;
-				
+
 				if (FrontEndMenuManager.m_PrefsShowSubtitles || !CCutsceneMgr::IsRunning()) {
-					CFont::SetCentreSize(SCREEN_WIDTH - SCREEN_SCALE_X(60.0f));
 					CFont::SetScale(SCREEN_SCALE_X(0.58f), SCREEN_SCALE_Y(1.2f));
-					CFont::PrintString(SCREEN_WIDTH / 2.f, SCREEN_SCALE_FROM_BOTTOM(80.0f), m_Message);
+					CFont::PrintString(subtitleCenter, subtitleTop, m_Message);
 				}
 			} else {
 				if (onceItWasWidescreen)
@@ -2211,12 +2229,13 @@ void CHud::Draw()
 				CFont::SetDropColor(CRGBA(0, 0, 0, 255));
 				CFont::SetScale(SCREEN_SCALE_X(0.58f), SCREEN_SCALE_Y(1.22f));
 
-				float radarBulge = SCREEN_SCALE_X(140.0f) + SCREEN_SCALE_X(8.0f);
-				float rectWidth = SCREEN_WIDTH - SCREEN_SCALE_X(20.0f) - SCREEN_SCALE_X(8.0f) - radarBulge;
-				CFont::SetCentreSize(rectWidth);
-
-				CFont::PrintString(rectWidth / 2.0f + radarBulge, SCREEN_SCALE_FROM_BOTTOM(105.f + 2.0f), m_Message);
+				CFont::PrintString(subtitleCenter, subtitleTop, m_Message);
 			}
+#ifdef AIR_VIGILANTE_MISSION
+			if (m_Message[0] && m_Message[0] != '*' &&
+			    (!TheCamera.m_WideScreenOn || FrontEndMenuManager.m_PrefsShowSubtitles || !CCutsceneMgr::IsRunning()))
+				radioSubtitleBottom = Min(radioSubtitleBottom, subtitleTop - SCREEN_SCALE_Y(8.0f));
+#endif
 			CFont::SetDropShadowPosition(0);
 		}
 
@@ -2232,9 +2251,17 @@ void CHud::Draw()
 			CFont::SetColor(CRGBA(225, 225, 225, 255));
 			CFont::SetDropColor(CRGBA(0, 0, 0, 255));
 			CFont::SetDropShadowPosition(2);
-			CFont::SetCentreSize(SCREEN_WIDTH - SCREEN_SCALE_X(60.0f));
-			CFont::SetScale(SCREEN_SCALE_X(0.58f), SCREEN_SCALE_Y(1.22f));
-			CFont::PrintStringFromBottom(SCREEN_WIDTH * 0.5f, SCREEN_SCALE_FROM_BOTTOM(112.0f), radioSubtitle);
+			CFont::SetCentreSize(subtitleWidth);
+			const float radioScaleY = SCREEN_SCALE_Y(1.22f);
+			CFont::SetScale(SCREEN_SCALE_X(0.58f), radioScaleY);
+			// Script subtitles grow down; wrapped radio subtitles grow up from the gap above them.
+			const float lineHeight = 18.0f * radioScaleY; // CFont's standard line advance.
+			const float bodyTop = radioSubtitleBottom - lineHeight * CFont::GetNumberLines(subtitleCenter, radioSubtitleBottom, radioSubtitle);
+			CFont::PrintString(subtitleCenter, bodyTop, radioSubtitle);
+			wchar station[16];
+			AsciiToUnicode("[VICE RADAR]", station);
+			CFont::SetColor(CRGBA(128, 167, 243, 255));
+			CFont::PrintString(subtitleCenter, bodyTop - lineHeight, station);
 			CFont::SetCentreOff();
 			CFont::SetDropShadowPosition(0);
 		}
@@ -2412,6 +2439,29 @@ void CHud::Draw()
 		else {
 			BigMessageInUse[0] = 0.0f;
 		}
+
+#ifdef AIR_VIGILANTE_MISSION
+		// Keep the mission banner out of the latched Wasted/Busted slot.
+		if (m_Wants_To_Draw_Hud && FrontEndMenuManager.m_PrefsShowHud && !m_BigMessage[2][0]) {
+			uint8 bannerAlpha;
+			if (wchar *banner = CAirVigilanteMgr::GetHudBanner(bannerAlpha)) {
+				CFont::SetJustifyOff();
+				CFont::SetBackgroundOff();
+				CFont::SetPropOn();
+				CFont::SetRightJustifyOn();
+				CFont::SetRightJustifyWrap(subtitleLeft);
+				CFont::SetFontStyle(FONT_HEADING);
+				CFont::SetScale(SCREEN_SCALE_X(1.1f), SCREEN_SCALE_Y(1.2f));
+				CFont::SetDropShadowPosition(2);
+				CFont::SetDropColor(CRGBA(0, 0, 0, bannerAlpha));
+				CFont::SetColor(CRGBA(WASTEDBUSTED_COLOR.r, WASTEDBUSTED_COLOR.g, WASTEDBUSTED_COLOR.b, bannerAlpha));
+				CFont::PrintString(SCREEN_SCALE_FROM_RIGHT(20.0f), SCREEN_SCALE_FROM_BOTTOM(56.0f), banner);
+				CFont::SetRightJustifyWrap(0.0f);
+				CFont::SetRightJustifyOff();
+				CFont::SetDropShadowPosition(0);
+			}
+		}
+#endif
 
 		// WastedBustedText
 		if (m_BigMessage[2][0]) {

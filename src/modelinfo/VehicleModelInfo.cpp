@@ -503,6 +503,24 @@ CVehicleModelInfo::SetAtomicRendererCB_RealHeli(RpAtomic *atomic, void *data)
 	return atomic;
 }
 
+static RpAtomic*
+FindVehicleLowDetailAtomicCB(RpAtomic *atomic, void *data)
+{
+	const char *name = GetFrameNodeName(RpAtomicGetFrame(atomic));
+	if(name && strstr(name, "_vlo")){
+		*static_cast<bool*>(data) = true;
+		return nil;
+	}
+	return atomic;
+}
+
+static RpAtomic*
+KeepAircraftHighDetailAtomicCB(RpAtomic *atomic, void *)
+{
+	CVisibilityPlugins::SetAtomicFlag(atomic, ATOMIC_FLAG_NO_LOD_CULL);
+	return atomic;
+}
+
 void
 CVehicleModelInfo::SetAtomicRenderCallbacks(void)
 {
@@ -521,6 +539,17 @@ CVehicleModelInfo::SetAtomicRenderCallbacks(void)
 		RpClumpForAllAtomics(m_clump, SetAtomicRendererCB_RealHeli, m_clump);
 	else
 		RpClumpForAllAtomics(m_clump, SetAtomicRendererCB, m_clump);
+
+	const bool fixedWing = (m_vehicleType == VEHICLE_TYPE_CAR &&
+		(mod_HandlingManager.GetHandlingData((tVehicleType)m_handlingId)->Flags & HANDLING_IS_PLANE)) ||
+		(m_vehicleType == VEHICLE_TYPE_BOAT && m_handlingId == HANDLING_SEAPLANE);
+	if(fixedWing){
+		bool hasLowDetail = false;
+		RpClumpForAllAtomics(m_clump, FindVehicleLowDetailAtomicCB, &hasLowDetail);
+		// With nothing to take over at the LOD transition, keep the body until whole-clump culling.
+		if(!hasLowDetail)
+			RpClumpForAllAtomics(m_clump, KeepAircraftHighDetailAtomicCB, nil);
+	}
 }
 
 RwObject*

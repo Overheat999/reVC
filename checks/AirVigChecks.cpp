@@ -210,6 +210,20 @@ static void CheckEscortWave()
 	}
 }
 
+static void CheckFlagship(const Unit &unit)
+{
+	constexpr float fullBlast = 1100.0f;
+	const float damage = fullBlast * unit.explosionScale;
+	if (unit.model == Model::Su25) {
+		CHECK(unit.health == 1500.0f && unit.explosionScale == 0.38f);
+		const float afterThree = unit.health - 3.0f * damage;
+		CHECK(afterThree > 0.0f && afterThree < 250.0f && afterThree <= damage);
+	} else {
+		CHECK(unit.model == Model::Shamal && unit.health == 1350.0f && unit.explosionScale == 0.45f);
+		CHECK(unit.health > 2.0f * damage && unit.health <= 3.0f * damage);
+	}
+}
+
 static void CheckWaveSequence()
 {
 	const int counts[] = {1, 2, 1, 2, 2, 3, 2, 3, 3, 4, 2, 3};
@@ -233,8 +247,10 @@ static void CheckWaveSequence()
 			const Unit &unit = wave.units[i];
 			CHECK(unit.health > 0.0f && (unit.routeMask & ~CorridorMask) == 0);
 			CHECK((unit.routeMask != 0) == (unit.role == Role::Corridor));
-			if (unit.model == Model::Su25)
-				CHECK(unit.health <= (level == 12 ? 1400.0f : 1150.0f) && unit.explosionScale >= 0.55f);
+			if (level == 12 && i == 0)
+				CheckFlagship(unit);
+			else if (unit.model == Model::Su25)
+				CHECK(unit.health <= 1150.0f && unit.explosionScale == 0.60f);
 			if (unit.role == Role::Escort)
 				CHECK(unit.leadIndex >= 0 && unit.leadIndex < i && wave.units[unit.leadIndex].role == Role::Corridor);
 			CHECK(run.Report(keys[i], Signal::Spawned));
@@ -258,12 +274,15 @@ static void CheckWaveSequence()
 	CHECK(reward == 162500 && WaveReward(31) == 240250 && WaveReward(32) == 250000 && WaveReward(10000) == 250000);
 	bool seenA = false, seenB = false, seenC = false;
 	for (std::uint32_t seed = 0; seed < 512; ++seed) {
+		CheckFlagship(MakeWave(12, seed, 0).units[0]);
 		const Wave wave = MakeWave(13, seed, CorridorMask);
 		CHECK(wave.count >= 3 && wave.count <= 4 && wave.baseMs == 125000);
 		for (int i = 0; i < wave.count; ++i) {
 			CHECK((wave.units[i].routeMask != 0) == (wave.units[i].role == Role::Corridor));
-			if (wave.units[i].model == Model::Su25)
-				CHECK(wave.units[i].health <= 1400.0f && wave.units[i].explosionScale >= 0.55f);
+			if (wave.variant == 'A' && i == 0)
+				CheckFlagship(wave.units[i]);
+			else if (wave.units[i].model == Model::Su25)
+				CHECK(wave.units[i].health == 1200.0f && wave.units[i].explosionScale == 0.60f);
 		}
 		seenA |= wave.variant == 'A';
 		seenB |= wave.variant == 'B';
@@ -294,6 +313,18 @@ static void CheckSpacing(const Route &route, const Entry &first, const Entry &se
 
 static void CheckAssets(const std::filesystem::path &assetDir)
 {
+	Route straight;
+	std::istringstream straightData("2\n0 0 100\n10000 0 100\n");
+	CHECK(straight.Read(straightData, false));
+	const Routes straightRoutes{&straight};
+	const int ranges[] = {3499, 3500, 3501, 4800, 9000};
+	const int expectedTravel[] = {0, 0, 15, 20000, 45000};
+	std::array<Entry, MaxTargets> entries{};
+	for (int i = 0; i < 5; ++i) {
+		CHECK(PlaceWave(straightRoutes, {1u}, 1, {0.0f, float(ranges[i]), 100.0f}, 0, entries) == Placement::Placed);
+		CHECK(entries[0].rangeXY == float(ranges[i]) && entries[0].travelMs == expectedTravel[i]);
+	}
+
 	const char *filenames[CorridorCount] = {
 		"route_se_airport.dat", "route_n_to_s_eastbay.dat", "route_sw_port_low.dat",
 		"route_w_baxter_coast.dat", "route_e_offshore_bvr.dat", "route_nw_se_high.dat",
@@ -303,7 +334,6 @@ static void CheckAssets(const std::filesystem::path &assetDir)
 	CHECK(CorridorMask == (1u << CorridorCount) - 1);
 	std::array<Route, CorridorCount> parsed;
 	Routes routes{};
-	std::array<Entry, MaxTargets> entries{};
 	int placements = 0;
 	for (int i = 0; i < CorridorCount; ++i) {
 		std::ifstream file(assetDir / filenames[i]);
@@ -325,8 +355,12 @@ static void CheckAssets(const std::filesystem::path &assetDir)
 					for (int j = 0; j < count; ++j) {
 						const Entry &entry = entries[j];
 						CHECK(entry.corridor == i && entry.rangeXY >= 1000.0f);
-						if (!route.IsLoop())
+						if (!route.IsLoop()) {
 							CHECK(route.Length() - entry.distance >= std::max(4500.0f, 0.55f * route.Length()) - 0.01f);
+							CHECK(entry.travelMs >= 0 && entry.travelMs <= 45000);
+							if (entry.rangeXY <= 3500.0f)
+								CHECK(entry.travelMs == 0);
+						}
 					}
 					if (count == 2)
 						CheckSpacing(route, entries[0], entries[1]);
