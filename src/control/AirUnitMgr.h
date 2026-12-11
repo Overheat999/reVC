@@ -120,8 +120,6 @@ struct CAirUnitSlot
 	float m_fLockOnPlayerSec;
 	uint32 m_nLastMissileFireMs;
 	uint32 m_nLastFlareMs;
-	int32 m_nAiFlarePairsLeft;
-	uint32 m_nNextAiFlareMs;
 	int8 m_nEvadeSign;
 	bool m_bHasCustomSpawn;
 	CVector m_vecCustomSpawnPos;

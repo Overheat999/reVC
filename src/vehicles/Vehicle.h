@@ -198,7 +198,7 @@ struct CAircraftSpec
 	bool bHasRwr;               // True = RWR threat tone/voice & HUD warnings enabled
 	bool bHasFlares;            // True = AN/ALE-47 IR flare countermeasures enabled
 	int32 nFlareSalvos;         // Salvo charges before reload (default 6)
-	uint32 nFlareReloadMs;      // Reload time when empty (default 12000 ms)
+	uint32 nFlareReloadMs;      // Reload time when empty (default 30000 ms)
 	uint32 nFlareCooldownMs;    // Min cooldown between salvos (default 2200 ms)
 	char szRwrLockWav[64];      // RWR STT lock loop WAV
 	char szRwrMissileWav[64];   // RWR missile launch loop WAV

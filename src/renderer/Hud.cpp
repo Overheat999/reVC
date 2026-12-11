@@ -1435,7 +1435,7 @@ void CHud::Draw()
 					bool bFlrReloading = false;
 					float flrProg = 1.0f;
 					int32 maxSalvos = (pHudSpec->nFlareSalvos > 0) ? pHudSpec->nFlareSalvos : 4;
-					uint32 flrReloadMs = (pHudSpec->nFlareReloadMs > 0) ? pHudSpec->nFlareReloadMs : 45000;
+					uint32 flrReloadMs = (pHudSpec->nFlareReloadMs > 0) ? pHudSpec->nFlareReloadMs : 30000;
 					CFighterFlares::GetHudStatus(pFlightVeh, maxSalvos, flrReloadMs, &flrSalvos, &bFlrReloading, &flrProg);
 
 					float flrOffsetRows = 14.0f + (bDrewMissiles ? 12.0f : 0.0f) + (bDrewRockets ? 12.0f : 0.0f) + (bDrewGun ? 12.0f : 0.0f);
@@ -2455,7 +2455,7 @@ void CHud::Draw()
 				CFont::SetDropShadowPosition(2);
 				CFont::SetDropColor(CRGBA(0, 0, 0, bannerAlpha));
 				CFont::SetColor(CRGBA(WASTEDBUSTED_COLOR.r, WASTEDBUSTED_COLOR.g, WASTEDBUSTED_COLOR.b, bannerAlpha));
-				CFont::PrintString(SCREEN_SCALE_FROM_RIGHT(20.0f), SCREEN_SCALE_FROM_BOTTOM(56.0f), banner);
+				CFont::PrintStringFromBottom(SCREEN_SCALE_FROM_RIGHT(20.0f), SCREEN_SCALE_FROM_BOTTOM(34.0f), banner);
 				CFont::SetRightJustifyWrap(0.0f);
 				CFont::SetRightJustifyOff();
 				CFont::SetDropShadowPosition(0);

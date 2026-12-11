@@ -518,7 +518,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s.bHasRwr            = true;
 		s.bHasFlares         = true;
 		s.nFlareSalvos       = 4;
-		s.nFlareReloadMs     = 45000;
+		s.nFlareReloadMs     = 30000;
 		s.nFlareCooldownMs   = 2200;
 		strncpy(s.szRwrLockWav, "audio/rwr_lock_loop.wav", sizeof(s.szRwrLockWav) - 1);
 		strncpy(s.szRwrMissileWav, "audio/rwr_missile_loop.wav", sizeof(s.szRwrMissileWav) - 1);
@@ -617,7 +617,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s.bHasRwr            = false;
 		s.bHasFlares         = false;
 		s.nFlareSalvos       = 0;
-		s.nFlareReloadMs     = 45000;
+		s.nFlareReloadMs     = 30000;
 		s.nFlareCooldownMs   = 2200;
 		s.szRwrLockWav[0]    = '\0';
 		s.szRwrMissileWav[0] = '\0';
@@ -1016,7 +1016,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s.bHasRwr            = true;
 		s.bHasFlares         = true;
 		s.nFlareSalvos       = 7;
-		s.nFlareReloadMs     = 42000;
+		s.nFlareReloadMs     = 30000;
 		s.nFlareCooldownMs   = 1800;
 
 		s.bHasJetExhaust     = true;
@@ -1093,7 +1093,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s.bHasRwr            = true;
 		s.bHasFlares         = true;
 		s.nFlareSalvos       = 3;
-		s.nFlareReloadMs     = 40000;
+		s.nFlareReloadMs     = 30000;
 		s.nFlareCooldownMs   = 2000;
 
 		s.bHasJetExhaust     = true;
@@ -1183,7 +1183,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s.bHasRwr            = true;
 		s.bHasFlares         = true;
 		s.nFlareSalvos       = 5;
-		s.nFlareReloadMs     = 45000;
+		s.nFlareReloadMs     = 30000;
 		s.nFlareCooldownMs   = 2000;
 
 		s.bHasJetExhaust     = true;
@@ -2149,7 +2149,7 @@ CVehicle::ProcessPlayerAircraftFlares(const CAircraftSpec *pSpec)
 	    pad->GetMouseX1JustDown() || pad->GetLeftShockJustDown())){
 		CFighterFlares::TryTriggerPlayerSalvo(this,
 			(pSpec->nFlareSalvos > 0) ? pSpec->nFlareSalvos : 4,
-			(pSpec->nFlareReloadMs > 0) ? pSpec->nFlareReloadMs : 45000,
+			(pSpec->nFlareReloadMs > 0) ? pSpec->nFlareReloadMs : 30000,
 			(pSpec->nFlareCooldownMs > 0) ? pSpec->nFlareCooldownMs : 2200);
 	}
 #endif

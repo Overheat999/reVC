@@ -362,6 +362,8 @@ struct CFighterMissile
 	CVector m_vecDecoyPos;
 	uint32 m_nNextFlareCheckMs;
 	bool m_bAllowPlayerTarget;
+	bool m_bAiFlareResponseUsed;
+	bool m_bAiFlareFollowup;
 #endif
 };
 
@@ -386,6 +388,8 @@ public:
 #ifdef ACE_COMBAT_MISSILE_FCS
 	static bool IsValidAirTarget(CVehicle *pTarget, bool bAllowPlayer = false);
 	static bool IsTargetThreatenedByPlayer(const CVehicle *pTargetVeh);
+	static void UpdateAiFlareDefense(CVehicle *target, uint32 now, uint32 cooldownMs,
+		bool allowFollowup, uint32 &lastFlareMs);
 	static void ResetFCS(void);
 	static void UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded, bool switchTarget);
 	static CVehicle *GetLockedTarget(CVehicle *pFighter);

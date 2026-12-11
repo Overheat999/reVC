@@ -624,7 +624,7 @@ bool CAirVigilanteMgr::GetHudTimer(int &seconds, int &remaining, int &levelNumbe
 
 wchar *CAirVigilanteMgr::GetHudBanner(uint8 &alpha)
 {
-	if(!banner.message || !run.IsRunning())
+	if(!banner.message || !run.IsRunning() || CReplay::IsPlayingBack())
 		return nil;
 	const uint32 elapsed = CTimer::GetTimeInMilliseconds() - banner.startedAt;
 	if(elapsed >= banner.duration)

@@ -2026,6 +2026,8 @@ DestroyFighterMissileSlot(CFighterMissile &m)
 	m.m_vecDecoyPos = CVector(0.0f, 0.0f, 0.0f);
 	m.m_nNextFlareCheckMs = 0;
 	m.m_bAllowPlayerTarget = false;
+	m.m_bAiFlareResponseUsed = false;
+	m.m_bAiFlareFollowup = false;
 #endif
 }
 
@@ -2061,6 +2063,8 @@ CFighterMissiles::Init(void)
 		aMissiles[i].m_vecDecoyPos = CVector(0.0f, 0.0f, 0.0f);
 		aMissiles[i].m_nNextFlareCheckMs = 0;
 		aMissiles[i].m_bAllowPlayerTarget = false;
+		aMissiles[i].m_bAiFlareResponseUsed = false;
+		aMissiles[i].m_bAiFlareFollowup = false;
 #endif
 	}
 }
@@ -2872,6 +2876,59 @@ CFighterMissiles::IsTargetThreatenedByPlayer(const CVehicle *pTargetVeh)
 	}
 	return false;
 }
+
+void
+CFighterMissiles::UpdateAiFlareDefense(CVehicle *target, uint32 now, uint32 cooldownMs,
+	bool allowFollowup, uint32 &lastFlareMs)
+{
+	if(CReplay::IsPlayingBack())
+		return;
+
+	constexpr float reactionRange = 450.0f;
+	constexpr uint32 followupDelayMs = 280;
+	constexpr uint32 followupWindowMs = 500;
+	const CVehicle *playerVehicle = FindPlayerVehicle();
+	const CPed *playerPed = FindPlayerPed();
+	const CVector targetPos = target->GetPosition();
+	const CVector targetVelocity = target->m_vecMoveSpeed;
+	const uint32 sinceLastFlare = now - lastFlareMs;
+	const bool ready = lastFlareMs == 0 || sinceLastFlare >= cooldownMs;
+	CFighterMissile *closest = nil;
+	float closestDistanceSq = SQR(reactionRange);
+	for(CFighterMissile &missile : aMissiles){
+		if(!missile.m_bActive || !missile.m_bHoming || missile.m_bDecoyed || missile.m_pTarget != target ||
+		   now >= missile.m_nExpireTimeMs || now - missile.m_nLaunchTimeMs < FIGHTER_MISSILE_GUIDANCE_DELAY_MS)
+			continue;
+		if(!((playerPed && missile.m_pOwnerPed == playerPed) || (playerVehicle && missile.m_pOwnerVeh == playerVehicle)))
+			continue;
+		if(!missile.m_bAiFlareFollowup && (!ready || missile.m_bAiFlareResponseUsed))
+			continue;
+
+		const CVector offset = targetPos - missile.m_pos;
+		const float distanceSq = offset.MagnitudeSqr();
+		const CVector relativeVelocity = missile.m_fwd * missile.m_fSpeed - targetVelocity;
+		const bool closing = distanceSq <= SQR(reactionRange) && DotProduct(offset, missile.m_fwd) > 0.0f &&
+			DotProduct(offset, relativeVelocity) > 0.0f;
+		if(missile.m_bAiFlareFollowup){
+			if(sinceLastFlare >= followupDelayMs){
+				missile.m_bAiFlareFollowup = false;
+				if(closing && sinceLastFlare <= followupWindowMs)
+					CFighterFlares::SpawnAiBurst(target);
+			}
+			continue;
+		}
+		if(closing && (!closest || distanceSq < closestDistanceSq)){
+			closest = &missile;
+			closestDistanceSq = distanceSq;
+		}
+	}
+	if(closest){
+		closest->m_bAiFlareResponseUsed = true;
+		closest->m_bAiFlareFollowup = allowFollowup;
+		lastFlareMs = now;
+		CFighterFlares::SpawnAiBurst(target);
+	}
+}
 #endif
 
 void
@@ -3017,6 +3074,8 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 	m.m_bDecoyed = false;
 	m.m_vecDecoyPos = CVector(0.0f, 0.0f, 0.0f);
 	m.m_nNextFlareCheckMs = 0;
+	m.m_bAiFlareResponseUsed = false;
+	m.m_bAiFlareFollowup = false;
 #endif
 	m.m_bActive = true;
 }
@@ -3539,7 +3598,7 @@ CFighterFlares::GetOrAllocDispenser(CVehicle *pVeh, int32 maxSalvos, uint32 relo
 		CFighterFlareDispenser &d = aDispensers[i];
 		if (d.m_pVeh && d.m_pVeh != pVeh) {
 			if (!IsVehiclePointerValid(d.m_pVeh) || d.m_pVeh->GetStatus() == STATUS_WRECKED)
-				ResetFlareDispenserSlot(d, nil, 4, 45000, 0);
+				ResetFlareDispenserSlot(d, nil, 4, 30000, 0);
 		}
 		if (d.m_pVeh == pVeh) {
 			d.m_nMaxSalvos = Max(1, maxSalvos);
@@ -3599,7 +3658,7 @@ CFighterFlares::Init(void)
 		aPellets[i].m_bActive = false;
 	}
 	for (int32 i = 0; i < MAX_FLARE_DISPENSERS; i++)
-		ResetFlareDispenserSlot(aDispensers[i], nil, 4, 45000, 0);
+		ResetFlareDispenserSlot(aDispensers[i], nil, 4, 30000, 0);
 }
 
 void
@@ -3765,7 +3824,7 @@ CFighterFlares::Update(void)
 		if (!disp.m_pVeh)
 			continue;
 		if (!IsVehiclePointerValid(disp.m_pVeh) || disp.m_pVeh->GetStatus() == STATUS_WRECKED) {
-			ResetFlareDispenserSlot(disp, nil, 4, 45000, 0);
+			ResetFlareDispenserSlot(disp, nil, 4, 30000, 0);
 			continue;
 		}
 		if (disp.m_bReloading && nowMs >= disp.m_nReloadStartMs &&

@@ -302,9 +302,9 @@ GetFighterDifficultyTuning(eFighterAiDifficulty diff)
 		// AI_DIFF_NORMAL (6-star default: fair engagement, no flares, ~3.2G evade below missile break-lock)
 		{ 30.0f,  96.0f, 74.0f,  88.0f, 0.55f, 24.0f, 2200, 3000,     0, 0, 2.60f, 16.0f, 240.0f, 1250.0f, 14000, 8000, 4.6f, 34.0f, 38.0f, 14.0f, 22.0f, 0.30f, 14.0f, 780.0f, 0.045f, 260.0f, 6000, 6500, 9500, 1450.0f, 380.0f, 140.0f },
 		// AI_DIFF_HARD (demands maneuvering, ~4.8G evade + single-pair flare defense)
-		{ 42.0f, 108.0f, 82.0f, 100.0f, 0.85f, 32.0f, 2600, 3800, 14000, 1, 1.85f, 22.0f, 165.0f, 1550.0f,  9500, 4500, 5.5f, 52.0f, 52.0f, 18.0f, 25.0f, 0.26f, 12.0f, 700.0f, 0.055f, 220.0f, 5200, 5800, 8500, 1350.0f, 320.0f, 110.0f },
+		{ 42.0f, 108.0f, 82.0f, 100.0f, 0.85f, 32.0f, 2600, 3800, 30000, 1, 1.85f, 22.0f, 165.0f, 1550.0f,  9500, 4500, 5.5f, 52.0f, 52.0f, 18.0f, 25.0f, 0.26f, 12.0f, 700.0f, 0.055f, 220.0f, 5200, 5800, 8500, 1350.0f, 320.0f, 110.0f },
 		// AI_DIFF_ACE (relentless pursuit, ~7.2G evade + double-pair flare + throttle cut)
-		{ 52.0f, 118.0f, 90.0f, 110.0f, 1.00f, 44.0f, 1800, 2800,  7500, 2, 1.20f, 28.0f, 130.0f, 1650.0f,  6000, 2200, 6.2f, 65.0f, 62.0f, 23.0f, 28.0f, 0.22f,  9.5f, 620.0f, 0.065f, 185.0f, 4200, 4800, 7200, 1200.0f, 260.0f,  90.0f },
+		{ 52.0f, 118.0f, 90.0f, 110.0f, 1.00f, 44.0f, 1800, 2800, 30000, 2, 1.20f, 28.0f, 130.0f, 1650.0f,  6000, 2200, 6.2f, 65.0f, 62.0f, 23.0f, 28.0f, 0.22f,  9.5f, 620.0f, 0.065f, 185.0f, 4200, 4800, 7200, 1200.0f, 260.0f,  90.0f },
 	};
 	int32 idx = Clamp((int32)diff, (int32)AI_DIFF_NORMAL, (int32)AI_DIFF_ACE);
 	return s_table[idx];
@@ -548,8 +548,6 @@ CAirUnitMgr::ResetSlotRuntime(CAirUnitSlot &slot)
 	slot.m_fLockOnPlayerSec = 0.0f;
 	slot.m_nLastMissileFireMs = 0;
 	slot.m_nLastFlareMs = 0;
-	slot.m_nAiFlarePairsLeft = 0;
-	slot.m_nNextAiFlareMs = 0;
 	slot.m_nEvadeSign = ((slot.m_nWingIndex & 1) == 0) ? 1 : -1;
 	slot.m_bHasCustomSpawn = false;
 	slot.m_vecCustomSpawnPos = CVector(0.0f, 0.0f, 0.0f);
@@ -1644,8 +1642,6 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	uint32 initBackoff = (uint32)Min(5000, Max(0, 5000 - slot.m_nWingIndex * 1500));
 	slot.m_nLastMissileFireMs = (nowSpawnMs > initBackoff) ? (nowSpawnMs - initBackoff) : 1u;
 	slot.m_nLastFlareMs = 0;
-	slot.m_nAiFlarePairsLeft = 0;
-	slot.m_nNextAiFlareMs = 0;
 	slot.m_nEvadeSign = ((slot.m_nWingIndex & 1) == 0) ? 1 : -1;
 	slot.m_bEventForceDisengage = false;
 	slot.m_eState = AIRSLOT_ACTIVE;
@@ -2757,20 +2753,11 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 		pSlot->m_nTacticEndMs = nowMs + (uint32)CGeneral::GetRandomNumberInRange((int32)cfg.evadeMinMs, (int32)cfg.evadeMaxMs);
 		pSlot->m_nEvadeSign = -pSlot->m_nEvadeSign;
 		pSlot->m_fLockOnPlayerSec = 0.0f;
-		if(cfg.flarePairs > 0 && cfg.flareCooldownMs > 0 &&
-		   (pSlot->m_nLastFlareMs == 0 || nowMs - pSlot->m_nLastFlareMs >= cfg.flareCooldownMs)){
-			pSlot->m_nLastFlareMs = nowMs;
-			pSlot->m_nAiFlarePairsLeft = cfg.flarePairs;
-			pSlot->m_nNextAiFlareMs = nowMs;
-		}
 	}
 
-#ifdef FIGHTER_MISSILES
-	if(!bCrippled && pSlot->m_nAiFlarePairsLeft > 0 && nowMs >= pSlot->m_nNextAiFlareMs){
-		CFighterFlares::SpawnAiBurst(pJet);
-		pSlot->m_nAiFlarePairsLeft--;
-		pSlot->m_nNextAiFlareMs = nowMs + 280;
-	}
+#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+	if(!bCrippled && pSlot->m_eTactic != AI_TAC_DISENGAGE && cfg.flarePairs > 0 && cfg.flareCooldownMs > 0)
+		CFighterMissiles::UpdateAiFlareDefense(pJet, nowMs, cfg.flareCooldownMs, cfg.flarePairs > 1, pSlot->m_nLastFlareMs);
 #endif
 
 	bool bLeadPressingClose = false;
