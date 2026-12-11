@@ -33,11 +33,11 @@ CSprite::CalcHorizonCoors(void)
 }
 
 bool 
-CSprite::CalcScreenCoors(const RwV3d &in, RwV3d *out, float *outw, float *outh, bool farclip)
+CSprite::CalcScreenCoors(const RwV3d &in, RwV3d *out, float *outw, float *outh, bool farclip, float nearMargin)
 {
 	CVector viewvec = TheCamera.m_viewMatrix * in;
 	*out = viewvec;
-	if(out->z <= CDraw::GetNearClipZ() + 1.0f) return false;
+	if(out->z <= CDraw::GetNearClipZ() + nearMargin) return false;
 	if(out->z >= CDraw::GetFarClipZ() && farclip) return false;
 	float recip = 1.0f/out->z;
 	out->x *= SCREEN_WIDTH * recip;

@@ -1,5 +1,6 @@
 #define WITHWINDOWS
 #include "common.h"
+#include "TpsCombat.h"
 #include "crossplatform.h"
 #include "main.h"
 
@@ -708,6 +709,9 @@ GenericLoad()
 
 #ifdef FORK_VERSIONED_SAVES
 	CAirVigilanteMgr::RestoreProgress(loadedProgress);
+#endif
+#ifdef MODERN_TPS_COMBAT
+	ResetTpsCombat();
 #endif
 	DoGameSpecificStuffAfterSucessLoad();
 	debug("Game successfully loaded \n");

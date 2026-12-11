@@ -12,7 +12,7 @@ public:
 	static float GetFarScreenZ(void) { return m_f2DFarScreenZ; }
 
 	static float CalcHorizonCoors(void);
-	static bool CalcScreenCoors(const RwV3d &in, RwV3d *out, float *outw, float *outh, bool farclip);
+	static bool CalcScreenCoors(const RwV3d &in, RwV3d *out, float *outw, float *outh, bool farclip, float nearMargin = 1.0f);
 	static void InitSpriteBuffer(void);
 	static void InitSpriteBuffer2D(void);
 	static void FlushSpriteBuffer(void);

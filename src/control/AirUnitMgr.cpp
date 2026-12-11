@@ -458,7 +458,7 @@ ConfigureDefaultSlots(CAirUnitSlot *aSlots)
 		aSlots[s].m_profile.m_nVehModelId = MI_F18;
 		aSlots[s].m_profile.m_nPilotModelId = MI_SPECIAL21;
 		aSlots[s].m_profile.m_nPilotPedType = PEDTYPE_CIVMALE;
-		aSlots[s].m_profile.m_fMaxHealth = 1200.0f;
+		aSlots[s].m_profile.m_fMaxHealth = 1400.0f;
 		aSlots[s].m_profile.m_fExplosionDamageScale = 0.60f;
 		aSlots[s].m_profile.m_fCruiseSpeedKmh = 345.0f;
 		aSlots[s].m_profile.m_fAltOffset = 320.0f;

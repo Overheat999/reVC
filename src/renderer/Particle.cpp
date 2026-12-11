@@ -21,6 +21,7 @@
 #include "soundlist.h"
 #include "SaveBuf.h"
 #include "debugmenu.h"
+#include "TpsCombat.h"
 
 #define MAX_PARTICLES_ON_SCREEN   (750)
 
@@ -1802,6 +1803,9 @@ void CParticle::Render()
 	uint32 flags = DRAW_OPAQUE;
 	
 	RwRaster *prevFrame = nil;
+#ifdef MODERN_TPS_COMBAT
+	const bool tpsCamera = IsModernTpsActive(FindPlayerPed());
+#endif
 	
 	for ( int32 i = 0; i < MAX_PARTICLES; i++ )
 	{
@@ -1811,6 +1815,11 @@ void CParticle::Render()
 		
 		RwRaster **frames = psystem->m_ppRaster;
 		tParticleType type = psystem->m_Type;
+#ifdef MODERN_TPS_COMBAT
+		const bool tpsGunFlash = tpsCamera && type == PARTICLE_GUNFLASH_NOANIM;
+#else
+		const bool tpsGunFlash = false;
+#endif
 
 		if ( type == PARTICLE_ENGINE_SMOKE
 			|| type == PARTICLE_ENGINE_SMOKE2
@@ -2054,7 +2063,7 @@ void CParticle::Render()
 				float w;
 				float h;
 
-				if ( CSprite::CalcScreenCoors(particle->m_vecPosition, &coors, &w, &h, true) )
+				if ( CSprite::CalcScreenCoors(particle->m_vecPosition, &coors, &w, &h, true, tpsGunFlash ? .02f : 1.0f) )
 				{
 					
 					if ( i == PARTICLE_ENGINE_STEAM
@@ -2101,7 +2110,17 @@ void CParticle::Render()
 						h += CGeneral::GetRandomNumberInRange(0.1f, 1.0f) * psystem->m_vecTextureStretch.y;
 					}
 					
-					if ( i == PARTICLE_WATER_HYDRANT
+					// Close muzzle flashes are small even when the projection scale itself is high.
+					if (tpsGunFlash) {
+						const float radius = Max(w, h) * particle->m_fSize;
+						const float maxRadius = SCREEN_HEIGHT * .08f;
+						if(radius > maxRadius) {
+							const float scale = maxRadius / radius;
+							w *= scale;
+							h *= scale;
+						}
+					}
+					if ( tpsGunFlash || i == PARTICLE_WATER_HYDRANT
 							|| (!particleBanned || SCREEN_WIDTH * fParticleScaleLimit >= w)
 							&& SCREEN_HEIGHT * fParticleScaleLimit >= h )
 					{

@@ -43,6 +43,9 @@ public:
 	RpAtomic* m_pMinigunTopAtomic; //atomic for the spinning part of the minigun model
 	float m_fGunSpinSpeed; // for minigun
 	float m_fGunSpinAngle;
+#ifdef MODERN_TPS_COMBAT
+	void GetMinigunMuzzle(CVector &position, CVector &direction);
+#endif
 	unsigned int m_nPadDownPressedInMilliseconds;
 	unsigned int m_nLastBusFareCollected;
 #ifdef FREE_CAM

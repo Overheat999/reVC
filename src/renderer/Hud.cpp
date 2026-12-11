@@ -1,4 +1,5 @@
 #include "common.h"
+#include "TpsCombat.h"
 
 #include "Camera.h"
 #include "DMAudio.h"
@@ -232,6 +233,75 @@ RwTexture *gpLaserSightTex;
 RwTexture *gpLaserDotTex;
 RwTexture *gpViewFinderTex;
 
+#ifdef MODERN_TPS_COMBAT
+static void
+DrawTpsCrosshair(CPlayerPed *player, float x, float y, float viewX, float viewY)
+{
+	const float cone = Tan(DEGTORAD(TpsSpread(player))) * .5f;
+	const float gapX = Clamp(cone * SCREEN_WIDTH / viewX, SCREEN_SCALE_X(4.0f), SCREEN_SCALE_X(52.0f));
+	const float gapY = Clamp(cone * SCREEN_HEIGHT / viewY, SCREEN_SCALE_Y(4.0f), SCREEN_SCALE_Y(52.0f));
+	const float armX = SCREEN_SCALE_X(5.0f);
+	const float armY = SCREEN_SCALE_Y(5.0f);
+	const float width = Max(1.0f, SCREEN_SCALE_Y(.75f));
+	const CRGBA color(255, 255, 255, 220);
+	CSprite2d::DrawRect(CRect(x - gapX - armX, y - width, x - gapX, y + width), color);
+	CSprite2d::DrawRect(CRect(x + gapX, y - width, x + gapX + armX, y + width), color);
+	CSprite2d::DrawRect(CRect(x - width, y - gapY - armY, x + width, y - gapY), color);
+	CSprite2d::DrawRect(CRect(x - width, y + gapY, x + width, y + gapY + armY), color);
+}
+
+static void
+DrawTpsHitMarker()
+{
+	float alpha;
+	bool worldSpace;
+	CVector position;
+	const eTpsHitMarker marker = ReadTpsHitMarker(alpha, worldSpace, position);
+	if(marker == TPS_HIT_NONE)
+		return;
+
+	float x = SCREEN_WIDTH * .5f;
+	float y = SCREEN_HEIGHT * .5f;
+	if(worldSpace) {
+		RwV3d screen;
+		float scaleX, scaleY;
+		if(!CSprite::CalcScreenCoors(position, &screen, &scaleX, &scaleY, true)
+			|| screen.x < 0.0f || screen.x >= SCREEN_WIDTH || screen.y < 0.0f || screen.y >= SCREEN_HEIGHT)
+			return;
+		x = screen.x;
+		y = screen.y;
+	} else if(IsModernTpsActive(FindPlayerPed())) {
+		float viewX, viewY;
+		if(TpsViewWindow(viewX, viewY)) {
+			x = SCREEN_WIDTH * TheCamera.m_f3rdPersonCHairMultX;
+			y = SCREEN_HEIGHT * TheCamera.m_f3rdPersonCHairMultY;
+		}
+	} else if(TheCamera.Cams[TheCamera.ActiveCam].Using3rdPersonMouseCam()) {
+		x = SCREEN_WIDTH * TheCamera.m_f3rdPersonCHairMultX;
+		y = SCREEN_HEIGHT * TheCamera.m_f3rdPersonCHairMultY;
+#ifdef ASPECT_RATIO_SCALE
+		y -= SCREEN_SCALE_Y(2.0f);
+#endif
+	}
+
+	const uint8 opacity = uint8(255.0f * alpha);
+	const CRGBA color = marker == TPS_HIT ? CRGBA(255, 255, 255, opacity) : CRGBA(255, 60, 60, opacity);
+	const float gap = SCREEN_SCALE_Y(5.0f);
+	const float reach = SCREEN_SCALE_Y(marker == TPS_HEADSHOT ? 13.0f : 10.0f);
+	const float thickness = Max(1.0f, SCREEN_SCALE_Y(marker == TPS_HEADSHOT ? 2.0f : 1.2f));
+	for(int sideX = -1; sideX <= 1; sideX += 2) {
+		for(int sideY = -1; sideY <= 1; sideY += 2) {
+			const float x1 = x + sideX * gap;
+			const float y1 = y + sideY * gap;
+			const float x2 = x + sideX * reach;
+			const float y2 = y + sideY * reach;
+			CSprite2d::DrawAnyRect(x1 - thickness, y1, x1 + thickness, y1,
+				x2 - thickness, y2, x2 + thickness, y2, color, color, color, color);
+		}
+	}
+}
+#endif
+
 void CHud::Draw()
 {
 	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERNEAREST);
@@ -288,26 +358,34 @@ void CHud::Draw()
 			if (DrawCrossHairPC && TheCamera.Cams[TheCamera.ActiveCam].Using3rdPersonMouseCam()) {
 				float f3rdX = SCREEN_WIDTH * TheCamera.m_f3rdPersonCHairMultX;
 				float f3rdY = SCREEN_HEIGHT * TheCamera.m_f3rdPersonCHairMultY;
-#ifdef ASPECT_RATIO_SCALE
-				f3rdY -= SCREEN_SCALE_Y(2.0f);
+#ifdef MODERN_TPS_COMBAT
+				float viewX, viewY;
+				if(IsModernTpsActive(playerPed) && TpsViewWindow(viewX, viewY))
+					DrawTpsCrosshair(playerPed, f3rdX, f3rdY, viewX, viewY);
+				else
 #endif
-				if (playerPed && (WeaponType == WEAPONTYPE_M4 || WeaponType == WEAPONTYPE_RUGER || WeaponType == WEAPONTYPE_M60)) {
-					rect.left = f3rdX - SCREEN_SCALE_X(32.0f * 0.6f);
-					rect.top = f3rdY - SCREEN_SCALE_Y(32.0f  * 0.6f);
-					rect.right = f3rdX + SCREEN_SCALE_X(32.0f * 0.6f);
-					rect.bottom = f3rdY + SCREEN_SCALE_Y(32.0f  * 0.6f);
+				{
+#ifdef ASPECT_RATIO_SCALE
+					f3rdY -= SCREEN_SCALE_Y(2.0f);
+#endif
+					if (playerPed && (WeaponType == WEAPONTYPE_M4 || WeaponType == WEAPONTYPE_RUGER || WeaponType == WEAPONTYPE_M60)) {
+						rect.left = f3rdX - SCREEN_SCALE_X(32.0f * 0.6f);
+						rect.top = f3rdY - SCREEN_SCALE_Y(32.0f  * 0.6f);
+						rect.right = f3rdX + SCREEN_SCALE_X(32.0f * 0.6f);
+						rect.bottom = f3rdY + SCREEN_SCALE_Y(32.0f  * 0.6f);
 
-					Sprites[HUD_SITEM16].Draw(CRect(rect), CRGBA(255, 255, 255, 255),
-						0.0f, 0.0f,  1.0f, 0.0f,  0.0f, 1.0f,  1.0f, 1.0f);
-				}
-				else {
-					rect.left = f3rdX - SCREEN_SCALE_X(32.0f * 0.4f);
-					rect.top = f3rdY - SCREEN_SCALE_Y(32.0f  * 0.4f);
-					rect.right = f3rdX + SCREEN_SCALE_X(32.0f * 0.4f);
-					rect.bottom = f3rdY + SCREEN_SCALE_Y(32.0f  * 0.4f);
+						Sprites[HUD_SITEM16].Draw(CRect(rect), CRGBA(255, 255, 255, 255),
+							0.0f, 0.0f,  1.0f, 0.0f,  0.0f, 1.0f,  1.0f, 1.0f);
+					}
+					else {
+						rect.left = f3rdX - SCREEN_SCALE_X(32.0f * 0.4f);
+						rect.top = f3rdY - SCREEN_SCALE_Y(32.0f  * 0.4f);
+						rect.right = f3rdX + SCREEN_SCALE_X(32.0f * 0.4f);
+						rect.bottom = f3rdY + SCREEN_SCALE_Y(32.0f  * 0.4f);
 
-					Sprites[HUD_SITEM16].Draw(CRect(rect), CRGBA(255, 255, 255, 255),
-						0.0f, 0.0f,  1.0f, 0.0f,  0.0f, 1.0f,  1.0f, 1.0f);
+						Sprites[HUD_SITEM16].Draw(CRect(rect), CRGBA(255, 255, 255, 255),
+							0.0f, 0.0f,  1.0f, 0.0f,  0.0f, 1.0f,  1.0f, 1.0f);
+					}
 				}
 			} else {
 				if (Mode == CCam::MODE_M16_1STPERSON ||
@@ -1141,16 +1219,23 @@ void CHud::Draw()
 			}
 			CRadar::DrawBlips();
 		}
+#ifdef MODERN_TPS_COMBAT
+		if(FrontEndMenuManager.m_PrefsShowHud)
+			DrawTpsHitMarker();
+#endif
 #if defined(ACE_COMBAT_FLIGHT_HUD) || defined(COMBAT_HELI_OVERHAUL)
 		if (FrontEndMenuManager.m_PrefsShowHud && !CCutsceneMgr::IsRunning() && !CTimer::GetIsUserPaused()) {
 			CVehicle *pFlightVeh = FindPlayerVehicle();
 #if defined(ACE_COMBAT_FLIGHT_HUD)
-			bool bShowFlightHud = false;
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 			const CAircraftSpec *pHudSpec = pFlightVeh ? CVehicle::GetAircraftSpec(pFlightVeh) : nil;
-			bShowFlightHud = (pFlightVeh && (pFlightVeh->IsRealPlane() || pHudSpec != nil) && pFlightVeh->GetModelIndex() != MI_RCBARON);
+#endif
+#ifdef MODERN_TPS_COMBAT
+			const bool bShowFlightHud = IsFixedWingFlightHudVehicle(pFlightVeh);
+#elif defined(ACE_COMBAT_FLIGHT_MODEL)
+			const bool bShowFlightHud = pFlightVeh && (pFlightVeh->IsRealPlane() || pHudSpec) && pFlightVeh->GetModelIndex() != MI_RCBARON;
 #else
-			bShowFlightHud = (pFlightVeh && pFlightVeh->IsRealPlane() && pFlightVeh->GetModelIndex() != MI_RCBARON);
+			const bool bShowFlightHud = pFlightVeh && pFlightVeh->IsRealPlane() && pFlightVeh->GetModelIndex() != MI_RCBARON;
 #endif
 			if (bShowFlightHud) {
 				const CRGBA hudCol(75, 255, 130, 225);

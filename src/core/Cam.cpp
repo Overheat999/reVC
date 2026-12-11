@@ -1,4 +1,5 @@
 #include "common.h"
+#include "TpsCombat.h"
 
 #include "main.h"
 #include "Draw.h"
@@ -172,6 +173,10 @@ CCam::Process(void)
 		SpeedVar = 0.0f;
 	}
 
+#ifdef MODERN_TPS_COMBAT
+	if(this == &TheCamera.Cams[TheCamera.ActiveCam] && Mode != MODE_FOLLOWPED)
+		ResetTpsCamera();
+#endif
 	switch(Mode){
 	case MODE_TOPDOWN:
 	case MODE_GTACLASSIC:
@@ -1370,6 +1375,10 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 	CEntity *entity;
 
 	if(ResetStatics){
+#ifdef MODERN_TPS_COMBAT
+		if(this == &TheCamera.Cams[TheCamera.ActiveCam])
+			ResetTpsCamera();
+#endif
 		Rotating = false;
 		m_bCollisionChecksOn = true;
 		CPad::GetPad(0)->ClearMouseHistory();
@@ -1380,6 +1389,33 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 
 	TargetCoors = CameraTarget;
 	TargetCoors.z += fTranslateCamUp;
+
+#ifdef MODERN_TPS_COMBAT
+	CPlayerPed *player = FindPlayerPed();
+	const bool tps = this == &TheCamera.Cams[TheCamera.ActiveCam] && IsModernTpsActive(player);
+	const float dt = CTimer::GetTimeStepInSeconds();
+	struct TpsCamProfile { float distance, pitchDistance, shoulder, height, fov; };
+	static const TpsCamProfile profiles[] = {
+		{1.22f, .18f, .42f, .74f, 53.0f},
+		{1.15f, .16f, .44f, .74f, 48.0f},
+		{1.38f, .18f, .48f, .76f, 56.0f},
+	};
+	const TpsCamProfile *profile = nil;
+	if(tps) {
+		const bool aiming = CPad::GetPad(0)->GetTarget();
+		const float blendTarget = aiming ? 1.0f : 0.0f;
+		float &blend = gTpsCombat.aimBlend;
+		blend += (blendTarget - blend) * (1.0f - expf(-(aiming ? 12.0f : 8.0f) * dt));
+		profile = &profiles[GetTpsWeaponTuning(player->GetWeapon()->m_eWeaponType)->camProfile];
+		FOV += (profile->fov - FOV) * blend + gTpsCombat.killFov;
+		gTpsCombat.killFov *= expf(-16.0f * dt);
+		TargetCoors.z += (profile->height - fTranslateCamUp - (player->bIsDucking ? .28f : 0.0f)) * blend;
+		TheCamera.m_f3rdPersonCHairMultX = .53f - .03f * blend;
+		TheCamera.m_f3rdPersonCHairMultY = .40f + .055f * blend;
+	} else if(this == &TheCamera.Cams[TheCamera.ActiveCam]) {
+		ResetTpsCamera();
+	}
+#endif
 
 	float AlphaOffset, BetaOffset;
 	if(CPad::GetPad(0)->IsPlayerControlsDisabledBy(PLAYERCONTROL_PLAYERINFO)){
@@ -1429,6 +1465,17 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 			AlphaOffset = 0.0f;
 	}
 
+#ifdef MODERN_TPS_COMBAT
+	if(tps) {
+		const float absorbed = Min(gTpsCombat.recoilPitch, Max(0.0f, -AlphaOffset));
+		AlphaOffset += absorbed;
+		gTpsCombat.recoilPitch -= absorbed;
+		if(!CPad::GetPad(0)->GetWeapon()) {
+			gTpsCombat.recoilPitch *= expf(-10.0f * dt);
+			gTpsCombat.recoilYaw *= expf(-10.0f * dt);
+		}
+	}
+#endif
 	Alpha += AlphaOffset;
 	Beta += BetaOffset;
 	while(Beta >= PI) Beta -= 2*PI;
@@ -1456,9 +1503,34 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 	if(OnTrain)
 		Beta = TargetOrientation;
 
-	Front.x = Cos(Alpha) * -Cos(Beta);
-	Front.y = Cos(Alpha) * -Sin(Beta);
-	Front.z = Sin(Alpha);
+	float renderAlpha = Alpha;
+	float renderBeta = Beta;
+#ifdef MODERN_TPS_COMBAT
+	if(tps) {
+		renderAlpha = Min(DEGTORAD(45.0f), Alpha + gTpsCombat.recoilPitch);
+		renderBeta += gTpsCombat.recoilYaw;
+		CamDist += (profile->distance + profile->pitchDistance * Cos(Alpha) - CamDist) * gTpsCombat.aimBlend;
+	}
+#endif
+	Front.x = Cos(renderAlpha) * -Cos(renderBeta);
+	Front.y = Cos(renderAlpha) * -Sin(renderBeta);
+	Front.z = Sin(renderAlpha);
+#ifdef MODERN_TPS_COMBAT
+	if(tps && Abs(Front.z) < .99f) {
+		CVector right = CrossProduct(Front, CVector(0.0f, 0.0f, 1.0f));
+		right.Normalise();
+		float offset = .08f + (profile->shoulder - .08f) * gTpsCombat.aimBlend;
+		CEntity *previousIgnore = CWorld::pIgnoreEntity;
+		CWorld::pIgnoreEntity = player;
+		if(CWorld::ProcessLineOfSight(TargetCoors, TargetCoors + right * offset, colPoint, entity,
+			true, true, false, true, true, false, true))
+			offset = Max(0.0f, DotProduct(colPoint.point - TargetCoors, right) - .10f);
+		CWorld::pIgnoreEntity = previousIgnore;
+		float &shoulder = gTpsCombat.shoulder;
+		shoulder += (offset - shoulder) * (offset < shoulder ? 1.0f : 1.0f - expf(-14.0f * dt));
+		TargetCoors += right * shoulder;
+	}
+#endif
 	Source = TargetCoors - Front*CamDist;
 	m_cvecTargetCoorsForFudgeInter = TargetCoors;
 
@@ -1543,10 +1615,22 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 	   (TheCamera.GetFadingDirection() != FADE_OUT || CDraw::FadeValue <= 100) &&
 	   !CPad::GetPad(0)->IsPlayerControlsDisabledBy(PLAYERCONTROL_PLAYERINFO)){
 		float Heading = Front.Heading();
-		((CPed*)TheCamera.pTargetEntity)->m_fRotationCur = Heading;
-		((CPed*)TheCamera.pTargetEntity)->m_fRotationDest = Heading;
-		TheCamera.pTargetEntity->SetHeading(Heading);
-		TheCamera.pTargetEntity->GetMatrix().UpdateRW();
+#ifdef MODERN_TPS_COMBAT
+		if(tps) {
+			const float delta = CGeneral::LimitRadianAngle(Heading - player->m_fRotationCur);
+			if(Abs(delta) >= DEGTORAD(5.0f))
+				Heading = CGeneral::LimitRadianAngle(player->m_fRotationCur + delta * Min(1.0f, 22.0f * dt));
+		}
+#endif
+		CPed *headingTarget = static_cast<CPed *>(TheCamera.pTargetEntity);
+#ifdef MODERN_TPS_COMBAT
+		if(tps)
+			headingTarget = player;
+#endif
+		headingTarget->m_fRotationCur = Heading;
+		headingTarget->m_fRotationDest = Heading;
+		headingTarget->SetHeading(Heading);
+		headingTarget->GetMatrix().UpdateRW();
 	}
 }
 #endif

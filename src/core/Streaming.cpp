@@ -355,7 +355,12 @@ CStreaming::Update(void)
 		return;
 
 	LoadBigBuildingsWhenNeeded();
-	if(!ms_disableStreaming && TheCamera.GetPosition().z < 55.0f)
+#ifdef EXTENDED_AIRSPACE
+	constexpr float detailRequestHeight = 280.0f;
+#else
+	constexpr float detailRequestHeight = 55.0f;
+#endif
+	if(!ms_disableStreaming && TheCamera.GetPosition().z < detailRequestHeight)
 		AddModelsToRequestList(TheCamera.GetPosition(), 0);
 
 	DeleteFarAwayRwObjects(TheCamera.GetPosition());

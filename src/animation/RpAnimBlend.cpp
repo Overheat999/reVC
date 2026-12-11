@@ -11,6 +11,12 @@
 #include "AnimManager.h"
 #include "RpAnimBlend.h"
 #include "PedModelInfo.h"
+#include "TpsCombat.h"
+#ifdef MODERN_TPS_COMBAT
+#include "Pad.h"
+#include "PlayerInfo.h"
+#include "PlayerPed.h"
+#endif
 
 RwInt32 ClumpOffset;
 
@@ -445,6 +451,54 @@ RpAnimBlendNodeUpdateKeyframes(AnimBlendFrameData *frames, AnimBlendFrameUpdateD
 // TODO:
 // CAnimBlendClumpData::LoadFramesIntoSPR
 // CAnimBlendClumpData::ForAllFramesInSPR
+#ifdef MODERN_TPS_COMBAT
+struct TpsAnimFrameUpdate {
+	AnimBlendFrameUpdateData &animation;
+	void (*update)(AnimBlendFrameData *, void *);
+};
+
+static bool
+IsTpsLocomotionBone(int32 bone)
+{
+	switch(bone) {
+	case BONE_l_thigh:
+	case BONE_l_calf:
+	case BONE_l_foot:
+	case BONE_r_thigh:
+	case BONE_r_calf:
+	case BONE_r_foot:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static void
+UpdateTpsAnimFrame(AnimBlendFrameData *frame, void *arg)
+{
+	TpsAnimFrameUpdate &data = *static_cast<TpsAnimFrameUpdate *>(arg);
+	CAnimBlendAssociation *masked[ARRAY_SIZE(data.animation.nodes)];
+	float blend[ARRAY_SIZE(data.animation.nodes)];
+	size_t count = 0;
+
+	if(IsTpsLocomotionBone(frame->nodeID)) {
+		for(CAnimBlendNode **node = data.animation.nodes; *node; ++node) {
+			CAnimBlendAssociation *assoc = (*node)->association;
+			if(!(*node)->sequence || !assoc->IsPartial() || assoc->animId < ANIM_WEAPON_FIRE || assoc->animId > ANIM_WEAPON_FIRE_3RD)
+				continue;
+
+			// Keep the weapon's root and pelvis orientation. Only let walk/run drive the legs.
+			masked[count] = assoc;
+			blend[count++] = assoc->blendAmount;
+			assoc->blendAmount = 0.0f;
+		}
+	}
+	data.update(frame, &data.animation);
+	for(size_t i = 0; i < count; ++i)
+		masked[i]->blendAmount = blend[i];
+}
+#endif
+
 void
 RpAnimBlendClumpUpdateAnimations(RpClump *clump, float timeDelta, bool doRender)
 {
@@ -488,24 +542,39 @@ RpAnimBlendClumpUpdateAnimations(RpClump *clump, float timeDelta, bool doRender)
 
 	updateData.nodes[i] = nil;
 
+	const auto updateFrames = [&](void (*update)(AnimBlendFrameData *, void *)) {
+#ifdef MODERN_TPS_COMBAT
+		CPlayerPed *player = FindPlayerPed();
+		CPad *pad = CPad::GetPad(0);
+		if(player && player->m_rwObject && player->GetClump() == clump && IsClumpSkinned(clump)
+			&& !player->bIsDucking && IsInTpsCombatStrafe(player) && !IsTpsHeavyFireStance(player)
+			&& (pad->GetPedWalkLeftRight() || pad->GetPedWalkUpDown())) {
+			TpsAnimFrameUpdate tpsUpdate = {updateData, update};
+			clumpData->ForAllFrames(UpdateTpsAnimFrame, &tpsUpdate);
+			return;
+		}
+#endif
+		clumpData->ForAllFrames(update, &updateData);
+	};
+
 #ifdef ANIM_COMPRESSION
 	if(clumpData->frames[0].flag & AnimBlendFrameData::COMPRESSED){
 		if(IsClumpSkinned(clump))
-			clumpData->ForAllFrames(FrameUpdateCallBackSkinnedCompressed, &updateData);
+			updateFrames(FrameUpdateCallBackSkinnedCompressed);
 		else
-			clumpData->ForAllFrames(FrameUpdateCallBackNonSkinnedCompressed, &updateData);
+			updateFrames(FrameUpdateCallBackNonSkinnedCompressed);
 	}else
 #endif
 	if(doRender){
 		if(clumpData->frames[0].flag & AnimBlendFrameData::UPDATE_KEYFRAMES)
 			RpAnimBlendNodeUpdateKeyframes(clumpData->frames, &updateData, clumpData->numFrames);
 		if(IsClumpSkinned(clump))
-			clumpData->ForAllFrames(FrameUpdateCallBackSkinned, &updateData);
+			updateFrames(FrameUpdateCallBackSkinned);
 		else
-			clumpData->ForAllFrames(FrameUpdateCallBackNonSkinned, &updateData);
+			updateFrames(FrameUpdateCallBackNonSkinned);
 		clumpData->frames[0].flag &= ~AnimBlendFrameData::UPDATE_KEYFRAMES;
 	}else{
-		clumpData->ForAllFrames(FrameUpdateCallBackOffscreen, &updateData);
+		updateFrames(FrameUpdateCallBackOffscreen);
 		clumpData->frames[0].flag |= AnimBlendFrameData::UPDATE_KEYFRAMES;
 	}
 

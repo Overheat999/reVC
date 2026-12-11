@@ -1879,6 +1879,15 @@ static void SetFighterHit(CVehicle *fighter, eFighterHitFeedback type, uint32 no
 	s_fighterHit = {ref, type, now};
 }
 
+#ifdef MODERN_TPS_COMBAT
+void
+CFighterMissiles::ReportHitFeedback(CVehicle *fighter, eFighterHitFeedback type)
+{
+	if(fighter && fighter == FindPlayerVehicle() && fighter->pDriver == FindPlayerPed() && !CReplay::IsPlayingBack())
+		SetFighterHit(fighter, type, CTimer::GetTimeInMilliseconds());
+}
+#endif
+
 bool
 CFighterMissiles::GetHitFeedback(CVehicle *fighter, eFighterHitFeedback &type, float &alpha, float &ageMs)
 {
@@ -1920,7 +1929,8 @@ static eFighterHitFeedback ReadBlastOutcome(const FighterBlastSnapshot *before, 
 		CVehicle *vehicle = CPools::GetVehicle(before[i].reference);
 		if(!vehicle)
 			continue;
-		if(vehicle->GetStatus() == STATUS_WRECKED || vehicle->m_fHealth <= 0.0f)
+		const bool ignitedByHit = before[i].health >= 250.0f && vehicle->m_fHealth < 250.0f;
+		if(vehicle->GetStatus() == STATUS_WRECKED || vehicle->m_fHealth <= 0.0f || ignitedByHit)
 			return FIGHTER_HIT_DESTROYED;
 		if(vehicle->m_fHealth < before[i].health - 1.0f && outcome == FIGHTER_HIT_NONE)
 			outcome = FIGHTER_HIT_DAMAGE;

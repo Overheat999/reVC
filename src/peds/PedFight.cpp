@@ -1,4 +1,5 @@
 #include "common.h"
+#include "TpsCombat.h"
 
 #include "main.h"
 #include "RpAnimBlend.h"
@@ -185,6 +186,29 @@ EnsureWeaponAnimReady(AssocGroupId groupId, AnimationId animId)
 	return CAnimManager::GetAnimAssociation(groupId, animId) != nil;
 }
 
+#ifdef MODERN_TPS_COMBAT
+void ApplyTpsAimPose(CPlayerPed *player, bool canEnterPose)
+{
+	const CCam &cam = TheCamera.Cams[TheCamera.ActiveCam];
+	float heading, pitch;
+	GetTpsAimAngles(heading, pitch);
+	player->SetLookFlag(heading, true, true);
+	player->SetAimFlag(heading);
+	player->SetLookTimer(INT32_MAX);
+	player->m_fFPSMoveHeading = pitch;
+#ifdef FREE_CAM
+	player->m_cachedCamSource = cam.Source;
+	player->m_cachedCamFront = cam.Front;
+	player->m_cachedCamUp = cam.Up;
+#endif
+	if(canEnterPose && player->m_nPedState != PED_AIM_GUN) {
+		player->SetPointGunAt(nil);
+		if(player->m_nPedState == PED_AIM_GUN)
+			gTpsCombat.ownsAimPose = true;
+	}
+}
+#endif
+
 void
 CPed::SetPointGunAt(CEntity *to)
 {
@@ -208,7 +232,10 @@ CPed::SetPointGunAt(CEntity *to)
 
 	SetPedState(PED_AIM_GUN);
 	bIsPointingGunAt = true;
-	SetMoveState(PEDMOVE_STILL);
+#ifdef MODERN_TPS_COMBAT
+	if(!(IsPlayer() && !bIsDucking && IsInTpsCombatStrafe(static_cast<CPlayerPed *>(this))))
+#endif
+		SetMoveState(PEDMOVE_STILL);
 
 	CAnimBlendAssociation *aimAssoc;
 
@@ -285,12 +312,26 @@ CPed::ClearPointGunAt(void)
 	}
 }
 
+#ifdef MODERN_TPS_COMBAT
+static bool
+UsesTpsAimedFlameLoop(eWeaponType weapon)
+{
+	// Both weapons use FLAME_fire and park the aim pose on the first firing keyframe.
+	return (weapon == WEAPONTYPE_FLAMETHROWER || weapon == WEAPONTYPE_MINIGUN) && CPad::GetPad(0)->GetTarget();
+}
+#endif
+
 void
 CPed::SetAttack(CEntity *victim)
 {
 	CPed *victimPed = nil;
 	CWeaponInfo *curWeapon = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
 	CAnimBlendAssociation *animAssoc;
+#ifdef MODERN_TPS_COMBAT
+	CPlayerPed *tpsPlayer = IsPlayer() ? static_cast<CPlayerPed *>(this) : nil;
+	const bool tps = IsModernTpsActive(tpsPlayer);
+	const bool aimedFlameLoop = tps && UsesTpsAimedFlameLoop(GetWeapon()->m_eWeaponType);
+#endif
 
 	if (victim && victim->IsPed())
 		victimPed = (CPed*)victim;
@@ -430,7 +471,10 @@ CPed::SetAttack(CEntity *victim)
 				if (m_nPedState != PED_AIM_GUN)
 					SetStoredState();
 				SetPedState(PED_ATTACK);
-				SetMoveState(PEDMOVE_NONE);
+#ifdef MODERN_TPS_COMBAT
+				if(!(IsPlayer() && !bIsDucking && IsInTpsCombatStrafe(static_cast<CPlayerPed *>(this))))
+#endif
+					SetMoveState(PEDMOVE_NONE);
 				CAnimBlendAssociation* curMoveAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetCrouchFireAnim(curWeapon));
 				if (curMoveAssoc) {
 					if (strcmp(CAnimManager::GetAnimAssociation(curWeapon->m_AnimToPlay, GetCrouchFireAnim(curWeapon))->hierarchy->name, curMoveAssoc->hierarchy->name) != 0) {
@@ -464,7 +508,10 @@ CPed::SetAttack(CEntity *victim)
 				if (m_nPedState != PED_AIM_GUN)
 					SetStoredState();
 				SetPedState(PED_ATTACK);
-				SetMoveState(PEDMOVE_NONE);
+#ifdef MODERN_TPS_COMBAT
+				if(!(IsPlayer() && !bIsDucking && IsInTpsCombatStrafe(static_cast<CPlayerPed *>(this))))
+#endif
+					SetMoveState(PEDMOVE_NONE);
 
 				CAnimBlendAssociation* curFireAssoc = RpAnimBlendClumpGetAssociation(GetClump(), fireAnim);
 				if (curFireAssoc) {
@@ -476,6 +523,13 @@ CPed::SetAttack(CEntity *victim)
 			}
 
 			animAssoc->SetRun();
+#ifdef MODERN_TPS_COMBAT
+			if (aimedFlameLoop) {
+				// The aim pose can already be parked exactly on the first firing keyframe.
+				animAssoc->SetCurrentTime(Max(0.0f, Min(curWeapon->m_fAnimLoopStart, curWeapon->m_fAnimFrameFire) - .001f));
+				bIsAttacking = true;
+			} else
+#endif
 			if (animAssoc->currentTime == animAssoc->hierarchy->totalLength)
 				animAssoc->SetCurrentTime(0.0f);
 
@@ -746,6 +800,15 @@ CPed::Attack(void)
 		weaponAnimAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetPrimaryFireAnim(ourWeapon));
 	}
 
+#ifdef MODERN_TPS_COMBAT
+	CPlayerPed *tpsPlayer = IsPlayer() ? static_cast<CPlayerPed *>(this) : nil;
+	const bool tps = IsModernTpsActive(tpsPlayer);
+	const bool aimedFlameLoop = tps && UsesTpsAimedFlameLoop(GetWeapon()->m_eWeaponType);
+	const bool keepFlameLoopFiring = aimedFlameLoop && CPad::GetPad(0)->GetWeapon() && GetWeapon()->m_nAmmoTotal > 0;
+	if (aimedFlameLoop)
+		animLoopStart = Max(0.0f, Min(animLoopStart, delayBetweenAnimAndFire) - .001f);
+#endif
+
 	if (GetReloadAnim(ourWeapon)) {
 		reloadAnimAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetReloadAnim(ourWeapon));
 	}
@@ -891,10 +954,25 @@ CPed::Attack(void)
 				weaponAnimAssoc->speed = 1.0f;
 
 		} else {
+#ifdef MODERN_TPS_COMBAT
+			if(tps && ourWeapon->m_AnimToPlay == ASSOCGRP_RIFLE && weaponAnimAssoc->blendAmount < .85f) {
+				// Don't fire from the run/idle pose while the rifle is still being raised.
+				weaponAnimAssoc->SetCurrentTime(Max(0.0f, delayBetweenAnimAndFire - .001f));
+				return;
+			}
+#endif
 			firePos = ourWeapon->m_vecFireOffset;
 
 			if(ourWeapon->m_AnimToPlay != ASSOCGRP_BASEBALLBAT && ourWeapon->m_AnimToPlay != ASSOCGRP_GOLFCLUB) {
 				if (ourWeapon->m_eWeaponFire != WEAPON_FIRE_MELEE) {
+#ifdef MODERN_TPS_COMBAT
+					if(tps) {
+						// AimGun has updated the joint poses; sample the current muzzle, not last frame's.
+						GetMatrix().UpdateRW();
+						UpdateRwFrame();
+						UpdateRpHAnim();
+					}
+#endif
 					TransformToNode(firePos, (weaponAnimAssoc->animId == ANIM_MELEE_ATTACK_2ND && ourWeapon->m_AnimToPlay == ASSOCGRP_UNARMED) ? PED_FOOTR : PED_HANDR);
 				} else {
 					firePos = GetMatrix() * firePos;
@@ -1048,7 +1126,11 @@ CPed::Attack(void)
 			}
 		}
 		if (weaponAnimTime - 2.0f * weaponAnimAssoc->timeStep <= animLoopEnd
-			&& (bIsAttacking || CTimer::GetTimeInMilliseconds() < m_shootTimer)
+			&& (bIsAttacking || CTimer::GetTimeInMilliseconds() < m_shootTimer
+#ifdef MODERN_TPS_COMBAT
+				|| keepFlameLoopFiring
+#endif
+				)
 			&& (GetWeapon()->m_eWeaponState != WEAPONSTATE_RELOADING
 				|| GetWeapon()->m_eWeaponType == WEAPONTYPE_MINIGUN)) {
 
@@ -1083,8 +1165,17 @@ CPed::Attack(void)
 			weaponAnimAssoc->SetCurrentTime(animLoopEnd);
 			weaponAnimAssoc->flags &= ~ASSOC_RUNNING;
 			SetPointGunAt(m_pPointGunAt);
+#ifdef MODERN_TPS_COMBAT
+		} else if (IsPlayer() && IsModernTpsActive(static_cast<CPlayerPed *>(this))
+			&& CPad::GetPad(0)->GetTarget() && GetWeapon()->m_eWeaponState != WEAPONSTATE_RELOADING) {
+			ApplyTpsAimPose(static_cast<CPlayerPed *>(this), true);
+#endif
 #ifdef FREE_CAM
-		} else if (IsPlayer() && ((CPlayerPed*)this)->m_bFreeAimActive && GetWeapon()->m_eWeaponState != WEAPONSTATE_RELOADING) {
+		} else if (IsPlayer() && ((CPlayerPed*)this)->m_bFreeAimActive && GetWeapon()->m_eWeaponState != WEAPONSTATE_RELOADING
+#ifdef MODERN_TPS_COMBAT
+			&& !IsModernTpsActive(static_cast<CPlayerPed *>(this))
+#endif
+			) {
 			float limitedCam = CGeneral::LimitRadianAngle(-TheCamera.Orientation);
 			SetLookFlag(limitedCam, true, true);
 			SetAimFlag(limitedCam);
@@ -2712,6 +2803,10 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 	float dieSpeed = 0.0f;
 	AnimationId dieAnim = ANIM_STD_KO_FRONT;
 	bool headShot = false;
+#ifdef MODERN_TPS_COMBAT
+	const float tpsHealthBefore = m_fHealth + m_fArmour;
+	const auto reportTpsDamage = [&] { ReportTpsPedDamage(this, damagedBy, method, tpsHealthBefore, headShot); };
+#endif
 	bool willLinger = false;
 	int random;
 
@@ -3147,6 +3242,9 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 
 	if (m_fHealth - healthImpact >= 1.0f && !willLinger) {
 		m_fHealth -= healthImpact;
+#ifdef MODERN_TPS_COMBAT
+		reportTpsDamage();
+#endif
 		return false;
 	}
 
@@ -3204,10 +3302,17 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 				} else {
 					CDarkel::RegisterKillNotByPlayer(this, method);
 				}
-				if (bDone)
+				if (bDone) {
+#ifdef MODERN_TPS_COMBAT
+					reportTpsDamage();
+#endif
 					return true;
+				}
 			}
 			m_fHealth = 1.0f;
+#ifdef MODERN_TPS_COMBAT
+			reportTpsDamage();
+#endif
 			return false;
 		}
 		m_fHealth = 0.0f;
@@ -3219,6 +3324,9 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 	} else {
 		m_fHealth = 0.0f;
 		SetDie(dieAnim, dieDelta, dieSpeed);
+#ifdef MODERN_TPS_COMBAT
+		reportTpsDamage();
+#endif
 
 		if (damagedBy == player || damagedBy && damagedBy == FindPlayerVehicle()) {
 			CDarkel::RegisterKillByPlayer(this, method, headShot);

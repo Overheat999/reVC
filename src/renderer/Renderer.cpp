@@ -886,12 +886,10 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 
 #ifdef EXTENDED_AIRSPACE
 	CVector vecDiff = ms_vecCameraPosition - ent->GetPosition();
-	// A steep dive must not drop the LOD before its detailed counterpart is in 3D range.
-	const bool bDiving = TheCamera.GetForward().z < -0.45f;
-	const float physicalDist = bDiving ? vecDiff.Magnitude() : 0.0f;
+	// The detailed model uses 3D distance regardless of camera pitch.
+	const float handoffDist = vecDiff.Magnitude();
 	vecDiff.z *= 0.1f;
 	float dist = vecDiff.Magnitude();
-	const float handoffDist = bDiving ? physicalDist : dist;
 	bool bIsIslandLOD = (ent->GetModelIndex() == islandLODmainland || ent->GetModelIndex() == islandLODbeach);
 	float evalDist = dist;
 	float fFarClip = CTimeCycle::GetFarClip();
@@ -1177,12 +1175,13 @@ CRenderer::ScanWorld(void)
 				ScanSectorPoly(poly, 3, ScanSectorList);
 			}
 
-			// The triangle misses some ground under a steep dive and can collapse in a climb.
-			if(Abs(cammatrix->at.z) > 0.45f){
+			// The triangle can miss detailed sectors under the lower corners in a bank or dive.
+			if(Abs(cammatrix->at.z) > 0.20f ||
+			   (vectors[CORNER_CAM].z > 25.0f && Abs(cammatrix->right.z) > 0.12f)){
 				const CVector &camPos = vectors[CORNER_CAM];
 				CRect sectorBounds;
 				sectorBounds.ContainPoint(camPos);
-				if(cammatrix->at.z < 0.0f){
+				if(cammatrix->at.z < 0.15f){
 					const float maxRange = Min(f, (float)LOD_DISTANCE);
 					const float maxFrac = f > 1.0f ? maxRange / f : 1.0f;
 					const int farCorners[] = {

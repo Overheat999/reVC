@@ -1,4 +1,5 @@
 #include "common.h"
+#include "TpsCombat.h"
 #include "platform.h"
 
 #include "Game.h"
@@ -680,6 +681,9 @@ bool CGame::ShutDown(void)
 
 void CGame::ReInitGameObjectVariables(void)
 {
+#ifdef MODERN_TPS_COMBAT
+	ResetTpsCombat();
+#endif
 	CGameLogic::InitAtStartOfGame();
 #ifdef PS2_MENU
 	if ( !TheMemoryCard.m_bWantToLoad )
@@ -1025,7 +1029,16 @@ void CGame::Process(void)
 			CCarCtrl::RemoveCarsIfThePoolGetsFull();
 			POP_MEMID();
 		}
+#ifdef MODERN_TPS_COMBAT
+		UpdateTpsHitMarkers(CTimer::GetTimeStepInSeconds());
+#endif
 	}
+#ifdef MODERN_TPS_COMBAT
+	else {
+		UpdateTpsPlayer(FindPlayerPed(), false);
+		ClearTpsHitMarkers();
+	}
+#endif
 #ifdef GTA_PS2
 	CMemCheck::DoTest();
 #endif

@@ -384,6 +384,9 @@ public:
 	static int32 GetNextReadyPylon(CVehicle *pVeh, int32 nPylons);
 	static void MarkPylonFired(CVehicle *pVeh, int32 pylonIdx, uint32 nowMs, int32 nPylons);
 	static void GetLauncherHudStatus(CVehicle *pVeh, int32 nPylons, bool *pOutReady, float *pOutProgress);
+#ifdef MODERN_TPS_COMBAT
+	static void ReportHitFeedback(CVehicle *fighter, eFighterHitFeedback type);
+#endif
 	static bool GetHitFeedback(CVehicle *fighter, eFighterHitFeedback &type, float &alpha, float &ageMs);
 #ifdef ACE_COMBAT_MISSILE_FCS
 	static bool IsValidAirTarget(CVehicle *pTarget, bool bAllowPlayer = false);

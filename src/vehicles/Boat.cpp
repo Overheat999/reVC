@@ -1,4 +1,5 @@
 #include "common.h"
+#include "TpsCombat.h"
 
 #include "main.h"
 #include "General.h"
@@ -941,7 +942,13 @@ CBoat::BlowUpCar(CEntity *culprit)
 
 	// explosion pushes vehicle up
 	m_vecMoveSpeed.z += 0.13f;
+#ifdef MODERN_TPS_COMBAT
+	const bool firstWreck = GetStatus() != STATUS_WRECKED;
+#endif
 	SetStatus(STATUS_WRECKED);
+#ifdef MODERN_TPS_COMBAT
+	ReportTpsVehicleWreck(this, culprit, firstWreck);
+#endif
 	bRenderScorched = true;
 
 	m_fHealth = 0.0;

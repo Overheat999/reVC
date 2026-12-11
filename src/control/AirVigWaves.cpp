@@ -25,14 +25,12 @@ Unit Lead(M model, unsigned routes, float speed, float health, float scale = 0.6
 
 Unit Jet(M model, G grade, int lead = -1)
 {
-	const float health = grade == G::Ace ? 1600.0f : (grade == G::Hard ? 1400.0f : 1200.0f);
-	return {model, lead < 0 ? Role::Fighter : Role::Escort, grade, lead, 0, 40.0f, health, 0.60f, 0.0f, false};
+	return {model, lead < 0 ? Role::Fighter : Role::Escort, grade, lead, 0, 40.0f, 1400.0f, 0.60f, 0.0f, false};
 }
 
 Unit Flagship(M model, unsigned routes)
 {
-	return model == M::Su25 ? Lead(model, routes, 305, 1500, 0.38f)
-		: Lead(model, routes, 305, 1350, 0.45f);
+	return Lead(model, routes, 240, model == M::Su25 ? 1250.0f : 1180.0f, 0.60f);
 }
 
 Wave Make(int seconds, P dispatch, std::initializer_list<Unit> units, char variant = 0)

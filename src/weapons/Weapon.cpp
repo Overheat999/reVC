@@ -1,4 +1,5 @@
 #include "common.h"
+#include "TpsCombat.h"
 
 #include "Weapon.h"
 #include "AnimBlendAssociation.h"
@@ -863,11 +864,123 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
 	return true;
 }
 
+#ifdef MODERN_TPS_COMBAT
+static void
+EmitTpsMuzzleFlash(const CVector &muzzle, const CVector &barrelDirection, float radius)
+{
+	const CVector still(0.0f, 0.0f, 0.0f);
+	const RwRGBA flashColor = {255, 226, 174, 255};
+	CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, muzzle, still, nil, radius, flashColor, 0, 0, 0, 45);
+	CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, muzzle + barrelDirection * radius, still,
+		nil, radius * .65f, flashColor, 0, 0, 0, 38);
+}
+
+static bool
+TraceTpsShot(CEntity *shooter, const CVector &source, const CVector &target, CColPoint &contact, CEntity *&hit)
+{
+	if((target - source).MagnitudeSqr() < .000001f)
+		return false;
+	CEntity *previousIgnore = CWorld::pIgnoreEntity;
+	const bool includeBikers = CWorld::bIncludeBikers;
+	const bool includeDead = CWorld::bIncludeDeadPeds;
+	const bool includeTyres = CWorld::bIncludeCarTyres;
+	CWorld::pIgnoreEntity = shooter;
+	CWorld::bIncludeBikers = CWorld::bIncludeDeadPeds = CWorld::bIncludeCarTyres = true;
+	const bool blocked = CWorld::ProcessLineOfSight(source, target, contact, hit,
+		true, true, true, true, true, false, false, true);
+	CWorld::bIncludeBikers = includeBikers;
+	CWorld::bIncludeDeadPeds = includeDead;
+	CWorld::bIncludeCarTyres = includeTyres;
+	CWorld::pIgnoreEntity = previousIgnore;
+	return blocked;
+}
+
+static bool
+TpsGunBridgeBlocked(CEntity *shooter, const CVector &muzzle, const CVector &bridge)
+{
+	CColPoint contact;
+	CEntity *hit = nil;
+	return TraceTpsShot(shooter, muzzle, bridge, contact, hit);
+}
+
+static bool
+TpsTaskHeliDown(const CHeli *heli)
+{
+	// Mission helicopters start with no explosion timer; shooting one down schedules its destruction.
+	return heli->m_nExplosionTimer != 0;
+}
+
+static void
+ApplyTpsTaskHeliDamage(CHeli *heli, int32 damage, CEntity *shooter, const CVector &impact)
+{
+	const uint32 before = heli->m_nBulletDamage;
+	const bool wasDown = TpsTaskHeliDown(heli);
+	CHeli::ApplyBulletDamage(heli, damage);
+	if(wasDown || heli->m_nBulletDamage == before)
+		return;
+
+	const bool down = TpsTaskHeliDown(heli);
+#ifdef FIGHTER_MISSILES
+	if(IsPlayerFixedWingShooter(shooter)) {
+		CFighterMissiles::ReportHitFeedback(static_cast<CVehicle *>(shooter), down ? FIGHTER_HIT_DESTROYED : FIGHTER_HIT_DAMAGE);
+		return;
+	}
+#endif
+	if(IsTpsAttributedGunSource(shooter))
+		QueueTpsHitMarker(down ? TPS_KILL : TPS_HIT, &impact);
+}
+
+// Legacy gun paths keep their original collision and effects. Only observe the damage they apply.
+static bool
+TestTpsTaskHeliDamage(CVector *source, CVector *target, CVector *point, int32 damage, CEntity *shooter)
+{
+	const bool footOrVehicleFeedback = IsTpsAttributedGunSource(shooter);
+#ifdef FIGHTER_MISSILES
+	const bool fighterFeedback = IsPlayerFixedWingShooter(shooter);
+#else
+	const bool fighterFeedback = false;
+#endif
+	if(!footOrVehicleFeedback && !fighterFeedback)
+		return CHeli::TestBulletCollision(source, target, point, damage);
+
+	uint32 before[NUM_HELIS] = {};
+	bool wasDown[NUM_HELIS] = {};
+	for(int i = 0; i < NUM_HELIS; ++i) {
+		CHeli *heli = CHeli::pHelis[i];
+		if(heli) {
+			before[i] = heli->m_nBulletDamage;
+			wasDown[i] = TpsTaskHeliDown(heli);
+		}
+	}
+	const bool hit = CHeli::TestBulletCollision(source, target, point, damage);
+	for(int i = 0; i < NUM_HELIS; ++i) {
+		CHeli *heli = CHeli::pHelis[i];
+		if(!heli || wasDown[i] || heli->m_nBulletDamage == before[i])
+			continue;
+		const bool down = TpsTaskHeliDown(heli);
+#ifdef FIGHTER_MISSILES
+		if(fighterFeedback)
+			CFighterMissiles::ReportHitFeedback(static_cast<CVehicle *>(shooter), down ? FIGHTER_HIT_DESTROYED : FIGHTER_HIT_DAMAGE);
+		else
+#endif
+			QueueTpsHitMarker(down ? TPS_KILL : TPS_HIT, &heli->GetPosition());
+	}
+	return hit;
+}
+#endif
+
 bool
 CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 {
 	ASSERT(shooter!=nil);
 	ASSERT(fireSource!=nil);
+#ifdef MODERN_TPS_COMBAT
+	ScopedTpsGunSource shot(shooter);
+	CPlayerPed *player = FindPlayerPed();
+	const bool tps = player && shooter == player && IsModernTpsActive(player);
+	CVector tpsDirection, bridge;
+	const bool tpsRay = tps && TpsAimRay(*fireSource, bridge, tpsDirection);
+#endif
 
 	CWeaponInfo *info = GetInfo();
 
@@ -967,7 +1080,39 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 		ahead.Normalise();
 #endif
 	}
-	else if ( shooter == FindPlayerPed() && TheCamera.Cams[0].Using3rdPersonMouseCam()  )
+#ifdef MODERN_TPS_COMBAT
+	else if (tpsRay)
+	{
+		const bool shortBlocked = TpsGunBridgeBlocked(shooter, *fireSource, bridge);
+		source = shortBlocked ? *fireSource : bridge;
+		target = shortBlocked ? bridge : source + TpsConeDirection(tpsDirection, TpsSpread(player)) * info->m_fRange;
+		victim = nil;
+		TraceTpsShot(shooter, source, target, point, victim);
+		if(!shortBlocked) {
+			CVector heliPoint;
+			CHeli *heli = CHeli::FindClosestBulletCollision(&source, &target, &heliPoint);
+			// The legacy radius approximation can detect a helicopter just behind a wall.
+			// Compare its center along the ray against the first real collision.
+			if(heli && (!victim || DotProduct(heli->GetPosition() - point.point, target - source) < 0.0f)) {
+				const int32 damage = (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_MINIGUN) ? 20 : 6;
+				ApplyTpsTaskHeliDamage(heli, damage, shooter, heliPoint);
+				for(int i = 0; i < 16; ++i)
+					CParticle::AddParticle(PARTICLE_SPARK, heliPoint, CVector(0.0f, 0.0f, 0.0f));
+				victim = nil;
+				target = heliPoint;
+			}
+		}
+		if(victim)
+			CheckForShootingVehicleOccupant(&victim, &point, m_eWeaponType, source, target);
+		angle = CGeneral::GetRadianAngleBetweenPoints(source.x, source.y, target.x, target.y);
+		ahead = CVector2D(-Sin(angle), Cos(angle));
+	}
+#endif
+	else if ( shooter == FindPlayerPed() && (
+#ifdef MODERN_TPS_COMBAT
+		tps ||
+#endif
+		TheCamera.Cams[0].Using3rdPersonMouseCam()) )
 	{
 #ifdef FREE_CAM
 		if (CCamera::bFreeCam) {
@@ -1011,7 +1156,13 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			rotSpeed = 4;
 
 		CVector bulletPos;
-		if ( CHeli::TestBulletCollision(&source, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_MINIGUN ? 20 : 6)) )
+		if (
+#ifdef MODERN_TPS_COMBAT
+			TestTpsTaskHeliDamage(&source, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_MINIGUN ? 20 : 6), shooter)
+#else
+			CHeli::TestBulletCollision(&source, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_MINIGUN ? 20 : 6))
+#endif
+		 )
 		{
 			for ( int32 i = 0; i < 16; i++ )
 				CParticle::AddParticle(PARTICLE_SPARK, bulletPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.0f, rotSpeed);
@@ -1201,18 +1352,45 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				for (int32 w = 0; w < 4; w++)
 					CParticle::AddParticle(PARTICLE_WATER_SPARK, bestPos, CVector(0.0f, 0.0f, 0.12f));
 				break;
-			case ACE_HIT_PLANE:
+			case ACE_HIT_PLANE: {
 				victim = nil;
+#ifdef MODERN_TPS_COMBAT
+				CPlane *plane = nil;
+				if(planeSlot >= 0 && planeSlot < CPools::GetVehiclePool()->GetSize()) {
+					CVehicle *targetPlane = CPools::GetVehiclePool()->GetSlot(planeSlot);
+					if(targetPlane && targetPlane->IsPlane())
+						plane = static_cast<CPlane *>(targetPlane);
+				}
+				const float before = plane ? plane->m_fHealth : 0.0f;
+				const bool wasDown = plane && plane->m_bHasBeenHit;
+#endif
 				CPlane::ApplyGunSegmentHit(planeSlot, bestPos, fRoundDmg);
+#ifdef MODERN_TPS_COMBAT
+				if(plane && !wasDown && (plane->m_bHasBeenHit || plane->m_fHealth < before)) {
+#ifdef FIGHTER_MISSILES
+					if(IsPlayerFixedWingShooter(shooter))
+						CFighterMissiles::ReportHitFeedback(static_cast<CVehicle *>(shooter),
+							plane->m_bHasBeenHit ? FIGHTER_HIT_DESTROYED : FIGHTER_HIT_DAMAGE);
+					else
+#endif
+					if(IsTpsAttributedGunSource(shooter))
+						QueueTpsHitMarker(plane->m_bHasBeenHit ? TPS_KILL : TPS_HIT, &bestPos);
+				}
+#endif
 				break;
+			}
 			case ACE_HIT_HELI:
 				victim = nil;
 				for (int32 s = 0; s < 12; s++)
 					CParticle::AddParticle(PARTICLE_SPARK, bestPos, CVector(0.0f, 0.0f, 0.0f));
+#ifdef MODERN_TPS_COMBAT
+				ApplyTpsTaskHeliDamage(pHitHeli, (int32)fRoundDmg, shooter, bestPos);
+#else
 				CHeli::ApplyBulletDamage(pHitHeli, (int32)fRoundDmg);
+#endif
 				break;
 #ifdef AIR_UNIT_MANAGER
-			case ACE_HIT_AIRUNIT:
+			case ACE_HIT_AIRUNIT: {
 #ifdef AIR_VIGILANTE_MISSION
 				// An actual cockpit hit can reach the pilot. Keep proximity grazes on the hull.
 				if (victim == pHitAir && CAirUnitMgr::IsVigilanteVehicle(pHitAir)) {
@@ -1221,7 +1399,20 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 					CheckForShootingVehicleOccupant(&occupant, &cockpitPoint, WEAPONTYPE_HELICANNON, *fireSource, target);
 					if (occupant && occupant == pHitAir->pDriver && occupant->IsPed()) {
 						CPed *pilot = static_cast<CPed *>(occupant);
+#ifdef MODERN_TPS_COMBAT
+						ScopedTpsGunImpact impact(&cockpitPoint.point);
+#endif
+#if defined(MODERN_TPS_COMBAT) && defined(FIGHTER_MISSILES)
+						const float before = pilot->m_fHealth + pilot->m_fArmour;
+						const bool wasDown = pilot->DyingOrDead();
+#endif
 						pilot->InflictDamage(shooter, WEAPONTYPE_HELICANNON, fRoundDmg, PEDPIECE_HEAD, 0);
+#if defined(MODERN_TPS_COMBAT) && defined(FIGHTER_MISSILES)
+						if(IsPlayerFixedWingShooter(shooter) && !wasDown
+							&& (pilot->DyingOrDead() || pilot->m_fHealth + pilot->m_fArmour < before - .01f))
+							CFighterMissiles::ReportHitFeedback(static_cast<CVehicle *>(shooter),
+								pilot->DyingOrDead() ? FIGHTER_HIT_DESTROYED : FIGHTER_HIT_DAMAGE);
+#endif
 						bestPos = cockpitPoint.point;
 						victim = nil;
 						break;
@@ -1229,8 +1420,12 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				}
 #endif
 				victim = nil;
+#ifdef MODERN_TPS_COMBAT
+				ScopedTpsGunImpact impact(&bestPos);
+#endif
 				CAirUnitMgr::ApplyGunSegmentHit(pHitAir, shooter, fRoundDmg, bestPos);
 				break;
+			}
 #endif
 			case ACE_HIT_NONE:
 			default:
@@ -1279,7 +1474,13 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				rotSpeed = 4;
 
 			CVector bulletPos;
-			if (CHeli::TestBulletCollision(fireSource, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 6)))
+			if (
+#ifdef MODERN_TPS_COMBAT
+			TestTpsTaskHeliDamage(fireSource, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 6), shooter)
+#else
+			CHeli::TestBulletCollision(fireSource, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 6))
+#endif
+		)
 			{
 				for (int32 i = 0; i < 16; i++)
 					CParticle::AddParticle(PARTICLE_SPARK, bulletPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.0f, rotSpeed);
@@ -1312,7 +1513,13 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				rotSpeed = 4;
 
 			CVector bulletPos;
-			if (CHeli::TestBulletCollision(fireSource, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 6)))
+			if (
+#ifdef MODERN_TPS_COMBAT
+			TestTpsTaskHeliDamage(fireSource, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 6), shooter)
+#else
+			CHeli::TestBulletCollision(fireSource, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 6))
+#endif
+		)
 			{
 				for (int32 i = 0; i < 16; i++)
 					CParticle::AddParticle(PARTICLE_SPARK, bulletPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.0f, rotSpeed);
@@ -1340,6 +1547,22 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			MakePedsJumpAtShot((CPhysical*)shooter, fireSource, &target);
 	}
 
+#ifdef MODERN_TPS_COMBAT
+	CVector flashMuzzle = *fireSource;
+	CVector flashDirection;
+	if(tps) {
+		if(m_eWeaponType == WEAPONTYPE_MINIGUN && player->m_pMinigunTopAtomic)
+			player->GetMinigunMuzzle(flashMuzzle, flashDirection);
+		else {
+			CVector localZero(0.0f, 0.0f, 0.0f);
+			CVector localForward(1.0f, 0.0f, 0.0f);
+			player->TransformToNode(localZero, PED_HANDR);
+			player->TransformToNode(localForward, PED_HANDR);
+			flashDirection = localForward - localZero;
+			flashDirection.Normalise();
+		}
+	}
+#endif
 	switch ( m_eWeaponType )
 	{
 		case WEAPONTYPE_M4:
@@ -1351,13 +1574,28 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			static uint8 counter = 0;
 			bool bIsAceGun = (fAceCustomDmg > 0.0f);
 
+#ifdef MODERN_TPS_COMBAT
+			if(tps)
+				EmitTpsMuzzleFlash(flashMuzzle, flashDirection, m_eWeaponType == WEAPONTYPE_MINIGUN ? .12f : .10f);
+#endif
+
 			if ( !bIsAceGun && (info->m_nFiringRate >= 50 || !(++counter & 1)) )
 			{
-#ifdef FIX_BUGS
-				AddGunFlashBigGuns(*fireSource, target);
-#else
-				AddGunFlashBigGuns(*fireSource, *fireSource + target);
+#ifdef MODERN_TPS_COMBAT
+				if(tps) {
+					CPointLights::AddLight(CPointLights::LIGHT_POINT, flashMuzzle, CVector(0.0f, 0.0f, 0.0f),
+						5.0f, 1.0f, 0.8f, 0.0f, CPointLights::FOG_NONE, false);
+					CParticle::AddParticle(PARTICLE_GUNSMOKE2, flashMuzzle,
+						flashDirection * CGeneral::GetRandomNumberInRange(0.05f, 0.25f));
+				} else
 #endif
+				{
+#ifdef FIX_BUGS
+					AddGunFlashBigGuns(*fireSource, target);
+#else
+					AddGunFlashBigGuns(*fireSource, *fireSource + target);
+#endif
+				}
 
 				CVector gunshellPos = *fireSource;
 				gunshellPos -= CVector(0.65f*ahead.x, 0.65f*ahead.y, 0.0f);
@@ -1378,24 +1616,31 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 					*fireSource, CVector(0.0f, 0.0f, 0.0f), 5.0f,
 					1.0f, 0.8f, 0.0f, CPointLights::FOG_NONE, false);
 
-			CVector gunflashPos = *fireSource;
+#ifdef MODERN_TPS_COMBAT
+			if(tps)
+				EmitTpsMuzzleFlash(flashMuzzle, flashDirection, .082f);
+			else
+#endif
+			{
+				CVector gunflashPos = *fireSource;
 
-			if ( shooterMoving )
-				gunflashPos += CVector(1.5f*vel.x, 1.5f*vel.y, 0.0f);
+				if ( shooterMoving )
+					gunflashPos += CVector(1.5f*vel.x, 1.5f*vel.y, 0.0f);
 
-			CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.07f);
-			gunflashPos += CVector(0.06f*ahead.x, 0.06f*ahead.y, 0.0f);
-			CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.05f);
-			gunflashPos += CVector(0.04f*ahead.x, 0.04f*ahead.y, 0.0f);
-			CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.04f);
-			gunflashPos += CVector(0.04f*ahead.x, 0.04f*ahead.y, 0.0f);
-			CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.03f);
-			gunflashPos += CVector(0.03f*ahead.x, 0.03f*ahead.y, 0.0f);
-			CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.03f);
-			gunflashPos += CVector(0.03f*ahead.x, 0.03f*ahead.y, 0.0f);
-			CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.02f);
-			gunflashPos += CVector(0.02f*ahead.x, 0.02f*ahead.y, 0.0f);
-			CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.01f);
+				CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.07f);
+				gunflashPos += CVector(0.06f*ahead.x, 0.06f*ahead.y, 0.0f);
+				CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.05f);
+				gunflashPos += CVector(0.04f*ahead.x, 0.04f*ahead.y, 0.0f);
+				CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.04f);
+				gunflashPos += CVector(0.04f*ahead.x, 0.04f*ahead.y, 0.0f);
+				CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.03f);
+				gunflashPos += CVector(0.03f*ahead.x, 0.03f*ahead.y, 0.0f);
+				CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.03f);
+				gunflashPos += CVector(0.03f*ahead.x, 0.03f*ahead.y, 0.0f);
+				CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.02f);
+				gunflashPos += CVector(0.02f*ahead.x, 0.02f*ahead.y, 0.0f);
+				CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.01f);
+			}
 
 			CVector gunsmokePos = *fireSource;
 			float rnd = CGeneral::GetRandomNumberInRange(0.05f, 0.25f);
@@ -1419,16 +1664,23 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 					*fireSource, CVector(0.0f, 0.0f, 0.0f), 5.0f,
 					1.0f, 0.8f, 0.0f, CPointLights::FOG_NONE, false);
 
-			CVector gunflashPos = *fireSource;
+#ifdef MODERN_TPS_COMBAT
+			if(tps)
+				EmitTpsMuzzleFlash(flashMuzzle, flashDirection, .077f);
+			else
+#endif
+			{
+				CVector gunflashPos = *fireSource;
 
-			if ( shooterMoving )
-				gunflashPos += CVector(1.5f*vel.x, 1.5f*vel.y, 0.0f);
+				if ( shooterMoving )
+					gunflashPos += CVector(1.5f*vel.x, 1.5f*vel.y, 0.0f);
 
-			CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.06f);
-			gunflashPos += CVector(0.06f*ahead.x, 0.06f*ahead.y, 0.0f);
-			CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.04f);
-			gunflashPos += CVector(0.04f*ahead.x, 0.04f*ahead.y, 0.0f);
-			CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.02f);
+				CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.06f);
+				gunflashPos += CVector(0.06f*ahead.x, 0.06f*ahead.y, 0.0f);
+				CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.04f);
+				gunflashPos += CVector(0.04f*ahead.x, 0.04f*ahead.y, 0.0f);
+				CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, gunflashPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.02f);
+			}
 
 			CVector gunsmokePos = *fireSource;
 			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, CVector(ahead.x*0.10f, ahead.y*0.10f, 0.0f), nil, 0.005f);
@@ -1450,6 +1702,10 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 	DoBulletImpact(shooter, victim, fireSource, &target, &point, ahead, fAceCustomDmg);
 #else
 	DoBulletImpact(shooter, victim, fireSource, &target, &point, ahead);
+#endif
+#ifdef MODERN_TPS_COMBAT
+	if(tps)
+		TpsFireKick(player);
 #endif
 
 	return true;
@@ -1558,6 +1814,9 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 	ASSERT(source!=nil);
 	ASSERT(target!=nil);
 	ASSERT(point!=nil);
+#ifdef MODERN_TPS_COMBAT
+	ScopedTpsGunImpact tpsImpact(victim ? &point->point : nil);
+#endif
 
 	CWeaponInfo *info = GetInfo();
 	float impactDamage = (customDamage > 0.0f) ? customDamage : (float)info->m_nDamage;
@@ -1618,6 +1877,9 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 		if (customDamage <= 0.0f)
 			CBulletTraces::AddTrace(source, &traceTarget, m_eWeaponType, shooter);
 
+#ifdef MODERN_TPS_COMBAT
+		CEntity *originalShooter = shooter;
+#endif
 		if (victim->IsPed() && shooter->IsVehicle() && ((CVehicle*)shooter)->pDriver)
 			shooter = ((CVehicle*)shooter)->pDriver;
 
@@ -1625,6 +1887,9 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 			(((CPed*)shooter)->m_nPedType != ((CPed*)victim)->m_nPedType || ((CPed*)shooter)->m_nPedType == PEDTYPE_PLAYER2 ||
 				!((CPed*)shooter)->IsGangMember() && ((CPed*)shooter)->m_nPedType != PEDTYPE_COP))
 		{
+#ifdef MODERN_TPS_COMBAT
+			ScopedTpsGunSource driverAlias(originalShooter, originalShooter != shooter);
+#endif
 			CPed *victimPed = (CPed *)victim;
 			if ( !victimPed->DyingOrDead() && victim != shooter )
 			{
@@ -1893,6 +2158,9 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 bool
 CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 {
+#ifdef MODERN_TPS_COMBAT
+	ScopedTpsGunSource shot(shooter);
+#endif
 	ASSERT(shooter!=nil);
 	ASSERT(fireSource!=nil);
 
@@ -1957,6 +2225,15 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 		default:
 			break;
 	}
+#ifdef MODERN_TPS_COMBAT
+	CPlayerPed *player = FindPlayerPed();
+	const CTpsWeaponTuning *tuning = GetTpsWeaponTuning(m_eWeaponType);
+	const bool tps = player && shooter == player && tuning && tuning->isShotgun && IsModernTpsActive(player);
+	CVector bridge, direction;
+	const bool tpsRay = tps && TpsAimRay(*fireSource, bridge, direction);
+	const bool shortBlocked = tpsRay && TpsGunBridgeBlocked(shooter, *fireSource, bridge);
+	const float spread = tpsRay ? TpsSpread(player) : 0.0f;
+#endif
 	bool statUpdated = false;
 	float halfAngleRange = angleRange / 2.f;
 	float angleBetweenTwoShot = angleRange / (shootsAtOnce - 1.f);
@@ -1971,7 +2248,19 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 		CColPoint point;
 		CEntity *victim;
 
-		if ( shooter == FindPlayerPed() && TheCamera.Cams[0].Using3rdPersonMouseCam() )
+#ifdef MODERN_TPS_COMBAT
+		if(tpsRay) {
+			source = shortBlocked ? *fireSource : bridge;
+			target = shortBlocked ? bridge : source + TpsConeDirection(direction, spread) * info->m_fRange;
+			victim = nil;
+			TraceTpsShot(shooter, source, target, point, victim);
+		} else
+#endif
+		if ( shooter == FindPlayerPed() && (
+#ifdef MODERN_TPS_COMBAT
+			tps ||
+#endif
+			TheCamera.Cams[0].Using3rdPersonMouseCam()) )
 		{
 			CVector Left;
 #ifdef FREE_CAM
@@ -2303,6 +2592,10 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 		}
 	}
 
+#ifdef MODERN_TPS_COMBAT
+	if(tps)
+		TpsFireKick(player);
+#endif
 	if ( shooter == FindPlayerPed() )
 		CPad::GetPad(0)->StartShake_Distance(240, 128, FindPlayerPed()->GetPosition().x, FindPlayerPed()->GetPosition().y, FindPlayerPed()->GetPosition().z);
 
@@ -2627,6 +2920,9 @@ CWeapon::TakePhotograph(CEntity *shooter)
 bool
 CWeapon::FireM16_1stPerson(CEntity *shooter)
 {
+#ifdef MODERN_TPS_COMBAT
+	ScopedTpsGunSource shot(shooter);
+#endif
 	ASSERT(shooter!=nil);
 
 	int16 mode = TheCamera.Cams[TheCamera.ActiveCam].Mode;
@@ -2675,7 +2971,13 @@ CWeapon::FireM16_1stPerson(CEntity *shooter)
 
 	CVector bulletPos;
 
-	if ( CHeli::TestBulletCollision(&source, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 4)) )
+	if (
+#ifdef MODERN_TPS_COMBAT
+			TestTpsTaskHeliDamage(&source, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 4), shooter)
+#else
+			CHeli::TestBulletCollision(&source, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 4))
+#endif
+		 )
 	{
 		for ( int32 i = 0; i < 16; i++ )
 			CParticle::AddParticle(PARTICLE_SPARK, bulletPos, CVector(0.0f, 0.0f, 0.0f));
@@ -2720,6 +3022,9 @@ CWeapon::FireM16_1stPerson(CEntity *shooter)
 bool
 CWeapon::FireInstantHitFromCar(CVehicle *shooter, bool left, bool right)
 {
+#ifdef MODERN_TPS_COMBAT
+	ScopedTpsGunSource shot(shooter);
+#endif
 	CWeaponInfo *info = GetInfo();
 
 	CVehicleModelInfo *modelInfo = shooter->GetModelInfo();
@@ -2834,6 +3139,9 @@ CWeapon::FireInstantHitFromCar(CVehicle *shooter, bool left, bool right)
 
 	if ( victim )
 	{
+#ifdef MODERN_TPS_COMBAT
+		ScopedTpsGunImpact impact(&point.point);
+#endif
 		CVector traceTarget = point.point;
 		CBulletTraces::AddTrace(&source, &traceTarget, m_eWeaponType, shooter);
 
@@ -2882,8 +3190,12 @@ CWeapon::FireInstantHitFromCar(CVehicle *shooter, bool left, bool right)
 					CEventList::RegisterEvent(EVENT_SHOOT_PED, EVENT_ENTITY_PED, victimPed, FindPlayerPed(), 10000);
 			}
 		}
-		else if ( victim->IsVehicle() )
+		else if ( victim->IsVehicle() ) {
+#ifdef MODERN_TPS_COMBAT
+			ScopedTpsGunSource driverAlias(shooter, true);
+#endif
 			((CVehicle *)victim)->InflictDamage(FindPlayerPed(), WEAPONTYPE_UZI_DRIVEBY, info->m_nDamage);
+		}
 		else
 			CGlass::WasGlassHitByBullet(victim, point.point);
 

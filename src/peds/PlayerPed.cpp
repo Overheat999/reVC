@@ -1,4 +1,5 @@
 #include "common.h"
+#include "TpsCombat.h"
 
 #include "RwHelper.h"
 #include "PlayerPed.h"
@@ -221,6 +222,10 @@ CPlayerPed::UseSprintEnergy(void)
 void
 CPlayerPed::MakeChangesForNewWeapon(eWeaponType weapon)
 {
+#ifdef MODERN_TPS_COMBAT
+	gTpsCombat.hold = gTpsCombat.bloom = 0.0f;
+	gTpsCombat.recoilPitch = gTpsCombat.recoilYaw = 0.0f;
+#endif
 	if (m_nPedState == PED_SNIPER_MODE) {
 		RestorePreviousState();
 		TheCamera.ClearPlayerWeaponMode();
@@ -877,12 +882,25 @@ CPlayerPed::PlayerControlFighter(CPad *padUsed)
 void
 CPlayerPed::PlayerControl1stPersonRunAround(CPad *padUsed)
 {
+#ifdef MODERN_TPS_COMBAT
+	const bool tpsStrafe = IsInTpsCombatStrafe(this);
+#endif
 	float leftRight = padUsed->GetPedWalkLeftRight();
 	float upDown = padUsed->GetPedWalkUpDown();
 	float padMove = CVector2D(leftRight, upDown).Magnitude();
 	float padMoveInGameUnit = padMove / PAD_MOVE_TO_GAME_WORLD_MOVE;
+#ifdef MODERN_TPS_COMBAT
+	if(tpsStrafe)
+		padMoveInGameUnit = (bIsDucking || IsTpsHeavyFireStance(this)) ? 0.0f
+			: Min(padMoveInGameUnit, GetTpsWeaponTuning(GetWeapon()->m_eWeaponType)->moveCap);
+#endif
 	if (padMoveInGameUnit > 0.0f) {
-		m_fRotationDest = CGeneral::LimitRadianAngle(TheCamera.Orientation);
+#ifdef MODERN_TPS_COMBAT
+		if(tpsStrafe)
+			m_fRotationDest = TheCamera.Cams[TheCamera.ActiveCam].Front.Heading();
+		else
+#endif
+			m_fRotationDest = CGeneral::LimitRadianAngle(TheCamera.Orientation);
 		m_fMoveSpeed = Min(padMoveInGameUnit, 0.07f * CTimer::GetTimeStep() + m_fMoveSpeed);
 	} else {
 		m_fMoveSpeed = 0.0f;
@@ -907,6 +925,12 @@ CPlayerPed::PlayerControl1stPersonRunAround(CPad *padUsed)
 		return;
 	}
 
+#ifdef MODERN_TPS_COMBAT
+	if(tpsStrafe) {
+		if(m_nMoveState == PEDMOVE_SPRINT)
+			m_nMoveState = PEDMOVE_RUN;
+	} else
+#endif
 	if (!CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->IsFlagSet(WEAPONFLAG_HEAVY) && padUsed->GetSprint()) {
 		m_nMoveState = PEDMOVE_SPRINT;
 	}
@@ -1234,6 +1258,9 @@ CPlayerPed::ProcessAnimGroups(void)
 void
 CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 {
+#ifdef MODERN_TPS_COMBAT
+	const bool tps = IsModernTpsActive(this);
+#endif
 	CWeaponInfo *weaponInfo = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
 	if (m_bHasLockOnTarget && !m_pPointGunAt) {
 		TheCamera.ClearPlayerWeaponMode();
@@ -1269,8 +1296,12 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 	if (!m_pFire) {
 		eWeaponType weapon = GetWeapon()->m_eWeaponType;
 		if (weapon == WEAPONTYPE_ROCKETLAUNCHER || weapon == WEAPONTYPE_SNIPERRIFLE ||
-			weapon == WEAPONTYPE_LASERSCOPE || weapon == WEAPONTYPE_M4 ||
-			weapon == WEAPONTYPE_RUGER || weapon == WEAPONTYPE_M60 ||
+			weapon == WEAPONTYPE_LASERSCOPE ||
+#ifdef MODERN_TPS_COMBAT
+			(!tps && (weapon == WEAPONTYPE_M4 || weapon == WEAPONTYPE_RUGER || weapon == WEAPONTYPE_M60)) ||
+#else
+			weapon == WEAPONTYPE_M4 || weapon == WEAPONTYPE_RUGER || weapon == WEAPONTYPE_M60 ||
+#endif
 			weapon == WEAPONTYPE_CAMERA) {
 
 			if (padUsed->TargetJustDown() || TheCamera.m_bJustJumpedOutOf1stPersonBecauseOfTarget) {
@@ -1350,6 +1381,9 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 	if (pointedGun == 2) pointedGun = 1;
 
 	// Rotate player/arm when shooting. We don't have auto-rotation anymore
+#ifdef MODERN_TPS_COMBAT
+	if(!tps)
+#endif
 	if (CCamera::m_bUseMouse3rdPerson && CCamera::bFreeCam &&
 		m_nSelectedWepSlot == m_currentWeapon && m_nMoveState != PEDMOVE_SPRINT) {
 
@@ -1417,7 +1451,17 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 		}
 	}
 #endif
-
+#ifdef MODERN_TPS_COMBAT
+	if(tps) {
+		if(padUsed->GetTarget() || padUsed->GetWeapon()) {
+			ApplyTpsAimPose(this, m_nPedState != PED_ATTACK && !padUsed->GetWeapon());
+		} else if(gTpsCombat.ownsAimPose && m_nPedState == PED_AIM_GUN) {
+			ClearPointGunAt();
+			gTpsCombat.ownsAimPose = false;
+		}
+		return;
+	}
+#endif
 	if (padUsed->GetTarget() && m_nSelectedWepSlot == m_currentWeapon && m_nMoveState != PEDMOVE_SPRINT && !TheCamera.Using1stPersonWeaponMode() && weaponInfo->IsFlagSet(WEAPONFLAG_CANAIM)) {
 		if (m_pPointGunAt) {
 			// what??
@@ -1701,10 +1745,16 @@ CPlayerPed::ProcessControl(void)
 	if (m_nDrunkenness != 0) {
 		CMBlur::SetDrunkBlur(m_nDrunkenness / 255.f);
 	}
+#ifdef MODERN_TPS_COMBAT
+	UpdateTpsPlayer(this, false);
+#endif
 	CPed::ProcessControl();
 	SetNearbyPedsToInteractWithPlayer();
 	if (bWasPostponed)
 		return;
+#ifdef MODERN_TPS_COMBAT
+	UpdateTpsPlayer(this, true);
+#endif
 
 	CPad *padUsed = GetPadFromPlayer(this);
 	CPlayerInfo *pPlayerInfo = GetPlayerInfoForThisPlayerPed();
@@ -1717,14 +1767,20 @@ CPlayerPed::ProcessControl(void)
 	if (GetWeapon()->m_eWeaponType == WEAPONTYPE_MINIGUN) {
 		CWeaponInfo *weaponInfo = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
 		CAnimBlendAssociation *fireAnim = RpAnimBlendClumpGetAssociation(GetClump(), GetPrimaryFireAnim(weaponInfo));
-		if (fireAnim && fireAnim->currentTime - fireAnim->timeStep < weaponInfo->m_fAnimLoopEnd && m_nPedState == PED_ATTACK) {
+		const bool playingAttack = fireAnim && fireAnim->currentTime - fireAnim->timeStep < weaponInfo->m_fAnimLoopEnd
+			&& m_nPedState == PED_ATTACK;
+		if (playingAttack
+#ifdef MODERN_TPS_COMBAT
+			|| (padUsed && padUsed->GetTarget() && IsModernTpsActive(this))
+#endif
+		) {
 			if (m_fGunSpinSpeed < 0.45f) {
 				m_fGunSpinSpeed = Min(0.45f, m_fGunSpinSpeed + CTimer::GetTimeStep() * 0.013f);
 			}
 
-			if (padUsed && padUsed->GetWeapon() && GetWeapon()->m_nAmmoTotal > 0 && fireAnim->currentTime >= weaponInfo->m_fAnimLoopStart) {
+			if (playingAttack && padUsed && padUsed->GetWeapon() && GetWeapon()->m_nAmmoTotal > 0 && fireAnim->currentTime >= weaponInfo->m_fAnimLoopStart) {
 				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_MINIGUN_ATTACK, 0.0f);
-			} else {
+			} else if (playingAttack) {
 				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_MINIGUN_2, m_fGunSpinSpeed * (20.f / 9));
 			}
 		} else {
@@ -1821,6 +1877,13 @@ CPlayerPed::ProcessControl(void)
 					if (padUsed)
 						PlayerControlSniper(padUsed);
 
+#ifdef MODERN_TPS_COMBAT
+				} else if (IsModernTpsActive(this)) {
+					if(padUsed && IsInTpsCombatStrafe(this))
+						PlayerControl1stPersonRunAround(padUsed);
+					else if(padUsed)
+						PlayerControlZelda(padUsed);
+#endif
 				} else if (TheCamera.Cams[0].Using3rdPersonMouseCam()
 #ifdef FREE_CAM
 					&& !CCamera::bFreeCam

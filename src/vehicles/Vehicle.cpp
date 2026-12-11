@@ -1,4 +1,5 @@
 #include "common.h"
+#include "TpsCombat.h"
 #include "main.h"
 
 #include "General.h"
@@ -4584,6 +4585,13 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 		float oldHealth = m_fHealth;
 		if (m_fHealth > damage) {
 			m_fHealth -= damage;
+#ifdef MODERN_TPS_COMBAT
+			ReportTpsFighterVehicleDamage(damagedBy, this, weaponType, oldHealth);
+			if(this != FindPlayerVehicle() && GetStatus() != STATUS_WRECKED && m_fHealth < oldHealth - .01f
+				&& IsTpsAttributedGunSource(damagedBy) && IsTpsGunDamageMethod(weaponType)
+				&& (IsTpsVehicleGunSource() || IsTpsAirVehicle(this)) && CanReportTpsVehicleDamage(this))
+				QueueTpsHitMarker(TPS_HIT);
+#endif
 			if (VehicleCreatedBy == RANDOM_VEHICLE && !IsBoat() &&
 				(GetModelIndex() != MI_RHINO || m_fHealth < DAMAGE_HEALTH_TO_CATCH_FIRE)) {
 				switch (GetStatus()) {
@@ -4652,8 +4660,12 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 				if (damagedBy)
 					damagedBy->RegisterReference((CEntity**)&m_pBlowUpEntity);
 			}
-			else
+			else {
 				BlowUpCar(damagedBy);
+#ifdef MODERN_TPS_COMBAT
+				ReportTpsFighterVehicleDamage(damagedBy, this, weaponType, oldHealth);
+#endif
+			}
 		}
 	}
 #ifdef FIX_BUGS // removing dumb case when shooting police car in player's own garage gives wanted level

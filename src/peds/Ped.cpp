@@ -1,4 +1,5 @@
 #include "common.h"
+#include "TpsCombat.h"
 
 #include "main.h"
 #include "Pools.h"
@@ -1449,8 +1450,23 @@ CPed::CalculateNewVelocity(void)
 		m_moved = m_moved * (1 / 100.0f);
 	}
 
-	if ((!TheCamera.Cams[TheCamera.ActiveCam].GetWeaponFirstPersonOn() && !TheCamera.Cams[0].Using3rdPersonMouseCam())
-		|| FindPlayerPed() != this || !CanStrafeOrMouseControl()) {
+#ifdef MODERN_TPS_COMBAT
+	CPlayerPed *player = FindPlayerPed();
+	const bool tpsStrafe = this == player && IsInTpsCombatStrafe(player);
+	if(tpsStrafe && (bIsDucking || IsTpsHeavyFireStance(player)
+		|| (!CPad::GetPad(0)->GetPedWalkLeftRight() && !CPad::GetPad(0)->GetPedWalkUpDown()))) {
+		m_moved = CVector2D(0.0f, 0.0f);
+		player->m_fWalkAngle = 0.0f;
+		TheCamera.Cams[TheCamera.ActiveCam].m_fPlayerVelocity = 0.0f;
+		return;
+	}
+#endif
+	if (
+#ifdef MODERN_TPS_COMBAT
+		!tpsStrafe &&
+#endif
+		((!TheCamera.Cams[TheCamera.ActiveCam].GetWeaponFirstPersonOn() && !TheCamera.Cams[0].Using3rdPersonMouseCam())
+		|| FindPlayerPed() != this || !CanStrafeOrMouseControl())) {
 
 		if (FindPlayerPed() == this)
 			FindPlayerPed()->m_fWalkAngle = 0.0f;
@@ -1459,6 +1475,15 @@ CPed::CalculateNewVelocity(void)
 
 	float walkAngle = WorkOutHeadingForMovingFirstPerson(m_fRotationCur);
 	float pedSpeed = m_moved.Magnitude();
+#ifdef MODERN_TPS_COMBAT
+	if (tpsStrafe) {
+		// Fire and aim animations can suppress locomotion root motion.
+		// Use the acceleration-limited input speed; UpdatePosition still handles physics.
+		const float moveCap = GetTpsWeaponTuning(player->GetWeapon()->m_eWeaponType)->moveCap;
+		const float walkSpeedPerStep = 1.6f / 50.0f; // 1.6 m/s at a walk input of 1.0
+		pedSpeed = Clamp(player->m_fMoveSpeed, 0.0f, moveCap) * walkSpeedPerStep;
+	}
+#endif
 	float localWalkAngle = CGeneral::LimitRadianAngle(walkAngle - m_fRotationCur);
 
 	if (localWalkAngle < -0.5f * PI) {
@@ -1468,7 +1493,11 @@ CPed::CalculateNewVelocity(void)
 	}
 
 	// Interestingly this part is responsible for diagonal walking.
-	if (localWalkAngle > -DEGTORAD(50.0f) && localWalkAngle < DEGTORAD(50.0f)) {
+	if (
+#ifdef MODERN_TPS_COMBAT
+		tpsStrafe ||
+#endif
+		(localWalkAngle > -DEGTORAD(50.0f) && localWalkAngle < DEGTORAD(50.0f))) {
 		TheCamera.Cams[TheCamera.ActiveCam].m_fPlayerVelocity = pedSpeed;
 		m_moved = CVector2D(-Sin(walkAngle), Cos(walkAngle)) * pedSpeed;
 	}
@@ -3907,6 +3936,11 @@ CPed::CanSetPedState(void)
 bool
 CPed::CanStrafeOrMouseControl(void)
 {
+#ifdef MODERN_TPS_COMBAT
+	CPlayerPed *player = FindPlayerPed();
+	if(this == player && IsModernTpsActive(player))
+		return IsInTpsCombatStrafe(player);
+#endif
 #ifdef FREE_CAM
 	if (CCamera::bFreeCam)
 		return false;
@@ -5075,6 +5109,31 @@ CPed::PreRender(void)
 
 CVector vecTestTemp(-1.0f, -1.0f, -1.0f);
 
+static CMatrix
+GetMinigunBarrelLocalTransform(float spinAngle)
+{
+	CMatrix barrel;
+	barrel.SetRotateX(spinAngle);
+	barrel.Rotate(DEGTORAD(-4.477f) * vecTestTemp.x, DEGTORAD(29.731f) * vecTestTemp.y, DEGTORAD(1.064f) * vecTestTemp.z);
+	barrel.GetPosition() += CVector(0.829f, -0.001f, 0.226f);
+	return barrel;
+}
+
+#ifdef MODERN_TPS_COMBAT
+void
+CPlayerPed::GetMinigunMuzzle(CVector &position, CVector &direction)
+{
+	const CMatrix barrel = GetMinigunBarrelLocalTransform(m_fGunSpinAngle);
+	// The active minigun2 model ends at local +0.288 m along the rotating barrel.
+	position = barrel * CVector(0.300f, 0.0f, 0.0f);
+	CVector forward = position + barrel.GetRight();
+	TransformToNode(position, PED_HANDR);
+	TransformToNode(forward, PED_HANDR);
+	direction = forward - position;
+	direction.Normalise();
+}
+#endif
+
 void
 CPed::Render(void)
 {
@@ -5109,12 +5168,9 @@ CPed::Render(void)
 				if (player->m_fGunSpinAngle > TWOPI)
 					player->m_fGunSpinAngle -= TWOPI;
 
-				CMatrix mgTopMat, localAdjMat;
+				CMatrix mgTopMat;
 				mgTopMat.Attach(RwFrameGetMatrix(frame));
-				localAdjMat.SetRotateX(player->m_fGunSpinAngle);
-				localAdjMat.Rotate(DEGTORAD(-4.477f)* vecTestTemp.x, DEGTORAD(29.731f) * vecTestTemp.y, DEGTORAD(1.064f) * vecTestTemp.z);
-				localAdjMat.GetPosition() += CVector(0.829f, -0.001f, 0.226f);
-				mgTopMat = mgTopMat * localAdjMat;
+				mgTopMat = mgTopMat * GetMinigunBarrelLocalTransform(player->m_fGunSpinAngle);
 				mgTopMat.UpdateRW();
 
 				RwFrameUpdateObjects(frame);

@@ -1,4 +1,5 @@
 #include "common.h"
+#include "TpsCombat.h"
 #ifdef AIR_VIGILANTE_MISSION
 #include "AirUnitMgr.h"
 #endif
@@ -2202,6 +2203,9 @@ void
 CWorld::TriggerExplosion(const CVector &position, float fRadius, float fPower, CEntity *pCreator,
                           bool bProcessVehicleBombTimer, int32 explosionType, const CEntity *pSource)
 {
+#ifdef MODERN_TPS_COMBAT
+	ScopedTpsGunSource noInheritedShot(nil);
+#endif
 #ifdef AIR_VIGILANTE_MISSION
 	const bool vigilanteBlast = CAirUnitMgr::IsVigilanteExplosionSource(pSource) ||
 		CAirUnitMgr::IsVigilanteExplosionSource(pCreator);

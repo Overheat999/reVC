@@ -214,14 +214,10 @@ static void CheckFlagship(const Unit &unit)
 {
 	constexpr float fullBlast = 1100.0f;
 	const float damage = fullBlast * unit.explosionScale;
-	if (unit.model == Model::Su25) {
-		CHECK(unit.health == 1500.0f && unit.explosionScale == 0.38f);
-		const float afterThree = unit.health - 3.0f * damage;
-		CHECK(afterThree > 0.0f && afterThree < 250.0f && afterThree <= damage);
-	} else {
-		CHECK(unit.model == Model::Shamal && unit.health == 1350.0f && unit.explosionScale == 0.45f);
-		CHECK(unit.health > 2.0f * damage && unit.health <= 3.0f * damage);
-	}
+	CHECK(unit.model == Model::Su25 || unit.model == Model::Shamal);
+	CHECK(unit.health == (unit.model == Model::Su25 ? 1250.0f : 1180.0f));
+	CHECK(unit.speedKmh == 240.0f && unit.explosionScale == 0.60f);
+	CHECK(unit.health > damage && unit.health <= 2.0f * damage);
 }
 
 static void CheckWaveSequence()
@@ -247,10 +243,12 @@ static void CheckWaveSequence()
 			const Unit &unit = wave.units[i];
 			CHECK(unit.health > 0.0f && (unit.routeMask & ~CorridorMask) == 0);
 			CHECK((unit.routeMask != 0) == (unit.role == Role::Corridor));
+			if (unit.role != Role::Corridor)
+				CHECK(unit.health == 1400.0f);
 			if (level == 12 && i == 0)
 				CheckFlagship(unit);
 			else if (unit.model == Model::Su25)
-				CHECK(unit.health <= 1150.0f && unit.explosionScale == 0.60f);
+				CHECK(unit.health == (level == 4 ? 1050.0f : 1150.0f) && unit.explosionScale == 0.60f);
 			if (unit.role == Role::Escort)
 				CHECK(unit.leadIndex >= 0 && unit.leadIndex < i && wave.units[unit.leadIndex].role == Role::Corridor);
 			CHECK(run.Report(keys[i], Signal::Spawned));
@@ -278,11 +276,14 @@ static void CheckWaveSequence()
 		const Wave wave = MakeWave(13, seed, CorridorMask);
 		CHECK(wave.count >= 3 && wave.count <= 4 && wave.baseMs == 125000);
 		for (int i = 0; i < wave.count; ++i) {
-			CHECK((wave.units[i].routeMask != 0) == (wave.units[i].role == Role::Corridor));
+			const Unit &unit = wave.units[i];
+			CHECK((unit.routeMask != 0) == (unit.role == Role::Corridor));
+			if (unit.role != Role::Corridor)
+				CHECK(unit.health == 1400.0f);
 			if (wave.variant == 'A' && i == 0)
-				CheckFlagship(wave.units[i]);
-			else if (wave.units[i].model == Model::Su25)
-				CHECK(wave.units[i].health == 1200.0f && wave.units[i].explosionScale == 0.60f);
+				CheckFlagship(unit);
+			else if (unit.model == Model::Su25)
+				CHECK(unit.health == 1200.0f && unit.explosionScale == 0.60f);
 		}
 		seenA |= wave.variant == 'A';
 		seenB |= wave.variant == 'B';

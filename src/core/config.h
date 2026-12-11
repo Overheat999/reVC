@@ -561,6 +561,9 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 // Camera
 #define IMPROVED_CAMERA		// Better Debug cam, and maybe more in the future
 #define FREE_CAM		// Rotating cam
+#if defined(PC_PLAYER_CONTROLS) && defined(GTA_PC_CONTROLS)
+#define MODERN_TPS_COMBAT // Mouse-driven combat and hit feedback
+#endif
 
 // Audio
 #define JET_ENGINE_SFX // Dual-layer cruise + afterburner jet engine audio for MI_FIGHTER

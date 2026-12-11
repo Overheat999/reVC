@@ -211,7 +211,7 @@ public:
 	static void ReleaseVigilanteSlot(AirVig::Key key);
 #endif
 	static int32 SpawnEventFighter(int32 vehModelId, eFighterAiDifficulty diff, int32 wingIdx = 0,
-		bool bNoRespawn = true, float maxHealth = 1200.0f, float expDamageScale = 0.60f,
+		bool bNoRespawn = true, float maxHealth = 1400.0f, float expDamageScale = 0.60f,
 		const char *szHudTag = "FTR", int32 pilotModelId = MI_SPECIAL21, uint32 respawnMs = 45000,
 		const CVector *pSpawnPos = nil, const CVector *pSpawnFwd = nil);
 	static void ClearEventFighters(bool bImmediate = false);
