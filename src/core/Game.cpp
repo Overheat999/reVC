@@ -11,6 +11,9 @@
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
+#if defined(AIR_VIGILANTE_MISSION) || defined(FORK_VERSIONED_SAVES)
+#include "AirVigilanteMgr.h"
+#endif
 #include "CarGen.h"
 #include "CdStream.h"
 #include "Clock.h"
@@ -542,6 +545,9 @@ bool CGame::Initialise(const char* datFile)
 	CMovingThings::Init();
 	CDarkel::Init();
 	CStats::Init();
+#if defined(AIR_VIGILANTE_MISSION) || defined(FORK_VERSIONED_SAVES)
+	CAirVigilanteMgr::RestoreProgress({});
+#endif
 	CPacManPickups::Init();
 	CRubbish::Init();
 	CClouds::Init();
@@ -727,6 +733,9 @@ void CGame::ReInitGameObjectVariables(void)
 	CMovingThings::Init();
 	CDarkel::Init();
 	CStats::Init();
+#if defined(AIR_VIGILANTE_MISSION) || defined(FORK_VERSIONED_SAVES)
+	CAirVigilanteMgr::RestoreProgress({});
+#endif
 	CPickups::Init();
 	CPacManPickups::Init();
 	CGarages::Init();
@@ -938,6 +947,9 @@ void CGame::Process(void)
 		CPlane::UpdatePlanes();
 #ifdef AIR_UNIT_MANAGER
 		CAirUnitMgr::Update();
+#endif
+#ifdef AIR_VIGILANTE_MISSION
+		CAirVigilanteMgr::Update();
 #endif
 		CHeli::UpdateHelis();
 		CDarkel::Update();

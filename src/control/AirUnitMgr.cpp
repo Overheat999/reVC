@@ -35,6 +35,12 @@
 #include "WaterLevel.h"
 #include "WeaponInfo.h"
 #include "World.h"
+#ifdef AIR_VIGILANTE_MISSION
+#include "AirVigilanteMgr.h"
+#include "AirVigRadio.h"
+
+#include <sstream>
+#endif
 #ifdef JET_ENGINE_SFX
 #include "sampman.h"
 #endif
@@ -138,7 +144,9 @@ static void
 ResetGuardCommsState(bool bClearAudio)
 {
 	if(bClearAudio){
-#ifdef JET_ENGINE_SFX
+#ifdef AIR_VIGILANTE_MISSION
+		AirVigRadio::Stop(AirVigRadio::Owner::Guard);
+#elif defined(JET_ENGINE_SFX)
 		SampleManager.StopGuardCommsAudio();
 #endif
 		if(s_nLastPlayedSubtitleIdx >= 0 && s_nLastPlayedSubtitleIdx < s_nNumGuardCommsClips)
@@ -207,7 +215,9 @@ ServiceGuardCommsQueue(uint32 nowMs, bool bInFixedWing)
 {
 	if(!bInFixedWing){
 		s_ePendingGuardPool = GUARD_POOL_NONE;
-#ifdef JET_ENGINE_SFX
+#ifdef AIR_VIGILANTE_MISSION
+		AirVigRadio::Stop(AirVigRadio::Owner::Guard);
+#elif defined(JET_ENGINE_SFX)
 		SampleManager.StopGuardCommsAudio();
 #endif
 		return;
@@ -218,7 +228,10 @@ ServiceGuardCommsQueue(uint32 nowMs, bool bInFixedWing)
 		s_ePendingGuardPool = GUARD_POOL_NONE;
 		return;
 	}
-#ifdef JET_ENGINE_SFX
+#ifdef AIR_VIGILANTE_MISSION
+	if(!AirVigRadio::Ready())
+		return;
+#elif defined(JET_ENGINE_SFX)
 	if(SampleManager.IsGuardCommsPlaying() || SampleManager.IsGuardCommsRwrBusy())
 		return;
 #endif
@@ -229,7 +242,10 @@ ServiceGuardCommsQueue(uint32 nowMs, bool bInFixedWing)
 		return;
 	}
 	const CGuardCommsClip &clip = s_aGuardCommsClips[clipIdx];
-#ifdef JET_ENGINE_SFX
+#ifdef AIR_VIGILANTE_MISSION
+	if(!AirVigRadio::TryPlay(AirVigRadio::Owner::Guard, clip.wavPath, clip.subtitleMs))
+		return;
+#elif defined(JET_ENGINE_SFX)
 	SampleManager.PlayGuardCommsAudio(clip.wavPath, false);
 #endif
 	CMessages::AddMessageJumpQ(s_aGuardSubtitleWide[clipIdx], clip.subtitleMs, 0);
@@ -297,6 +313,10 @@ GetFighterDifficultyTuning(eFighterAiDifficulty diff)
 static inline bool
 IsFighterJetRole(eAirUnitRole role)
 {
+#ifdef AIR_VIGILANTE_MISSION
+	if(role == AIRUNIT_ROLE_EVENT_ESCORT || role == AIRUNIT_ROLE_EVENT_INTERCEPT)
+		return true;
+#endif
 	return role == AIRUNIT_ROLE_WANTED_FIGHTER || role == AIRUNIT_ROLE_EVENT_FIGHTER;
 }
 
@@ -326,6 +346,9 @@ struct CAirCorridorSpec
 
 struct CAirCorridorData
 {
+#ifdef AIR_VIGILANTE_MISSION
+	AirVig::Route vigilanteRoute;
+#endif
 	CPlaneNode *pNodes;
 	int32       nNodes;
 	float       fTotalLen;
@@ -347,6 +370,38 @@ static const CAirCorridorSpec s_aCorridorSpecs[NUM_AIR_CORRIDORS] = {
 };
 
 static CAirCorridorData s_aCorridors[NUM_AIR_CORRIDORS];
+
+static bool IsCorridorRole(eAirUnitRole role)
+{
+#ifdef AIR_VIGILANTE_MISSION
+	return role == AIRUNIT_ROLE_ROUTE_PATROL || role == AIRUNIT_ROLE_EVENT_CORRIDOR;
+#else
+	return role == AIRUNIT_ROLE_ROUTE_PATROL;
+#endif
+}
+
+#ifdef AIR_VIGILANTE_MISSION
+static bool IsVigilanteRole(eAirUnitRole role)
+{
+	return role == AIRUNIT_ROLE_EVENT_CORRIDOR || role == AIRUNIT_ROLE_EVENT_ESCORT ||
+		role == AIRUNIT_ROLE_EVENT_INTERCEPT;
+}
+
+static AirVig::Point ToAirVigPoint(const CVector &point)
+{
+	return {point.x, point.y, point.z};
+}
+
+static CVector ToVector(AirVig::Point point)
+{
+	return CVector(point.x, point.y, point.z);
+}
+
+static bool IsLethallyHitPilot(CPed *pilot)
+{
+	return pilot && (pilot->DyingOrDead() || pilot->m_objective == OBJECTIVE_LEAVE_CAR_AND_DIE);
+}
+#endif
 
 static void
 SetProfileHudTag(CAirUnitProfile &profile, const char *szTag)
@@ -568,7 +623,11 @@ CAirUnitMgr::CleanupSlotEntities(CAirUnitSlot &slot)
 }
 
 static CPlaneNode *
-LoadAirPathSafe(const char *filename, int32 &outNumNodes, float &outTotalLen, bool bLoop)
+LoadAirPathSafe(const char *filename, int32 &outNumNodes, float &outTotalLen, bool bLoop
+#ifdef AIR_VIGILANTE_MISSION
+	, AirVig::Route *vigilanteRoute = nil
+#endif
+)
 {
 	outNumNodes = 0;
 	outTotalLen = 0.0f;
@@ -579,6 +638,24 @@ LoadAirPathSafe(const char *filename, int32 &outNumNodes, float &outTotalLen, bo
 	if(len <= 0)
 		return nil;
 	work_buff[len] = '\0';
+#ifdef AIR_VIGILANTE_MISSION
+	if(vigilanteRoute){
+		std::istringstream input(std::string(reinterpret_cast<const char *>(work_buff), len));
+		if(!vigilanteRoute->Read(input, bLoop))
+			return nil;
+		const auto &path = vigilanteRoute->Nodes();
+		outNumNodes = static_cast<int32>(path.size());
+		outTotalLen = vigilanteRoute->Length();
+		CPlaneNode *nodes = new CPlaneNode[outNumNodes];
+		for(int32 i = 0; i < outNumNodes; ++i){
+			const auto &node = path[i];
+			nodes[i].p = CVector(node.point.x, node.point.y, node.point.z);
+			nodes[i].t = node.distance;
+			nodes[i].bOnGround = false;
+		}
+		return nodes;
+	}
+#endif
 
 	const char *ptr = (const char *)work_buff;
 	int32 parsedCount = 0;
@@ -803,6 +880,9 @@ FreeCorridors(void)
 		s_aCorridors[i].fTotalLen = 0.0f;
 		s_aCorridors[i].bLoop = s_aCorridorSpecs[i].bLoop;
 		s_aCorridors[i].bLoadAttempted = false;
+#ifdef AIR_VIGILANTE_MISSION
+		s_aCorridors[i].vigilanteRoute = {};
+#endif
 	}
 }
 
@@ -815,7 +895,11 @@ CAirUnitMgr::EnsureCorridorsLoaded(void)
 		if(cor.pNodes == nil && !cor.bLoadAttempted){
 			cor.bLoadAttempted = true;
 			cor.bLoop = s_aCorridorSpecs[i].bLoop;
-			cor.pNodes = LoadAirPathSafe(s_aCorridorSpecs[i].szPath, cor.nNodes, cor.fTotalLen, cor.bLoop);
+			cor.pNodes = LoadAirPathSafe(s_aCorridorSpecs[i].szPath, cor.nNodes, cor.fTotalLen, cor.bLoop
+#ifdef AIR_VIGILANTE_MISSION
+				, &cor.vigilanteRoute
+#endif
+			);
 		}
 		if(!cor.pNodes || cor.nNodes < 2 || cor.fTotalLen <= 1.0f)
 			bAllLoaded = false;
@@ -1095,6 +1179,13 @@ ComputeF18PairSpawnTransform(int32 wingIdx, CVector &outPos, CVector &outFwd)
 static void
 UpdateWantedF18Director(CAirUnitSlot *aSlots, uint32 nowMs, float dtSec)
 {
+#ifdef AIR_VIGILANTE_MISSION
+	if(CAirVigilanteMgr::IsActive()){
+		s_nAirborneQualifiedMs = 0;
+		s_ePendingGuardPool = GUARD_POOL_NONE;
+		return; // Existing airborne fighters and their current transmission stay untouched.
+	}
+#endif
 	CPlayerPed *pPlayer = FindPlayerPed();
 	CVehicle *pPlayerVeh = FindPlayerVehicle();
 	int32 wantedLv = (pPlayer && pPlayer->m_pWanted && !pPlayer->m_pWanted->IsIgnored())
@@ -1247,7 +1338,12 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	int32 vehModel = slot.m_profile.m_nVehModelId;
 	int32 pilotModel = slot.m_profile.m_nPilotModelId;
 	bool bIsFighterJet = IsFighterJetRole(slot.m_profile.m_eRole);
-	bool bIsRoutePatrol = (slot.m_profile.m_eRole == AIRUNIT_ROLE_ROUTE_PATROL);
+	bool bIsRoutePatrol = IsCorridorRole(slot.m_profile.m_eRole);
+#ifdef AIR_VIGILANTE_MISSION
+	const bool escort = slot.m_profile.m_eRole == AIRUNIT_ROLE_EVENT_ESCORT;
+	if(IsVigilanteRole(slot.m_profile.m_eRole) && !CAirVigilanteMgr::CanSpawn(slot.m_vigilanteKey))
+		return false;
+#endif
 	if(!IsAirUnitVehicleModel(vehModel, !bIsFighterJet) || !IsAirUnitPilotModel(pilotModel))
 		return false;
 	if(bIsRoutePatrol){
@@ -1298,10 +1394,59 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	if(!bVehLoaded || !bPilotLoaded)
 		return false;
 
+#ifdef AIR_VIGILANTE_MISSION
+	if(slot.m_profile.m_eRole == AIRUNIT_ROLE_EVENT_CORRIDOR){
+		AirVig::Entry entry;
+		if(!CAirVigilanteMgr::RefreshEntry(slot.m_vigilanteKey, entry))
+			return false;
+		slot.m_profile.m_nCorridorId = entry.corridor;
+		slot.m_profile.m_bCorridorReverse = entry.reverse;
+		slot.m_profile.m_fEntryPathDist = entry.distance;
+	}
+#endif
+
 	float startPathDist = 0.0f;
 	int32 nodeHint = 0;
 	CVector spawnPos(0.0f, 0.0f, 320.0f);
 	CVector fwd(0.0f, 1.0f, 0.0f);
+#ifdef AIR_VIGILANTE_MISSION
+	const CAirUnitSlot *formingLead = nil;
+	if(escort || slot.m_profile.m_eRole == AIRUNIT_ROLE_EVENT_INTERCEPT){
+		const CAirUnitSlot *lead = escort ? FindVigilanteSlot(slot.m_vigilanteLead) : nil;
+		if(lead && lead->m_eState == AIRSLOT_REQUESTING)
+			return false;
+		CVehicle *leadVeh = GetVigilanteVehicle(slot.m_vigilanteLead);
+		if(lead && leadVeh && !IsLethallyHitPilot(ResolveAirUnitPilot(*lead))){
+			const auto flat = AirVig::HorizontalForward(ToAirVigPoint(leadVeh->GetForward()));
+			spawnPos = ToVector(AirVig::EscortPosition(ToAirVigPoint(leadVeh->GetPosition()), flat, slot.m_nWingIndex));
+			fwd = ToVector(flat);
+			formingLead = lead;
+		}else{
+			// The lead was destroyed while the escort was streaming. Spawn an interceptor
+			// without affecting the shared six-star pair's spawn anchor.
+			CVehicle *playerVehicle = FindPlayerVehicle();
+			const CVector player = playerVehicle ? playerVehicle->GetPosition() : FindPlayerCoors();
+#ifdef EXTENDED_AIRSPACE
+			const float limit = EXTENDED_AIRSPACE_WATER_LIMIT - 800.0f;
+#else
+			const float limit = 3600.0f;
+#endif
+			CVector radial = ToVector(AirVig::HorizontalForward(ToAirVigPoint(player)));
+			const CVector offshore = player + radial * 2100.0f;
+			if(std::abs(offshore.x) > limit || std::abs(offshore.y) > limit)
+				radial *= -1.0f;
+			const float offset = 0.35f * (slot.m_nWingIndex - 1);
+			const CVector outward(radial.x * Cos(offset) - radial.y * Sin(offset),
+				radial.x * Sin(offset) + radial.y * Cos(offset), 0.0f);
+			spawnPos = player + outward * 2100.0f;
+			spawnPos.z = Clamp(player.z + 120.0f, 300.0f, 620.0f) + 45.0f * slot.m_nWingIndex;
+			spawnPos.x = Clamp(spawnPos.x, -limit, limit);
+			spawnPos.y = Clamp(spawnPos.y, -limit, limit);
+			const CVector toward = player - spawnPos;
+			fwd = ToVector(AirVig::HorizontalForward(ToAirVigPoint(toward)));
+		}
+	}else
+#endif
 	if(bIsFighterJet){
 		if(slot.m_bHasCustomSpawn){
 			spawnPos = slot.m_vecCustomSpawnPos;
@@ -1425,6 +1570,10 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	float spawnMps = bIsFighterJet
 		? GetFighterDifficultyTuning(slot.m_profile.m_eAiDifficulty).interceptMps
 		: (slot.m_profile.m_fCruiseSpeedKmh / 3.6f);
+#ifdef AIR_VIGILANTE_MISSION
+	if(formingLead)
+		spawnMps = formingLead->m_fCurrentMps;
+#endif
 	float speedUnits = spawnMps / 50.0f;
 	pVeh->m_vecMoveSpeed = moveFwd * speedUnits;
 	pVeh->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
@@ -1485,6 +1634,10 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	slot.m_bRouteCompleted = false;
 	uint32 nowSpawnMs = CTimer::GetTimeInMilliseconds();
 	slot.m_eTactic = AI_TAC_INTERCEPT;
+#ifdef AIR_VIGILANTE_MISSION
+	if(formingLead)
+		slot.m_eTactic = AI_TAC_ESCORT;
+#endif
 	slot.m_nTacticEndMs = nowSpawnMs + 2500;
 	slot.m_nExtendHardEndMs = 0;
 	slot.m_fLockOnPlayerSec = 0.0f;
@@ -1619,30 +1772,193 @@ CAirUnitMgr::SpawnRouteUnit(int32 corridorId, int32 vehModelId, float cruiseSpee
 		CAirUnitSlot &slot = s_aSlots[s];
 		if(slot.m_bConfigured || slot.m_eState != AIRSLOT_EMPTY)
 			continue;
-		slot.m_bConfigured = true;
-		slot.m_profile.m_eRole = AIRUNIT_ROLE_ROUTE_PATROL;
-		slot.m_profile.m_eAiDifficulty = AI_DIFF_NORMAL;
-		slot.m_profile.m_nVehModelId = vehModelId;
-		slot.m_profile.m_nPilotModelId = pilotModelId;
-		slot.m_profile.m_nPilotPedType = PEDTYPE_CIVMALE;
-		slot.m_profile.m_fMaxHealth = Max(100.0f, maxHealth);
-		slot.m_profile.m_fExplosionDamageScale = Max(0.05f, expDamageScale);
-		slot.m_profile.m_fCruiseSpeedKmh = Max(40.0f, cruiseSpeedKmh);
-		slot.m_profile.m_fAltOffset = altOffset;
-		slot.m_profile.m_nRespawnMs = respawnMs;
-		slot.m_profile.m_bNoRespawn = bNoRespawn;
-		slot.m_profile.m_nCorridorId = corridorId;
-		slot.m_profile.m_bCorridorReverse = bReverse;
-		slot.m_profile.m_bDespawnOnRouteEnd = bDespawnOnEnd;
-		slot.m_profile.m_fEntryPathDist = entryDist;
-		SetProfileHudTag(slot.m_profile, szHudTag ? szHudTag : "TGT");
-		slot.m_nWingIndex = 0;
-		ResetSlotRuntime(slot);
-		slot.m_eState = AIRSLOT_REQUESTING;
+		ConfigureRouteUnit(slot, AIRUNIT_ROLE_ROUTE_PATROL, corridorId, vehModelId, cruiseSpeedKmh,
+			altOffset, bReverse, entryDist, bNoRespawn, bDespawnOnEnd, maxHealth, expDamageScale,
+			szHudTag, pilotModelId, respawnMs);
 		return s;
 	}
 	return -1;
 }
+
+void
+CAirUnitMgr::ConfigureRouteUnit(CAirUnitSlot &slot, eAirUnitRole role, int32 corridorId,
+	int32 vehModelId, float cruiseSpeedKmh, float altOffset, bool reverse, float entryDist,
+	bool noRespawn, bool despawnOnEnd, float maxHealth, float expDamageScale,
+	const char *hudTag, int32 pilotModelId, uint32 respawnMs)
+{
+	slot.m_bConfigured = true;
+	slot.m_profile.m_eRole = role;
+	slot.m_profile.m_eAiDifficulty = AI_DIFF_NORMAL;
+	slot.m_profile.m_nVehModelId = vehModelId;
+	slot.m_profile.m_nPilotModelId = pilotModelId;
+	slot.m_profile.m_nPilotPedType = PEDTYPE_CIVMALE;
+	slot.m_profile.m_fMaxHealth = Max(100.0f, maxHealth);
+	slot.m_profile.m_fExplosionDamageScale = Max(0.05f, expDamageScale);
+	slot.m_profile.m_fCruiseSpeedKmh = Max(40.0f, cruiseSpeedKmh);
+	slot.m_profile.m_fAltOffset = altOffset;
+	slot.m_profile.m_nRespawnMs = respawnMs;
+	slot.m_profile.m_bNoRespawn = noRespawn;
+	slot.m_profile.m_nCorridorId = corridorId;
+	slot.m_profile.m_bCorridorReverse = reverse;
+	slot.m_profile.m_bDespawnOnRouteEnd = despawnOnEnd;
+	slot.m_profile.m_fEntryPathDist = entryDist;
+	SetProfileHudTag(slot.m_profile, hudTag ? hudTag : "TGT");
+	slot.m_nWingIndex = 0;
+	ResetSlotRuntime(slot);
+	slot.m_eState = AIRSLOT_REQUESTING;
+}
+
+#ifdef AIR_VIGILANTE_MISSION
+AirVig::Routes
+CAirUnitMgr::GetVigilanteRoutes()
+{
+	static_assert(AirVig::CorridorCount == NUM_AIR_CORRIDORS, "Vigilante corridor IDs must match AirUnitMgr");
+	static_assert(AirVig::L1Routes == ((1u << AIR_CORRIDOR_R7_CENTRAL_BAY_LOW) |
+		(1u << AIR_CORRIDOR_R8_EAST_BEACH_LOW) | (1u << AIR_CORRIDOR_R9_ORBIT_AIRPORT_WEST)),
+		"L1 corridor mask must match AirUnitMgr");
+	static_assert(AirVig::L5Routes == ((1u << AIR_CORRIDOR_R1_SE_AIRPORT) |
+		(1u << AIR_CORRIDOR_R2_N_TO_S_EASTBAY) | (1u << AIR_CORRIDOR_R4_W_BAXTER_COAST)),
+		"L5 corridor mask must match AirUnitMgr");
+	EnsureCorridorsLoaded();
+	AirVig::Routes routes{};
+	for(int i = 0; i < NUM_AIR_CORRIDORS; ++i){
+		if(IsCorridorLoaded(i))
+			routes[i] = &s_aCorridors[i].vigilanteRoute;
+	}
+	return routes;
+}
+
+AirVig::FreeSlots
+CAirUnitMgr::GetFreeVigilanteSlots()
+{
+	static_assert(AirVig::FirstSlot == AIR_EVENT_SLOT_BEGIN &&
+		AirVig::FirstSlot + AirVig::SlotCount == MAX_AIR_UNITS, "Vigilante slot bounds must match AirUnitMgr");
+	AirVig::FreeSlots free{};
+	if(s_bInitialised){
+		for(int i = 0; i < AirVig::SlotCount; ++i){
+			const CAirUnitSlot &slot = s_aSlots[AirVig::FirstSlot + i];
+			free[i] = !slot.m_bConfigured && slot.m_eState == AIRSLOT_EMPTY;
+		}
+	}
+	return free;
+}
+
+static bool IsVigilanteKeyInRange(AirVig::Key key)
+{
+	return key.generation != 0 && key.slot >= AIR_EVENT_SLOT_BEGIN && key.slot < MAX_AIR_UNITS;
+}
+
+struct VigilanteAircraft {
+	int32 model;
+	const char *tag;
+};
+
+static const VigilanteAircraft kVigilanteAircraft[] = {
+	{MI_DODO, "DODO"}, {MI_SKIMMER, "SKIMMER"}, {MI_MAVERICK, "MAV"}, {MI_SEASPAR, "SEASPAR"},
+	{MI_SHAMAL, "SHAMAL"}, {MI_SU25, "SU-25"}, {MI_HUNTER, "HUNTER"},
+	{MI_FIGHTER, "F-16C"}, {MI_F18, "F/A-18"}, {MI_MIG29, "MIG-29"}, {MI_SU27, "SU-27"}, {MI_F15E, "F-15E"},
+};
+static_assert(ARRAY_SIZE(kVigilanteAircraft) == static_cast<size_t>(AirVig::Model::F15E) + 1,
+	"Every Vigilante model must have an engine mapping");
+
+int32
+CAirUnitMgr::VigilanteModelId(AirVig::Model model)
+{
+	return kVigilanteAircraft[static_cast<int>(model)].model;
+}
+
+bool
+CAirUnitMgr::RequestVigilanteUnit(AirVig::Key key, const AirVig::Unit &unit, const AirVig::Entry &entry,
+	AirVig::Key lead, int wingIndex)
+{
+	const auto &aircraft = kVigilanteAircraft[static_cast<int>(unit.model)];
+	const bool corridor = unit.role == AirVig::Role::Corridor;
+	const bool escort = unit.role == AirVig::Role::Escort;
+	if(!s_bInitialised || !IsVigilanteKeyInRange(key) ||
+		(corridor && !IsCorridorLoaded(entry.corridor)) || (escort && !FindVigilanteSlot(lead)) ||
+		!IsAirUnitVehicleModel(aircraft.model, corridor) || !IsAirUnitPilotModel(MI_MALE01))
+		return false;
+	CAirUnitSlot &slot = s_aSlots[key.slot];
+	if(slot.m_bConfigured || slot.m_eState != AIRSLOT_EMPTY)
+		return false;
+	const eAirUnitRole role = corridor ? AIRUNIT_ROLE_EVENT_CORRIDOR :
+		(escort ? AIRUNIT_ROLE_EVENT_ESCORT : AIRUNIT_ROLE_EVENT_INTERCEPT);
+	ConfigureRouteUnit(slot, role, entry.corridor, aircraft.model, unit.speedKmh, unit.altitudeOffset,
+		entry.reverse, entry.distance, true, false, unit.health, unit.explosionScale, aircraft.tag, MI_MALE01, 0);
+	slot.m_profile.m_eAiDifficulty = unit.grade == AirVig::Grade::Ace ? AI_DIFF_ACE :
+		(unit.grade == AirVig::Grade::Hard ? AI_DIFF_HARD : AI_DIFF_NORMAL);
+	slot.m_nWingIndex = wingIndex;
+	slot.m_vigilanteKey = key;
+	slot.m_vigilanteLead = lead;
+	slot.m_vigilanteArmedHeli = unit.armedHeli;
+	slot.m_vigilanteLastBurstMs = 0;
+	return true;
+}
+
+const CAirUnitSlot *
+CAirUnitMgr::FindVigilanteSlot(AirVig::Key key)
+{
+	if(!s_bInitialised || !IsVigilanteKeyInRange(key))
+		return nil;
+	const CAirUnitSlot &slot = s_aSlots[key.slot];
+	return slot.m_bConfigured && IsVigilanteRole(slot.m_profile.m_eRole) && slot.m_vigilanteKey == key ? &slot : nil;
+}
+
+CVehicle *
+CAirUnitMgr::GetVigilanteVehicle(AirVig::Key key)
+{
+	const CAirUnitSlot *slot = FindVigilanteSlot(key);
+	if(!slot || slot->m_eState != AIRSLOT_ACTIVE || slot->m_bPilotLost)
+		return nil;
+	CVehicle *vehicle = ResolveAirUnitVehicle(*slot);
+	return vehicle && vehicle == slot->m_pVehicle && vehicle->GetStatus() != STATUS_WRECKED ? vehicle : nil;
+}
+
+bool
+CAirUnitMgr::IsVigilanteVehicle(const CVehicle *vehicle)
+{
+	const CAirUnitSlot *slot = FindSlotByVehicle(vehicle);
+	return slot && IsVigilanteRole(slot->m_profile.m_eRole);
+}
+
+bool
+CAirUnitMgr::IsVigilanteCorridorVehicle(const CVehicle *vehicle)
+{
+	const CAirUnitSlot *slot = FindSlotByVehicle(vehicle);
+	return slot && slot->m_profile.m_eRole == AIRUNIT_ROLE_EVENT_CORRIDOR;
+}
+
+bool
+CAirUnitMgr::IsVigilanteExplosionSource(const CEntity *source)
+{
+	if(!source || !CAirVigilanteMgr::IsActive())
+		return false;
+	for(int32 i = AIR_EVENT_SLOT_BEGIN; i < MAX_AIR_UNITS; ++i){
+		const CAirUnitSlot &slot = s_aSlots[i];
+		if(!slot.m_bConfigured || !IsVigilanteRole(slot.m_profile.m_eRole))
+			continue;
+		if(source == slot.m_pVehicle && source == ResolveAirUnitVehicle(slot))
+			return true;
+		if(source == slot.m_pPilot && source == ResolveAirUnitPilot(slot))
+			return true;
+	}
+	return false;
+}
+
+void
+CAirUnitMgr::ReleaseVigilanteSlot(AirVig::Key key)
+{
+	if(!FindVigilanteSlot(key))
+		return;
+	CAirUnitSlot &slot = s_aSlots[key.slot];
+	CleanupSlotEntities(slot);
+	slot.m_bConfigured = false;
+	slot.m_profile.m_eRole = AIRUNIT_ROLE_NONE;
+	slot.m_vigilanteKey = {};
+	slot.m_vigilanteLead = {};
+	ResetSlotRuntime(slot);
+}
+#endif
 
 void
 CAirUnitMgr::ClearRouteUnits(bool bImmediate)
@@ -1785,6 +2101,9 @@ CAirUnitMgr::GetActiveEventFighterCount(void)
 void
 CAirUnitMgr::Shutdown(void)
 {
+#ifdef AIR_VIGILANTE_MISSION
+	CAirVigilanteMgr::Shutdown();
+#endif
 	ResetGuardCommsState(true);
 	for(int32 i = 0; i < MAX_AIR_UNITS; i++){
 		CleanupSlotEntities(s_aSlots[i]);
@@ -1877,13 +2196,31 @@ CAirUnitMgr::Update(void)
 		if(!slot.m_bConfigured)
 			continue;
 
+#ifdef AIR_VIGILANTE_MISSION
+		const bool vigilante = IsVigilanteRole(slot.m_profile.m_eRole);
+		const bool backgroundHeld = i <= 2 && CAirVigilanteMgr::IsActive() &&
+			(slot.m_profile.m_eRole == AIRUNIT_ROLE_AMBIENT_PATROL || slot.m_profile.m_eRole == AIRUNIT_ROLE_WANTED_FIGHTER);
+		if(backgroundHeld && (slot.m_eState == AIRSLOT_REQUESTING || slot.m_eState == AIRSLOT_COOLDOWN))
+			continue;
+#endif
 		switch(slot.m_eState){
 		case AIRSLOT_REQUESTING:
+#ifdef AIR_VIGILANTE_MISSION
+			if(SpawnSlotUnit(slot) && vigilante)
+				CAirVigilanteMgr::Report(slot.m_vigilanteKey, AirVig::Signal::Spawned);
+#else
 			SpawnSlotUnit(slot);
+#endif
 			break;
 
 		case AIRSLOT_ACTIVE: {
 			if(slot.m_bPendingDespawn){
+#ifdef AIR_VIGILANTE_MISSION
+				if(vigilante){
+					CAirVigilanteMgr::Report(slot.m_vigilanteKey, AirVig::Signal::Lost);
+					break;
+				}
+#endif
 				CleanupSlotEntities(slot);
 				bool bShouldRetire = (slot.m_profile.m_bNoRespawn || slot.m_bEventForceDisengage);
 				slot.m_bEventForceDisengage = false;
@@ -1899,6 +2236,10 @@ CAirUnitMgr::Update(void)
 				break;
 			}
 			if(!slot.m_pVehicle || ResolveAirUnitVehicle(slot) != slot.m_pVehicle){
+#ifdef AIR_VIGILANTE_MISSION
+				if(vigilante)
+					CAirVigilanteMgr::Report(slot.m_vigilanteKey, AirVig::Signal::Lost);
+#endif
 				CleanupSlotEntities(slot);
 				slot.m_eState = AIRSLOT_COOLDOWN;
 				slot.m_nRespawnReadyMs = now + slot.m_profile.m_nRespawnMs;
@@ -1908,6 +2249,10 @@ CAirUnitMgr::Update(void)
 			CVehicle *pVeh = slot.m_pVehicle;
 			// If player hijacked this unit, detach from slot and schedule respawn
 			if(pVeh->GetStatus() == STATUS_PLAYER || pVeh == FindPlayerVehicle()){
+#ifdef AIR_VIGILANTE_MISSION
+				if(vigilante)
+					CAirVigilanteMgr::Report(slot.m_vigilanteKey, AirVig::Signal::Lost);
+#endif
 				if(pVeh->VehicleCreatedBy == MISSION_VEHICLE){
 					// Move the vehicle between CCarCtrl buckets: it leaves the
 					// mission count now, and its future destructor will decrement
@@ -1942,6 +2287,18 @@ CAirUnitMgr::Update(void)
 			}
 
 			// Detect pilot killed independently (e.g. sniper headshot)
+#ifdef AIR_VIGILANTE_MISSION
+			if(vigilante && !slot.m_bPilotLost && pVeh->GetStatus() != STATUS_WRECKED){
+				CPed *pilot = ResolveAirUnitPilot(slot);
+				if(IsLethallyHitPilot(pilot)){
+					slot.m_bPilotLost = true;
+					pVeh->bEngineOn = false;
+				}else if(!pilot || pVeh->pDriver != pilot){
+					CAirVigilanteMgr::Report(slot.m_vigilanteKey, AirVig::Signal::Lost);
+					break;
+				}
+			}
+#endif
 			if(!slot.m_bPilotLost){
 				if(!pVeh->pDriver || !pVeh->pDriver->IsPointerValid() || pVeh->pDriver->GetPedState() == PED_DEAD){
 					slot.m_bPilotLost = true;
@@ -1952,7 +2309,11 @@ CAirUnitMgr::Update(void)
 			// If ambient patrol or ambient corridor traffic disabled mid-flight, despawn cleanly once away from camera
 			bool bAmbientDisabled = (slot.m_profile.m_eRole == AIRUNIT_ROLE_AMBIENT_PATROL && !s_bAmbientPatrolEnabled) ||
 			                        (i < AIR_EVENT_SLOT_BEGIN && slot.m_profile.m_eRole == AIRUNIT_ROLE_ROUTE_PATROL && !s_bRouteTrafficEnabled);
-			if(bAmbientDisabled){
+			if(bAmbientDisabled
+#ifdef AIR_VIGILANTE_MISSION
+				&& !backgroundHeld
+#endif
+			){
 				float camDistSq = (pVeh->GetPosition() - TheCamera.GetPosition()).MagnitudeSqr();
 				if(!pVeh->GetIsOnScreen() || camDistSq > SQR(220.0f)){
 					CleanupSlotEntities(slot);
@@ -1968,6 +2329,10 @@ CAirUnitMgr::Update(void)
 			// WRECKED flow below keeps it briefly, cleans it up and schedules a respawn.
 			// Without this, a ditched unit stays ACTIVE forever and never respawns.
 			if(pVeh->GetStatus() == STATUS_WRECKED || slot.m_bPilotLost){
+#ifdef AIR_VIGILANTE_MISSION
+				if(vigilante)
+					CAirVigilanteMgr::Report(slot.m_vigilanteKey, AirVig::Signal::Destroyed);
+#endif
 				slot.m_eState = AIRSLOT_WRECKED;
 				slot.m_nWreckTimeMs = now;
 				slot.m_nRespawnReadyMs = now + slot.m_profile.m_nRespawnMs;
@@ -1976,6 +2341,10 @@ CAirUnitMgr::Update(void)
 		}
 
 		case AIRSLOT_WRECKED: {
+#ifdef AIR_VIGILANTE_MISSION
+			if(vigilante)
+				break; // Keep the generation and owner until this wave finishes.
+#endif
 			if(!slot.m_pVehicle || ResolveAirUnitVehicle(slot) != slot.m_pVehicle){
 				CleanupSlotEntities(slot);
 				slot.m_eState = AIRSLOT_COOLDOWN;
@@ -2020,10 +2389,58 @@ CAirUnitMgr::Update(void)
 	}
 }
 
+static void ApplyManagedFlightPose(CVehicle *pVeh, const CVector &position, const CVector &fwd,
+	const CVector &moveSpeed, float bank)
+{
+	CVector baseRight = CrossProduct(fwd, CVector(0.0f, 0.0f, 1.0f));
+	if(baseRight.MagnitudeSqr() > 0.001f)
+		baseRight.Normalise();
+	else
+		baseRight = CVector(1.0f, 0.0f, 0.0f);
+	CVector baseUp = CrossProduct(baseRight, fwd);
+	baseUp.Normalise();
+	CVector right = baseRight * Cos(bank) + baseUp * Sin(bank);
+	right.Normalise();
+	CVector up = CrossProduct(right, fwd);
+	up.Normalise();
+
+	pVeh->GetMatrix().GetRight() = right;
+	pVeh->GetMatrix().GetForward() = fwd;
+	pVeh->GetMatrix().GetUp() = up;
+	pVeh->GetMatrix().GetPosition() = position;
+	pVeh->m_vecMoveSpeed = moveSpeed;
+	pVeh->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
+	pVeh->bEngineOn = true;
+	pVeh->bHasContacted = false;
+	pVeh->bIsInSafePosition = true;
+	pVeh->bWasPostponed = false;
+	pVeh->bHasHitWall = false;
+	pVeh->m_nCollisionRecords = 0;
+	pVeh->bHasCollided = false;
+	pVeh->m_nDamagePieceType = 0;
+	pVeh->m_fDamageImpulse = 0.0f;
+	pVeh->m_pDamageEntity = nil;
+
+	pVeh->GetMatrix().UpdateRW();
+	pVeh->UpdateRwFrame();
+	pVeh->RemoveAndAdd();
+	if(pVeh->pDriver && pVeh->pDriver->IsPointerValid()){
+		pVeh->pDriver->SetPedPositionInCar();
+		pVeh->pDriver->GetMatrix().UpdateRW();
+		pVeh->pDriver->UpdateRwFrame();
+		pVeh->pDriver->RemoveAndAdd();
+		pVeh->pDriver->bIsInSafePosition = true;
+	}
+}
+
 static bool
 AdvanceCorridorKinematics(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec, const CPlaneNode *nodes,
 	int32 numNodes, float totalLen, bool bLoop, bool bReverse)
 {
+#ifdef AIR_VIGILANTE_MISSION
+	if(slot.m_profile.m_eRole == AIRUNIT_ROLE_EVENT_CORRIDOR && CReplay::IsPlayingBack())
+		return true;
+#endif
 	if(!nodes || numNodes < 2 || totalLen <= 1.0f)
 		return false;
 
@@ -2051,6 +2468,12 @@ AdvanceCorridorKinematics(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec, const
 
 	if(!bLoop && bCompleted){
 		slot.m_bRouteCompleted = true;
+#ifdef AIR_VIGILANTE_MISSION
+		if(slot.m_profile.m_eRole == AIRUNIT_ROLE_EVENT_CORRIDOR){
+			CAirVigilanteMgr::Report(slot.m_vigilanteKey, AirVig::Signal::Escaped);
+			return true;
+		}
+#endif
 		if(slot.m_profile.m_bDespawnOnRouteEnd){
 			float camDistSq = (curPos - TheCamera.GetPosition()).MagnitudeSqr();
 			if(!pVeh->GetIsOnScreen() || camDistSq > SQR(1400.0f) || slot.m_fPathDist > totalLen + 1500.0f){
@@ -2094,51 +2517,8 @@ AdvanceCorridorKinematics(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec, const
 	float bankLerp = Min(1.0f, dtSec * 3.2f);
 	slot.m_fCurrentBank += (targetBank - slot.m_fCurrentBank) * bankLerp;
 
-	CVector baseRight = CrossProduct(fwd, CVector(0.0f, 0.0f, 1.0f));
-	if(baseRight.MagnitudeSqr() > 0.001f)
-		baseRight.Normalise();
-	else
-		baseRight = CVector(1.0f, 0.0f, 0.0f);
-	CVector baseUp = CrossProduct(baseRight, fwd);
-	baseUp.Normalise();
-	float sinBank = Sin(slot.m_fCurrentBank);
-	float cosBank = Cos(slot.m_fCurrentBank);
-	CVector right = baseRight * cosBank + baseUp * sinBank;
-	right.Normalise();
-	CVector up = CrossProduct(right, fwd);
-	up.Normalise();
-
-	pVeh->GetMatrix().GetRight() = right;
-	pVeh->GetMatrix().GetForward() = fwd;
-	pVeh->GetMatrix().GetUp() = up;
-	pVeh->GetMatrix().GetPosition() = curPos;
-
 	float speedGameUnits = cruiseMps / 50.0f;
-	pVeh->m_vecMoveSpeed = moveFwd * speedGameUnits;
-	pVeh->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
-	pVeh->bEngineOn = true;
-	pVeh->bHasContacted = false;
-	pVeh->bIsInSafePosition = true;
-	pVeh->bWasPostponed = false;
-	pVeh->bHasHitWall = false;
-	pVeh->m_nCollisionRecords = 0;
-	pVeh->bHasCollided = false;
-	pVeh->m_nDamagePieceType = 0;
-	pVeh->m_fDamageImpulse = 0.0f;
-	pVeh->m_pDamageEntity = nil;
-
-	pVeh->GetMatrix().UpdateRW();
-	pVeh->UpdateRwFrame();
-	pVeh->RemoveAndAdd();
-
-	if(pVeh->pDriver && pVeh->pDriver->IsPointerValid()){
-		pVeh->pDriver->SetPedPositionInCar();
-		pVeh->pDriver->GetMatrix().UpdateRW();
-		pVeh->pDriver->UpdateRwFrame();
-		pVeh->pDriver->RemoveAndAdd();
-		pVeh->pDriver->bIsInSafePosition = true;
-	}
-
+	ApplyManagedFlightPose(pVeh, curPos, fwd, moveFwd * speedGameUnits, slot.m_fCurrentBank);
 	slot.m_fCurrentMps = cruiseMps;
 	return true;
 }
@@ -2146,7 +2526,7 @@ AdvanceCorridorKinematics(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec, const
 static bool
 AdvanceSlotCorridorFlight(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec)
 {
-	if(slot.m_profile.m_eRole == AIRUNIT_ROLE_ROUTE_PATROL){
+	if(IsCorridorRole(slot.m_profile.m_eRole)){
 		int32 corId = slot.m_profile.m_nCorridorId;
 		if(!CAirUnitMgr::IsCorridorLoaded(corId))
 			return false;
@@ -2157,6 +2537,38 @@ AdvanceSlotCorridorFlight(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec)
 	return AdvanceCorridorKinematics(slot, pVeh, dtSec,
 		s_pLoopPathNodes, s_nLoopPathNodes, s_fLoopPathTotalLen, true, false);
 }
+
+#ifdef AIR_VIGILANTE_MISSION
+static void ProcessVigilanteHeliFire(CAutomobile *heli, CAirUnitSlot &slot)
+{
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	if(!slot.m_vigilanteArmedHeli || slot.m_bRouteCompleted || now - slot.m_vigilanteLastBurstMs < 320u)
+		return;
+	CPlayerPed *ped = FindPlayerPed();
+	CVehicle *vehicle = FindPlayerVehicle();
+	if(!ped || ped->DyingOrDead())
+		return;
+	const CVector muzzle = heli->GetPosition() + heli->GetForward() * 4.0f;
+	const CVector target = vehicle ? vehicle->GetPosition() : ped->GetPosition();
+	const CVector delta = target - muzzle;
+	const float range = delta.Magnitude();
+	if(range < 1.0f || range > 450.0f || DotProduct(delta, heli->GetForward()) < Cos(DEGTORAD(55.0f)) * range)
+		return;
+	if(!CWorld::GetIsLineOfSightClear(muzzle, target, true, false, false, true, true, false))
+		return;
+	const CVector aim = target + CVector(CGeneral::GetRandomNumberInRange(-3.5f, 3.5f),
+		CGeneral::GetRandomNumberInRange(-3.5f, 3.5f), CGeneral::GetRandomNumberInRange(-3.5f, 3.5f));
+	CParticle::AddParticle(PARTICLE_HELI_ATTACK, muzzle, (aim - muzzle) * 0.15f);
+	DMAudio.PlayOneShot(heli->m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
+	slot.m_vigilanteLastBurstMs = now;
+	if((aim - target).MagnitudeSqr() > SQR(vehicle ? 2.8f : 1.4f))
+		return;
+	if(vehicle)
+		vehicle->InflictDamage(heli, WEAPONTYPE_HELICANNON, 4.5f, aim);
+	else
+		ped->InflictDamage(heli, WEAPONTYPE_HELICANNON, 4.5f, PEDPIECE_TORSO, 0);
+}
+#endif
 
 bool
 CAirUnitMgr::ProcessManagedBoatFlight(CBoat *pBoat)
@@ -2214,6 +2626,10 @@ ProcessManagedRouteAutomobileFlight(CAutomobile *pAuto, CAirUnitSlot &slot)
 	pAuto->m_fGasPedal = 1.0f;
 	pAuto->m_fSteerAngle = Clamp(-slot.m_fCurrentBank * 0.65f, -DEGTORAD(20.0f), DEGTORAD(20.0f));
 	if(bIsHeli){
+#ifdef AIR_VIGILANTE_MISSION
+		if(slot.m_profile.m_eRole == AIRUNIT_ROLE_EVENT_CORRIDOR)
+			ProcessVigilanteHeliFire(pAuto, slot);
+#endif
 		pAuto->m_aWheelSpeed[1] = 0.22f;
 		pAuto->m_aWheelRotation[1] = CGeneral::LimitRadianAngle(pAuto->m_aWheelRotation[1] + 0.55f * CTimer::GetTimeStep());
 		pAuto->m_aWheelRotation[3] = CGeneral::LimitRadianAngle(pAuto->m_aWheelRotation[3] + 0.75f * CTimer::GetTimeStep());
@@ -2226,6 +2642,44 @@ ProcessManagedRouteAutomobileFlight(CAutomobile *pAuto, CAirUnitSlot &slot)
 	return true;
 }
 
+#ifdef AIR_VIGILANTE_MISSION
+bool
+CAirUnitMgr::ProcessVigilanteEscort(CAutomobile *jet, CAirUnitSlot &slot, float dtSec)
+{
+	const CAirUnitSlot *lead = FindVigilanteSlot(slot.m_vigilanteLead);
+	CVehicle *leadVehicle = GetVigilanteVehicle(slot.m_vigilanteLead);
+	CVehicle *playerVehicle = FindPlayerVehicle();
+	const CVector player = playerVehicle ? playerVehicle->GetPosition() : FindPlayerCoors();
+	const bool leadAlive = lead && leadVehicle && !IsLethallyHitPilot(ResolveAirUnitPilot(*lead));
+	bool lockedLead = false;
+#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+	lockedLead = leadAlive && playerVehicle && CFighterMissiles::GetLockedTarget(playerVehicle) == leadVehicle;
+#endif
+	const AirVig::EscortMode mode = AirVig::EscortStep(AirVig::EscortMode::Forming,
+		leadAlive ? AirVig::LeadStatus::Live : AirVig::LeadStatus::Gone,
+		leadAlive ? lead->m_profile.m_fMaxHealth - leadVehicle->m_fHealth : 0.0f,
+		slot.m_profile.m_fMaxHealth - jet->m_fHealth,
+		(player - jet->GetPosition()).MagnitudeSqr(), lockedLead);
+	if(mode == AirVig::EscortMode::Intercept){
+		slot.m_eTactic = AI_TAC_INTERCEPT;
+		slot.m_nTacticEndMs = CTimer::GetTimeInMilliseconds() + 2500;
+		return false; // The normal fighter AI takes over immediately in this frame.
+	}
+
+	const auto forward = AirVig::HorizontalForward(ToAirVigPoint(leadVehicle->GetForward()));
+	const CVector desired = ToVector(AirVig::EscortPosition(ToAirVigPoint(leadVehicle->GetPosition()), forward, slot.m_nWingIndex));
+	const CVector initial = jet->GetPosition();
+	const CVector predicted = initial + leadVehicle->m_vecMoveSpeed * (50.0f * dtSec);
+	const CVector position = predicted + (desired - predicted) * Min(1.0f, dtSec * 5.0f);
+	const CVector velocity = (position - initial) * (1.0f / (50.0f * dtSec));
+	slot.m_fCurrentMps = velocity.Magnitude() * 50.0f;
+	slot.m_fCurrentBank += (lead->m_fCurrentBank - slot.m_fCurrentBank) * Min(1.0f, dtSec * 3.2f);
+	ApplyManagedFlightPose(jet, position, ToVector(forward), velocity, slot.m_fCurrentBank);
+	CVehicle::SetAceCombatThrottle(jet, 0.85f);
+	return true;
+}
+#endif
+
 bool
 CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 {
@@ -2234,7 +2688,11 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 	CAirUnitSlot *pSlot = FindSlotByVehicle(pJet);
 	if(!pSlot || pSlot->m_eState != AIRSLOT_ACTIVE)
 		return false;
-	if(pSlot->m_profile.m_eRole == AIRUNIT_ROLE_ROUTE_PATROL)
+#ifdef AIR_VIGILANTE_MISSION
+	if(IsVigilanteRole(pSlot->m_profile.m_eRole) && CReplay::IsPlayingBack())
+		return true;
+#endif
+	if(IsCorridorRole(pSlot->m_profile.m_eRole))
 		return ProcessManagedRouteAutomobileFlight(pJet, *pSlot);
 	if(!IsFighterJetRole(pSlot->m_profile.m_eRole))
 		return false;
@@ -2250,6 +2708,10 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 		HideAiAircraftLandingGear(pJet);
 		pSlot->m_pGearHiddenRwObj = pJet->m_rwObject;
 	}
+#ifdef AIR_VIGILANTE_MISSION
+	if(pSlot->m_eTactic == AI_TAC_ESCORT && ProcessVigilanteEscort(pJet, *pSlot, dtSec))
+		return true;
+#endif
 
 	const CFighterDifficultyTuning &cfg = GetFighterDifficultyTuning(pSlot->m_profile.m_eAiDifficulty);
 	bool bCrippled = (pJet->m_fHealth < 250.0f || pJet->m_nBombTimer != 0);
@@ -2887,6 +3349,13 @@ CAirUnitMgr::OnVehicleWrecked(CVehicle *pVeh)
 	if(!pSlot)
 		return;
 	if(pSlot->m_eState == AIRSLOT_ACTIVE){
+#ifdef AIR_VIGILANTE_MISSION
+	if(IsVigilanteRole(pSlot->m_profile.m_eRole)){
+			if(CReplay::IsPlayingBack())
+				return;
+			CAirVigilanteMgr::Report(pSlot->m_vigilanteKey, AirVig::Signal::Destroyed);
+		}
+#endif
 		uint32 now = CTimer::GetTimeInMilliseconds();
 		pSlot->m_eState = AIRSLOT_WRECKED;
 		pSlot->m_nWreckTimeMs = now;

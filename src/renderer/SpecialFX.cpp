@@ -1,4 +1,8 @@
 #include "common.h"
+#include <algorithm>
+#ifdef AIR_VIGILANTE_MISSION
+#include "AirVigilanteMgr.h"
+#endif
 
 #include "SpecialFX.h"
 #include "DistantCars.h"
@@ -1858,6 +1862,71 @@ RebindReplayVehRef(CVehicle *&slotPtr, int32 ref)
 
 #ifdef FIGHTER_MISSILES
 CFighterMissile CFighterMissiles::aMissiles[MAX_FIGHTER_MISSILES];
+static struct FighterHitState {
+	int32 vehicleRef = -1;
+	eFighterHitFeedback type = FIGHTER_HIT_NONE;
+	uint32 at = 0;
+} s_fighterHit;
+
+static void SetFighterHit(CVehicle *fighter, eFighterHitFeedback type, uint32 now)
+{
+	if(type == FIGHTER_HIT_NONE)
+		return;
+	const int32 ref = CPools::GetVehicleRef(fighter);
+	if(s_fighterHit.vehicleRef == ref && s_fighterHit.type == FIGHTER_HIT_DESTROYED &&
+		type == FIGHTER_HIT_DAMAGE && now - s_fighterHit.at < 450u)
+		return;
+	s_fighterHit = {ref, type, now};
+}
+
+bool
+CFighterMissiles::GetHitFeedback(CVehicle *fighter, eFighterHitFeedback &type, float &alpha, float &ageMs)
+{
+	if(!fighter || CReplay::IsPlayingBack() || s_fighterHit.type == FIGHTER_HIT_NONE ||
+		fighter != FindPlayerVehicle() || fighter->pDriver != FindPlayerPed() ||
+		s_fighterHit.vehicleRef != CPools::GetVehicleRef(fighter))
+		return false;
+	const bool destroyed = s_fighterHit.type == FIGHTER_HIT_DESTROYED;
+	const float duration = destroyed ? 1450.0f : 950.0f;
+	ageMs = static_cast<float>(CTimer::GetTimeInMilliseconds() - s_fighterHit.at);
+	if(ageMs >= duration)
+		return false;
+	type = s_fighterHit.type;
+	alpha = Min(1.0f, (duration - ageMs) / (destroyed ? 350.0f : 250.0f));
+	return true;
+}
+
+struct FighterBlastSnapshot {
+	int32 reference;
+	float health;
+};
+
+static int SnapshotBlastVehicles(const CVector &position, const CVehicle *shooter,
+	FighterBlastSnapshot (&before)[NUMVEHICLES])
+{
+	int count = 0;
+	for(int i = 0; i < CPools::GetVehiclePool()->GetSize() && count < NUMVEHICLES; ++i){
+		CVehicle *vehicle = CPools::GetVehiclePool()->GetSlot(i);
+		if(vehicle && vehicle != shooter && vehicle->GetStatus() != STATUS_WRECKED &&
+			vehicle->m_fHealth > 0.0f && (vehicle->GetPosition() - position).MagnitudeSqr() <= SQR(12.0f))
+			before[count++] = {CPools::GetVehicleRef(vehicle), vehicle->m_fHealth};
+	}
+	return count;
+}
+
+static eFighterHitFeedback ReadBlastOutcome(const FighterBlastSnapshot *before, int count, eFighterHitFeedback outcome)
+{
+	for(int i = 0; i < count; ++i){
+		CVehicle *vehicle = CPools::GetVehicle(before[i].reference);
+		if(!vehicle)
+			continue;
+		if(vehicle->GetStatus() == STATUS_WRECKED || vehicle->m_fHealth <= 0.0f)
+			return FIGHTER_HIT_DESTROYED;
+		if(vehicle->m_fHealth < before[i].health - 1.0f && outcome == FIGHTER_HIT_NONE)
+			outcome = FIGHTER_HIT_DAMAGE;
+	}
+	return outcome;
+}
 CFighterLauncherSlot CFighterMissiles::aLaunchers[MAX_FIGHTER_LAUNCHERS];
 #ifdef ACE_COMBAT_MISSILE_FCS
 CFighterFCSState CFighterMissiles::s_fcs;
@@ -1963,6 +2032,7 @@ DestroyFighterMissileSlot(CFighterMissile &m)
 void
 CFighterMissiles::Init(void)
 {
+	s_fighterHit = {};
 	memset(aLaunchers, 0, sizeof(aLaunchers));
 	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++)
 		ResetLauncherSlot(aLaunchers[i], nil, 0);
@@ -1998,6 +2068,7 @@ CFighterMissiles::Init(void)
 void
 CFighterMissiles::Shutdown(void)
 {
+	s_fighterHit = {};
 	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++)
 		ResetLauncherSlot(aLaunchers[i], nil, 0);
 #ifdef ACE_COMBAT_MISSILE_FCS
@@ -2241,17 +2312,26 @@ IsFighterFcsCapable(CVehicle *pFighter)
 	return CVehicle::IsJetAircraft(pFighter);
 }
 
+static float GetFcsDetectRange(CVehicle *fighter)
+{
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+	const CAircraftSpec *spec = CVehicle::GetAircraftSpec(fighter);
+	if(spec && spec->fDetectRange > 10.0f)
+		return spec->fDetectRange;
+#endif
+	return 2500.0f;
+}
+
 static void
 GetFighterFcsEnvelope(CVehicle *pFighter, float &outDetectRange, float &outLockMaxRange, float &outLockConeDeg, float &outHoldConeDeg)
 {
+	outDetectRange = GetFcsDetectRange(pFighter);
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	const CAircraftSpec *spec = pFighter ? CVehicle::GetAircraftSpec(pFighter) : nil;
-	outDetectRange  = (spec && spec->fDetectRange > 10.0f) ? spec->fDetectRange : 2500.0f;
 	outLockMaxRange = (spec && spec->fLockRange > 10.0f)   ? spec->fLockRange   : 1650.0f;
 	outLockConeDeg  = (spec && spec->fLockConeDeg > 1.0f)  ? spec->fLockConeDeg : 19.0f;
 	outHoldConeDeg  = Max(outLockConeDeg + 8.0f, ACE_FCS_HOLD_CONE_DEG);
 #else
-	outDetectRange  = 2500.0f;
 	outLockMaxRange = 1650.0f;
 	outLockConeDeg  = 19.0f;
 	outHoldConeDeg  = ACE_FCS_HOLD_CONE_DEG;
@@ -2267,8 +2347,7 @@ ClearFcsTargetState(CFighterFCSState &fcs)
 	fcs.m_bHasPrevTargetVel = false;
 	fcs.m_fSmoothLatG = 0.0f;
 	fcs.m_nHighGMs = 0;
-	fcs.m_bManualTarget = false;
-	fcs.m_nLastCycleMs = 0;
+	fcs.m_fOutOfDetectMs = 0.0f;
 	fcs.m_nHoldGraceStartMs = 0;
 }
 
@@ -2281,26 +2360,36 @@ SwitchFcsTarget(CFighterFCSState &fcs, CVehicle *pNewTarget)
 	fcs.m_bHasPrevTargetVel = false;
 	fcs.m_fSmoothLatG = 0.0f;
 	fcs.m_nHighGMs = 0;
+	fcs.m_fOutOfDetectMs = 0.0f;
 	fcs.m_nHoldGraceStartMs = 0;
 }
 
-static bool
-TryScoreFcsCandidate(CVehicle *pCand, CVehicle *pFighter, const CVector &fighterPos, const CVector &fighterFwd,
-	float fDetectRange, float &outDist, CVector &outDir, float &outDot, float &outScore)
+static bool IsFcsMissionTarget(const CVehicle *target)
 {
-	if(!pCand || pCand == pFighter || !CFighterMissiles::IsValidAirTarget(pCand))
-		return false;
+#ifdef AIR_VIGILANTE_MISSION
+	return target && CAirVigilanteMgr::IsMissionTargetVehicle(target);
+#else
+	return false;
+#endif
+}
 
-	CVector toTarget = pCand->GetPosition() - fighterPos;
-	float distSqr = toTarget.MagnitudeSqr();
-	if(distSqr > SQR(fDetectRange) || distSqr < 1.0f)
-		return false;
+static bool IsFcsHostile(CVehicle *target)
+{
+#ifdef AIR_UNIT_MANAGER
+	if(CAirUnitMgr::IsHostileFighter(target))
+		return true;
+#endif
+	return target->IsHeli() || target->GetModelIndex() == MI_POLMAV;
+}
 
-	outDist = Sqrt(distSqr);
-	outDir = toTarget * (1.0f / outDist);
-	outDot = DotProduct(fighterFwd, outDir);
-	outScore = (1.0f - outDot) + (outDist / fDetectRange) * 0.20f;
-	return true;
+static bool IsWithinFcsDetection(float distanceSquared, float detectRange)
+{
+	return distanceSquared >= 1.0f && distanceSquared <= SQR(detectRange);
+}
+
+static bool CanSelectFcsContact(bool mission, bool hostile, bool vigilanteActive, bool airborne)
+{
+	return (!mission || airborne) && (!vigilanteActive || hostile);
 }
 
 static float
@@ -2322,173 +2411,28 @@ UpdateTargetLateralG(const CVector &targetVelMps, const CVector &refDir, float d
 	return smoothLatG;
 }
 
-static int32  s_aCycleOrderRefs[24];
-static int32  s_nCycleOrderCount = 0;
-static uint32 s_nCycleSessionMs  = 0;
+// NEXT is published by UpdateFCS and consumed by the next input update, not recomputed on a keypress.
+static int32 s_nextFcsRef = -1;
+static int32 s_visitedFcsRefs[NUMVEHICLES];
+static int32 s_visitedFcsCount;
+static uint32 s_lastFcsCycleMs;
+static CVector s_fcsCycleForward;
 
 void
 CFighterMissiles::ResetFCS(void)
 {
 	SetFighterEntityRef(s_fcs.m_pOwnerVeh, (CVehicle*)nil);
 	ClearFcsTargetState(s_fcs);
-	s_fcs.m_fTargetDist = 0.0f;
 	s_fcs.m_vecTargetPos = CVector(0.0f, 0.0f, 0.0f);
 	s_fcs.m_vecPrevTargetVel = CVector(0.0f, 0.0f, 0.0f);
 	s_fcs.m_nLastToneMs = 0;
 	s_fcs.m_nLastUpdateFrame = 0;
-	s_nCycleOrderCount = 0;
-}
-
-bool
-CFighterMissiles::CycleTarget(CVehicle *pFighter)
-{
-	if(!pFighter || !IsVehiclePointerValid(pFighter) ||
-	   !IsFighterFcsCapable(pFighter) || pFighter->GetStatus() != STATUS_PLAYER)
-		return false;
-
-	float fDetectRange, fLockMaxRange, fLockConeDeg, fHoldConeDeg;
-	GetFighterFcsEnvelope(pFighter, fDetectRange, fLockMaxRange, fLockConeDeg, fHoldConeDeg);
-
-	CVector fighterPos = pFighter->GetPosition();
-	CVector fighterFwd = pFighter->GetForward();
-	float fwdLen = fighterFwd.Magnitude();
-	if(fwdLen > 0.001f)
-		fighterFwd *= (1.0f / fwdLen);
-
-	struct FCSTargetCand
-	{
-		CVehicle *pVeh;
-		float score;
-		float dot;
-		float dist;
-	};
-	enum { MAX_CYCLE_CANDS = 24 };
-	FCSTargetCand cands[MAX_CYCLE_CANDS];
-	int32 nCands = 0;
-
-	int32 poolSize = CPools::GetVehiclePool()->GetSize();
-	for(int32 i = 0; i < poolSize; i++){
-		CVehicle *pCand = CPools::GetVehiclePool()->GetSlot(i);
-		float dist = 0.0f, dot = 0.0f, score = 0.0f;
-		CVector dir;
-		if(!TryScoreFcsCandidate(pCand, pFighter, fighterPos, fighterFwd, fDetectRange, dist, dir, dot, score))
-			continue;
-
-		int32 ins = nCands;
-		if(nCands < MAX_CYCLE_CANDS){
-			nCands++;
-		}else if(score < cands[MAX_CYCLE_CANDS - 1].score){
-			ins = MAX_CYCLE_CANDS - 1;
-		}else{
-			continue;
-		}
-		while(ins > 0 && score < cands[ins - 1].score){
-			cands[ins] = cands[ins - 1];
-			ins--;
-		}
-		cands[ins].pVeh = pCand;
-		cands[ins].score = score;
-		cands[ins].dot = dot;
-		cands[ins].dist = dist;
-	}
-
-	if(nCands == 0)
-		return false;
-
-	if(s_fcs.m_pOwnerVeh != pFighter){
-		ResetFCS();
-		SetFighterEntityRef(s_fcs.m_pOwnerVeh, pFighter);
-	}
-
-	uint32 nowMs = CTimer::GetTimeInMilliseconds();
-	bool bRapidCycling = s_fcs.m_bManualTarget &&
-		(nowMs >= s_fcs.m_nLastCycleMs) &&
-		(nowMs - s_fcs.m_nLastCycleMs < 2000);
-	s_fcs.m_nLastCycleMs = nowMs;
-
-	bool bUseSnapshot = bRapidCycling && s_nCycleOrderCount > 0 &&
-		nowMs >= s_nCycleSessionMs && (nowMs - s_nCycleSessionMs) < 8000;
-
-	CVehicle *pChosen = nil;
-	float chosenDist = 0.0f;
-
-	if(bUseSnapshot){
-		for(int32 k = 0; k < nCands && s_nCycleOrderCount < 24; k++){
-			int32 ref = CPools::GetVehicleRef(cands[k].pVeh);
-			bool seen = false;
-			for(int32 s = 0; s < s_nCycleOrderCount; s++){
-				if(s_aCycleOrderRefs[s] == ref){
-					seen = true;
-					break;
-				}
-			}
-			if(!seen)
-				s_aCycleOrderRefs[s_nCycleOrderCount++] = ref;
-		}
-
-		int32 curSnapIdx = -1;
-		for(int32 s = 0; s < s_nCycleOrderCount; s++){
-			CVehicle *pSnap = (s_aCycleOrderRefs[s] >= 0) ? CPools::GetVehicle(s_aCycleOrderRefs[s]) : nil;
-			if(pSnap && pSnap == s_fcs.m_pTarget){
-				curSnapIdx = s;
-				break;
-			}
-		}
-		int32 startStep = (curSnapIdx >= 0) ? 1 : 0;
-		for(int32 step = startStep; step < s_nCycleOrderCount; step++){
-			int32 sIdx = (curSnapIdx >= 0) ? ((curSnapIdx + step) % s_nCycleOrderCount) : step;
-			CVehicle *pSnap = (s_aCycleOrderRefs[sIdx] >= 0) ? CPools::GetVehicle(s_aCycleOrderRefs[sIdx]) : nil;
-			if(!pSnap)
-				continue;
-			for(int32 k = 0; k < nCands; k++){
-				if(cands[k].pVeh == pSnap){
-					pChosen = pSnap;
-					chosenDist = cands[k].dist;
-					break;
-				}
-			}
-			if(pChosen)
-				break;
-		}
-	}
-
-	if(!pChosen){
-		s_nCycleOrderCount = Min(nCands, 24);
-		for(int32 k = 0; k < s_nCycleOrderCount; k++)
-			s_aCycleOrderRefs[k] = CPools::GetVehicleRef(cands[k].pVeh);
-		s_nCycleSessionMs = nowMs;
-
-		int32 curIdx = -1;
-		for(int32 k = 0; k < nCands; k++){
-			if(cands[k].pVeh == s_fcs.m_pTarget){
-				curIdx = k;
-				break;
-			}
-		}
-		int32 nextIdx = 0;
-		// Fresh session still snaps to a threat sitting in the boresight.
-		if(curIdx >= 0 && (bRapidCycling || curIdx == 0 || cands[curIdx].dot >= 0.35f || cands[0].dot <= 0.65f))
-			nextIdx = (curIdx + 1) % nCands;
-		pChosen = cands[nextIdx].pVeh;
-		chosenDist = cands[nextIdx].dist;
-	}
-
-	bool bChanged = (pChosen != s_fcs.m_pTarget);
-	if(bChanged)
-		SwitchFcsTarget(s_fcs, pChosen);
-	s_fcs.m_bManualTarget = true;
-	s_fcs.m_vecTargetPos = pChosen->GetPosition();
-	s_fcs.m_fTargetDist = chosenDist;
-	s_fcs.m_nLastUpdateFrame = CTimer::GetFrameCounter();
-
-	if(bChanged && !CCutsceneMgr::IsRunning() && !CTimer::GetIsUserPaused())
-		DMAudio.PlayFrontEndSound(SOUND_FRONTEND_HIGHLIGHT_OPTION, 0);
-
-	return true;
+	s_nextFcsRef = -1;
+	s_visitedFcsCount = 0;
 }
 
 void
-CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded)
+CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded, bool switchTarget)
 {
 	if(!pFighter || !IsVehiclePointerValid(pFighter) ||
 	   !IsFighterFcsCapable(pFighter) || pFighter->GetStatus() != STATUS_PLAYER){
@@ -2496,79 +2440,145 @@ CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded)
 		return;
 	}
 
-	float fDetectRange, fLockMaxRange, fLockConeDeg, fHoldConeDeg;
-	GetFighterFcsEnvelope(pFighter, fDetectRange, fLockMaxRange, fLockConeDeg, fHoldConeDeg);
-
 	if(s_fcs.m_pOwnerVeh != pFighter){
 		ResetFCS();
 		SetFighterEntityRef(s_fcs.m_pOwnerVeh, pFighter);
 	}
 
-	// Immediately drop target if shot down, fleeing, or despawned
-	if((s_fcs.m_pTarget && !IsValidAirTarget(s_fcs.m_pTarget)) ||
-	   (!s_fcs.m_pTarget && s_fcs.m_bManualTarget))
-		ClearFcsTargetState(s_fcs);
-
-	CVector fighterPos = pFighter->GetPosition();
+	constexpr uint32 cycleWindowMs = 750;
+	constexpr float focusDetectGraceMs = 350.0f;
+	constexpr float angleBandDeg = 2.0f;
+	const uint32 selectionTime = CTimer::GetTimeInMilliseconds();
+	const CVector fighterPos = pFighter->GetPosition();
 	CVector fighterFwd = pFighter->GetForward();
-	float fwdLen = fighterFwd.Magnitude();
-	if(fwdLen > 0.001f)
-		fighterFwd *= (1.0f / fwdLen);
+	fighterFwd.Normalise();
+	if(s_visitedFcsCount != 0 && (selectionTime - s_lastFcsCycleMs >= cycleWindowMs ||
+	   DotProduct(fighterFwd, s_fcsCycleForward) < Cos(DEGTORAD(12.0f))))
+		s_visitedFcsCount = 0;
 
-	CVehicle *pBest = nil;
-	float bestDist = 0.0f;
-	CVector bestDir(0.0f, 1.0f, 0.0f);
+	float fDetectRange, fLockMaxRange, fLockConeDeg, fHoldConeDeg;
+	GetFighterFcsEnvelope(pFighter, fDetectRange, fLockMaxRange, fLockConeDeg, fHoldConeDeg);
 
-	// Retain manually selected target while it remains valid and within detect range
-	if(s_fcs.m_bManualTarget && s_fcs.m_pTarget){
-		CVector toManual = s_fcs.m_pTarget->GetPosition() - fighterPos;
-		float distSqr = toManual.MagnitudeSqr();
-		if(distSqr <= SQR(fDetectRange) && distSqr >= 1.0f){
-			pBest = s_fcs.m_pTarget;
-			bestDist = Sqrt(distSqr);
-			bestDir = toManual * (1.0f / bestDist);
+	bool vigilanteActive = false;
+	bool airborne = true;
+#ifdef AIR_VIGILANTE_MISSION
+	vigilanteActive = CAirVigilanteMgr::IsActive();
+	airborne = CVehicle::IsAirborneAceCombatVehicle(pFighter);
+#endif
+	struct Candidate {
+		CVehicle *vehicle;
+		int32 ref;
+		float distanceSquared;
+		int32 angleBand;
+		bool autoEligible;
+	};
+	Candidate candidates[NUMVEHICLES];
+	int32 count = 0;
+	CVehicle *pCurrent = s_fcs.m_pTarget;
+	for(int32 i = 0; i < CPools::GetVehiclePool()->GetSize() && count < NUMVEHICLES; ++i){
+		CVehicle *vehicle = CPools::GetVehiclePool()->GetSlot(i);
+		if(!vehicle || vehicle == pFighter || !IsValidAirTarget(vehicle))
+			continue;
+		const CVector offset = vehicle->GetPosition() - fighterPos;
+		const float distanceSquared = offset.MagnitudeSqr();
+		const bool mission = IsFcsMissionTarget(vehicle);
+		const bool hostile = mission || IsFcsHostile(vehicle);
+		const bool selectable = CanSelectFcsContact(mission, hostile, vigilanteActive, airborne);
+		if(vehicle == pCurrent && !selectable)
+			ClearFcsTargetState(s_fcs);
+		if(!selectable || !IsWithinFcsDetection(distanceSquared, fDetectRange))
+			continue;
+		const float dot = Clamp(DotProduct(fighterFwd, offset) / Sqrt(distanceSquared), -1.0f, 1.0f);
+		const int32 band = static_cast<int32>(RADTODEG(Acos(dot)) / angleBandDeg);
+		candidates[count++] = {vehicle, CPools::GetVehicleRef(vehicle), distanceSquared, band, hostile && dot > 0.0f};
+	}
+	std::sort(candidates, candidates + count, [](const Candidate &a, const Candidate &b) {
+		if(a.angleBand != b.angleBand)
+			return a.angleBand < b.angleBand;
+		if(a.distanceSquared != b.distanceSquared)
+			return a.distanceSquared < b.distanceSquared;
+		return a.ref < b.ref;
+	});
+
+	if(pCurrent && !IsValidAirTarget(pCurrent))
+		ClearFcsTargetState(s_fcs);
+	if(s_fcs.m_pTarget){
+		const float distanceSquared = (s_fcs.m_pTarget->GetPosition() - fighterPos).MagnitudeSqr();
+		if(distanceSquared > SQR(fDetectRange)){
+			s_fcs.m_fOutOfDetectMs += CTimer::GetTimeStepInMilliseconds();
+			if(s_fcs.m_fOutOfDetectMs >= focusDetectGraceMs)
+				ClearFcsTargetState(s_fcs);
 		}else{
-			s_fcs.m_bManualTarget = false;
+			s_fcs.m_fOutOfDetectMs = 0.0f;
 		}
 	}
 
-	if(!pBest){
-		float bestScore = 1000000.0f;
-		int32 poolSize = CPools::GetVehiclePool()->GetSize();
-		for(int32 i = 0; i < poolSize; i++){
-			CVehicle *pCand = CPools::GetVehiclePool()->GetSlot(i);
-			float dist = 0.0f, dot = 0.0f, score = 0.0f;
-			CVector dir;
-			if(!TryScoreFcsCandidate(pCand, pFighter, fighterPos, fighterFwd, fDetectRange, dist, dir, dot, score))
-				continue;
-
-			if(pCand == s_fcs.m_pTarget &&
-			   (s_fcs.m_eState == FIGHTER_LOCK_ACQUIRING || s_fcs.m_eState == FIGHTER_LOCK_LOCKED))
-				score -= 0.08f;
-
-			if(score < bestScore){
-				bestScore = score;
-				pBest = pCand;
-				bestDist = dist;
-				bestDir = dir;
-			}
+	if(switchTarget && s_nextFcsRef >= 0){
+		const Candidate *chosen = std::find_if(candidates, candidates + count, [](const Candidate &candidate) {
+			return candidate.ref == s_nextFcsRef;
+		});
+		if(chosen != candidates + count && chosen->vehicle != s_fcs.m_pTarget){
+			const auto remember = [](int32 ref) {
+				if(ref >= 0 && s_visitedFcsCount < NUMVEHICLES &&
+				   std::find(s_visitedFcsRefs, s_visitedFcsRefs + s_visitedFcsCount, ref) == s_visitedFcsRefs + s_visitedFcsCount)
+					s_visitedFcsRefs[s_visitedFcsCount++] = ref;
+			};
+			if(s_visitedFcsCount == 0)
+				s_fcsCycleForward = fighterFwd;
+			if(s_fcs.m_pTarget)
+				remember(CPools::GetVehicleRef(s_fcs.m_pTarget));
+			remember(chosen->ref);
+			s_lastFcsCycleMs = selectionTime;
+			SwitchFcsTarget(s_fcs, chosen->vehicle);
+			if(!CCutsceneMgr::IsRunning() && !CTimer::GetIsUserPaused())
+				DMAudio.PlayFrontEndSound(SOUND_FRONTEND_HIGHLIGHT_OPTION, 0);
 		}
+	}else if(!switchTarget && !s_fcs.m_pTarget){
+		const Candidate *firstHostile = std::find_if(candidates, candidates + count, [](const Candidate &candidate) {
+			return candidate.autoEligible;
+		});
+		if(firstHostile != candidates + count)
+			SwitchFcsTarget(s_fcs, firstHostile->vehicle);
 	}
 
-	if(!pBest){
-		ResetFCS();
-		SetFighterEntityRef(s_fcs.m_pOwnerVeh, pFighter);
+	int32 firstAlternative = -1;
+	s_nextFcsRef = -1;
+	for(int32 i = 0; i < count; ++i){
+		const Candidate &candidate = candidates[i];
+		if(candidate.vehicle == s_fcs.m_pTarget)
+			continue;
+		if(firstAlternative < 0)
+			firstAlternative = candidate.ref;
+		if(std::find(s_visitedFcsRefs, s_visitedFcsRefs + s_visitedFcsCount, candidate.ref) ==
+		   s_visitedFcsRefs + s_visitedFcsCount){
+			s_nextFcsRef = candidate.ref;
+			break;
+		}
+	}
+	if(s_nextFcsRef < 0){
+		s_visitedFcsCount = 0;
+		s_nextFcsRef = firstAlternative;
+	}
+	s_fcs.m_nLastUpdateFrame = CTimer::GetFrameCounter();
+
+	CVehicle *pBest = s_fcs.m_pTarget;
+	if(!pBest)
+		return;
+	s_fcs.m_vecTargetPos = pBest->GetPosition();
+	const CVector offset = s_fcs.m_vecTargetPos - fighterPos;
+	const float bestDist = offset.Magnitude();
+	if(!IsWithinFcsDetection(offset.MagnitudeSqr(), fDetectRange)){
+		// Remember focus briefly at the scope boundary, but never display or fire a lock beyond it.
+		s_fcs.m_eState = FIGHTER_LOCK_TRACKING;
+		s_fcs.m_fLockProgress = 0.0f;
+		s_fcs.m_bHasPrevTargetVel = false;
+		s_fcs.m_nHighGMs = 0;
+		s_fcs.m_nHoldGraceStartMs = 0;
 		return;
 	}
-
-	if(pBest != s_fcs.m_pTarget)
-		SwitchFcsTarget(s_fcs, pBest);
-
+	const CVector bestDir = offset * (1.0f / bestDist);
 	uint32 now = CTimer::GetTimeInMilliseconds();
 	float dtSec = CTimer::GetTimeStepInSeconds();
-	s_fcs.m_vecTargetPos = pBest->GetPosition();
-	s_fcs.m_fTargetDist = bestDist;
-	s_fcs.m_nLastUpdateFrame = CTimer::GetFrameCounter();
 
 	// Estimate smoothed target lateral G with debounce so brief path-node bends do not break lock
 	CVector targetVelMps = pBest->m_vecMoveSpeed * 50.0f;
@@ -2663,38 +2673,41 @@ CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded)
 CVehicle *
 CFighterMissiles::GetLockedTarget(CVehicle *pFighter)
 {
-	if(!pFighter || s_fcs.m_pOwnerVeh != pFighter)
-		return nil;
-	if(s_fcs.m_eState != FIGHTER_LOCK_LOCKED)
-		return nil;
-	if(!IsValidAirTarget(s_fcs.m_pTarget))
+	if(s_fcs.m_eState != FIGHTER_LOCK_LOCKED || !GetFCSHudInfo(pFighter, nil, nil, nil, nil))
 		return nil;
 	return s_fcs.m_pTarget;
 }
 
 bool
 CFighterMissiles::GetFCSHudInfo(CVehicle *pFighter, eFighterLockState *pOutState,
-	CVector *pOutTargetPos, float *pOutDist, float *pOutProgress, const char **pOutTag)
+	CVector *pOutTargetPos, float *pOutDist, float *pOutProgress, const char **pOutTag, bool *missionTarget)
 {
+	if(missionTarget)
+		*missionTarget = false;
 	if(!pFighter || s_fcs.m_pOwnerVeh != pFighter || s_fcs.m_eState == FIGHTER_LOCK_NONE)
 		return false;
-	if(CTimer::GetFrameCounter() > s_fcs.m_nLastUpdateFrame + 2)
+	if(CTimer::GetFrameCounter() - s_fcs.m_nLastUpdateFrame > 2 || !IsValidAirTarget(s_fcs.m_pTarget))
 		return false;
-	if(!IsValidAirTarget(s_fcs.m_pTarget)){
-		ClearFcsTargetState(s_fcs);
+	const bool mission = IsFcsMissionTarget(s_fcs.m_pTarget);
+#ifdef AIR_VIGILANTE_MISSION
+	if(mission && !CVehicle::IsAirborneAceCombatVehicle(pFighter))
 		return false;
-	}
+#endif
 
 	CVector livePos = s_fcs.m_pTarget->GetPosition();
-	float liveDist = (livePos - pFighter->GetPosition()).Magnitude();
+	const float distanceSquared = (livePos - pFighter->GetPosition()).MagnitudeSqr();
+	if(!IsWithinFcsDetection(distanceSquared, GetFcsDetectRange(pFighter)))
+		return false;
 	if(pOutState)
 		*pOutState = s_fcs.m_eState;
 	if(pOutTargetPos)
 		*pOutTargetPos = livePos;
 	if(pOutDist)
-		*pOutDist = liveDist;
+		*pOutDist = Sqrt(distanceSquared);
 	if(pOutProgress)
 		*pOutProgress = s_fcs.m_fLockProgress;
+	if(missionTarget)
+		*missionTarget = mission;
 	if(pOutTag){
 		int16 targetMi = s_fcs.m_pTarget->GetModelIndex();
 		if(targetMi == MI_AIRTRAIN)
@@ -2713,36 +2726,58 @@ CFighterMissiles::GetFCSHudInfo(CVehicle *pFighter, eFighterLockState *pOutState
 	return true;
 }
 
-int32
-CFighterMissiles::GetSecondaryRadarTargets(CVehicle *pFighter, CVector *pOutPositions, int32 maxOut)
+CRGBA
+CFighterMissiles::GetFcsLockColour(eFighterLockState state)
 {
-	if(!pFighter || !pOutPositions || maxOut <= 0)
-		return 0;
-	if(s_fcs.m_pOwnerVeh != pFighter || s_fcs.m_eState == FIGHTER_LOCK_NONE)
-		return 0;
-	if(CTimer::GetFrameCounter() > s_fcs.m_nLastUpdateFrame + 2)
+	switch(state){
+	case FIGHTER_LOCK_LOCKED: return CRGBA(255, 55, 45, 240);
+	case FIGHTER_LOCK_ACQUIRING: return CRGBA(255, 220, 70, 235);
+	default: return CRGBA(75, 255, 130, 225);
+	}
+}
+
+int32
+CFighterMissiles::GetSecondaryRadarTargets(CVehicle *pFighter, CFcsHudContact *out, int32 maxOut)
+{
+	if(!pFighter || !out || maxOut <= 0 || s_fcs.m_pOwnerVeh != pFighter ||
+	   CTimer::GetFrameCounter() - s_fcs.m_nLastUpdateFrame > 2)
 		return 0;
 
-	float fDetectRange, fLockMaxRange, fLockConeDeg, fHoldConeDeg;
-	GetFighterFcsEnvelope(pFighter, fDetectRange, fLockMaxRange, fLockConeDeg, fHoldConeDeg);
-
-	CVector fighterPos = pFighter->GetPosition();
-	CVector fighterFwd = pFighter->GetForward();
-	float fwdLen = fighterFwd.Magnitude();
-	if(fwdLen > 0.001f)
-		fighterFwd *= (1.0f / fwdLen);
-
+	const float detectRange = GetFcsDetectRange(pFighter);
+	const CVector fighterPos = pFighter->GetPosition();
+	bool vigilanteActive = false;
+	bool airborne = true;
+#ifdef AIR_VIGILANTE_MISSION
+	vigilanteActive = CAirVigilanteMgr::IsActive();
+	airborne = CVehicle::IsAirborneAceCombatVehicle(pFighter);
+#endif
 	int32 count = 0;
-	int32 poolSize = CPools::GetVehiclePool()->GetSize();
-	for(int32 i = 0; i < poolSize && count < maxOut; i++){
-		CVehicle *pCand = CPools::GetVehiclePool()->GetSlot(i);
-		if(pCand == s_fcs.m_pTarget)
-			continue;
-		float dist = 0.0f, dot = 0.0f, score = 0.0f;
-		CVector dir;
-		if(!TryScoreFcsCandidate(pCand, pFighter, fighterPos, fighterFwd, fDetectRange, dist, dir, dot, score))
-			continue;
-		pOutPositions[count++] = pCand->GetPosition();
+	const auto addContact = [&](CVehicle *vehicle, bool next) {
+		if(count >= maxOut || vehicle == pFighter || vehicle == s_fcs.m_pTarget ||
+		   !IsValidAirTarget(vehicle))
+			return;
+		const bool mission = IsFcsMissionTarget(vehicle);
+		if((mission && !airborne) || (vigilanteActive && !mission && !IsFcsHostile(vehicle)) ||
+		   !IsWithinFcsDetection((vehicle->GetPosition() - fighterPos).MagnitudeSqr(), detectRange))
+			return;
+		out[count++] = {vehicle->GetPosition(), mission, next};
+	};
+
+	// Reserve space for NEXT and mission contacts ahead of background traffic.
+	CVehicle *next = s_nextFcsRef >= 0 ? CPools::GetVehicle(s_nextFcsRef) : nil;
+	addContact(next, true);
+#ifdef AIR_VIGILANTE_MISSION
+	CVehicle *mission[AirVig::MaxTargets];
+	const int missions = CAirVigilanteMgr::GetMissionTargets(mission);
+	for(int i = 0; i < missions && count < maxOut; ++i){
+		if(mission[i] != next)
+			addContact(mission[i], false);
+	}
+#endif
+	for(int32 i = 0; i < CPools::GetVehiclePool()->GetSize() && count < maxOut; ++i){
+		CVehicle *vehicle = CPools::GetVehiclePool()->GetSlot(i);
+		if(vehicle && vehicle != next && !IsFcsMissionTarget(vehicle))
+			addContact(vehicle, false);
 	}
 	return count;
 }
@@ -2754,36 +2789,52 @@ CFighterMissiles::GetAirRadarContacts(CVehicle *pFighter, CAirRadarContact *pOut
 		return 0;
 
 	int32 count = 0;
-	CVector fighterPos = pFighter->GetPosition();
-	float maxRangeSq = maxRange * maxRange;
-	CVehicle *pPrimary = nil;
-	if(s_fcs.m_pOwnerVeh == pFighter &&
-	   CTimer::GetFrameCounter() <= s_fcs.m_nLastUpdateFrame + 2 &&
-	   s_fcs.m_eState != FIGHTER_LOCK_NONE)
-		pPrimary = s_fcs.m_pTarget;
+	const CVector fighterPos = pFighter->GetPosition();
+	const float maxRangeSq = SQR(maxRange);
+	const float detectRange = GetFcsDetectRange(pFighter);
+	eFighterLockState lockState = FIGHTER_LOCK_NONE;
+	CVehicle *primary = GetFCSHudInfo(pFighter, &lockState, nil, nil, nil) ? s_fcs.m_pTarget : nil;
+	CVehicle *next = nil;
+	if(s_fcs.m_pOwnerVeh == pFighter && CTimer::GetFrameCounter() - s_fcs.m_nLastUpdateFrame <= 2 && s_nextFcsRef >= 0)
+		next = CPools::GetVehicle(s_nextFcsRef);
 
-	int32 poolSize = CPools::GetVehiclePool()->GetSize();
-	for(int32 i = 0; i < poolSize && count < maxOut; i++){
-		CVehicle *pCand = CPools::GetVehiclePool()->GetSlot(i);
-		if(!pCand || pCand == pFighter || !IsValidAirTarget(pCand))
-			continue;
-		CVector d = pCand->GetPosition() - fighterPos;
-		if(d.MagnitudeSqr2D() > maxRangeSq)
-			continue;
-
-		bool bHostile = false;
-#ifdef AIR_UNIT_MANAGER
-		if(CAirUnitMgr::IsHostileFighter(pCand))
-			bHostile = true;
+	const auto addContact = [&](CVehicle *vehicle, bool mission) {
+		if(count >= maxOut || vehicle == pFighter || !IsValidAirTarget(vehicle))
+			return;
+		const CVector offset = vehicle->GetPosition() - fighterPos;
+		const bool detected = IsWithinFcsDetection(offset.MagnitudeSqr(), detectRange);
+		const bool isPrimary = detected && vehicle == primary;
+		const bool isNext = detected && vehicle == next && !isPrimary;
+		if(!mission && !isPrimary && !isNext && offset.MagnitudeSqr2D() > maxRangeSq)
+			return;
+		CAirRadarContact &contact = pOutContacts[count++];
+		contact.pos = vehicle->GetPosition();
+		contact.bHostile = mission || IsFcsHostile(vehicle);
+		contact.bPrimaryTarget = isPrimary;
+		contact.bMissionCorridor = false;
+#ifdef AIR_VIGILANTE_MISSION
+		contact.bMissionCorridor = mission && CAirUnitMgr::IsVigilanteCorridorVehicle(vehicle);
 #endif
-		if(!bHostile && (pCand->IsHeli() || pCand->GetModelIndex() == MI_POLMAV || pCand->GetModelIndex() == MI_HUNTER))
-			bHostile = true;
+		contact.bNextTarget = isNext;
+		contact.bRadarOnlyMissionTarget = mission && !detected;
+		contact.lockState = isPrimary ? lockState : FIGHTER_LOCK_NONE;
+	};
 
-		CAirRadarContact &c = pOutContacts[count++];
-		c.pos = pCand->GetPosition();
-		c.bHostile = bHostile;
-		c.bPrimaryTarget = (pCand == pPrimary);
-		c.lockState = c.bPrimaryTarget ? s_fcs.m_eState : FIGHTER_LOCK_NONE;
+	addContact(primary, IsFcsMissionTarget(primary));
+	if(next != primary)
+		addContact(next, IsFcsMissionTarget(next));
+#ifdef AIR_VIGILANTE_MISSION
+	CVehicle *mission[AirVig::MaxTargets];
+	const int missions = CAirVigilanteMgr::GetMissionTargets(mission);
+	for(int i = 0; i < missions && count < maxOut; ++i){
+		if(mission[i] != primary && mission[i] != next)
+			addContact(mission[i], true);
+	}
+#endif
+	for(int32 i = 0; i < CPools::GetVehiclePool()->GetSize() && count < maxOut; ++i){
+		CVehicle *vehicle = CPools::GetVehiclePool()->GetSlot(i);
+		if(vehicle && vehicle != primary && vehicle != next && !IsFcsMissionTarget(vehicle))
+			addContact(vehicle, false);
 	}
 	return count;
 }
@@ -3010,6 +3061,10 @@ SteerMissileTowardPoint(CFighterMissile &m, const CVector &aimPos, float dtSec)
 void
 CFighterMissiles::Update(void)
 {
+	CVehicle *playerVehicle = FindPlayerVehicle();
+	if(s_fighterHit.type != FIGHTER_HIT_NONE && (!playerVehicle || playerVehicle->pDriver != FindPlayerPed() ||
+		s_fighterHit.vehicleRef != CPools::GetVehicleRef(playerVehicle)))
+		s_fighterHit = {};
 	float dt = CTimer::GetTimeStep();
 	if(dt <= 0.0f)
 		return;
@@ -3188,6 +3243,8 @@ CFighterMissiles::Update(void)
 			const bool bIsAiMissile = false;
 #endif
 			bool bHit = false;
+			bool hitFlare = false;
+			eFighterHitFeedback outcome = FIGHTER_HIT_NONE;
 			CVector hitPos = m.m_pos;
 			CColPoint colPoint;
 			CEntity *pHitEntity = nil;
@@ -3219,8 +3276,17 @@ CFighterMissiles::Update(void)
 #endif
 			}
 
-			if(bHit && !bIsAiMissile && pHitEntity && pHitEntity->IsVehicle() && ((CVehicle*)pHitEntity)->IsHeli())
-				CHeli::TestRocketCollision(&hitPos);
+			if(bHit && !bIsAiMissile && pHitEntity && pHitEntity->IsVehicle()){
+				CVehicle *vehicle = static_cast<CVehicle *>(pHitEntity);
+				if(vehicle->IsHeli()){
+					bool downed = false;
+					if(CHeli::TestRocketCollision(&hitPos, &downed))
+						outcome = downed ? FIGHTER_HIT_DESTROYED : FIGHTER_HIT_DAMAGE;
+				}else if(vehicle->IsPlane()){
+					if(CPlane::TestRocketSegmentCollision(m.m_prevPos, hitPos, &hitPos))
+						outcome = FIGHTER_HIT_DESTROYED;
+				}
+			}
 
 			if(!bHit && !bIsAiMissile){
 #ifdef AERIAL_TARGETS_EXPANDED
@@ -3228,15 +3294,18 @@ CFighterMissiles::Update(void)
 				if(CPlane::TestRocketSegmentCollision(m.m_prevPos, m.m_pos, &aerialHit)){
 					hitPos = aerialHit;
 					bHit = true;
+					outcome = FIGHTER_HIT_DESTROYED;
 				}else{
 					CVector seg = m.m_pos - m.m_prevPos;
 					float segLen = seg.Magnitude();
 					int32 steps = Clamp((int32)(segLen / 4.0f) + 1, 1, 8);
 					for(int32 s = 1; s <= steps; s++){
 						CVector sample = m.m_prevPos + seg * ((float)s / (float)steps);
-						if(CHeli::TestRocketCollision(&sample)){
+						bool downed = false;
+						if(CHeli::TestRocketCollision(&sample, &downed)){
 							hitPos = sample;
 							bHit = true;
+							outcome = downed ? FIGHTER_HIT_DESTROYED : FIGHTER_HIT_DAMAGE;
 							break;
 						}
 					}
@@ -3247,9 +3316,12 @@ CFighterMissiles::Update(void)
 				int32 steps = Clamp((int32)(segLen / 4.0f) + 1, 1, 8);
 				for(int32 s = 1; s <= steps; s++){
 					CVector sample = m.m_prevPos + seg * ((float)s / (float)steps);
-					if(CHeli::TestRocketCollision(&sample) || CPlane::TestRocketCollision(&sample)){
+					bool downed = false;
+					const bool hitHeli = CHeli::TestRocketCollision(&sample, &downed);
+					if(hitHeli || CPlane::TestRocketCollision(&sample)){
 						hitPos = sample;
 						bHit = true;
+						outcome = !hitHeli || downed ? FIGHTER_HIT_DESTROYED : FIGHTER_HIT_DAMAGE;
 						break;
 					}
 				}
@@ -3277,6 +3349,7 @@ CFighterMissiles::Update(void)
 				if(bSafeFromDecoyOwner && CFighterFlares::TestMissileSegmentNearFlare(m.m_prevPos, m.m_pos, m.m_vecDecoyPos, 6.5f)){
 					hitPos = m.m_vecDecoyPos;
 					bHit = true;
+					hitFlare = true;
 				}
 			}
 			// Generic proximity fuse fallback for non-plane/non-CHeli locked air targets (e.g. IsRealHeli() or player fixed-wing)
@@ -3295,8 +3368,20 @@ CFighterMissiles::Update(void)
 #endif
 
 			if(bHit){
+				const bool playerMissile = !bIsAiMissile && !m.m_bNoDrop && !hitFlare && playerVehicle &&
+					m.m_pOwnerVeh == playerVehicle && playerVehicle->pDriver == FindPlayerPed();
+				FighterBlastSnapshot before[NUMVEHICLES];
+				const int snapshots = playerMissile ? SnapshotBlastVehicles(hitPos, playerVehicle, before) : 0;
 				CPed *pShooter = bIsAiMissile ? m.m_pOwnerPed : (m.m_pOwnerPed ? m.m_pOwnerPed : FindPlayerPed());
-				CExplosion::AddExplosion(nil, pShooter, EXPLOSION_ROCKET, hitPos, 0);
+				CEntity *creator = pShooter;
+#ifdef AIR_VIGILANTE_MISSION
+				// Preserve the wave affiliation even if the pilot was killed in flight.
+				if(bIsAiMissile && CAirUnitMgr::IsVigilanteVehicle(m.m_pOwnerVeh))
+					creator = m.m_pOwnerVeh;
+#endif
+				CExplosion::AddExplosion(nil, creator, EXPLOSION_ROCKET, hitPos, 0);
+				if(playerMissile && m.m_pOwnerVeh == playerVehicle && FindPlayerVehicle() == playerVehicle)
+					SetFighterHit(playerVehicle, ReadBlastOutcome(before, snapshots, outcome), now);
 				DestroyFighterMissileSlot(m);
 			}
 		}
@@ -3351,6 +3436,7 @@ static CFighterMissilesReplayBackup s_missilesReplayBackup;
 void
 CFighterMissiles::SaveForReplay(void)
 {
+	s_fighterHit = {};
 	CPedPool *pPedPool = CPools::GetPedPool();
 	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++)
 		s_missilesReplayBackup.aLauncherVehRefs[i] = GetSafeReplayVehRef(aLaunchers[i].m_pVeh);
@@ -3402,6 +3488,8 @@ CFighterMissiles::RestoreAfterReplay(void)
 #ifdef ACE_COMBAT_MISSILE_FCS
 	RebindReplayVehRef(s_fcs.m_pOwnerVeh, s_missilesReplayBackup.fcsOwnerVehRef);
 	RebindReplayVehRef(s_fcs.m_pTarget, s_missilesReplayBackup.fcsTargetVehRef);
+	s_nextFcsRef = -1;
+	s_visitedFcsCount = 0;
 #endif
 }
 #endif

@@ -3,6 +3,9 @@
 #endif
 #include "config.h"
 #include "common.h"
+#ifdef AIR_VIGILANTE_MISSION
+#include "AirVigilanteMgr.h"
+#endif
 
 #include "RwHelper.h"
 #include "Radar.h"
@@ -696,6 +699,10 @@ void CRadar::DrawBlips()
 		for(int blipId = 0; blipId < NUMRADARBLIPS; blipId++) {
 			if (!ms_RadarTrace[blipId].m_bInUse)
 				continue;
+#ifdef AIR_VIGILANTE_MISSION
+			if (bAirScope && CAirVigilanteMgr::OwnsRadarBlip(blipId))
+				continue;
+#endif
 			if (bAirScope && IsAirScopePlaceSprite(ms_RadarTrace[blipId].m_eRadarSprite))
 				continue;
 
@@ -890,6 +897,13 @@ CRadar::DrawAceAirRadarContacts()
 	for (int32 i = 0; i < nContacts; i++) {
 		CVector2D in, out;
 		TransformRealWorldPointToRadarSpace(in, CVector2D(contacts[i].pos.x, contacts[i].pos.y));
+		if (contacts[i].bRadarOnlyMissionTarget) {
+			const float distance = in.Magnitude();
+			if (distance > 0.001f) {
+				in.x /= distance;
+				in.y /= distance;
+			}
+		}
 		LimitRadarPoint(in);
 		TransformRadarPointToScreenSpace(out, in);
 
@@ -898,15 +912,14 @@ CRadar::DrawAceAirRadarContacts()
 		uint8 r = contacts[i].bHostile ? 255 : 75;
 		uint8 g = contacts[i].bHostile ? 60  : 255;
 		uint8 b = contacts[i].bHostile ? 55  : 175;
-		ShowRadarTraceWithHeight(out.x, out.y, contacts[i].bPrimaryTarget ? 3 : 2, r, g, b, 245, hMode);
+		ShowRadarTraceWithHeight(out.x, out.y, contacts[i].bPrimaryTarget || contacts[i].bMissionCorridor ? 3 : 2, r, g, b, 245, hMode);
 
-		if (contacts[i].bPrimaryTarget) {
-			bool bLocked = (contacts[i].lockState == FIGHTER_LOCK_LOCKED);
-			bool bBlink = ((nowMs / 140) & 1) != 0;
-			CRGBA boxCol = bLocked
-				? (bBlink ? CRGBA(255, 85, 45, 255) : CRGBA(255, 220, 90, 235))
-				: CRGBA(255, 235, 80, 230);
-			float bx = SCREEN_SCALE_X(5.5f), by = SCREEN_SCALE_Y(5.5f);
+		if (contacts[i].bPrimaryTarget || contacts[i].bNextTarget) {
+			const bool primary = contacts[i].bPrimaryTarget;
+			const CRGBA boxCol = primary ? CFighterMissiles::GetFcsLockColour(contacts[i].lockState)
+				: CRGBA(215, 230, 225, 210);
+			const float halfSize = primary ? 5.5f : 4.5f;
+			const float bx = SCREEN_SCALE_X(halfSize), by = SCREEN_SCALE_Y(halfSize);
 			DrawRadarLine2D(out.x - bx, out.y - by, out.x + bx, out.y - by, 0.8f, boxCol);
 			DrawRadarLine2D(out.x + bx, out.y - by, out.x + bx, out.y + by, 0.8f, boxCol);
 			DrawRadarLine2D(out.x + bx, out.y + by, out.x - bx, out.y + by, 0.8f, boxCol);
@@ -1308,6 +1321,17 @@ INITSAVEBUF
 	for (int i = 0; i < NUMRADARBLIPS; i++) {
 		sRadarTraceSave *saveStruct = (sRadarTraceSave*) buf;
 
+#ifdef AIR_VIGILANTE_MISSION
+		if (CAirVigilanteMgr::OwnsRadarBlip(i)) {
+			*saveStruct = {};
+			saveStruct->m_BlipIndex = ms_RadarTrace[i].m_BlipIndex;
+			saveStruct->m_eBlipType = BLIP_NONE;
+			saveStruct->m_eBlipDisplay = BLIP_DISPLAY_NEITHER;
+			saveStruct->m_eRadarSprite = RADAR_SPRITE_NONE;
+			SkipSaveBuf(buf, sizeof(sRadarTraceSave));
+			continue;
+		}
+#endif
 		saveStruct->m_nColor = ms_RadarTrace[i].m_nColor;
 		saveStruct->m_Radius = ms_RadarTrace[i].m_Radius;
 		saveStruct->m_eBlipType = ms_RadarTrace[i].m_eBlipType;

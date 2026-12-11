@@ -17,6 +17,9 @@
 #include "Gangs.h"
 #include "Garages.h"
 #include "GenericGameStorage.h"
+#if defined(AIR_VIGILANTE_MISSION) || defined(FORK_VERSIONED_SAVES)
+#include "AirVigilanteMgr.h"
+#endif
 #include "Pad.h"
 #include "Particle.h"
 #include "ParticleObject.h"
@@ -115,7 +118,7 @@ SaveAceExtensions(uint8 *buf, uint32 *size)
 {
 	uint8 *bufStart = buf;
 	const uint32 tag = 0x45454341u; // 'ACEE'
-	const uint16 chunkVer = 1;
+	const uint16 chunkVer = 2;
 	const uint16 reserved = 0;
 	memcpy(buf, &tag, sizeof(tag)); buf += sizeof(tag);
 	memcpy(buf, &chunkVer, sizeof(chunkVer)); buf += sizeof(chunkVer);
@@ -148,22 +151,28 @@ SaveAceExtensions(uint8 *buf, uint32 *size)
 	memcpy(buf, &hangarSelectedModel, sizeof(hangarSelectedModel)); buf += sizeof(hangarSelectedModel);
 	memcpy(buf, &hangarUnlockedMask, sizeof(hangarUnlockedMask)); buf += sizeof(hangarUnlockedMask);
 
+	assert(static_cast<size_t>(buf - bufStart) == AirVig::AceV1Bytes);
+	AirVig::WriteProgress(buf, CAirVigilanteMgr::GetProgress());
+	buf += AirVig::ProgressBytes;
 	*size = (uint32)(buf - bufStart);
 }
 
-static void
-LoadAceExtensions(uint8 *buf, uint32 size)
+static bool
+LoadAceExtensions(const uint8 *buf, uint32 size, AirVig::Progress &progress)
 {
-	if (size < 8)
-		return;
+	if (size < sizeof(uint32))
+		return false;
 	uint32 tag = 0;
+	memcpy(&tag, buf, sizeof(tag));
+	if (tag != 0x45454341u)
+		return true; // Extension blocks with other tags are forward-compatible.
+	if (size < 8)
+		return false;
 	uint16 chunkVer = 0;
-	uint16 reserved = 0;
-	memcpy(&tag, buf, sizeof(tag)); buf += sizeof(tag);
-	memcpy(&chunkVer, buf, sizeof(chunkVer)); buf += sizeof(chunkVer);
-	memcpy(&reserved, buf, sizeof(reserved)); buf += sizeof(reserved);
-	if (tag != 0x45454341u || chunkVer == 0)
-		return;
+	memcpy(&chunkVer, buf + sizeof(tag), sizeof(chunkVer));
+	if (!AirVig::ReadAceProgress(chunkVer, buf, size, progress))
+		return false;
+	buf += 8;
 
 	uint32 remaining = size - 8;
 	if (remaining >= 1) {
@@ -203,6 +212,7 @@ LoadAceExtensions(uint8 *buf, uint32 size)
 		(void)hangarSelectedModel; (void)hangarUnlockedMask;
 #endif
 	}
+	return true;
 }
 
 #define SAVE_IO_BASE EnsureSaveIoBuffer(1024 * 1024)
@@ -655,6 +665,7 @@ GenericLoad()
 	ReadDataFromBlock("Loading PedType Stuff \n", CPedType::Load);
 #ifdef FORK_VERSIONED_SAVES
 	bool bLoadedTerminator = false;
+	AirVig::Progress loadedProgress{};
 	for (int32 extIdx = 0; extIdx < 64; extIdx++) {
 		uint32 extSize = 0;
 		if (!ReadDataFromFile(file, (uint8 *)&extSize, 4))
@@ -663,22 +674,26 @@ GenericLoad()
 			bLoadedTerminator = true;
 			break;
 		}
-		uint32 alignedExt = align4bytes(extSize);
-		if (alignedExt > 16 * 1024 * 1024) {
+		if (extSize < sizeof(uint32) || extSize > 16 * 1024 * 1024) {
+			PcSaveHelper.nErrorCode = SAVESTATUS_ERR_LOAD_READ;
 			CloseFile(file);
 			return false;
 		}
+		uint32 alignedExt = align4bytes(extSize);
 		uint8 *extBuf = EnsureSaveIoBuffer(alignedExt);
 		if (!ReadDataFromFile(file, extBuf, alignedExt))
 			return false;
 		uint32 payloadLen = 0;
-		if (alignedExt >= sizeof(uint32)) {
-			memcpy(&payloadLen, extBuf, sizeof(payloadLen));
-			if (payloadLen <= alignedExt - sizeof(uint32))
-				LoadAceExtensions(extBuf + sizeof(uint32), payloadLen);
+		memcpy(&payloadLen, extBuf, sizeof(payloadLen));
+		if (payloadLen > extSize - sizeof(uint32) ||
+			!LoadAceExtensions(extBuf + sizeof(uint32), payloadLen, loadedProgress)) {
+			PcSaveHelper.nErrorCode = SAVESTATUS_ERR_LOAD_READ;
+			CloseFile(file);
+			return false;
 		}
 	}
 	if (!bLoadedTerminator) {
+		PcSaveHelper.nErrorCode = SAVESTATUS_ERR_LOAD_READ;
 		CloseFile(file);
 		return false;
 	}
@@ -691,6 +706,9 @@ GenericLoad()
 		return false;
 	}
 
+#ifdef FORK_VERSIONED_SAVES
+	CAirVigilanteMgr::RestoreProgress(loadedProgress);
+#endif
 	DoGameSpecificStuffAfterSucessLoad();
 	debug("Game successfully loaded \n");
 	return true;
@@ -1547,6 +1565,10 @@ void DisplaySaveResult(int unk, char* name)
 
 bool SaveGameForPause(int type)
 {
+#ifdef AIR_VIGILANTE_MISSION
+	if (CAirVigilanteMgr::BlockSave())
+		return false;
+#endif
 	if (AllowMissionReplay != MISSION_RETRY_STAGE_NORMAL && AllowMissionReplay != MISSION_RETRY_STAGE_WAIT_FOR_TIMER_AFTER_RESTART) {
 		debug("SaveGameForPause failed during AllowMissionReplay %d", AllowMissionReplay);
 		return false;

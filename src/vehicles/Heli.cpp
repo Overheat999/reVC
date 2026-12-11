@@ -1008,15 +1008,20 @@ CHeli::BlowUpCar(CEntity *ent)
 }
 
 bool
-CHeli::TestRocketCollision(CVector *rocketPos)
+CHeli::TestRocketCollision(CVector *rocketPos, bool *newlyDowned)
 {
 	int i;
 	bool hit = false;
+	if(newlyDowned)
+		*newlyDowned = false;
 
 	for(i = 0; i < NUM_HELIS; i++){
 		if(pHelis[i] && pHelis[i]->bCanBeDamaged && !pHelis[i]->bExplosionProof &&
 		   (*rocketPos - pHelis[i]->GetPosition()).MagnitudeSqr() < sq(8.0f)){
+			const bool wasDown = pHelis[i]->m_heliStatus == HELI_STATUS_SHOT_DOWN;
 			TriggerHeliShotDown(pHelis[i], 1800u, true);
+			if(newlyDowned && !wasDown && pHelis[i]->m_heliStatus == HELI_STATUS_SHOT_DOWN)
+				*newlyDowned = true;
 			hit = true;
 		}
 	}

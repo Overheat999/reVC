@@ -119,6 +119,12 @@ CText::Unload(void)
 wchar*
 CText::Get(const char *key)
 {
+	return Get(key, nil);
+}
+
+wchar*
+CText::Get(const char *key, bool *foundInGxt)
+{
 	uint8 result = false;
 #if defined (FIX_BUGS) || defined(FIX_BUGS_64)
 	wchar *outstr = keyArray.Search(key, data.chars, &result);
@@ -132,6 +138,8 @@ CText::Get(const char *key)
 #else
 		outstr = mission_keyArray.Search(key, &result);
 #endif
+	if (foundInGxt)
+		*foundInGxt = result != 0;
 	if (!result && key && (strcmp(key, "F18") == 0 || strcmp(key, "SU27") == 0 || strcmp(key, "MIG29") == 0 || strcmp(key, "SHAMAL") == 0 || strcmp(key, "SU25") == 0 || strcmp(key, "F5F") == 0 || strcmp(key, "F15E") == 0)) {
 		// Match loaded GXT language (e.g. Chinese patch vs English) without non-ASCII source comments.
 		bool bUseChinese = false;

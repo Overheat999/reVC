@@ -2,6 +2,9 @@
 
 #include "Script.h"
 #include "ScriptCommands.h"
+#ifdef AIR_VIGILANTE_MISSION
+#include "AirVigilanteMgr.h"
+#endif
 
 #include "AnimBlendAssociation.h"
 #include "AudioManager.h"
@@ -972,6 +975,10 @@ CRunningScript* CTheScripts::StartTestScript()
 
 bool CTheScripts::IsPlayerOnAMission()
 {
+#ifdef AIR_VIGILANTE_MISSION
+	if(CAirVigilanteMgr::IsActive())
+		return true;
+#endif
 	return OnAMissionFlag && *(int32*)&ScriptSpace[OnAMissionFlag] == 1;
 }
 

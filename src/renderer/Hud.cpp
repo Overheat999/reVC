@@ -5,6 +5,10 @@
 #include "Clock.h"
 #include "Darkel.h"
 #include "Hud.h"
+#ifdef AIR_VIGILANTE_MISSION
+#include "AirVigilanteMgr.h"
+#include "AirVigRadio.h"
+#endif
 #include "Messages.h"
 #include "Frontend.h"
 #include "Font.h"
@@ -1068,6 +1072,50 @@ void CHud::Draw()
 			}
 		}
 
+#ifdef AIR_VIGILANTE_MISSION
+		int vigSeconds, vigRemaining, vigLevel;
+		if (FrontEndMenuManager.m_PrefsShowHud && CAirVigilanteMgr::GetHudTimer(vigSeconds, vigRemaining, vigLevel)) {
+			char value[16];
+			if (vigSeconds < 0)
+				AsciiToUnicode("--:--", sTimer);
+			else {
+				snprintf(value, sizeof(value), "%02d:%02d", vigSeconds / 60, vigSeconds % 60);
+				AsciiToUnicode(value, sTimer);
+			}
+			CFont::SetCentreOff();
+			CFont::SetBackgroundOff();
+			CFont::SetRightJustifyOn();
+			CFont::SetRightJustifyWrap(0.0f);
+			CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
+			CFont::SetPropOff();
+			CFont::SetScale(SCREEN_SCALE_X(HUD_TEXT_SCALE_X), SCREEN_SCALE_Y(HUD_TEXT_SCALE_Y));
+			CFont::SetDropShadowPosition(2);
+			CFont::SetDropColor(CRGBA(0, 0, 0, 255));
+			CFont::SetColor(TIMER_COLOR);
+			const float right = SCREEN_SCALE_FROM_RIGHT(37.0f);
+			CFont::PrintString(right, SCREEN_SCALE_Y(110.0f), sTimer);
+
+			// The numeric heading atlas remaps letters. Draw the whole caption
+			// in the normal font so localized labels cannot overlap the count.
+			wchar status[64];
+			snprintf(value, sizeof(value), "L%d  ", vigLevel);
+			AsciiToUnicode(value, status);
+			const size_t prefixLength = UnicodeStrlen(status);
+			const wchar *label = CAirVigilanteMgr::TargetsLabel();
+			const size_t labelLength = Min(static_cast<size_t>(UnicodeStrlen(label)),
+				ARRAY_SIZE(status) - prefixLength - ARRAY_SIZE(value));
+			memcpy(status + prefixLength, label, labelLength * sizeof(wchar));
+			snprintf(value, sizeof(value), " %d", vigRemaining);
+			AsciiToUnicode(value, status + prefixLength + labelLength);
+			CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+			CFont::SetPropOn();
+			CFont::SetScale(SCREEN_SCALE_X(0.54f), SCREEN_SCALE_Y(0.8f));
+			CFont::SetDropShadowPosition(1);
+			CFont::SetColor(COUNTER_COLOR);
+			CFont::PrintString(right, SCREEN_SCALE_Y(136.0f), status);
+		}
+#endif
+
 		/*
 			DrawRadar
 		*/
@@ -1439,153 +1487,175 @@ void CHud::Draw()
 					float targetDist = 0.0f;
 					float lockProg = 0.0f;
 					const char *targetTag = "AIR";
-					if (CFighterMissiles::GetFCSHudInfo(pFlightVeh, &lockState, &targetPos, &targetDist, &lockProg, &targetTag)) {
+					bool missionPrimary = false;
+					const bool tracked = CFighterMissiles::GetFCSHudInfo(pFlightVeh, &lockState, &targetPos, &targetDist,
+						&lockProg, &targetTag, &missionPrimary);
+					CFighterMissiles::CFcsHudContact contacts[16];
+					const int32 contactCount = CFighterMissiles::GetSecondaryRadarTargets(pFlightVeh, contacts, ARRAY_SIZE(contacts));
+					if (tracked || contactCount > 0) {
 						float edgePadX = SCREEN_SCALE_X(24.0f);
 						float edgePadY = SCREEN_SCALE_Y(24.0f);
 						float halfX = SCREEN_SCALE_X(13.0f);
 						float halfY = SCREEN_SCALE_Y(13.0f);
 
-						auto drawTargetBox = [&](float bx, float by, CRGBA col) {
+						auto drawTargetBox = [&](float bx, float by, const CRGBA &color, bool primary) {
+							const float lineX = tX * (primary ? 1.5f : 1.0f);
+							const float lineY = tY * (primary ? 1.5f : 1.0f);
 							CRect boxLines[4];
-							boxLines[0] = CRect(bx - halfX, by - halfY, bx + halfX, by - halfY + tY);
-							boxLines[1] = CRect(bx - halfX, by + halfY - tY, bx + halfX, by + halfY);
-							boxLines[2] = CRect(bx - halfX, by - halfY, bx - halfX + tX, by + halfY);
-							boxLines[3] = CRect(bx + halfX - tX, by - halfY, bx + halfX, by + halfY);
+							boxLines[0] = CRect(bx - halfX, by - halfY, bx + halfX, by - halfY + lineY);
+							boxLines[1] = CRect(bx - halfX, by + halfY - lineY, bx + halfX, by + halfY);
+							boxLines[2] = CRect(bx - halfX, by - halfY, bx - halfX + lineX, by + halfY);
+							boxLines[3] = CRect(bx + halfX - lineX, by - halfY, bx + halfX, by + halfY);
 							for (int32 b = 0; b < 4; b++) {
 								CRect sr(boxLines[b].left + shX, boxLines[b].top + shY, boxLines[b].right + shX, boxLines[b].bottom + shY);
 								CSprite2d::DrawRect(sr, hudShadowCol);
-								CSprite2d::DrawRect(boxLines[b], col);
+								CSprite2d::DrawRect(boxLines[b], color);
 							}
 						};
 
-						// Secondary radar-detected targets: plain green box only (no text or off-screen arrow)
-						CVector secTargets[16];
-						int32 nSecTargets = CFighterMissiles::GetSecondaryRadarTargets(pFlightVeh, secTargets, 16);
-						for (int32 s = 0; s < nSecTargets; s++) {
-							RwV3d sScreen;
-							float sw = 0.0f, sh = 0.0f;
-							if (CSprite::CalcScreenCoors(secTargets[s], &sScreen, &sw, &sh, false) &&
-							    sScreen.x >= edgePadX && sScreen.x <= SCREEN_WIDTH - edgePadX &&
-							    sScreen.y >= edgePadY && sScreen.y <= SCREEN_HEIGHT - edgePadY) {
-								drawTargetBox(sScreen.x, sScreen.y, hudCol);
-							}
-						}
-
-						CRGBA tgtCol = hudCol;
-						if (lockState == FIGHTER_LOCK_LOCKED)
-							tgtCol = CRGBA(255, 55, 45, 240);
-						else if (lockState == FIGHTER_LOCK_ACQUIRING)
-							tgtCol = CRGBA(255, 220, 70, 235);
-
-						RwV3d tScreen;
-						float tw = 0.0f, th = 0.0f;
-						bool bInFront = CSprite::CalcScreenCoors(targetPos, &tScreen, &tw, &th, false);
-						bool bOnScreen = bInFront &&
-							tScreen.x >= edgePadX && tScreen.x <= SCREEN_WIDTH - edgePadX &&
-							tScreen.y >= edgePadY && tScreen.y <= SCREEN_HEIGHT - edgePadY;
-
-						if (bOnScreen) {
-							float tx = tScreen.x;
-							float ty = tScreen.y;
-
-							// Main square target box
-							drawTargetBox(tx, ty, tgtCol);
-
-							// Shrinking outer lock-acquiring box (scale 2.2 -> 1.0)
-							if (lockState == FIGHTER_LOCK_ACQUIRING) {
-								float shrinkScale = 2.2f - 1.2f * Clamp(lockProg, 0.0f, 1.0f);
-								float ohX = halfX * shrinkScale;
-								float ohY = halfY * shrinkScale;
-								float corX = SCREEN_SCALE_X(7.0f);
-								float corY = SCREEN_SCALE_Y(7.0f);
-								CRect acqCorners[8];
-								acqCorners[0] = CRect(tx - ohX, ty - ohY, tx - ohX + corX, ty - ohY + tY);
-								acqCorners[1] = CRect(tx - ohX, ty - ohY, tx - ohX + tX, ty - ohY + corY);
-								acqCorners[2] = CRect(tx + ohX - corX, ty - ohY, tx + ohX, ty - ohY + tY);
-								acqCorners[3] = CRect(tx + ohX - tX, ty - ohY, tx + ohX, ty - ohY + corY);
-								acqCorners[4] = CRect(tx - ohX, ty + ohY - tY, tx - ohX + corX, ty + ohY);
-								acqCorners[5] = CRect(tx - ohX, ty + ohY - corY, tx - ohX + tX, ty + ohY);
-								acqCorners[6] = CRect(tx + ohX - corX, ty + ohY - tY, tx + ohX, ty + ohY);
-								acqCorners[7] = CRect(tx + ohX - tX, ty + ohY - corY, tx + ohX, ty + ohY);
-								for (int32 c = 0; c < 8; c++)
-									CSprite2d::DrawRect(acqCorners[c], tgtCol);
-							} else if (lockState == FIGHTER_LOCK_LOCKED) {
-								// Crisp outer lock frame
-								float ohX = halfX + SCREEN_SCALE_X(3.5f);
-								float ohY = halfY + SCREEN_SCALE_Y(3.5f);
-								CRect lockLines[4];
-								lockLines[0] = CRect(tx - ohX, ty - ohY, tx + ohX, ty - ohY + tY);
-								lockLines[1] = CRect(tx - ohX, ty + ohY - tY, tx + ohX, ty + ohY);
-								lockLines[2] = CRect(tx - ohX, ty - ohY, tx - ohX + tX, ty + ohY);
-								lockLines[3] = CRect(tx + ohX - tX, ty - ohY, tx + ohX, ty + ohY);
-								for (int32 b = 0; b < 4; b++)
-									CSprite2d::DrawRect(lockLines[b], tgtCol);
-							}
-
-							// Distance & tag text
-							char distBuf[24];
-							if (lockState == FIGHTER_LOCK_LOCKED)
-								snprintf(distBuf, sizeof(distBuf), "%s %dM", targetTag, Max(0, (int32)(targetDist + 0.5f)));
-							else
-								snprintf(distBuf, sizeof(distBuf), "%dM", Max(0, (int32)(targetDist + 0.5f)));
+						const CRGBA missionTextColor(255, 55, 45, 240);
+						auto drawTargetText = [&](float x, float y, const char *label, const CRGBA &color) {
 							CFont::SetRightJustifyOff();
 							CFont::SetCentreOn();
+							CFont::SetFontStyle(FONT_STANDARD);
 							CFont::SetPropOn();
-							CFont::SetColor(tgtCol);
+							CFont::SetColor(color);
 							CFont::SetScale(SCREEN_SCALE_X(0.32f), SCREEN_SCALE_Y(0.60f));
-							if (lockState == FIGHTER_LOCK_LOCKED) {
-								AsciiToUnicode("LOCK", wBuf);
-								CFont::PrintString(tx, ty - halfY - SCREEN_SCALE_Y(16.0f), wBuf);
-							} else {
-								AsciiToUnicode(targetTag, wBuf);
-								CFont::PrintString(tx, ty - halfY - SCREEN_SCALE_Y(14.0f), wBuf);
-							}
-							AsciiToUnicode(distBuf, wBuf);
-							CFont::PrintString(tx, ty + halfY + SCREEN_SCALE_Y(3.0f), wBuf);
+							AsciiToUnicode(label, wBuf);
+							const float margin = Max(edgePadX, CFont::GetStringWidth(wBuf, true) * 0.5f + SCREEN_SCALE_X(3.0f));
+							CFont::PrintString(Clamp(x, margin, SCREEN_WIDTH - margin),
+								Clamp(y, edgePadY, SCREEN_HEIGHT - edgePadY), wBuf);
 							CFont::SetCentreOff();
-						} else {
-							// Minimalist off-screen directional edge arrow
-							float cx = SCREEN_WIDTH * 0.5f;
-							float cyScreen = SCREEN_HEIGHT * 0.5f;
-							float dx = 0.0f, dy = 0.0f;
-							if (bInFront) {
-								dx = tScreen.x - cx;
-								dy = tScreen.y - cyScreen;
-							} else {
-								CVector rel = targetPos - TheCamera.GetPosition();
-								dx = -DotProduct(rel, TheCamera.GetRight());
-								dy = -DotProduct(rel, TheCamera.GetUp());
+						};
+						auto drawTargetArrow = [&](const CVector &position, const RwV3d &screen, bool inFront, const CRGBA &color, bool mission, const char *details) {
+							const float cx = SCREEN_WIDTH * 0.5f;
+							const float cy = SCREEN_HEIGHT * 0.5f;
+							const CVector rel = position - TheCamera.GetPosition();
+							const float dx = inFront ? screen.x - cx : -DotProduct(rel, TheCamera.GetRight());
+							const float dy = inFront ? screen.y - cy : -DotProduct(rel, TheCamera.GetUp());
+							const float length = Sqrt(dx * dx + dy * dy);
+							const float ux = length > 0.001f ? dx / length : 0.0f;
+							const float uy = length > 0.001f ? dy / length : 1.0f;
+							const float x = cx + ux * SCREEN_WIDTH * 0.40f;
+							const float y = cy + uy * SCREEN_HEIGHT * 0.39f;
+							const float tail = SCREEN_SCALE_X(7.0f);
+							const float width = SCREEN_SCALE_X(6.5f);
+							const float tip = SCREEN_SCALE_X(9.0f);
+							const float notch = SCREEN_SCALE_X(3.0f);
+							auto arrow = [&](float ax, float ay, CRGBA fill) {
+								CSprite2d::Draw2DPolygon(ax - ux * tail + uy * width, ay - uy * tail - ux * width,
+									ax - ux * notch, ay - uy * notch, ax + ux * tip, ay + uy * tip,
+									ax - ux * tail - uy * width, ay - uy * tail + ux * width, fill);
+							};
+							arrow(x + shX, y + shY, hudShadowCol);
+							arrow(x, y, color);
+							const float labelX = x - ux * SCREEN_SCALE_X(28.0f);
+							const float labelY = y - uy * SCREEN_SCALE_Y(31.0f) - SCREEN_SCALE_Y(6.0f);
+							if (mission)
+								drawTargetText(labelX, labelY - SCREEN_SCALE_Y(12.0f), "TGT", missionTextColor);
+							drawTargetText(labelX, labelY, details, hudCol);
+						};
+
+						for (int32 i = 0; i < contactCount; ++i) {
+							const auto &contact = contacts[i];
+							RwV3d screen;
+							float sw = 0.0f, sh = 0.0f;
+							if (CSprite::CalcScreenCoors(contact.pos, &screen, &sw, &sh, false) &&
+							    screen.x >= edgePadX && screen.x <= SCREEN_WIDTH - edgePadX &&
+							    screen.y >= edgePadY && screen.y <= SCREEN_HEIGHT - edgePadY) {
+								drawTargetBox(screen.x, screen.y, hudCol, false);
+								if (contact.missionTarget)
+									drawTargetText(screen.x, screen.y - halfY - SCREEN_SCALE_Y(13.0f), "TGT", missionTextColor);
+								if (contact.nextTarget)
+									drawTargetText(screen.x, screen.y + halfY + SCREEN_SCALE_Y(3.0f), "NEXT", hudCol);
 							}
-							float dLen = Sqrt(dx * dx + dy * dy);
-							float ux = (dLen > 0.001f) ? (dx / dLen) : 0.0f;
-							float uy = (dLen > 0.001f) ? (dy / dLen) : 1.0f;
-							float px = -uy;
-							float py = ux;
-
-							float ringRX = SCREEN_WIDTH * 0.40f;
-							float ringRY = SCREEN_HEIGHT * 0.39f;
-							float ax = cx + ux * ringRX;
-							float ay = cyScreen + uy * ringRY;
-
-							float lenFwd = SCREEN_SCALE_X(9.0f);
-							float lenBack = SCREEN_SCALE_X(7.0f);
-							float lenNotch = SCREEN_SCALE_X(3.0f);
-							float halfW = SCREEN_SCALE_X(6.5f);
-
-							float tipX = ax + ux * lenFwd;
-							float tipY = ay + uy * lenFwd;
-							float rX = ax - ux * lenBack + px * halfW;
-							float rY = ay - uy * lenBack + py * halfW;
-							float nX = ax - ux * lenNotch;
-							float nY = ay - uy * lenNotch;
-							float lX = ax - ux * lenBack - px * halfW;
-							float lY = ay - uy * lenBack - py * halfW;
-
-							// CW order in Draw2DPolygon: (x3,y3)=v0 -> (x4,y4)=v1 -> (x2,y2)=v2 -> (x1,y1)=v3
-							CSprite2d::Draw2DPolygon(lX + shX, lY + shY, nX + shX, nY + shY,
-								tipX + shX, tipY + shY, rX + shX, rY + shY, hudShadowCol);
-							CSprite2d::Draw2DPolygon(lX, lY, nX, nY, tipX, tipY, rX, rY, tgtCol);
 						}
+
+						if (tracked) {
+							const CRGBA targetColor = CFighterMissiles::GetFcsLockColour(lockState);
+							char details[32];
+							snprintf(details, sizeof(details), "%s %dM", targetTag, Max(0, static_cast<int32>(targetDist + 0.5f)));
+
+							RwV3d tScreen{};
+							float tw = 0.0f, th = 0.0f;
+							bool bInFront = CSprite::CalcScreenCoors(targetPos, &tScreen, &tw, &th, false);
+							bool bOnScreen = bInFront &&
+								tScreen.x >= edgePadX && tScreen.x <= SCREEN_WIDTH - edgePadX &&
+								tScreen.y >= edgePadY && tScreen.y <= SCREEN_HEIGHT - edgePadY;
+
+							if (bOnScreen) {
+								float tx = tScreen.x;
+								float ty = tScreen.y;
+
+								// Main square target box
+								drawTargetBox(tx, ty, targetColor, true);
+
+								// Shrinking outer lock-acquiring box (scale 2.2 -> 1.0)
+								if (lockState == FIGHTER_LOCK_ACQUIRING) {
+									float shrinkScale = 2.2f - 1.2f * Clamp(lockProg, 0.0f, 1.0f);
+									float ohX = halfX * shrinkScale;
+									float ohY = halfY * shrinkScale;
+									float corX = SCREEN_SCALE_X(7.0f);
+									float corY = SCREEN_SCALE_Y(7.0f);
+									CRect acqCorners[8];
+									acqCorners[0] = CRect(tx - ohX, ty - ohY, tx - ohX + corX, ty - ohY + tY);
+									acqCorners[1] = CRect(tx - ohX, ty - ohY, tx - ohX + tX, ty - ohY + corY);
+									acqCorners[2] = CRect(tx + ohX - corX, ty - ohY, tx + ohX, ty - ohY + tY);
+									acqCorners[3] = CRect(tx + ohX - tX, ty - ohY, tx + ohX, ty - ohY + corY);
+									acqCorners[4] = CRect(tx - ohX, ty + ohY - tY, tx - ohX + corX, ty + ohY);
+									acqCorners[5] = CRect(tx - ohX, ty + ohY - corY, tx - ohX + tX, ty + ohY);
+									acqCorners[6] = CRect(tx + ohX - corX, ty + ohY - tY, tx + ohX, ty + ohY);
+									acqCorners[7] = CRect(tx + ohX - tX, ty + ohY - corY, tx + ohX, ty + ohY);
+									for (int32 c = 0; c < 8; c++)
+										CSprite2d::DrawRect(acqCorners[c], targetColor);
+								} else if (lockState == FIGHTER_LOCK_LOCKED) {
+									// Crisp outer lock frame
+									float ohX = halfX + SCREEN_SCALE_X(3.5f);
+									float ohY = halfY + SCREEN_SCALE_Y(3.5f);
+									CRect lockLines[4];
+									lockLines[0] = CRect(tx - ohX, ty - ohY, tx + ohX, ty - ohY + tY);
+									lockLines[1] = CRect(tx - ohX, ty + ohY - tY, tx + ohX, ty + ohY);
+									lockLines[2] = CRect(tx - ohX, ty - ohY, tx - ohX + tX, ty + ohY);
+									lockLines[3] = CRect(tx + ohX - tX, ty - ohY, tx + ohX, ty + ohY);
+									for (int32 b = 0; b < 4; b++)
+										CSprite2d::DrawRect(lockLines[b], targetColor);
+								}
+
+								drawTargetText(tx, ty + halfY + SCREEN_SCALE_Y(4.0f), details, hudCol);
+								if (lockState == FIGHTER_LOCK_LOCKED)
+									drawTargetText(tx, ty - halfY - SCREEN_SCALE_Y(16.0f), "LOCK", hudCol);
+								if (missionPrimary)
+									drawTargetText(tx + halfX + SCREEN_SCALE_X(18.0f), ty - SCREEN_SCALE_Y(5.0f), "TGT", missionTextColor);
+							} else {
+								drawTargetArrow(targetPos, tScreen, bInFront, targetColor, missionPrimary, details);
+							}
+						}
+					}
+					eFighterHitFeedback hitType;
+					float hitAlpha, hitAge;
+					if (CFighterMissiles::GetHitFeedback(pFlightVeh, hitType, hitAlpha, hitAge)) {
+						const bool destroyed = hitType == FIGHTER_HIT_DESTROYED;
+						const float x = SCREEN_WIDTH * 0.5f;
+						const float y = SCREEN_HEIGHT * 0.5f - SCREEN_SCALE_Y(54.0f);
+						const float hx = SCREEN_SCALE_X(destroyed ? 42.0f : 21.0f);
+						const float hy = SCREEN_SCALE_Y(destroyed ? 8.0f : 7.5f);
+						const float px = SCREEN_SCALE_X(1.2f);
+						const float py = SCREEN_SCALE_Y(1.2f);
+						const uint8 alpha = static_cast<uint8>(255.0f * hitAlpha);
+						const CRGBA border = hitAge < 110.0f ? CRGBA(200, 255, 214, alpha) : CRGBA(95, 255, 125, alpha);
+						CSprite2d::DrawRect(CRect(x - hx, y - hy, x + hx, y + hy), CRGBA(6, 22, 10, alpha / 2));
+						CSprite2d::DrawRect(CRect(x - hx, y - hy, x + hx, y - hy + py), border);
+						CSprite2d::DrawRect(CRect(x - hx, y + hy - py, x + hx, y + hy), border);
+						CSprite2d::DrawRect(CRect(x - hx, y - hy, x - hx + px, y + hy), border);
+						CSprite2d::DrawRect(CRect(x + hx - px, y - hy, x + hx, y + hy), border);
+						CFont::SetFontStyle(FONT_STANDARD);
+						CFont::SetRightJustifyOff();
+						CFont::SetCentreOn();
+						CFont::SetColor(border);
+						CFont::SetScale(SCREEN_SCALE_X(0.35f), SCREEN_SCALE_Y(0.61f));
+						AsciiToUnicode(destroyed ? "DESTROYED" : "HIT", wBuf);
+						CFont::PrintString(x, y - SCREEN_SCALE_Y(6.0f), wBuf);
+						CFont::SetCentreOff();
 					}
 				}
 #endif
@@ -2149,6 +2219,26 @@ void CHud::Draw()
 			}
 			CFont::SetDropShadowPosition(0);
 		}
+
+#ifdef AIR_VIGILANTE_MISSION
+		// Mission radio must not be hidden by the opening banner or overwritten by script messages.
+		if (wchar *radioSubtitle = AirVigRadio::GetSubtitle()) {
+			CFont::SetJustifyOff();
+			CFont::SetRightJustifyOff();
+			CFont::SetBackgroundOff();
+			CFont::SetCentreOn();
+			CFont::SetPropOn();
+			CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+			CFont::SetColor(CRGBA(225, 225, 225, 255));
+			CFont::SetDropColor(CRGBA(0, 0, 0, 255));
+			CFont::SetDropShadowPosition(2);
+			CFont::SetCentreSize(SCREEN_WIDTH - SCREEN_SCALE_X(60.0f));
+			CFont::SetScale(SCREEN_SCALE_X(0.58f), SCREEN_SCALE_Y(1.22f));
+			CFont::PrintStringFromBottom(SCREEN_WIDTH * 0.5f, SCREEN_SCALE_FROM_BOTTOM(112.0f), radioSubtitle);
+			CFont::SetCentreOff();
+			CFont::SetDropShadowPosition(0);
+		}
+#endif
 
 		/*
 			HelpMessage

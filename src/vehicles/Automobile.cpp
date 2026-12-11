@@ -1557,17 +1557,15 @@ CAutomobile::ProcessControl(void)
 				}
 				CPad *pad = CPad::GetPad(0);
 #ifdef ACE_COMBAT_MISSILE_FCS
-				if(!pad->ArePlayerControlsDisabled() &&
+				const bool switchTarget = !pad->ArePlayerControlsDisabled() &&
 				   (pad->GetTabJustDown()
 #ifdef DETECT_PAD_INPUT_SWITCH
 				    || (CPad::IsAffectedByController && pad->GetRightShockJustDown())
 #else
 				    || pad->GetRightShockJustDown()
 #endif
-				   )){
-					CFighterMissiles::CycleTarget(this);
-				}
-				CFighterMissiles::UpdateFCS(this, bLoaded);
+				   );
+				CFighterMissiles::UpdateFCS(this, bLoaded, switchTarget);
 #endif
 
 				if(bLoaded && nPylons > 0 && !pad->ArePlayerControlsDisabled() &&

@@ -3,6 +3,9 @@
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
+#ifdef AIR_VIGILANTE_MISSION
+#include "AirVigilanteMgr.h"
+#endif
 #include "AnimBlendAssocGroup.h"
 #include "AnimBlendAssociation.h"
 #include "Bike.h"
@@ -1649,6 +1652,9 @@ void CReplay::RestoreStuffFromMem(void)
 	CScriptPaths::Load_ForReplay();
 #ifdef AIR_UNIT_MANAGER
 	CAirUnitMgr::RestoreAfterReplay();
+#endif
+#ifdef AIR_VIGILANTE_MISSION
+	CAirVigilanteMgr::RestoreAfterReplay();
 #endif
 #ifdef FIGHTER_MISSILES
 	CFighterMissiles::RestoreAfterReplay();

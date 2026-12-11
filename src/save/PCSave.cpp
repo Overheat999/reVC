@@ -12,6 +12,9 @@
 #include "GenericGameStorage.h"
 #include "Messages.h"
 #include "PCSave.h"
+#ifdef AIR_VIGILANTE_MISSION
+#include "AirVigilanteMgr.h"
+#endif
 #include "Text.h"
 
 const char* _psGetUserFilesFolder();
@@ -84,6 +87,12 @@ CreateSaveTempFile(const char *savePath, char (&tempPath)[MAX_PATH])
 int8
 C_PcSave::SaveSlot(int32 slot)
 {
+#ifdef AIR_VIGILANTE_MISSION
+	if (CAirVigilanteMgr::BlockSave()) {
+		nErrorCode = SAVESTATUS_ERR_SAVE_WRITE;
+		return 2;
+	}
+#endif
 	MakeValidSaveName(slot);
 	nErrorCode = SAVESTATUS_SUCCESSFUL;
 	_psGetUserFilesFolder();

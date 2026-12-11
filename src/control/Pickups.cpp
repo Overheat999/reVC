@@ -1,4 +1,7 @@
 #include "common.h"
+#ifdef AIR_VIGILANTE_MISSION
+#include "AirVigilanteMgr.h"
+#endif
 
 #include "main.h"
 
@@ -1082,6 +1085,10 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 							FindPlayerPed()->SetMoveSpeed(0.0f, 0.0f, 0.0f);
 							FindPlayerPed()->SetTurnSpeed(0.0f, 0.0f, 0.0f);
 						} else if (!CHud::IsHelpMessageBeingDisplayed()) {
+#ifdef AIR_VIGILANTE_MISSION
+							if (CAirVigilanteMgr::BlockSave())
+								break;
+#endif
 							CHud::SetHelpMessage(TheText.Get("SAVE1"), false);
 						}
 					}

@@ -529,6 +529,9 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #define AIRTRAIN_RESPAWN_MS         60000
 #define AIR_UNIT_MANAGER
 #ifdef AIR_UNIT_MANAGER
+#if defined(FIGHTER_PLANE) && defined(ACE_COMBAT_FLIGHT_MODEL)
+#define AIR_VIGILANTE_MISSION
+#endif
 #define MAX_AIR_UNITS               24
 #define AIR_EVENT_SLOT_BEGIN        12
 #define AIR_UNIT_VIS_DIST           2500.0f

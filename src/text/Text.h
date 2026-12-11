@@ -90,6 +90,7 @@ public:
 	void Load(void);
 	void Unload(void);
 	wchar *Get(const char *key);
+	wchar *Get(const char *key, bool *foundInGxt);
 	wchar GetUpperCase(wchar c);
 	void UpperCase(wchar *s);
 	void GetNameOfLoadedMissionText(char *outName);

@@ -288,6 +288,8 @@ class CVehicle;
 
 class CPed;
 
+enum eFighterHitFeedback { FIGHTER_HIT_NONE, FIGHTER_HIT_DAMAGE, FIGHTER_HIT_DESTROYED };
+
 #ifdef ACE_COMBAT_MISSILE_FCS
 enum eFighterLockState
 {
@@ -303,14 +305,12 @@ struct CFighterFCSState
 	CVehicle *m_pTarget;
 	eFighterLockState m_eState;
 	float m_fLockProgress;
-	float m_fTargetDist;
 	CVector m_vecTargetPos;
 	CVector m_vecPrevTargetVel;
 	bool m_bHasPrevTargetVel;
-	bool m_bManualTarget;
 	float m_fSmoothLatG;
+	float m_fOutOfDetectMs;
 	uint32 m_nHighGMs;
-	uint32 m_nLastCycleMs;
 	uint32 m_nHoldGraceStartMs;
 	uint32 m_nLastToneMs;
 	uint32 m_nLastUpdateFrame;
@@ -382,21 +382,31 @@ public:
 	static int32 GetNextReadyPylon(CVehicle *pVeh, int32 nPylons);
 	static void MarkPylonFired(CVehicle *pVeh, int32 pylonIdx, uint32 nowMs, int32 nPylons);
 	static void GetLauncherHudStatus(CVehicle *pVeh, int32 nPylons, bool *pOutReady, float *pOutProgress);
+	static bool GetHitFeedback(CVehicle *fighter, eFighterHitFeedback &type, float &alpha, float &ageMs);
 #ifdef ACE_COMBAT_MISSILE_FCS
 	static bool IsValidAirTarget(CVehicle *pTarget, bool bAllowPlayer = false);
 	static bool IsTargetThreatenedByPlayer(const CVehicle *pTargetVeh);
 	static void ResetFCS(void);
-	static void UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded);
-	static bool CycleTarget(CVehicle *pFighter);
+	static void UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded, bool switchTarget);
 	static CVehicle *GetLockedTarget(CVehicle *pFighter);
 	static bool GetFCSHudInfo(CVehicle *pFighter, eFighterLockState *pOutState,
-		CVector *pOutTargetPos, float *pOutDist, float *pOutProgress, const char **pOutTag = nil);
-	static int32 GetSecondaryRadarTargets(CVehicle *pFighter, CVector *pOutPositions, int32 maxOut);
+		CVector *pOutTargetPos, float *pOutDist, float *pOutProgress, const char **pOutTag = nil, bool *missionTarget = nil);
+	struct CFcsHudContact
+	{
+		CVector pos;
+		bool missionTarget;
+		bool nextTarget;
+	};
+	static int32 GetSecondaryRadarTargets(CVehicle *pFighter, CFcsHudContact *out, int32 maxOut);
+	static CRGBA GetFcsLockColour(eFighterLockState state);
 	struct CAirRadarContact
 	{
 		CVector pos;
 		bool    bHostile;
 		bool    bPrimaryTarget;
+		bool    bMissionCorridor;
+		bool    bNextTarget;
+		bool    bRadarOnlyMissionTarget;
 		eFighterLockState lockState;
 	};
 	static int32 GetAirRadarContacts(CVehicle *pFighter, CAirRadarContact *pOutContacts, int32 maxOut, float maxRange);

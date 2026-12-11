@@ -1213,6 +1213,21 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				break;
 #ifdef AIR_UNIT_MANAGER
 			case ACE_HIT_AIRUNIT:
+#ifdef AIR_VIGILANTE_MISSION
+				// An actual cockpit hit can reach the pilot. Keep proximity grazes on the hull.
+				if (victim == pHitAir && CAirUnitMgr::IsVigilanteVehicle(pHitAir)) {
+					CEntity *occupant = victim;
+					CColPoint cockpitPoint = point;
+					CheckForShootingVehicleOccupant(&occupant, &cockpitPoint, WEAPONTYPE_HELICANNON, *fireSource, target);
+					if (occupant && occupant == pHitAir->pDriver && occupant->IsPed()) {
+						CPed *pilot = static_cast<CPed *>(occupant);
+						pilot->InflictDamage(shooter, WEAPONTYPE_HELICANNON, fRoundDmg, PEDPIECE_HEAD, 0);
+						bestPos = cockpitPoint.point;
+						victim = nil;
+						break;
+					}
+				}
+#endif
 				victim = nil;
 				CAirUnitMgr::ApplyGunSegmentHit(pHitAir, shooter, fRoundDmg, bestPos);
 				break;

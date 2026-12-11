@@ -1,4 +1,7 @@
 #include "common.h"
+#ifdef AIR_VIGILANTE_MISSION
+#include "AirUnitMgr.h"
+#endif
 #include "Camera.h"
 #include "CarCtrl.h"
 #include "CopPed.h"
@@ -2197,8 +2200,15 @@ CWorld::Process(void)
 
 void
 CWorld::TriggerExplosion(const CVector &position, float fRadius, float fPower, CEntity *pCreator,
-                         bool bProcessVehicleBombTimer, int32 explosionType)
+                          bool bProcessVehicleBombTimer, int32 explosionType, const CEntity *pSource)
 {
+#ifdef AIR_VIGILANTE_MISSION
+	const bool vigilanteBlast = CAirUnitMgr::IsVigilanteExplosionSource(pSource) ||
+		CAirUnitMgr::IsVigilanteExplosionSource(pCreator);
+#else
+	(void)pSource;
+	const bool vigilanteBlast = false;
+#endif
 	CVector2D vecStartPos(position.x - fRadius, position.y - fRadius);
 	CVector2D vecEndPos(position.x + fRadius, position.y + fRadius);
 #ifdef EXTENDED_AIRSPACE
@@ -2216,9 +2226,9 @@ CWorld::TriggerExplosion(const CVector &position, float fRadius, float fPower, C
 		for(int32 x = nStartX; x <= nEndX; x++) {
 			CSector *pSector = GetSector(x, y);
 			TriggerExplosionSectorList(pSector->m_lists[ENTITYLIST_VEHICLES], position, fRadius,
-			                                   fPower, pCreator, bProcessVehicleBombTimer, explosionType);
+			                                   fPower, pCreator, bProcessVehicleBombTimer, explosionType, vigilanteBlast);
 			TriggerExplosionSectorList(pSector->m_lists[ENTITYLIST_PEDS], position, fRadius, fPower,
-			                                   pCreator, bProcessVehicleBombTimer, explosionType);
+			                                   pCreator, bProcessVehicleBombTimer, explosionType, vigilanteBlast);
 			TriggerExplosionSectorList(pSector->m_lists[ENTITYLIST_OBJECTS], position, fRadius,
 			                                   fPower, pCreator, bProcessVehicleBombTimer, explosionType);
 		}
@@ -2227,13 +2237,20 @@ CWorld::TriggerExplosion(const CVector &position, float fRadius, float fPower, C
 
 void
 CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, float fRadius, float fPower,
-                                   CEntity *pCreator, bool bProcessVehicleBombTimer, int32 explosionType)
+                                   CEntity *pCreator, bool bProcessVehicleBombTimer, int32 explosionType, bool vigilanteBlast)
 {
+#ifndef AIR_VIGILANTE_MISSION
+	(void)vigilanteBlast;
+#endif
 	for(CPtrNode *pNode = list.first; pNode; pNode = pNode->next) {
 		CPhysical *pEntity = (CPhysical *)pNode->item;
 		CVector vecDistance = pEntity->GetPosition() - position;
 		float fMagnitude = vecDistance.Magnitude();
 		if(fRadius > fMagnitude) {
+#ifdef AIR_VIGILANTE_MISSION
+			if(vigilanteBlast && CAirUnitMgr::IsVigilanteExplosionSource(pEntity))
+				continue;
+#endif
 			CWeapon::BlowUpExplosiveThings(pEntity);
 			CPed *pPed = (CPed *)pEntity;
 			CObject *pObject = (CObject *)pEntity;

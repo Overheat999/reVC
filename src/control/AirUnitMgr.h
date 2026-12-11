@@ -7,6 +7,10 @@
 
 #ifdef AIR_UNIT_MANAGER
 
+#ifdef AIR_VIGILANTE_MISSION
+#include "AirVigRules.h"
+#endif
+
 class CEntity;
 class CVehicle;
 class CAutomobile;
@@ -26,7 +30,10 @@ enum eFighterAiTactic
 	AI_TAC_ATTACK,
 	AI_TAC_EXTEND,
 	AI_TAC_EVADE,
-	AI_TAC_DISENGAGE
+	AI_TAC_DISENGAGE,
+#ifdef AIR_VIGILANTE_MISSION
+	AI_TAC_ESCORT,
+#endif
 };
 
 enum eAirUnitRole
@@ -36,7 +43,12 @@ enum eAirUnitRole
 	AIRUNIT_ROLE_WANTED_HELI,
 	AIRUNIT_ROLE_WANTED_FIGHTER,
 	AIRUNIT_ROLE_EVENT_FIGHTER,
-	AIRUNIT_ROLE_ROUTE_PATROL
+	AIRUNIT_ROLE_ROUTE_PATROL,
+#ifdef AIR_VIGILANTE_MISSION
+	AIRUNIT_ROLE_EVENT_CORRIDOR,
+	AIRUNIT_ROLE_EVENT_ESCORT,
+	AIRUNIT_ROLE_EVENT_INTERCEPT,
+#endif
 };
 
 // 0-based corridor indices (0..9); route bitmasks use (1u << corridorId) within 0x3FFu
@@ -120,6 +132,12 @@ struct CAirUnitSlot
 	int32 m_nSavedVehRef;
 	int32 m_nSavedPilotRef;
 	RwObject *m_pGearHiddenRwObj;
+#ifdef AIR_VIGILANTE_MISSION
+	AirVig::Key m_vigilanteKey;
+	AirVig::Key m_vigilanteLead;
+	bool m_vigilanteArmedHeli;
+	uint32 m_vigilanteLastBurstMs;
+#endif
 };
 
 class CAirUnitMgr
@@ -135,6 +153,14 @@ class CAirUnitMgr
 	static float PickSafeRespawnPathDist(float altOffset);
 	static bool SpawnSlotUnit(CAirUnitSlot &slot);
 	static CAirUnitSlot *FindSlotByVehicle(const CVehicle *pVeh);
+#ifdef AIR_VIGILANTE_MISSION
+	static const CAirUnitSlot *FindVigilanteSlot(AirVig::Key key);
+	static bool ProcessVigilanteEscort(CAutomobile *jet, CAirUnitSlot &slot, float dtSec);
+#endif
+	static void ConfigureRouteUnit(CAirUnitSlot &slot, eAirUnitRole role, int32 corridorId,
+		int32 vehModelId, float cruiseSpeedKmh, float altOffset, bool reverse, float entryDist,
+		bool noRespawn, bool despawnOnEnd, float maxHealth, float expDamageScale,
+		const char *hudTag, int32 pilotModelId, uint32 respawnMs);
 
 public:
 	static void Init(void);
@@ -174,6 +200,18 @@ public:
 	static int32 GetActiveRouteUnitCount(void);
 	static bool IsSlotRouteCompleted(int32 slotIdx);
 	static CVehicle *GetSlotVehicle(int32 slotIdx);
+#ifdef AIR_VIGILANTE_MISSION
+	static AirVig::Routes GetVigilanteRoutes();
+	static AirVig::FreeSlots GetFreeVigilanteSlots();
+	static int32 VigilanteModelId(AirVig::Model model);
+	static bool RequestVigilanteUnit(AirVig::Key key, const AirVig::Unit &unit, const AirVig::Entry &entry,
+		AirVig::Key lead, int wingIndex);
+	static CVehicle *GetVigilanteVehicle(AirVig::Key key);
+	static bool IsVigilanteVehicle(const CVehicle *vehicle);
+	static bool IsVigilanteCorridorVehicle(const CVehicle *vehicle);
+	static bool IsVigilanteExplosionSource(const CEntity *source);
+	static void ReleaseVigilanteSlot(AirVig::Key key);
+#endif
 	static int32 SpawnEventFighter(int32 vehModelId, eFighterAiDifficulty diff, int32 wingIdx = 0,
 		bool bNoRespawn = true, float maxHealth = 1200.0f, float expDamageScale = 0.60f,
 		const char *szHudTag = "FTR", int32 pilotModelId = MI_SPECIAL21, uint32 respawnMs = 45000,
