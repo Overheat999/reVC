@@ -1437,6 +1437,14 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 			UseMouse = true;
 			LookLeftRight = -2.5f*MouseX;
 			LookUpDown = 4.0f*MouseY;
+#ifdef MODERN_TPS_COMBAT
+			// Ease sensitivity with the shoulder transition without buffering mouse deltas.
+			if (tps) {
+				const float sensitivity = 1.0f - 0.15f * gTpsCombat.aimBlend;
+				LookLeftRight *= sensitivity;
+				LookUpDown *= sensitivity;
+			}
+#endif
 		}else{
 			LookLeftRight = -CPad::GetPad(0)->LookAroundLeftRight();
 			LookUpDown = CPad::GetPad(0)->LookAroundUpDown();

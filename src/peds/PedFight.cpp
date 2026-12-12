@@ -975,14 +975,17 @@ CPed::Attack(void)
 			if(ourWeapon->m_AnimToPlay != ASSOCGRP_BASEBALLBAT && ourWeapon->m_AnimToPlay != ASSOCGRP_GOLFCLUB) {
 				if (ourWeapon->m_eWeaponFire != WEAPON_FIRE_MELEE) {
 #ifdef MODERN_TPS_COMBAT
+					bool adjustedMuzzle = false;
 					if(tps) {
 						// AimGun has updated the joint poses; sample the current muzzle, not last frame's.
 						GetMatrix().UpdateRW();
 						UpdateRwFrame();
 						UpdateRpHAnim();
 					}
+					adjustedMuzzle = m_pedIK.GetCoupledGripMuzzle(firePos);
+					if (!adjustedMuzzle)
 #endif
-					TransformToNode(firePos, (weaponAnimAssoc->animId == ANIM_MELEE_ATTACK_2ND && ourWeapon->m_AnimToPlay == ASSOCGRP_UNARMED) ? PED_FOOTR : PED_HANDR);
+						TransformToNode(firePos, (weaponAnimAssoc->animId == ANIM_MELEE_ATTACK_2ND && ourWeapon->m_AnimToPlay == ASSOCGRP_UNARMED) ? PED_FOOTR : PED_HANDR);
 				} else {
 					firePos = GetMatrix() * firePos;
 				}
@@ -1061,7 +1064,10 @@ CPed::Attack(void)
 
 		if (weaponAnimTime > 1.0f && weaponAnimTime - weaponAnimAssoc->timeStep <= 1.0f && weaponAnimAssoc->IsRunning()) {
 			firePos = ourWeapon->m_vecFireOffset;
-			TransformToNode(firePos, PED_HANDR);
+#ifdef MODERN_TPS_COMBAT
+			if (!m_pedIK.GetCoupledGripMuzzle(firePos))
+#endif
+				TransformToNode(firePos, PED_HANDR);
 
 			CVector gunshellPos(
 				firePos.x - 0.6f * GetForward().x,
@@ -1119,10 +1125,20 @@ CPed::Attack(void)
 			if (GetReloadAnim(ourWeapon) && !reloadAnimAssoc) {
 				AnimationId reloadAnimId = (bIsDucking && GetCrouchReloadAnim(ourWeapon))
 					? GetCrouchReloadAnim(ourWeapon) : GetReloadAnim(ourWeapon);
-				if (!CWorld::Players[CWorld::PlayerInFocus].m_bFastReload &&
-					EnsureWeaponAnimReady(ourWeapon->m_AnimToPlay, reloadAnimId)) {
+				CWeapon *weapon = GetWeapon();
+				const bool singleReload = weapon->m_eWeaponType == WEAPONTYPE_M249;
+				const int32 remainingReloadMs = int32(weapon->m_nTimer - CTimer::GetTimeInMilliseconds());
+				if (!CWorld::Players[CWorld::PlayerInFocus].m_bFastReload
+					&& (!singleReload || (!weapon->m_bReloadAnimStarted && remainingReloadMs > 0))
+					&& EnsureWeaponAnimReady(ourWeapon->m_AnimToPlay, reloadAnimId)) {
 					CAnimBlendAssociation *newReloadAssoc = CAnimManager::BlendAnimation(
 						GetClump(), ourWeapon->m_AnimToPlay, reloadAnimId, 8.0f);
+					if (singleReload) {
+						// The rifle clip is shorter than the M249 timer. Fit one pass to the remaining reload.
+						const float remainingSeconds = remainingReloadMs * 0.001f;
+						newReloadAssoc->speed = Min(newReloadAssoc->speed, newReloadAssoc->hierarchy->totalLength / remainingSeconds);
+						weapon->m_bReloadAnimStarted = true;
+					}
 					newReloadAssoc->SetFinishCallback(FinishedReloadCB, this);
 				}
 				ClearLookFlag();
@@ -2996,6 +3012,8 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 			case WEAPONTYPE_MP5:
 			case WEAPONTYPE_M4:
 			case WEAPONTYPE_RUGER:
+			case WEAPONTYPE_M249:
+			case WEAPONTYPE_M16A1:
 			case WEAPONTYPE_SNIPERRIFLE:
 			case WEAPONTYPE_LASERSCOPE:
 			case WEAPONTYPE_M60:

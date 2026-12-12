@@ -62,6 +62,14 @@ public:
 	bool LookInDirection(float targetYaw, float targetPitch);
 	bool LookAtPosition(CVector const& pos);
 	bool RestoreLookAt(void);
+#ifdef MODERN_TPS_COMBAT
+	bool RenderWithWeaponSupportPose(RwMatrix &weaponRenderMatrix);
+	bool GetCoupledGripMuzzle(CVector &muzzle) const;
+	bool GetSupportMatrix(RwMatrix &model) const;
+	static void LoadWeaponSupport();
+	static void BeginWeaponSupportPreview();
+	static void RegisterWeaponSupportDebugMenu();
+#endif
 };
 
 VALIDATE_SIZE(CPedIK, 0x28);

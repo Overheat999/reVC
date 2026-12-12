@@ -12,6 +12,7 @@ class CTimer
 	static float ms_fTimeScale;
 	static float ms_fTimeStep;
 	static float ms_fTimeStepNonClipped;
+	static bool m_WeaponPosePreviewPause;
 #ifdef FIX_BUGS
 	static uint32 m_LogicalFrameCounter;
 	static uint32 m_LogicalFramesPassed;
@@ -42,7 +43,9 @@ public:
 	static void SetTimeScale(float ts) { ms_fTimeScale = ts; }
 	static uint32 GetCyclesPerFrame();
 
-	static bool GetIsPaused() { return m_UserPause || m_CodePause; }
+	static bool GetIsPaused() { return m_UserPause || m_CodePause || m_WeaponPosePreviewPause; }
+	static bool GetIsWeaponPosePreviewPaused() { return m_WeaponPosePreviewPause; }
+	static void SetWeaponPosePreviewPaused(bool pause) { m_WeaponPosePreviewPause = pause; }
 	static bool GetIsUserPaused() { return m_UserPause; }
 	static bool GetIsCodePaused() { return m_CodePause; }
 	static void SetCodePause(bool pause) { m_CodePause = pause; }

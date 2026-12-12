@@ -151,7 +151,10 @@ void DebugMenuEntrySetStrings(MenuEntry *e, const char **strings);
 void DebugMenuEntrySetAddress(MenuEntry *e, void *addr);
 void DebugMenuInit(void);
 void DebugMenuShutdown(void);
+void DebugMenuSetEnterAction(const char *path, void (*action)(int), int value);
+void DebugMenuNotice(const char *message);
 void DebugMenuProcess(void);
+bool DebugMenuConsumedCameraKey();
 void DebugMenuRender(void);
 void DebugMenuClose(void);
 

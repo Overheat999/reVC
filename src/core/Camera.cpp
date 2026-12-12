@@ -1,4 +1,7 @@
 #include "common.h"
+#ifdef DEBUGMENU
+#include "debugmenu.h"
+#endif
 
 #include "main.h"
 #include "Draw.h"
@@ -282,7 +285,11 @@ CCamera::Process(void)
 
 #ifndef MASTER
 #ifdef IMPROVED_CAMERA
+	#if defined(DEBUGMENU) && defined(MODERN_TPS_COMBAT)
+	if(CPad::GetPad(1)->GetCircleJustDown() || (CTRLJUSTDOWN('B') && !DebugMenuConsumedCameraKey())){
+#else
 	if(CPad::GetPad(1)->GetCircleJustDown() || CTRLJUSTDOWN('B')){
+#endif
 #else
 	if(CPad::GetPad(1)->GetCircleJustDown()){
 #endif
@@ -332,7 +339,7 @@ CCamera::Process(void)
 	// Debug stuff
 	if(!gbModelViewer)
 		Cams[ActiveCam].PrintMode();	// actually missing in VC
-	if(WorldViewerBeingUsed)
+	if(WorldViewerBeingUsed && !CPad::GetPad(0)->IsPlayerControlsDisabledBy(PLAYERCONTROL_DEBUGMENU))
 		Cams[2].Process();
 #endif
 

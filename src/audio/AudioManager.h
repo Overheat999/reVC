@@ -77,6 +77,7 @@ public:
 	int16 m_awAudioEvent[NUM_AUDIOENTITY_EVENTS];
 	float m_afVolume[NUM_AUDIOENTITY_EVENTS];
 	uint8 m_AudioEvents;
+	uint8 m_lastCustomWeaponShot; // weapon ID if its last shot supplied its own tail
 };
 
 VALIDATE_SIZE(tAudioEntity, 40);

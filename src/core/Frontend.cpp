@@ -647,6 +647,8 @@ CMenuManager::CheckCodesForControls(int typeOfControl)
 	e_ControllerAction action = (e_ControllerAction) m_CurrCntrlAction;
 
 	if (typeOfControl == KEYBOARD) {
+		if (!CControllerConfigManager::IsKeyboardKeyAllowedForAction(action, *pControlEdit))
+			return;
 		if (*pControlEdit == rsESC) {
 			escPressed = true;
 		} else if (*pControlEdit != rsF1 && *pControlEdit != rsF2 && *pControlEdit != rsF3 && *pControlEdit != rsF9 &&

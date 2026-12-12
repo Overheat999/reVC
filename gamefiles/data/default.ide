@@ -371,6 +371,8 @@ weap
 292, camera, camera, null, 1, 50, 0
 293, fingers, fingers, null, 1, 50, 0
 294, minigun2, minigun, null, 1, 50, 0
+4850, m249, m249, rifle, 1, 50, 0
+4851, m16a1, m16a1, rifle, 1, 50, 0
 
 end
 

@@ -599,7 +599,8 @@ void CReplay::ProcessPedUpdate(CPed *ped, float interpolation, CAddressInReplayB
 		ped->bIsVisible = true;
 	RetrievePedAnimation(ped, &pp->anim_state);
 	ped->RemoveWeaponModel(-1);
-	if (pp->weapon_model != (uint16)-1) {
+	if (pp->weapon_model != (uint16)-1 &&
+		(!IsExtendedWeaponModel(pp->weapon_model) || CWeaponInfo::IsExtendedModelAvailable(pp->weapon_model))) {
 		if (CStreaming::HasModelLoaded(pp->weapon_model))
 			ped->AddWeaponModel(pp->weapon_model);
 		else

@@ -7,6 +7,10 @@
 #include "rtcharse.h"
 #include "re3_inttypes.h"
 #include "debugmenu.h"
+#ifdef MODERN_TPS_COMBAT
+#include "PedIK.h"
+#include "Camera.h"
+#endif
 #include <new>
 
 #ifdef _WIN32
@@ -132,6 +136,8 @@ enum EntryType
 struct Menu
 {
 	Menu *parent;
+	void (*enterAction)(int);
+	int enterValue;
 	RwRect r;
 	MenuEntry *entries;
 	int numEntries;
@@ -281,6 +287,15 @@ static int button1justdown, button2justdown, button3justdown;
 static float mouseX, mouseY;
 
 static int menuOn;
+static const char *menuNotice;
+static uint32 menuNoticeStart;
+
+// Callers supply static strings; the game clock is frozen during pose previews.
+void DebugMenuNotice(const char *message)
+{
+	menuNotice = message;
+	menuNoticeStart = CTimer::GetTimeInMillisecondsPauseMode();
+}
 static int menuInitialized;
 static int screenWidth, screenHeight;
 static RwRaster *cursor, *arrow;
@@ -296,6 +311,17 @@ void drawArrow(RwRect r, int direction, int style);
 
 Menu toplevel;
 Menu *activeMenu = &toplevel;
+static Menu *pendingEntry;
+
+void
+DebugMenuSetEnterAction(const char *path, void (*action)(int), int value)
+{
+	Menu *menu = findMenu(path);
+	if (menu) {
+		menu->enterAction = action;
+		menu->enterValue = value;
+	}
+}
 Menu *deepestMenu = &toplevel;
 Menu *mouseOverMenu;
 MenuEntry *mouseOverEntry;
@@ -844,7 +870,7 @@ processInput(void)
 	// Implement auto-repeat
 #define X(var, keycode) \
 	if(var){ \
-		repeattime = downtime = CTimer::GetTimeInMilliseconds(); \
+		repeattime = downtime = CTimer::GetTimeInMillisecondsPauseMode(); \
 		lastkeydown = keycode; \
 		keyptr = &var; \
 	}
@@ -852,7 +878,7 @@ processInput(void)
 #undef X
 	if(lastkeydown){
 		if(KEYDOWN(lastkeydown)){
-			int curtime = CTimer::GetTimeInMilliseconds();
+			int curtime = CTimer::GetTimeInMillisecondsPauseMode();
 			if(curtime - downtime > REPEATDELAY){
 				if(curtime - repeattime > REPEATINTERVAL){
 					repeattime = curtime;
@@ -867,7 +893,7 @@ processInput(void)
 	// Also for mouse buttons
 #define X(var, num)							  \
 	if(var){							  \
-		repeattime = downtime = CTimer::GetTimeInMilliseconds();	  \
+		repeattime = downtime = CTimer::GetTimeInMillisecondsPauseMode();	  \
 		lastbuttondown = num;					  \
 		buttonptr = &var;					  \
 	}
@@ -875,7 +901,7 @@ processInput(void)
 #undef X
 	if(lastbuttondown){
 		if(buttondown[lastbuttondown-1]){
-			int curtime = CTimer::GetTimeInMilliseconds();
+			int curtime = CTimer::GetTimeInMillisecondsPauseMode();
 			if(curtime - downtime > REPEATDELAY){
 				if(curtime - repeattime > REPEATINTERVAL){
 					repeattime = curtime;
@@ -965,9 +991,20 @@ processInput(void)
 		activeMenu = mouseOverEntry->menu;
 		activeMenu->changeSelection(mouseOverEntry);
 	}
+	// Highlighting a submenu also draws its children. Only explicit activation may run an action.
+	if (button1justdown && mouseOverEntry && mouseOverEntry->type == MENUSUB) {
+		Menu *child = ((MenuEntry_Sub*)mouseOverEntry)->submenu;
+		if (child->enterAction) {
+			activeMenu = pendingEntry = child;
+			return;
+		}
+	}
 	if(KEYJUSTDOWN(rsENTER)){
-		if(activeMenu->selectedEntry && activeMenu->selectedEntry->type == MENUSUB)
+		if(activeMenu->selectedEntry && activeMenu->selectedEntry->type == MENUSUB) {
 			activeMenu = ((MenuEntry_Sub*)activeMenu->selectedEntry)->submenu;
+			if (activeMenu->enterAction)
+				pendingEntry = activeMenu;
+		}
 	}else if(KEYJUSTDOWN(rsBACKSP)){
 		if(activeMenu->parent)
 			activeMenu = activeMenu->parent;
@@ -1010,46 +1047,157 @@ updateMouse(void)
 	pad->NewMouseControllerState.y = 0.0f;
 }
 
-static bool wasMenuOn = false;
+#ifdef MODERN_TPS_COMBAT
+static bool previewFlying, previewHidden, consumedCameraKey;
+static CMatrix previewOrigin;
+static uint32 previewTick;
+
+bool DebugMenuConsumedCameraKey()
+{
+	return consumedCameraKey;
+}
+
+static void SyncPreviewCamera()
+{
+	TheCamera.CalculateDerivedValues();
+	RwFrame *frame = RwCameraGetFrame(TheCamera.m_pRwCamera);
+	RwMatrix *matrix = RwFrameGetMatrix(frame);
+	matrix->pos = TheCamera.GetPosition();
+	matrix->at = TheCamera.GetForward();
+	matrix->up = TheCamera.GetUp();
+	matrix->right = TheCamera.GetRight();
+	RwMatrixUpdate(matrix);
+	RwFrameUpdateObjects(frame);
+}
+
+static void StopPreviewCamera()
+{
+	if (previewFlying && TheCamera.m_pRwCamera) {
+		TheCamera.GetMatrix() = previewOrigin;
+		SyncPreviewCamera();
+	}
+	previewFlying = previewHidden = false;
+}
+
+static void MovePreviewCamera()
+{
+	const uint32 now = CTimer::GetTimeInMillisecondsPauseMode();
+	const float step = Min(50u, now - previewTick) * (KEYDOWN(rsLSHIFT) ? 0.00025f : 0.0012f);
+	previewTick = now;
+	CMatrix &cam = TheCamera.GetMatrix();
+	auto &mouse = CPad::NewMouseControllerState;
+	if (mouse.LMB) {
+		const CVector front = cam.GetForward();
+		const float yaw = Atan2(front.x, front.y) + DEGTORAD(mouse.x * 0.35f);
+		const float pitch = Clamp(Atan2(front.z, front.Magnitude2D()) + DEGTORAD(mouse.y * 0.35f),
+			-DEGTORAD(89.0f), DEGTORAD(89.0f));
+		cam.GetForward() = CVector(Sin(yaw)*Cos(pitch), Cos(yaw)*Cos(pitch), Sin(pitch));
+		cam.GetRight() = CVector(-Cos(yaw), Sin(yaw), 0.0f);
+		cam.GetUp() = CrossProduct(cam.GetForward(), cam.GetRight());
+		mouse.x = mouse.y = 0.0f;
+	}
+	cam.GetPosition() += cam.GetForward() * (step * (KEYDOWN('W') - KEYDOWN('S')))
+		+ cam.GetRight() * (step * (KEYDOWN('A') - KEYDOWN('D')));
+	cam.GetPosition().z += step * (KEYDOWN('E') - KEYDOWN('Q'));
+	SyncPreviewCamera();
+}
+#endif
 
 void
 DebugMenuClose(void)
 {
-	if(menuOn){
+	pendingEntry = nil;
+	if (menuOn) {
+#ifdef MODERN_TPS_COMBAT
+		StopPreviewCamera();
+#endif
 		menuOn = 0;
+		CTimer::SetWeaponPosePreviewPaused(false);
 		CPad::GetPad(0)->SetEnablePlayerControls(PLAYERCONTROL_DEBUGMENU);
-		wasMenuOn = false;
 	}
 }
 
 void
 DebugMenuProcess(void)
 {
-	// We only process some input here
-
-	CPad *pad = CPad::GetPad(0);
-	if(CTRLJUSTDOWN('M'))
-		menuOn = !menuOn;
-	if(!menuOn){
-		if(wasMenuOn){
-			pad->SetEnablePlayerControls(PLAYERCONTROL_DEBUGMENU);
-			wasMenuOn = false;
-		}
+#ifdef MODERN_TPS_COMBAT
+	consumedCameraKey = false;
+#endif
+	if (CTimer::GetIsWeaponPosePreviewPaused() && (CTimer::GetIsUserPaused() || CTimer::GetIsCodePaused())) {
+		DebugMenuClose();
 		return;
 	}
 
-	pad->SetDisablePlayerControls(PLAYERCONTROL_DEBUGMENU);
-	wasMenuOn = true;
+#ifdef MODERN_TPS_COMBAT
+	if (CTRLJUSTDOWN('B') && !TheCamera.WorldViewerBeingUsed) {
+		// Use the same preview eligibility as Ctrl+M, including carry and ready poses.
+		if (!menuOn) {
+			CPedIK::BeginWeaponSupportPreview();
+			if (CTimer::GetIsWeaponPosePreviewPaused())
+				menuOn = previewHidden = true;
+		}
+		if (CTimer::GetIsWeaponPosePreviewPaused()) {
+			consumedCameraKey = true;
+			if (previewHidden && previewFlying) {
+				DebugMenuClose();
+				return;
+			}
+			if (previewFlying)
+				StopPreviewCamera();
+			else {
+				previewOrigin = TheCamera.GetMatrix();
+				previewTick = CTimer::GetTimeInMillisecondsPauseMode();
+				previewFlying = true;
+				previewHidden = true;
+			}
+		}
+	}
+	if (previewFlying && CTRLJUSTDOWN('M')) {
+		previewHidden = !previewHidden;
+		previewTick = CTimer::GetTimeInMillisecondsPauseMode();
+	} else
+#endif
+	if (CTRLJUSTDOWN('M')) {
+		if (menuOn) {
+			DebugMenuClose();
+			return;
+		}
+#ifdef MODERN_TPS_COMBAT
+		CPedIK::BeginWeaponSupportPreview();
+#endif
+		menuOn = 1;
+	}
+	if (!menuOn)
+		return;
+
+	// Process during the game update, never stream or replace models inside a render pass.
+	if (pendingEntry) {
+		Menu *entered = pendingEntry;
+		pendingEntry = nil;
+		entered->enterAction(entered->enterValue);
+		if (!menuOn)
+			return;
+	}
+	CPad::GetPad(0)->SetDisablePlayerControls(PLAYERCONTROL_DEBUGMENU);
 	// TODO: this could happen earlier
 	if(!menuInitialized)
 		DebugMenuInit();
+#ifdef MODERN_TPS_COMBAT
+	if (previewFlying && previewHidden) {
+		MovePreviewCamera();
+		return;
+	}
+#endif
 	updateMouse();
-
 }
 
 void
 DebugMenuRender(void)
 {
+#ifdef MODERN_TPS_COMBAT
+	if (previewHidden)
+		return;
+#endif
 	if(!menuOn)
 		return;
 
@@ -1072,6 +1220,9 @@ DebugMenuRender(void)
 
 	Pt sz;
 	sz = fontPrint("Debug Menu", firstBorder*fontscale+30, topBorder, 0);
+
+	if (menuNotice && CTimer::GetTimeInMillisecondsPauseMode() - menuNoticeStart < 4500u)
+		fontPrint(menuNotice, firstBorder*fontscale + 30 + sz.x + 20, topBorder, 0);
 
 	toplevel.r.x = firstBorder*fontscale;
 	toplevel.r.y = topBorder + sz.y + 10;

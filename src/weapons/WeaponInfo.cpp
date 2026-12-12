@@ -8,8 +8,9 @@
 #include "Weapon.h"
 #include "ModelInfo.h"
 #include "ModelIndices.h"
+#include "Streaming.h"
 
-uint16 CWeaponInfo::ms_aReloadSampleTime[WEAPONTYPE_TOTALWEAPONS] =
+uint16 CWeaponInfo::ms_aReloadSampleTime[WEAPONTYPE_NUM_VALID] =
 {
 	0,			// UNARMED
 	0,
@@ -47,18 +48,21 @@ uint16 CWeaponInfo::ms_aReloadSampleTime[WEAPONTYPE_TOTALWEAPONS] =
 	0,			// MINIGUN
 	0,			// DETONATOR
 	0,			// HELICANNON
-	0			// CAMERA
+	0,			// CAMERA
+	300,		// M249
+	300			// M16A1
 };
 
 // Yeah...
-int32 CWeaponInfo::ms_aMaxAmmoForWeapon[WEAPONTYPE_TOTALWEAPONS] =
+int32 CWeaponInfo::ms_aMaxAmmoForWeapon[WEAPONTYPE_NUM_VALID] =
 {
 	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-	-1, -1, -1, -1, -1, -1, -1, -1, -1
+	-1, -1, -1, -1, -1, -1, -1, -1, -1,
+	-1, -1
 };
 
-CWeaponInfo aWeaponInfo[WEAPONTYPE_TOTALWEAPONS];
-char CWeaponInfo::ms_aWeaponNames[WEAPONTYPE_TOTALWEAPONS][32] =
+CWeaponInfo aWeaponInfo[WEAPONTYPE_NUM_VALID];
+char CWeaponInfo::ms_aWeaponNames[WEAPONTYPE_NUM_VALID][32] =
 {
 	"Unarmed",
 	"BrassKnuckle",
@@ -97,19 +101,49 @@ char CWeaponInfo::ms_aWeaponNames[WEAPONTYPE_TOTALWEAPONS][32] =
 	"Detonator",
 	"HeliCannon",
 	"Camera",
+	"M249",
+	"M16A1",
 };
 
 CWeaponInfo*
 CWeaponInfo::GetWeaponInfo(eWeaponType weaponType)
 {
-	return &aWeaponInfo[weaponType];
+	// Some legacy callers query pseudo-weapons rather than inventory entries.
+	return &aWeaponInfo[IsValidWeaponType(weaponType) ? WeaponTypeToIndex(weaponType) : WEAPONTYPE_UNARMED];
+}
+
+uint16
+CWeaponInfo::GetReloadSampleTime(eWeaponType weapon)
+{
+	return IsValidWeaponType(weapon) ? ms_aReloadSampleTime[WeaponTypeToIndex(weapon)] : 0;
+}
+
+int32
+CWeaponInfo::GetMaxAmmo(eWeaponType weapon)
+{
+	return IsValidWeaponType(weapon) ? ms_aMaxAmmoForWeapon[WeaponTypeToIndex(weapon)] : -1;
+}
+
+bool
+CWeaponInfo::IsExtendedModelAvailable(int32 model)
+{
+	if (!IsExtendedWeaponModel(model))
+		return false;
+
+	CBaseModelInfo *info = CModelInfo::GetModelInfo(model);
+	if (!info || info->GetModelType() != MITYPE_WEAPON || info->GetTxdSlot() < 0)
+		return false;
+
+	int32 txd = info->GetTxdSlot();
+	return (CStreaming::HasModelLoaded(model) || CStreaming::ms_aInfoForModel[model].GetCdSize() != 0) &&
+		(CStreaming::HasTxdLoaded(txd) || CStreaming::ms_aInfoForModel[STREAM_OFFSET_TXD + txd].GetCdSize() != 0);
 }
 
 void
 CWeaponInfo::Initialise(void)
 {
 	debug("Initialising CWeaponInfo...\n");
-	for (int i = 0; i < WEAPONTYPE_TOTALWEAPONS; i++) {
+	for (int i = 0; i < WEAPONTYPE_NUM_VALID; i++) {
 		aWeaponInfo[i].m_eWeaponFire = WEAPON_FIRE_INSTANT_HIT;
 		aWeaponInfo[i].m_fRange = 0.0f;
 		aWeaponInfo[i].m_nFiringRate = 0;
@@ -140,11 +174,41 @@ CWeaponInfo::Initialise(void)
 void
 CWeaponInfo::LoadWeaponData(void)
 {
+	// Start with usable data even when the installation has a stock weapon.dat.
+	const eWeaponType extendedWeapons[] = {WEAPONTYPE_M249, WEAPONTYPE_M16A1};
+	for (eWeaponType weapon : extendedWeapons) {
+		const bool isM249 = weapon == WEAPONTYPE_M249;
+		CWeaponInfo &info = *GetWeaponInfo(weapon);
+		info = CWeaponInfo{};
+		info.m_eWeaponFire = WEAPON_FIRE_INSTANT_HIT;
+		info.m_fRange = isM249 ? 90.0f : 85.0f;
+		info.m_nFiringRate = isM249 ? 72 : 120;
+		info.m_nReload = isM249 ? 2400 : 1600;
+		info.m_nAmountofAmmunition = isM249 ? 150 : 20;
+		info.m_nDamage = isM249 ? 48 : 22;
+		info.m_fSpeed = info.m_fRadius = info.m_fLifespan = info.m_fSpread = -1.0f;
+		// Measured in the supplied models' grip-local coordinates, just ahead of the muzzle.
+		info.m_vecFireOffset = isM249 ? CVector(0.76f, -0.02f, 0.168f) : CVector(0.87f, -0.028f, 0.154f);
+		info.m_AnimToPlay = ASSOCGRP_RIFLE;
+		info.m_fAnimLoopStart = info.m_fAnim2LoopStart = 11.0f / 30.0f;
+		info.m_fAnimLoopEnd = info.m_fAnim2LoopEnd = (isM249 ? 13.4f : 15.0f) / 30.0f;
+		info.m_fAnimFrameFire = info.m_fAnim2FrameFire = (isM249 ? 12.0f : 12.5f) / 30.0f;
+		info.m_fAnimBreakout = 99.0f / 30.0f;
+		info.m_nModelId = isM249 ? MI_M249 : MI_M16A1;
+		info.m_nModel2Id = -1;
+		info.m_Flags = WEAPONFLAG_CANAIM | WEAPONFLAG_RELOAD | WEAPONFLAG_CROUCHFIRE;
+		info.m_nWeaponSlot = isM249 ? WEAPONSLOT_HEAVY : WEAPONSLOT_RIFLE;
+
+		CBaseModelInfo *model = CModelInfo::GetModelInfo(info.m_nModelId);
+		if (model && model->GetModelType() == MITYPE_WEAPON)
+			static_cast<CWeaponModelInfo *>(model)->SetWeaponInfo(weapon);
+	}
+
 	float spread, speed, lifeSpan, radius;
 	float range, fireOffsetX, fireOffsetY, fireOffsetZ;
 	float anim2LoopStart, anim2LoopEnd, delayBetweenAnim2AndFire, animBreakout;
 	float delayBetweenAnimAndFire, animLoopStart, animLoopEnd;
-	int flags, ammoAmount, damage, reload, weaponType;
+	int flags, ammoAmount, damage, reload;
 	int firingRate, modelId, modelId2, weaponSlot;
 	char line[256], weaponName[32], fireType[32];
 	char animToPlay[32];
@@ -184,9 +248,9 @@ CWeaponInfo::LoadWeaponData(void)
 		fireType[0] = '\0';
 		fireOffsetY = 0.0f;
 		fireOffsetZ = 0.0f;
-		sscanf(
+		int fieldsRead = sscanf(
 			&line[lp],
-			"%s %s %f %d %d %d %d %f %f %f %f %f %f %f %s %f %f %f %f %f %f %f %d %d %x %d",
+			"%31s %31s %f %d %d %d %d %f %f %f %f %f %f %f %31s %f %f %f %f %f %f %f %d %d %x %d",
 			weaponName,
 			fireType,
 			&range,
@@ -217,47 +281,58 @@ CWeaponInfo::LoadWeaponData(void)
 		if (strncmp(weaponName, "ENDWEAPONDATA", 13) == 0)
 			break;
 
-		weaponType = FindWeaponType(weaponName);
+		eWeaponType weaponType = FindWeaponType(weaponName);
+		if (fieldsRead != 26 || !IsValidWeaponType(weaponType))
+			continue;
+
+		CWeaponInfo &info = *GetWeaponInfo(weaponType);
+		// Extended registrations cannot steal vanilla model IDs or change inventory slots.
+		if (IsExtendedWeaponType(weaponType) &&
+			(modelId != info.m_nModelId || modelId2 != -1 || weaponSlot != int(info.m_nWeaponSlot)))
+			continue;
 
 		CVector vecFireOffset(fireOffsetX, fireOffsetY, fireOffsetZ);
 
-		aWeaponInfo[weaponType].m_eWeaponFire = FindWeaponFireType(fireType);
-		aWeaponInfo[weaponType].m_fRange = range;
-		aWeaponInfo[weaponType].m_nFiringRate = firingRate;
-		aWeaponInfo[weaponType].m_nReload = reload;
-		aWeaponInfo[weaponType].m_nAmountofAmmunition = ammoAmount;
-		aWeaponInfo[weaponType].m_nDamage = damage;
-		aWeaponInfo[weaponType].m_fSpeed = speed;
-		aWeaponInfo[weaponType].m_fRadius = radius;
-		aWeaponInfo[weaponType].m_fLifespan = lifeSpan;
-		aWeaponInfo[weaponType].m_fSpread = spread;
-		aWeaponInfo[weaponType].m_vecFireOffset = vecFireOffset;
-		aWeaponInfo[weaponType].m_fAnimLoopStart = animLoopStart / 30.0f;
-		aWeaponInfo[weaponType].m_fAnimLoopEnd = animLoopEnd / 30.0f;
-		aWeaponInfo[weaponType].m_fAnim2LoopStart = anim2LoopStart / 30.0f;
-		aWeaponInfo[weaponType].m_fAnim2LoopEnd = anim2LoopEnd / 30.0f;
-		aWeaponInfo[weaponType].m_fAnimFrameFire = delayBetweenAnimAndFire / 30.0f;
-		aWeaponInfo[weaponType].m_fAnim2FrameFire = delayBetweenAnim2AndFire / 30.0f;
-		aWeaponInfo[weaponType].m_fAnimBreakout = animBreakout / 30.0f;
-		aWeaponInfo[weaponType].m_nModelId = modelId;
-		aWeaponInfo[weaponType].m_nModel2Id = modelId2;
-		aWeaponInfo[weaponType].m_Flags = flags;
-		aWeaponInfo[weaponType].m_nWeaponSlot = weaponSlot;
+		info.m_eWeaponFire = FindWeaponFireType(fireType);
+		info.m_fRange = range;
+		info.m_nFiringRate = firingRate;
+		info.m_nReload = reload;
+		info.m_nAmountofAmmunition = ammoAmount;
+		info.m_nDamage = damage;
+		info.m_fSpeed = speed;
+		info.m_fRadius = radius;
+		info.m_fLifespan = lifeSpan;
+		info.m_fSpread = spread;
+		info.m_vecFireOffset = vecFireOffset;
+		info.m_fAnimLoopStart = animLoopStart / 30.0f;
+		info.m_fAnimLoopEnd = animLoopEnd / 30.0f;
+		info.m_fAnim2LoopStart = anim2LoopStart / 30.0f;
+		info.m_fAnim2LoopEnd = anim2LoopEnd / 30.0f;
+		info.m_fAnimFrameFire = delayBetweenAnimAndFire / 30.0f;
+		info.m_fAnim2FrameFire = delayBetweenAnim2AndFire / 30.0f;
+		info.m_fAnimBreakout = animBreakout / 30.0f;
+		info.m_nModelId = modelId;
+		info.m_nModel2Id = modelId2;
+		info.m_Flags = flags;
+		info.m_nWeaponSlot = weaponSlot;
 
 		if (animLoopEnd < 98.0f && weaponType != WEAPONTYPE_FLAMETHROWER && !CWeapon::IsShotgun(weaponType))
-			aWeaponInfo[weaponType].m_nFiringRate = ((aWeaponInfo[weaponType].m_fAnimLoopEnd - aWeaponInfo[weaponType].m_fAnimLoopStart) * 900.0f);
+			info.m_nFiringRate = ((info.m_fAnimLoopEnd - info.m_fAnimLoopStart) * 900.0f);
 
 		if (weaponType == WEAPONTYPE_DETONATOR || weaponType == WEAPONTYPE_HELICANNON)
 			modelId = -1;
 		else if (weaponType == WEAPONTYPE_DETONATOR_GRENADE)
 			modelId = MI_BOMB;
 
-		if (modelId != -1)
-			((CWeaponModelInfo*)CModelInfo::GetModelInfo(modelId))->SetWeaponInfo(weaponType);
+		if (modelId >= 0 && modelId < MODELINFOSIZE) {
+			CBaseModelInfo *model = CModelInfo::GetModelInfo(modelId);
+			if (model && model->GetModelType() == MITYPE_WEAPON)
+				static_cast<CWeaponModelInfo *>(model)->SetWeaponInfo(weaponType);
+		}
 
 		for (int i = 0; i < NUM_ANIM_ASSOC_GROUPS; i++) {
 			if (!strcmp(animToPlay, CAnimManager::GetAnimGroupName((AssocGroupId)i))) {
-				aWeaponInfo[weaponType].m_AnimToPlay = (AssocGroupId)i;
+				info.m_AnimToPlay = (AssocGroupId)i;
 				break;
 			}
 		}
@@ -308,14 +383,14 @@ CWeaponInfo::LoadWeaponData(void)
 }
 
 eWeaponType
-CWeaponInfo::FindWeaponType(char *name)
+CWeaponInfo::FindWeaponType(const char *name)
 {
-	for (int i = 0; i < WEAPONTYPE_TOTALWEAPONS; i++) {
+	for (int i = 0; i < WEAPONTYPE_NUM_VALID; i++) {
 		if (strcmp(ms_aWeaponNames[i], name) == 0) {
-			return static_cast<eWeaponType>(i);
+			return IndexToWeaponType(i);
 		}
 	}
-	return WEAPONTYPE_UNARMED;
+	return WEAPONTYPE_UNIDENTIFIED;
 }
 
 eWeaponFire

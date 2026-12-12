@@ -221,6 +221,7 @@ public:
 	
 	bool  GetIsActionAButtonCombo             (e_ControllerAction action);
 	wchar *GetButtonComboText                 (e_ControllerAction action);
+	static bool IsKeyboardKeyAllowedForAction(e_ControllerAction action, int32 key);
 	void  SetControllerKeyAssociatedWithAction(e_ControllerAction action, int32 key, eControllerType type);
 	int32 GetMouseButtonAssociatedWithAction  (e_ControllerAction action);
 	void  SetMouseButtonAssociatedWithAction  (e_ControllerAction action, int32 button);

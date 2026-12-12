@@ -889,7 +889,9 @@ int8 CRunningScript::ProcessCommands400To499(int32 command)
 		CollectParameters(&m_nIp, 3);
 		CPlayerPed* pPed = CWorld::Players[ScriptParams[0]].m_pPed;
 		script_assert(pPed);
-		pPed->m_nSelectedWepSlot = pPed->GiveWeapon((eWeaponType)ScriptParams[1], ScriptParams[2]);
+		int32 slot = pPed->GiveWeapon((eWeaponType)ScriptParams[1], ScriptParams[2]);
+		if (slot >= 0)
+			pPed->m_nSelectedWepSlot = slot;
 		return 0;
 	}
 	case COMMAND_GIVE_WEAPON_TO_CHAR:
@@ -897,7 +899,10 @@ int8 CRunningScript::ProcessCommands400To499(int32 command)
 		CollectParameters(&m_nIp, 3);
 		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 		script_assert(pPed);
-		pPed->SetCurrentWeapon(pPed->GiveWeapon((eWeaponType)ScriptParams[1], ScriptParams[2]));
+		int32 slot = pPed->GiveWeapon((eWeaponType)ScriptParams[1], ScriptParams[2]);
+		if (slot < 0)
+			return 0;
+		pPed->SetCurrentWeapon(slot);
 		if (pPed->bInVehicle && pPed->m_pMyVehicle)
 			pPed->RemoveWeaponModel(CWeaponInfo::GetWeaponInfo(pPed->m_weapons[pPed->m_currentWeapon].m_eWeaponType)->m_nModelId);
 		return 0;

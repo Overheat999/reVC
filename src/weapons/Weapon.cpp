@@ -128,6 +128,7 @@ CWeapon::UpdateWeapons(void)
 void
 CWeapon::Initialise(eWeaponType type, int32 ammo)
 {
+	m_bReloadAnimStarted = false;
 	m_eWeaponType = type;
 	m_eWeaponState = WEAPONSTATE_READY;
 	m_nAmmoTotal = Min(ammo, 99999);
@@ -234,6 +235,8 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
 			case WEAPONTYPE_MP5:
 			case WEAPONTYPE_M4:
 			case WEAPONTYPE_RUGER:
+			case WEAPONTYPE_M249:
+			case WEAPONTYPE_M16A1:
 			case WEAPONTYPE_M60:
 			case WEAPONTYPE_MINIGUN:
 			case WEAPONTYPE_HELICANNON:
@@ -340,7 +343,8 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
 						isPlayer = true;
 				}
 				
-				DMAudio.PlayOneShot(shooterPed->m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
+				DMAudio.PlayOneShot(shooterPed->m_audioEntityId, SOUND_WEAPON_SHOT_FIRED,
+					IsExtendedWeaponType(m_eWeaponType) ? float(m_eWeaponType) : 0.0f);
 				
 				if ( isPlayer )
 				{
@@ -366,6 +370,8 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
 				case WEAPONTYPE_MP5:
 				case WEAPONTYPE_M4:
 				case WEAPONTYPE_RUGER:
+				case WEAPONTYPE_M249:
+				case WEAPONTYPE_M16A1:
 				case WEAPONTYPE_SNIPERRIFLE:
 				case WEAPONTYPE_LASERSCOPE:
 				case WEAPONTYPE_M60:
@@ -406,6 +412,7 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
 				}
 
 				m_eWeaponState = WEAPONSTATE_RELOADING;
+				m_bReloadAnimStarted = false;
 				m_nTimer = CTimer::GetTimeInMilliseconds() + GetInfo()->m_nReload;
 
 				if (shooter == FindPlayerPed())
@@ -474,6 +481,7 @@ CWeapon::FireFromCar(CVehicle *shooter, bool left, bool right)
 				return true;
 
 			m_eWeaponState = WEAPONSTATE_RELOADING;
+			m_bReloadAnimStarted = false;
 			m_nTimer = CTimer::GetTimeInMilliseconds() + GetInfo()->m_nReload;
 
 			return true;
@@ -878,6 +886,9 @@ EmitTpsMuzzleFlash(const CVector &muzzle, const CVector &barrelDirection, float 
 static CVector
 GetTpsHandBarrelDirection(CPlayerPed *player)
 {
+	RwMatrix model;
+	if (player->m_pedIK.GetSupportMatrix(model))
+		return CVector(model.right);
 	CVector hand(0.0f, 0.0f, 0.0f);
 	CVector forward(1.0f, 0.0f, 0.0f);
 	player->TransformToNode(hand, PED_HANDR);
@@ -980,6 +991,18 @@ TestTpsTaskHeliDamage(CVector *source, CVector *target, CVector *point, int32 da
 	return hit;
 }
 #endif
+
+static int32
+GetTaskHeliBulletDamage(eWeaponType weapon, bool firstPerson = false)
+{
+	if (weapon == WEAPONTYPE_M249)
+		return 10;
+	if (weapon == WEAPONTYPE_M16A1)
+		return 6;
+	if (weapon == WEAPONTYPE_M60 || weapon == (firstPerson ? WEAPONTYPE_HELICANNON : WEAPONTYPE_MINIGUN))
+		return 20;
+	return firstPerson ? 4 : 6;
+}
 
 bool
 CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
@@ -1113,7 +1136,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				heli = nil;
 		}
 		if(heli) {
-			const int32 damage = (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_MINIGUN) ? 20 : 6;
+			const int32 damage = GetTaskHeliBulletDamage(m_eWeaponType);
 			ApplyTpsTaskHeliDamage(heli, damage, shooter, heliPoint);
 			for(int i = 0; i < 16; ++i)
 				CParticle::AddParticle(PARTICLE_SPARK, heliPoint, CVector(0.0f, 0.0f, 0.0f));
@@ -1176,9 +1199,9 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 		CVector bulletPos;
 		if (
 #ifdef MODERN_TPS_COMBAT
-			TestTpsTaskHeliDamage(&source, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_MINIGUN ? 20 : 6), shooter)
+			TestTpsTaskHeliDamage(&source, &target, &bulletPos, GetTaskHeliBulletDamage(m_eWeaponType), shooter)
 #else
-			CHeli::TestBulletCollision(&source, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_MINIGUN ? 20 : 6))
+			CHeli::TestBulletCollision(&source, &target, &bulletPos, GetTaskHeliBulletDamage(m_eWeaponType))
 #endif
 		 )
 		{
@@ -1579,6 +1602,8 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 	{
 		case WEAPONTYPE_M4:
 		case WEAPONTYPE_RUGER:
+		case WEAPONTYPE_M249:
+		case WEAPONTYPE_M16A1:
 		case WEAPONTYPE_M60:
 		case WEAPONTYPE_MINIGUN:
 		case WEAPONTYPE_HELICANNON:
@@ -2992,9 +3017,9 @@ CWeapon::FireM16_1stPerson(CEntity *shooter)
 
 	if (
 #ifdef MODERN_TPS_COMBAT
-			TestTpsTaskHeliDamage(&source, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 4), shooter)
+			TestTpsTaskHeliDamage(&source, &target, &bulletPos, GetTaskHeliBulletDamage(m_eWeaponType, true), shooter)
 #else
-			CHeli::TestBulletCollision(&source, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_M60 || m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 4))
+			CHeli::TestBulletCollision(&source, &target, &bulletPos, GetTaskHeliBulletDamage(m_eWeaponType, true))
 #endif
 		 )
 	{
@@ -3011,6 +3036,12 @@ CWeapon::FireM16_1stPerson(CEntity *shooter)
 				break;
 			case WEAPONTYPE_RUGER:
 				mult = 0.00015f;
+				break;
+			case WEAPONTYPE_M249:
+				mult = 0.00025f;
+				break;
+			case WEAPONTYPE_M16A1:
+				mult = 0.00018f;
 				break;
 			case WEAPONTYPE_HELICANNON:
 			case WEAPONTYPE_M60:
@@ -3507,7 +3538,7 @@ CWeapon::Update(int32 audioEntity, CPed *pedToAdjustSound)
 		{
 			if ( IsShotgun(m_eWeaponType) && AEHANDLE_IS_OK(audioEntity) )
 			{
-				uint32 timePassed = m_nTimer - CWeaponInfo::ms_aReloadSampleTime[m_eWeaponType];
+				uint32 timePassed = m_nTimer - CWeaponInfo::GetReloadSampleTime(m_eWeaponType);
 				if ( CTimer::GetPreviousTimeInMilliseconds() < timePassed && CTimer::GetTimeInMilliseconds() >= timePassed )
 					DMAudio.PlayOneShot(audioEntity, SOUND_WEAPON_RELOAD, 0.0f);
 			}
@@ -3526,7 +3557,7 @@ CWeapon::Update(int32 audioEntity, CPed *pedToAdjustSound)
 
 		case WEAPONSTATE_RELOADING:
 		{
-			if  ( AEHANDLE_IS_OK(audioEntity) && m_eWeaponType < WEAPONTYPE_TOTALWEAPONS)
+			if  ( AEHANDLE_IS_OK(audioEntity) && IsValidWeaponType(m_eWeaponType))
 			{
 				CAnimBlendAssociation *reloadAssoc = nil;
 				if (pedToAdjustSound) {
@@ -3565,7 +3596,7 @@ CWeapon::Update(int32 audioEntity, CPed *pedToAdjustSound)
 						m_nTimer = CTimer::GetTimeInMilliseconds();
 					}
 				} else {
-					uint32 timePassed = m_nTimer - CWeaponInfo::ms_aReloadSampleTime[m_eWeaponType];
+					uint32 timePassed = m_nTimer - CWeaponInfo::GetReloadSampleTime(m_eWeaponType);
 					if (CTimer::GetPreviousTimeInMilliseconds() < timePassed && CTimer::GetTimeInMilliseconds() >= timePassed)
 						DMAudio.PlayOneShot(audioEntity, SOUND_WEAPON_RELOAD, m_eWeaponType);
 				}
@@ -3702,7 +3733,8 @@ CWeapon::IsType2Handed(void)
 {
 	return m_eWeaponType == WEAPONTYPE_FLAMETHROWER || m_eWeaponType == WEAPONTYPE_HELICANNON || m_eWeaponType == WEAPONTYPE_M60 ||
 		m_eWeaponType == WEAPONTYPE_M4 || IsShotgun(m_eWeaponType) ||
-		m_eWeaponType == WEAPONTYPE_RUGER || m_eWeaponType == WEAPONTYPE_SNIPERRIFLE || m_eWeaponType == WEAPONTYPE_LASERSCOPE;
+		m_eWeaponType == WEAPONTYPE_RUGER || IsExtendedWeaponType(m_eWeaponType) ||
+		m_eWeaponType == WEAPONTYPE_SNIPERRIFLE || m_eWeaponType == WEAPONTYPE_LASERSCOPE;
 }
 
 void
@@ -3939,6 +3971,7 @@ CWeapon::Save(uint8*& buf)
 void
 CWeapon::Load(uint8*& buf)
 {
+	m_bReloadAnimStarted = false;
 	CopyFromBuf(buf, m_eWeaponType);
 	CopyFromBuf(buf, m_eWeaponState);
 	CopyFromBuf(buf, m_nAmmoInClip);

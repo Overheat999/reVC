@@ -1,4 +1,7 @@
 #include "common.h"
+#ifdef MODERN_TPS_COMBAT
+#include "PedIK.h"
+#endif
 #include "TpsCombat.h"
 #include "platform.h"
 
@@ -330,6 +333,9 @@ bool CGame::InitialiseOnceAfterRW(void)
 {
 	TheText.Load();
 	CTimer::Initialise();
+#ifdef MODERN_TPS_COMBAT
+	CPedIK::LoadWeaponSupport();
+#endif
 	CTempColModels::Initialise();
 	mod_HandlingManager.Initialise();
 	CSurfaceTable::Initialise("DATA\\SURFACE.DAT");
@@ -1034,7 +1040,7 @@ void CGame::Process(void)
 #endif
 	}
 #ifdef MODERN_TPS_COMBAT
-	else {
+	else if (!CTimer::GetIsWeaponPosePreviewPaused()) {
 		UpdateTpsPlayer(FindPlayerPed(), false);
 		ClearTpsHitMarkers();
 	}

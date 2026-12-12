@@ -194,6 +194,14 @@ public:
 	
 	void ReleaseDigitalHandle  (void);
 	void ReacquireDigitalHandle(void);
+
+#ifdef AUDIO_OAL
+	bool8 PlayCustomWeaponShotAudio(int32 weaponType, float camRelX, float camRelY, float camRelZ, bool playerShot);
+	void StopCustomWeaponAudio(bool8 releaseResources = FALSE);
+#else
+	inline bool8 PlayCustomWeaponShotAudio(int32, float, float, float, bool) { return FALSE; }
+	inline void StopCustomWeaponAudio(bool8 = FALSE) {}
+#endif
 	
 	bool8 Initialise(void);
 	void  Terminate (void);

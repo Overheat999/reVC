@@ -264,6 +264,12 @@ CPlayerPed::ReApplyMoveAnims(void)
 		if (curMoveAssoc) {
 			if (CGeneral::faststrcmp(CAnimManager::GetAnimAssociation(m_animGroup, moveAnims[i])->hierarchy->name, curMoveAssoc->hierarchy->name)) {
 				CAnimBlendAssociation *newMoveAssoc = CAnimManager::AddAnimation(GetClump(), m_animGroup, moveAnims[i]);
+#ifdef MODERN_TPS_COMBAT
+				if (IsInTpsCombatStrafe(this) && curMoveAssoc->IsRunning() &&
+					(curMoveAssoc->IsMovement() || moveAnims[i] == ANIM_STD_STARTWALK) &&
+					curMoveAssoc->hierarchy->totalLength > 0.0f && newMoveAssoc->hierarchy->totalLength > 0.0f)
+					newMoveAssoc->SyncAnimation(curMoveAssoc);
+#endif
 				newMoveAssoc->blendDelta = curMoveAssoc->blendDelta;
 				newMoveAssoc->blendAmount = curMoveAssoc->blendAmount;
 				curMoveAssoc->blendDelta = -1000.0f;
@@ -606,7 +612,10 @@ CPlayerPed::DoWeaponSmoothSpray(void)
 				return PI / 112.f;
 			case WEAPONTYPE_M4:
 			case WEAPONTYPE_RUGER:
+			case WEAPONTYPE_M16A1:
 				return PI / 112.f;
+			case WEAPONTYPE_M249:
+				return PI / 140.f;
 			case WEAPONTYPE_FLAMETHROWER:
 				return PI / 80.f;
 			case WEAPONTYPE_M60:
@@ -894,11 +903,20 @@ CPlayerPed::PlayerControl1stPersonRunAround(CPad *padUsed)
 		padMoveInGameUnit = (bIsDucking || IsTpsHeavyFireStance(this)) ? 0.0f
 			: Min(padMoveInGameUnit, GetTpsWeaponTuning(GetWeapon()->m_eWeaponType)->moveCap);
 #endif
+#ifdef MODERN_TPS_COMBAT
+	if (tpsStrafe) {
+		const float camHeading = TheCamera.Cams[TheCamera.ActiveCam].Front.Heading();
+		m_fRotationDest = camHeading;
+		// Pick the stock gait before creating the walk/start associations.
+		m_fWalkAngle = 0.0f;
+		if (padMoveInGameUnit > 0.0f)
+			WorkOutHeadingForMovingFirstPerson(camHeading);
+		ProcessAnimGroups();
+	}
+#endif
 	if (padMoveInGameUnit > 0.0f) {
 #ifdef MODERN_TPS_COMBAT
-		if(tpsStrafe)
-			m_fRotationDest = TheCamera.Cams[TheCamera.ActiveCam].Front.Heading();
-		else
+		if (!tpsStrafe)
 #endif
 			m_fRotationDest = CGeneral::LimitRadianAngle(TheCamera.Orientation);
 		m_fMoveSpeed = Min(padMoveInGameUnit, 0.07f * CTimer::GetTimeStep() + m_fMoveSpeed);
@@ -1298,9 +1316,9 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 		if (weapon == WEAPONTYPE_ROCKETLAUNCHER || weapon == WEAPONTYPE_SNIPERRIFLE ||
 			weapon == WEAPONTYPE_LASERSCOPE ||
 #ifdef MODERN_TPS_COMBAT
-			(!tps && (weapon == WEAPONTYPE_M4 || weapon == WEAPONTYPE_RUGER || weapon == WEAPONTYPE_M60)) ||
+			(!tps && (weapon == WEAPONTYPE_M4 || weapon == WEAPONTYPE_RUGER || weapon == WEAPONTYPE_M60 || IsExtendedWeaponType(weapon))) ||
 #else
-			weapon == WEAPONTYPE_M4 || weapon == WEAPONTYPE_RUGER || weapon == WEAPONTYPE_M60 ||
+			weapon == WEAPONTYPE_M4 || weapon == WEAPONTYPE_RUGER || weapon == WEAPONTYPE_M60 || IsExtendedWeaponType(weapon) ||
 #endif
 			weapon == WEAPONTYPE_CAMERA) {
 

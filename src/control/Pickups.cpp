@@ -11,6 +11,7 @@
 #include "Entity.h"
 #include "Explosion.h"
 #include "Font.h"
+#include "Game.h"
 #include "Garages.h"
 #include "General.h"
 #include "ModelIndices.h"
@@ -23,9 +24,7 @@
 #include "Fire.h"
 #include "PointLights.h"
 #include "Pools.h"
-#if defined(FIX_BUGS) || defined(AIRPORT_SAFEHOUSE)
 #include "Replay.h"
-#endif
 #include "SaveBuf.h"
 #include "Script.h"
 #include "Shadows.h"
@@ -61,6 +60,54 @@ int16 CPickups::CollectedPickUpIndex;
 
 int32 CPickups::PlayerOnWeaponPickup;
 int32 CollectPickupBuffer;
+
+// PHIL2 creates these model/position pairs only after the mission succeeds.
+static const struct {
+	int16 model;
+	CVector pos;
+} PhilOriginalStock[] = {
+	{ MI_M60, CVector(-1105.9f, 335.3f, 11.1f) },
+	{ MI_ROCKETLAUNCHER, CVector(-1105.9f, 330.3f, 11.1f) },
+	{ MI_MINIGUN, CVector(-1105.9f, 325.3f, 11.1f) },
+	{ MI_BOMB, CVector(-1105.9f, 320.3f, 11.1f) }
+};
+
+static int32
+FindPhilOriginalStockIndex(const CPickup &pickup)
+{
+	for (int32 i = 0; i < ARRAY_SIZE(PhilOriginalStock); ++i) {
+		const auto &item = PhilOriginalStock[i];
+		if (pickup.m_eModelIndex == item.model && (pickup.m_vecPos - item.pos).MagnitudeSqr() < SQR(0.75f))
+			return i;
+	}
+	return -1;
+}
+
+static const CVector PhilM249Spots[] = {
+	// The stock PHIL2 gun row has a five-metre pitch, leaving a 2.5 m gap on either side.
+	CVector(-1105.9f, 327.8f, 11.1f),
+	CVector(-1105.9f, 332.8f, 11.1f),
+	CVector(-1105.9f, 322.8f, 11.1f)
+};
+
+static bool
+IsPhilM249ShopPickup(const CPickup &pickup)
+{
+	if (pickup.m_eType != PICKUP_IN_SHOP || pickup.m_eModelIndex != MI_M249)
+		return false;
+	for (const CVector &spot : PhilM249Spots) {
+		if ((pickup.m_vecPos - spot).MagnitudeSqr() < SQR(0.5f))
+			return true;
+	}
+	return false;
+}
+
+static bool
+IsPhilShopPickup(const CPickup &pickup)
+{
+	return pickup.m_eType == PICKUP_IN_SHOP &&
+		(IsPhilM249ShopPickup(pickup) || FindPhilOriginalStockIndex(pickup) >= 0);
+}
 
 // unused
 bool CPickups::bPickUpcamActivated;
@@ -665,11 +712,37 @@ uint16 CostOfWeapon[WEAPONTYPE_TOTALWEAPONS + 3] = { 0,     10,    10,   10,   1
 													1000,  500,   8000, 250,  400,  1200,  1250, 1250,  800, 800, 650, 1200, 5000, 400,
 													10000, 10000, 8000, 8000, 8000, 10000, 1000, 11000, 500, 20,  10,  0 };
 
-struct
+static uint16
+GetWeaponShopAmmo(eWeaponType weapon)
+{
+	if (weapon == WEAPONTYPE_M249) return 300;
+	if (weapon == WEAPONTYPE_M16A1) return 90;
+	return uint32(weapon) < ARRAY_SIZE(AmmoForWeapon) ? AmmoForWeapon[weapon] : 0;
+}
+
+static uint16
+GetWeaponStreetAmmo(eWeaponType weapon)
+{
+	if (weapon == WEAPONTYPE_M249) return 150;
+	if (weapon == WEAPONTYPE_M16A1) return 45;
+	return uint32(weapon) < ARRAY_SIZE(AmmoForWeapon_OnStreet) ? AmmoForWeapon_OnStreet[weapon] : 0;
+}
+
+static uint16
+GetWeaponShopCost(eWeaponType weapon)
+{
+	if (weapon == WEAPONTYPE_M249) return 7500;
+	if (weapon == WEAPONTYPE_M16A1) return 2000;
+	return uint32(weapon) < ARRAY_SIZE(CostOfWeapon) ? CostOfWeapon[weapon] : 0;
+}
+
+struct PickupColor
 {
 	uint8 r,g,b;
 	float unk;
-} aPickupColors[] = {
+};
+
+static const PickupColor aPickupColors[] = {
 	{ 128, 128, 128, 1.0f },
 	{ 128, 128, 128, 1.0f },
 	{ 97, 194, 247, 1.0f },
@@ -717,6 +790,14 @@ struct
 };
 
 
+static const PickupColor &
+GetPickupColor(int16 colorId)
+{
+	if (colorId == WEAPONTYPE_M249) colorId = WEAPONTYPE_M60;
+	if (colorId == WEAPONTYPE_M16A1) colorId = WEAPONTYPE_M4;
+	return aPickupColors[uint32(colorId) < ARRAY_SIZE(aPickupColors) ? colorId : 0];
+}
+
 void
 ModifyStringLabelForControlSetting(char *str)
 {
@@ -754,7 +835,7 @@ CPickup::ExtractAmmoFromPickup(CPlayerPed *player)
 	uint32 ammo = m_nQuantity;
 	if (ammo == 0) {
 		if (!m_bWasAmmoCollected)
-			ammo = AmmoForWeapon_OnStreet[weaponType];
+			ammo = GetWeaponStreetAmmo(weaponType);
 		else
 			goto removeAmmo;
 	}
@@ -846,7 +927,7 @@ CPickup::GiveUsAPickUpObject(CObject **ppObject, CObject **ppExtraObject, int32 
 		if (m_eModelIndex == MI_PICKUP_HEALTH || m_eModelIndex == MI_PICKUP_ADRENALINE)
 			object->m_nCostValue = 0;
 		else
-			object->m_nCostValue = CostOfWeapon[CPickups::WeaponForModel(m_eModelIndex)];
+			object->m_nCostValue = GetWeaponShopCost(CPickups::WeaponForModel(m_eModelIndex));
 		break;
 	case PICKUP_ON_STREET:
 	case PICKUP_ONCE:
@@ -893,6 +974,15 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 	bool result = false;
 	float waterLevel;
 
+	if (IsExtendedWeaponModel(m_eModelIndex) && !CStreaming::HasModelLoaded(m_eModelIndex)) {
+		if ((m_eType == PICKUP_ONCE_TIMEOUT || m_eType == PICKUP_ONCE_TIMEOUT_SLOW) &&
+			CTimer::GetTimeInMilliseconds() > m_nTimer)
+			Remove();
+		else if (player && Distance2D(player->GetPosition(), m_vecPos) < 15.0f)
+			CStreaming::RequestModel(m_eModelIndex, 0);
+		return false;
+	}
+
 	if (m_pObject) {
 		m_pObject->GetMatrix().GetPosition() = m_vecPos;
 		if (m_pExtraObject)
@@ -911,6 +1001,18 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 	}
 
 	if (m_bRemoved) {
+		if (IsPhilShopPickup(*this)) {
+			// Reuse the saved shop slot, so neither reloading nor repeated visits can duplicate it.
+			if (player && int32(CTimer::GetTimeInMilliseconds() - m_nTimer) >= 0 &&
+				Distance2D(player->GetPosition(), m_vecPos) > 3.0f) {
+				GiveUsAPickUpObject(&m_pObject, &m_pExtraObject, -1, -1);
+				if (m_pObject) {
+					CWorld::Add(m_pObject);
+					m_bRemoved = false;
+				}
+			}
+			return false;
+		}
 		if (CTimer::GetTimeInMilliseconds() > m_nTimer) {
 			// respawn pickup if we're far enough
 			float dist = (FindPlayerCoors().x - m_vecPos.x) * (FindPlayerCoors().x - m_vecPos.x) + (FindPlayerCoors().y - m_vecPos.y) * (FindPlayerCoors().y - m_vecPos.y);
@@ -964,15 +1066,17 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 
 		if (isPickupTouched) {
 			eWeaponType weaponType = CPickups::WeaponForModel(m_pObject->GetModelIndex());
-			if (weaponType < WEAPONTYPE_TOTALWEAPONS && CDarkel::FrenzyOnGoing()) {
+			if (IsValidWeaponType(weaponType) && CDarkel::FrenzyOnGoing()) {
 				isPickupTouched = false;
 				m_bWasControlMessageShown = false;
-			} else if (weaponType < WEAPONTYPE_TOTALWEAPONS && weaponType != WEAPONTYPE_UNARMED) {
+			} else if (IsValidWeaponType(weaponType) && weaponType != WEAPONTYPE_UNARMED) {
 				uint32 slot = CWeaponInfo::GetWeaponInfo(weaponType)->m_nWeaponSlot;
 				eWeaponType plrWeaponSlot = FindPlayerPed()->GetWeapon(slot).m_eWeaponType;
 				if (plrWeaponSlot != weaponType) {
 					if (CStreaming::ms_aInfoForModel[m_pObject->GetModelIndex()].m_loadState == STREAMSTATE_LOADED) {
-						if (plrWeaponSlot == WEAPONTYPE_UNARMED || (FindPlayerPed()->GetWeapon(slot).m_nAmmoTotal == 0 && !CWeaponInfo::IsWeaponSlotAmmoMergeable(slot))) {
+						if (plrWeaponSlot == WEAPONTYPE_UNARMED ||
+						(!IsPhilM249ShopPickup(*this) && FindPlayerPed()->GetWeapon(slot).m_nAmmoTotal == 0 &&
+							!CWeaponInfo::IsWeaponSlotAmmoMergeable(slot))) {
 							if (CTimer::GetTimeInMilliseconds() - FindPlayerPed()->m_nPadDownPressedInMilliseconds < 1500) {
 								CPickups::PlayerOnWeaponPickup = 6;
 								isPickupTouched = false;
@@ -1024,14 +1128,38 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 			switch (m_eType)
 			{
 			case PICKUP_IN_SHOP:
-				if (CWorld::Players[playerId].m_nMoney < CostOfWeapon[weaponType])
+				if (IsPhilShopPickup(*this)) {
+					const uint16 cost = GetWeaponShopCost(weaponType);
+					if (CWorld::Players[playerId].m_nMoney < cost) {
+						CGarages::TriggerMessage("PU_MONY", -1, 6000, -1);
+						break;
+					}
+					if (!player->DoesPlayerWantNewWeapon(weaponType, false))
+						break;
+					const int32 slot = player->GiveWeapon(weaponType, GetWeaponShopAmmo(weaponType));
+					if (slot < 0)
+						break;
+
+					CWorld::Players[playerId].m_nMoney -= cost;
+					player->m_nSelectedWepSlot = slot;
+					const int32 soundParam = m_eModelIndex == MI_M249 ? 0 : m_eModelIndex - MI_GRENADE;
+					DMAudio.PlayFrontEndSound(SOUND_PICKUP_WEAPON_BOUGHT, soundParam);
+					CollectPickupBuffer = 0;
+					GetRidOfObjects();
+					m_bRemoved = true;
+					m_bWasControlMessageShown = false;
+					m_nTimer = CTimer::GetTimeInMilliseconds() + 1500u;
+					result = true;
+					break;
+				}
+				if (CWorld::Players[playerId].m_nMoney < GetWeaponShopCost(weaponType))
 					CGarages::TriggerMessage("PU_MONY", -1, 6000, -1);
 				else {
-					CWorld::Players[playerId].m_nMoney -= CostOfWeapon[weaponType];
+					CWorld::Players[playerId].m_nMoney -= GetWeaponShopCost(weaponType);
 					if (!CPickups::GivePlayerGoodiesWithPickUpMI(m_pObject->GetModelIndex(), playerId)) {
 						if (!player->DoesPlayerWantNewWeapon(weaponType, false))
 							break; 
-						player->GiveWeapon(weaponType, AmmoForWeapon[weaponType]);
+						player->GiveWeapon(weaponType, GetWeaponShopAmmo(weaponType));
 						player->m_nSelectedWepSlot = player->GetWeaponSlot(weaponType);
 						DMAudio.PlayFrontEndSound(SOUND_PICKUP_WEAPON_BOUGHT, m_pObject->GetModelIndex() - MI_GRENADE);
 					}
@@ -1045,7 +1173,7 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 					if (!player->DoesPlayerWantNewWeapon(weaponType, false))
 						break;
 					if (weaponType != WEAPONTYPE_UNARMED) {
-						player->GiveWeapon(weaponType, m_nQuantity != 0 ? m_nQuantity : (m_bWasAmmoCollected ? 0 : AmmoForWeapon_OnStreet[weaponType]), true);
+						player->GiveWeapon(weaponType, m_nQuantity != 0 ? m_nQuantity : (m_bWasAmmoCollected ? 0 : GetWeaponStreetAmmo(weaponType)), true);
 
 						if (player->m_nSelectedWepSlot == player->GetWeaponSlot(WEAPONTYPE_UNARMED)) 
 							player->m_nSelectedWepSlot = player->GetWeaponSlot(weaponType);
@@ -1102,7 +1230,7 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 					}
 
 					if (weaponType != WEAPONTYPE_UNARMED) {
-						player->GiveWeapon(weaponType, m_nQuantity != 0 ? m_nQuantity : (m_bWasAmmoCollected ? 0 : AmmoForWeapon[weaponType]), true);
+						player->GiveWeapon(weaponType, m_nQuantity != 0 ? m_nQuantity : (m_bWasAmmoCollected ? 0 : GetWeaponShopAmmo(weaponType)), true);
 						if (player->m_nSelectedWepSlot == player->GetWeaponSlot(WEAPONTYPE_UNARMED))
 							player->m_nSelectedWepSlot = player->GetWeaponSlot(weaponType);
 					}
@@ -1505,6 +1633,9 @@ CPickups::RemovePickUp(int32 pickupIndex)
 int32
 CPickups::GenerateNewOne(CVector pos, uint32 modelIndex, uint8 type, uint32 quantity, uint32 rate, bool highPriority, char* pText)
 {
+	if (IsExtendedWeaponModel(modelIndex) && !CWeaponInfo::IsExtendedModelAvailable(modelIndex))
+		return -1;
+
 	bool bFreeFound = false;
 	int32 slot = 0;
 
@@ -1618,6 +1749,69 @@ CPickups::AddToCollectedPickupsArray(int32 index)
 		CollectedPickUpIndex = 0;
 }
 
+static void
+EnsurePhilShopStock()
+{
+	CPlayerPed *player = FindPlayerPed();
+	if (!player || CGame::IsInInterior() || CReplay::IsPlayingBack() ||
+		Distance2D(player->GetPosition(), PhilM249Spots[0]) > 35.0f)
+		return;
+
+	uint32 seenOriginals = 0;
+	uint32 existingOriginals = 0;
+	bool hasM249 = false;
+	bool occupied[ARRAY_SIZE(PhilM249Spots)] = {};
+	int32 freeSlots = 0;
+	for (int32 i = 0; i < NUMPICKUPS; ++i) {
+		const CPickup &pickup = CPickups::aPickUps[i];
+		const bool isShop = pickup.m_eType == PICKUP_IN_SHOP || pickup.m_eType == PICKUP_IN_SHOP_OUT_OF_STOCK;
+		const bool isRetired = pickup.m_eType == PICKUP_NONE && pickup.m_bRemoved;
+		if (isShop || isRetired) {
+			const int32 item = FindPhilOriginalStockIndex(pickup);
+			if (item >= 0) {
+				seenOriginals |= 1u << item;
+				if (isShop)
+					existingOriginals |= 1u << item;
+			}
+		}
+		if (pickup.m_eType == PICKUP_NONE) {
+			freeSlots += i < NUMGENERALPICKUPS;
+			continue;
+		}
+		hasM249 |= IsPhilM249ShopPickup(pickup);
+		for (int32 j = 0; j < ARRAY_SIZE(PhilM249Spots); ++j) {
+			if (Abs(pickup.m_vecPos.z - PhilM249Spots[j].z) < 1.6f &&
+				Distance2D(pickup.m_vecPos, PhilM249Spots[j]) < 1.65f)
+				occupied[j] = true;
+		}
+	}
+
+	// Old purchases retired their pickup slots. Recover them only if the saved
+	// M249 or distinct PHIL2 records establish that the shop already opened.
+	if (!hasM249 && (seenOriginals & (seenOriginals - 1)) == 0)
+		return;
+
+	for (int32 i = 0; i < ARRAY_SIZE(PhilOriginalStock) && freeSlots > 0; ++i) {
+		const auto &item = PhilOriginalStock[i];
+		if (!(existingOriginals & (1u << i)) && Distance2D(player->GetPosition(), item.pos) > 3.0f) {
+			if (CPickups::GenerateNewOne(item.pos, item.model, PICKUP_IN_SHOP, 0) != -1)
+				--freeSlots;
+		}
+	}
+
+	if (hasM249 || freeSlots == 0 || !CWeaponInfo::IsExtendedModelAvailable(MI_M249))
+		return;
+	// Publish the record before its model streams in, like the original stock.
+	for (int32 i = 0; i < ARRAY_SIZE(PhilM249Spots); ++i) {
+		if (occupied[i])
+			continue;
+		if (!CStreaming::HasModelLoaded(MI_M249))
+			CStreaming::RequestModel(MI_M249, STREAMFLAGS_PRIORITY);
+		CPickups::GenerateNewOne(PhilM249Spots[i], MI_M249, PICKUP_IN_SHOP, 0);
+		return;
+	}
+}
+
 void
 CPickups::Update()
 {
@@ -1625,6 +1819,8 @@ CPickups::Update()
 	if (CReplay::IsPlayingBack())
 		return;
 #endif
+	if ((CTimer::GetFrameCounter() & 15u) == 0)
+		EnsurePhilShopStock();
 #ifdef AIRPORT_SAFEHOUSE
 	if (!s_bAirportEnsuredThisSession)
 		EnsureAirportSafehouse();
@@ -1857,6 +2053,7 @@ CPickups::DoPickUpEffects(CEntity *entity)
 		} else
 			colorId = WeaponForModel(entity->GetModelIndex());
 
+		const PickupColor &color = GetPickupColor(colorId);
 		const CVector& pos = pickup->m_vecPos;
 		if (doOuterGlow) {
 			bool corona1 = false;
@@ -1885,23 +2082,23 @@ CPickups::DoPickUpEffects(CEntity *entity)
 
 			if (corona1) {
 				CCoronas::RegisterCorona((uintptr)entity,
-					aPickupColors[colorId].r * 0.45f, aPickupColors[colorId].g * 0.45f, aPickupColors[colorId].b * 0.45f,
+					color.r * 0.45f, color.g * 0.45f, color.b * 0.45f,
 					255, pos, 0.76f, 65.0f,
 					CCoronas::TYPE_RING, CCoronas::FLARE_NONE, CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF,
 					0.0f, false, -0.4f);
 				CShadows::StoreStaticShadow((uintptr)entity,
 					SHADOWTYPE_ADDITIVE, gpShadowExplosionTex, &pos, 2.0f, 0.0f, 0.0f, -2.0f, 0,
-					aPickupColors[colorId].r * 0.3f, aPickupColors[colorId].g * 0.3f, aPickupColors[colorId].b * 0.3f,
+					color.r * 0.3f, color.g * 0.3f, color.b * 0.3f,
 					4.0f, 1.0f, 40.0f, false, 0.0f);
 				float radius = (CGeneral::GetRandomNumber() & 0xF) * 0.1f + 3.0f;
-				CPointLights::AddLight(CPointLights::LIGHT_POINT, pos, CVector(0.0f, 0.0f, 0.0f), radius, aPickupColors[colorId].r / 256.0f, aPickupColors[colorId].g / 256.0f, aPickupColors[colorId].b / 256.0f, CPointLights::FOG_NONE, true);
+				CPointLights::AddLight(CPointLights::LIGHT_POINT, pos, CVector(0.0f, 0.0f, 0.0f), radius, color.r / 256.0f, color.g / 256.0f, color.b / 256.0f, CPointLights::FOG_NONE, true);
 			} else
 				CCoronas::RegisterCorona((uintptr)entity, 0, 0, 0, 255, pos, 0.57f, 65.0f, CCoronas::TYPE_RING, CCoronas::FLARE_NONE, CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
 
 			if (corona2) {
 				CCoronas::RegisterCorona(
 					(uintptr)entity + 1,
-					aPickupColors[colorId].r * 0.55f, aPickupColors[colorId].g * 0.55f, aPickupColors[colorId].b * 0.55f,
+					color.r * 0.55f, color.g * 0.55f, color.b * 0.55f,
 					255,
 					pos,
 					0.6f,
@@ -1910,7 +2107,7 @@ CPickups::DoPickUpEffects(CEntity *entity)
 					0.0f, false, -0.4f);
 				if (!corona1)
 					CShadows::StoreStaticShadow((uintptr)entity, SHADOWTYPE_ADDITIVE, gpShadowExplosionTex, &pos, 2.0f, 0.0f, 0.0f, -2.0f, 0,
-						aPickupColors[colorId].r * 0.25f, aPickupColors[colorId].g * 0.25f, aPickupColors[colorId].b * 0.25f,
+						color.r * 0.25f, color.g * 0.25f, color.b * 0.25f,
 						4.0f, 1.0f, 40.0f, false, 0.0f);
 			} else
 				CCoronas::RegisterCorona((uintptr)entity + 1, 0, 0, 0, 255, pos, 0.45f, 65.0f, CCoronas::TYPE_RING, CCoronas::FLARE_NONE, CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
@@ -1931,9 +2128,9 @@ CPickups::DoPickUpEffects(CEntity *entity)
 					aMessages[NumMessages].m_dist.x = fDistX;
 					aMessages[NumMessages].m_dist.y = fDistY;
 					aMessages[NumMessages].m_weaponType = WeaponForModel(entity->GetModelIndex());
-					aMessages[NumMessages].m_color.red = aPickupColors[colorId].r;
-					aMessages[NumMessages].m_color.green = aPickupColors[colorId].g;
-					aMessages[NumMessages].m_color.blue = aPickupColors[colorId].b;
+					aMessages[NumMessages].m_color.red = color.r;
+					aMessages[NumMessages].m_color.green = color.g;
+					aMessages[NumMessages].m_color.blue = color.b;
 					aMessages[NumMessages].m_color.alpha = (1.0f - dist / MAXDIST) * 128.0f;
 					aMessages[NumMessages].m_bOutOfStock = object->bOutOfStock;
 					aMessages[NumMessages].m_quantity = object->m_nBonusValue;
@@ -1990,9 +2187,9 @@ CPickups::DoPickUpEffects(CEntity *entity)
 				CVector pos = entity->GetMatrix() * (scale * ((float)i / 3.0f));
 				CCoronas::RegisterCorona(
 					(uintptr)entity + 8 + i,
-					aPickupColors[colorId].r * 0.15f,
-					aPickupColors[colorId].g * 0.15f,
-					aPickupColors[colorId].b * 0.15f,
+					color.r * 0.15f,
+					color.g * 0.15f,
+					color.b * 0.15f,
 					255,
 					pos,
 					1.0f,
@@ -2096,7 +2293,7 @@ CPickups::RenderPickUpText()
 					if (aMessages[i].m_bOutOfStock)
 						strToPrint = TheText.Get("STOCK");
 					else {
-						sprintf(gString, "$%d", CostOfWeapon[aMessages[i].m_weaponType]);
+						sprintf(gString, "$%d", GetWeaponShopCost(aMessages[i].m_weaponType));
 						AsciiToUnicode(gString, gUString);
 						strToPrint = gUString;
 					}
@@ -2269,10 +2466,16 @@ INITSAVEBUF
 		SkipSaveBuf(buf, 3);
 #endif
 
+		if (IsExtendedWeaponModel(aPickUps[i].m_eModelIndex) && !CWeaponInfo::IsExtendedModelAvailable(aPickUps[i].m_eModelIndex))
+			aPickUps[i].m_eType = PICKUP_NONE;
 		aPickUps[i].m_pObject = aPickUps[i].m_eType != PICKUP_NONE && tmp_pObject != 0 ? CPools::GetObjectPool()->GetSlot(tmp_pObject - 1) : nil;
 		aPickUps[i].m_pExtraObject = aPickUps[i].m_eType != PICKUP_NONE && tmp_pExtraObject != 0 ? CPools::GetObjectPool()->GetSlot(tmp_pExtraObject - 1) : nil;
 #else
 		ReadSaveBuf(&aPickUps[i], buf);
+		if (IsExtendedWeaponModel(aPickUps[i].m_eModelIndex) && !CWeaponInfo::IsExtendedModelAvailable(aPickUps[i].m_eModelIndex)) {
+			aPickUps[i].m_eType = PICKUP_NONE;
+			aPickUps[i].m_pObject = aPickUps[i].m_pExtraObject = nil;
+		}
 
 		if (aPickUps[i].m_eType != PICKUP_NONE) {
 			if (aPickUps[i].m_pObject != nil)
@@ -2490,7 +2693,10 @@ CPed::CreateDeadPedWeaponPickups(void)
 		if (weapon == WEAPONTYPE_UNARMED || weapon == WEAPONTYPE_DETONATOR || (weaponAmmo == 0 && !GetWeapon(i).IsTypeMelee()))
 			continue;
 
-		int quantity = Min(weaponAmmo, AmmoForWeapon_OnStreet[weapon] / 2);
+		int dropCap = GetWeaponStreetAmmo(weapon);
+		if (!IsExtendedWeaponType(weapon))
+			dropCap /= 2;
+		int quantity = Min(weaponAmmo, dropCap);
 		CreateDeadPedPickupCoors(&pickupPos.x, &pickupPos.y, &pickupPos.z);
 		pickupPos.z += 0.3f;
 		if (!CPickups::TryToMerge_WeaponType(pickupPos, weapon, PICKUP_ONCE_TIMEOUT, quantity, false)) {

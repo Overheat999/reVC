@@ -769,6 +769,17 @@ void PickUpChicksCheat();
 DebugMenuEntry *carCol1;
 DebugMenuEntry *carCol2;
 
+static void
+GiveExtendedWeapon(eWeaponType weapon, uint32 ammo)
+{
+	CPlayerPed *player = FindPlayerPed();
+	if (!player || CReplay::IsPlayingBack())
+		return;
+	int32 slot = player->GiveWeapon(weapon, ammo);
+	if (slot >= 0 && !player->bInVehicle)
+		player->m_nSelectedWepSlot = slot;
+}
+
 void
 SpawnCar(int id)
 {
@@ -1048,6 +1059,9 @@ ReloadAircraftSpecsCmd(void)
 void
 DebugMenuPopulate(void)
 {
+#ifdef MODERN_TPS_COMBAT
+	CPedIK::RegisterWeaponSupportDebugMenu();
+#endif
 	if(1){
 		static const char *weathers[] = {
 			"Sunny", "Cloudy", "Rainy", "Foggy", "Extrasunny", "Stormy"
@@ -1089,6 +1103,8 @@ DebugMenuPopulate(void)
 		DebugMenuAddCmd("Cheats", "Weapon set 1", WeaponCheat1);
 		DebugMenuAddCmd("Cheats", "Weapon set 2", WeaponCheat2);
 		DebugMenuAddCmd("Cheats", "Weapon set 3", WeaponCheat3);
+		DebugMenuAddCmd("Cheats", "Give M249 SAW", []() { GiveExtendedWeapon(WEAPONTYPE_M249, 300); });
+		DebugMenuAddCmd("Cheats", "Give M16A1", []() { GiveExtendedWeapon(WEAPONTYPE_M16A1, 120); });
 		DebugMenuAddCmd("Cheats", "Money", MoneyCheat);
 		DebugMenuAddCmd("Cheats", "Health", HealthCheat);
 		DebugMenuAddCmd("Cheats", "Wanted level up", WantedLevelUpCheat);

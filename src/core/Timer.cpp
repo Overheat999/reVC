@@ -17,6 +17,7 @@ float CTimer::ms_fTimeScale;
 float CTimer::ms_fTimeStep;
 float CTimer::ms_fTimeStepNonClipped;
 bool  CTimer::m_UserPause;
+bool  CTimer::m_WeaponPosePreviewPause;
 bool  CTimer::m_CodePause; 
 #ifdef FIX_BUGS
 uint32 CTimer::m_LogicalFrameCounter;
@@ -48,6 +49,7 @@ void CTimer::Initialise(void)
 	suspendDepth = 0;
 	m_UserPause = false;
 	m_CodePause = false;
+	m_WeaponPosePreviewPause = false;
 	m_snTimeInMillisecondsNonClipped = 0;
 	m_snPreviousTimeInMilliseconds = 0;
 	m_snTimeInMilliseconds = 1;

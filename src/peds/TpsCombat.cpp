@@ -26,18 +26,20 @@ CTpsCombatPrefs gTpsPrefs;
 const CTpsWeaponTuning *
 GetTpsWeaponTuning(eWeaponType weapon)
 {
-	static const CTpsWeaponTuning colt = {TPS_CAM_LIGHT, false, 1.65f, .55f, 1.10f, .42f, 3.80f, .45f, .38f, .12f};
-	static const CTpsWeaponTuning python = {TPS_CAM_LIGHT, false, 1.55f, .35f, 1.35f, 1.40f, 4.50f, .35f, 1.35f, .25f};
-	static const CTpsWeaponTuning smg = {TPS_CAM_LIGHT, false, 1.65f, .85f, 1.45f, .30f, 5.20f, .55f, .26f, .18f};
-	static const CTpsWeaponTuning mp5 = {TPS_CAM_LIGHT, false, 1.55f, .60f, 1.20f, .26f, 4.20f, .48f, .24f, .14f};
-	static const CTpsWeaponTuning shotgun = {TPS_CAM_LIGHT, true, 1.38f, 3.60f, .85f, .90f, 6.00f, .72f, 1.45f, .30f};
-	static const CTpsWeaponTuning spas = {TPS_CAM_LIGHT, true, 1.38f, 4.10f, .90f, .90f, 6.20f, .72f, 1.45f, .30f};
-	static const CTpsWeaponTuning stubby = {TPS_CAM_LIGHT, true, 1.38f, 4.80f, .95f, .90f, 6.80f, .76f, 1.45f, .30f};
-	static const CTpsWeaponTuning ruger = {TPS_CAM_RIFLE, false, 1.35f, .40f, 1.50f, .34f, 4.80f, .38f, .44f, .18f};
-	static const CTpsWeaponTuning m4 = {TPS_CAM_RIFLE, false, 1.35f, .32f, 1.45f, .28f, 4.50f, .36f, .36f, .14f};
-	static const CTpsWeaponTuning m60 = {TPS_CAM_HEAVY, false, .90f, .90f, 1.80f, .22f, 5.60f, .52f, .32f, .22f};
-	static const CTpsWeaponTuning minigun = {TPS_CAM_HEAVY, false, .90f, .90f, 1.80f, .16f, 5.60f, .52f, .14f, .16f};
-	static const CTpsWeaponTuning flamethrower = {TPS_CAM_HEAVY, false, .90f, 0, 0, 0, 0, 0, 0, 0};
+	static const CTpsWeaponTuning colt = {TPS_CAM_LIGHT, false, false, 1.65f, .55f, 1.10f, .42f, 3.80f, .45f, .38f, .12f};
+	static const CTpsWeaponTuning python = {TPS_CAM_LIGHT, false, false, 1.55f, .35f, 1.35f, 1.40f, 4.50f, .35f, 1.35f, .25f};
+	static const CTpsWeaponTuning smg = {TPS_CAM_LIGHT, false, false, 1.65f, .85f, 1.45f, .30f, 5.20f, .55f, .26f, .18f};
+	static const CTpsWeaponTuning mp5 = {TPS_CAM_LIGHT, false, false, 1.55f, .60f, 1.20f, .26f, 4.20f, .48f, .24f, .14f};
+	static const CTpsWeaponTuning shotgun = {TPS_CAM_LIGHT, true, false, 1.38f, 3.60f, .85f, .90f, 6.00f, .72f, 1.45f, .30f};
+	static const CTpsWeaponTuning spas = {TPS_CAM_LIGHT, true, false, 1.38f, 4.10f, .90f, .90f, 6.20f, .72f, 1.45f, .30f};
+	static const CTpsWeaponTuning stubby = {TPS_CAM_LIGHT, true, false, 1.38f, 4.80f, .95f, .90f, 6.80f, .76f, 1.45f, .30f};
+	static const CTpsWeaponTuning ruger = {TPS_CAM_RIFLE, false, false, 1.35f, .40f, 1.50f, .34f, 4.80f, .38f, .44f, .18f};
+	static const CTpsWeaponTuning m4 = {TPS_CAM_RIFLE, false, false, 1.35f, .32f, 1.45f, .28f, 4.50f, .36f, .36f, .14f};
+	static const CTpsWeaponTuning m60 = {TPS_CAM_HEAVY, false, true, .90f, .90f, 1.80f, .22f, 5.60f, .52f, .32f, .22f};
+	static const CTpsWeaponTuning minigun = {TPS_CAM_HEAVY, false, true, .90f, .90f, 1.80f, .16f, 5.60f, .52f, .14f, .16f};
+	static const CTpsWeaponTuning flamethrower = {TPS_CAM_HEAVY, false, true, .90f, 0, 0, 0, 0, 0, 0, 0};
+	static const CTpsWeaponTuning m249 = {TPS_CAM_HEAVY, false, false, 1.08f, .62f, 1.55f, .16f, 5.20f, .44f, .25f, .19f};
+	static const CTpsWeaponTuning m16a1 = {TPS_CAM_RIFLE, false, false, 1.32f, .34f, 1.55f, .32f, 4.90f, .38f, .30f, .16f};
 	switch(weapon) {
 	case WEAPONTYPE_COLT45: return &colt;
 	case WEAPONTYPE_PYTHON: return &python;
@@ -50,6 +52,8 @@ GetTpsWeaponTuning(eWeaponType weapon)
 	case WEAPONTYPE_STUBBY_SHOTGUN: return &stubby;
 	case WEAPONTYPE_RUGER: return &ruger;
 	case WEAPONTYPE_M4: return &m4;
+	case WEAPONTYPE_M249: return &m249;
+	case WEAPONTYPE_M16A1: return &m16a1;
 	case WEAPONTYPE_M60: return &m60;
 	case WEAPONTYPE_MINIGUN: return &minigun;
 	case WEAPONTYPE_FLAMETHROWER: return &flamethrower;
@@ -101,7 +105,7 @@ IsTpsHeavyFireStance(CPlayerPed *player)
 {
 	const CTpsWeaponTuning *tuning = GetTpsWeaponTuning(player->GetWeapon()->m_eWeaponType);
 	CPad *pad = CPad::GetPad(0);
-	return tuning && tuning->camProfile == TPS_CAM_HEAVY
+	return tuning && tuning->stationaryFire
 		&& (pad->GetTarget() || pad->GetWeapon() || player->m_nPedState == PED_ATTACK);
 }
 

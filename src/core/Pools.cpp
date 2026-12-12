@@ -482,6 +482,13 @@ INITSAVEBUF
 		CopyFromBuf(buf, (pBufferObject->GetAddressOfEntityProperties())[0]);
 		CopyFromBuf(buf, (pBufferObject->GetAddressOfEntityProperties())[1]);
 #endif
+		if (IsExtendedWeaponModel(mi) && !CWeaponInfo::IsExtendedModelAvailable(mi)) {
+#ifdef COMPATIBLE_SAVES
+			pBufferObject->LoadEntityFlags(buf);
+#endif
+			delete[] obuf;
+			continue;
+		}
 		if (GetObjectPool()->GetSlot(ref >> 8))
 			CPopulation::ConvertToDummyObject(GetObjectPool()->GetSlot(ref >> 8));
 		CObject* pObject = new(ref) CObject(mi, false);
@@ -670,7 +677,10 @@ INITSAVEBUF
 		pPed->m_maxWeaponTypeAllowed = pBufferPlayer->m_maxWeaponTypeAllowed;
 		for (int i = 0; i < TOTAL_WEAPON_SLOTS; i++) {
 			if (pBufferPlayer->HasWeaponSlot(i)) {
-				int modelId = CWeaponInfo::GetWeaponInfo(pBufferPlayer->GetWeapon(i).m_eWeaponType)->m_nModelId;
+				eWeaponType weapon = pBufferPlayer->GetWeapon(i).m_eWeaponType;
+				int modelId = CWeaponInfo::GetWeaponInfo(weapon)->m_nModelId;
+				if (IsExtendedWeaponType(weapon) && !CWeaponInfo::IsExtendedModelAvailable(modelId))
+					continue;
 				if (modelId != -1) {
 					CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY);
 					int modelId2 = CWeaponInfo::GetWeaponInfo(pBufferPlayer->GetWeapon(i).m_eWeaponType)->m_nModel2Id;

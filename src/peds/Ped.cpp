@@ -1417,8 +1417,18 @@ CPed::WillChat(CPed *stranger)
 void
 CPed::CalculateNewVelocity(void)
 {
+#ifdef MODERN_TPS_COMBAT
+	CPlayerPed *player = FindPlayerPed();
+	const bool tpsStrafe = this == player && IsInTpsCombatStrafe(player);
+	if (tpsStrafe && IsPedInControl())
+		m_fRotationDest = TheCamera.Cams[TheCamera.ActiveCam].Front.Heading();
+#endif
 	if (IsPedInControl()) {
 		float headAmount = DEGTORAD(m_headingRate) * CTimer::GetTimeStep();
+#ifdef MODERN_TPS_COMBAT
+		if (tpsStrafe)
+			headAmount = Max(headAmount, DEGTORAD(22.0f) * CTimer::GetTimeStep());
+#endif
 		m_fRotationCur = CGeneral::LimitRadianAngle(m_fRotationCur);
 		float limitedRotDest = CGeneral::LimitRadianAngle(m_fRotationDest);
 
@@ -1451,8 +1461,6 @@ CPed::CalculateNewVelocity(void)
 	}
 
 #ifdef MODERN_TPS_COMBAT
-	CPlayerPed *player = FindPlayerPed();
-	const bool tpsStrafe = this == player && IsInTpsCombatStrafe(player);
 	if(tpsStrafe && (bIsDucking || IsTpsHeavyFireStance(player)
 		|| (!CPad::GetPad(0)->GetPedWalkLeftRight() && !CPad::GetPad(0)->GetPedWalkUpDown()))) {
 		m_moved = CVector2D(0.0f, 0.0f);
@@ -1473,23 +1481,50 @@ CPed::CalculateNewVelocity(void)
 		return;
 	}
 
-	float walkAngle = WorkOutHeadingForMovingFirstPerson(m_fRotationCur);
-	float pedSpeed = m_moved.Magnitude();
 #ifdef MODERN_TPS_COMBAT
-	if (tpsStrafe) {
-		// Fire and aim animations can suppress locomotion root motion.
-		// Use the acceleration-limited input speed; UpdatePosition still handles physics.
-		const float moveCap = GetTpsWeaponTuning(player->GetWeapon()->m_eWeaponType)->moveCap;
-		const float walkSpeedPerStep = 1.6f / 50.0f; // 1.6 m/s at a walk input of 1.0
-		pedSpeed = Clamp(player->m_fMoveSpeed, 0.0f, moveCap) * walkSpeedPerStep;
-	}
+	const float refHeading = tpsStrafe ? TheCamera.Cams[TheCamera.ActiveCam].Front.Heading() : m_fRotationCur;
+#else
+	const float refHeading = m_fRotationCur;
 #endif
-	float localWalkAngle = CGeneral::LimitRadianAngle(walkAngle - m_fRotationCur);
-
-	if (localWalkAngle < -0.5f * PI) {
-		localWalkAngle += PI;
-	} else if (localWalkAngle > 0.5f * PI) {
-		localWalkAngle -= PI;
+	float walkAngle = WorkOutHeadingForMovingFirstPerson(refHeading);
+	const float pedSpeed = m_moved.Magnitude();
+	float localWalkAngle = CGeneral::LimitRadianAngle(walkAngle - refHeading);
+#ifdef MODERN_TPS_COMBAT
+	bool skipUpperLegTwist = false;
+	bool isBackGait = false;
+	if (tpsStrafe) {
+		// Only correct the remainder relative to the selected native gait.
+		// A backwards or sideways clip already steps in its own direction.
+		float gaitAngle = 0.0f;
+		switch (m_animGroup) {
+		case ASSOCGRP_PLAYERLEFT:
+		case ASSOCGRP_ROCKETLEFT:
+		case ASSOCGRP_CHAINSAWLEFT:
+			gaitAngle = HALFPI;
+			skipUpperLegTwist = true;
+			break;
+		case ASSOCGRP_PLAYERRIGHT:
+		case ASSOCGRP_ROCKETRIGHT:
+		case ASSOCGRP_CHAINSAWRIGHT:
+			gaitAngle = -HALFPI;
+			skipUpperLegTwist = true;
+			break;
+		case ASSOCGRP_PLAYERBACK:
+		case ASSOCGRP_ROCKETBACK:
+		case ASSOCGRP_CHAINSAWBACK:
+			gaitAngle = PI;
+			isBackGait = true;
+			break;
+		default: break;
+		}
+		localWalkAngle = CGeneral::LimitRadianAngle(localWalkAngle - gaitAngle);
+	} else
+#endif
+	{
+		if (localWalkAngle < -0.5f * PI)
+			localWalkAngle += PI;
+		else if (localWalkAngle > 0.5f * PI)
+			localWalkAngle -= PI;
 	}
 
 	// Interestingly this part is responsible for diagonal walking.
@@ -1512,23 +1547,38 @@ CPed::CalculateNewVelocity(void)
 
 	if ((!idleAssoc || idleAssoc->blendAmount < 0.5f) && !fightAssoc && !bIsDucking) {
 		LimbOrientation newUpperLegs;
-		newUpperLegs.yaw = localWalkAngle;
+#ifdef MODERN_TPS_COMBAT
+		if (tpsStrafe) {
+			if (!skipUpperLegTwist) {
+				newUpperLegs.yaw = isBackGait
+					? Clamp(localWalkAngle * 0.45f, -DEGTORAD(22.0f), DEGTORAD(22.0f))
+					: Clamp(localWalkAngle * 0.70f, -DEGTORAD(32.0f), DEGTORAD(32.0f));
+				RwV3d Xaxis = { 1.0f, 0.0f, 0.0f };
+				RtQuatRotate(&m_pFrames[PED_UPPERLEGL]->hanimFrame->q, &Xaxis, RADTODEG(newUpperLegs.yaw), rwCOMBINEPOSTCONCAT);
+				RtQuatRotate(&m_pFrames[PED_UPPERLEGR]->hanimFrame->q, &Xaxis, RADTODEG(newUpperLegs.yaw), rwCOMBINEPOSTCONCAT);
+				bDontAcceptIKLookAts = true;
+			}
+		} else
+#endif
+		{
+			newUpperLegs.yaw = localWalkAngle;
 
-		if (newUpperLegs.yaw < -DEGTORAD(100.0f)) {
-			newUpperLegs.yaw += PI;
-		} else if (newUpperLegs.yaw > DEGTORAD(100.0f)) {
-			newUpperLegs.yaw -= PI;
-		}
+			if (newUpperLegs.yaw < -DEGTORAD(100.0f)) {
+				newUpperLegs.yaw += PI;
+			} else if (newUpperLegs.yaw > DEGTORAD(100.0f)) {
+				newUpperLegs.yaw -= PI;
+			}
 
-		if (newUpperLegs.yaw > -DEGTORAD(50.0f) && newUpperLegs.yaw < DEGTORAD(50.0f)) {
-			newUpperLegs.pitch = 0.1f;
-			RwV3d Xaxis = { 1.0f, 0.0f, 0.0f };
-			RwV3d Zaxis = { 0.0f, 0.0f, 1.0f };
-			RtQuatRotate(&m_pFrames[PED_UPPERLEGL]->hanimFrame->q, &Zaxis, RADTODEG(newUpperLegs.pitch), rwCOMBINEPOSTCONCAT);
-			RtQuatRotate(&m_pFrames[PED_UPPERLEGL]->hanimFrame->q, &Xaxis, RADTODEG(newUpperLegs.yaw), rwCOMBINEPOSTCONCAT);
-			RtQuatRotate(&m_pFrames[PED_UPPERLEGR]->hanimFrame->q, &Zaxis, RADTODEG(newUpperLegs.pitch), rwCOMBINEPOSTCONCAT);
-			RtQuatRotate(&m_pFrames[PED_UPPERLEGR]->hanimFrame->q, &Xaxis, RADTODEG(newUpperLegs.yaw), rwCOMBINEPOSTCONCAT);
-			bDontAcceptIKLookAts = true;
+			if (newUpperLegs.yaw > -DEGTORAD(50.0f) && newUpperLegs.yaw < DEGTORAD(50.0f)) {
+				newUpperLegs.pitch = 0.1f;
+				RwV3d Xaxis = { 1.0f, 0.0f, 0.0f };
+				RwV3d Zaxis = { 0.0f, 0.0f, 1.0f };
+				RtQuatRotate(&m_pFrames[PED_UPPERLEGL]->hanimFrame->q, &Zaxis, RADTODEG(newUpperLegs.pitch), rwCOMBINEPOSTCONCAT);
+				RtQuatRotate(&m_pFrames[PED_UPPERLEGL]->hanimFrame->q, &Xaxis, RADTODEG(newUpperLegs.yaw), rwCOMBINEPOSTCONCAT);
+				RtQuatRotate(&m_pFrames[PED_UPPERLEGR]->hanimFrame->q, &Zaxis, RADTODEG(newUpperLegs.pitch), rwCOMBINEPOSTCONCAT);
+				RtQuatRotate(&m_pFrames[PED_UPPERLEGR]->hanimFrame->q, &Xaxis, RADTODEG(newUpperLegs.yaw), rwCOMBINEPOSTCONCAT);
+				bDontAcceptIKLookAts = true;
+			}
 		}
 	}
 }
@@ -4566,6 +4616,9 @@ CPed::CanBeDeletedEvenInVehicle(void)
 void
 CPed::AddWeaponModel(int id)
 {
+	if (IsExtendedWeaponModel(id) && !CStreaming::HasModelLoaded(id))
+		return;
+
 	if (id != -1) {
 		if (m_pWeaponModel)
 			RemoveWeaponModel(-1);
@@ -4708,14 +4761,26 @@ RefreshNpcWeaponAnims(CPed *ped)
 int32
 CPed::GiveWeapon(eWeaponType weaponType, uint32 ammo, bool unused)
 {
+	if (IsExtendedWeaponType(weaponType)) {
+		int model = CWeaponInfo::GetWeaponInfo(weaponType)->m_nModelId;
+		if (!CWeaponInfo::IsExtendedModelAvailable(model))
+			return -1;
+		if (!CStreaming::HasModelLoaded(model)) {
+			CStreaming::RequestModel(model, STREAMFLAGS_DEPENDENCY);
+			CStreaming::LoadAllRequestedModels(false);
+			if (!CStreaming::HasModelLoaded(model))
+				return -1;
+		}
+	}
+
 	int slot = GetWeaponSlot(weaponType);
 
 	if (m_weapons[slot].m_eWeaponType == weaponType) {
 		GetWeapon(slot).m_nAmmoTotal += ammo;
-		if (weaponType < WEAPONTYPE_TOTALWEAPONS && weaponType > WEAPONTYPE_UNARMED && CWeaponInfo::ms_aMaxAmmoForWeapon[weaponType] >= 0) {
+		if (weaponType != WEAPONTYPE_UNARMED && CWeaponInfo::GetMaxAmmo(weaponType) >= 0) {
 
 			// Looks like abandoned idea. This block never runs, ms_aMaxAmmoForWeapon is always -1.
-			GetWeapon(slot).m_nAmmoTotal = Min(CWeaponInfo::ms_aMaxAmmoForWeapon[weaponType], GetWeapon(slot).m_nAmmoTotal);
+			GetWeapon(slot).m_nAmmoTotal = Min(CWeaponInfo::GetMaxAmmo(weaponType), GetWeapon(slot).m_nAmmoTotal);
 		} else {
 			GetWeapon(slot).m_nAmmoTotal = Min(99999, GetWeapon(slot).m_nAmmoTotal);
 		}
@@ -4785,10 +4850,10 @@ CPed::GrantAmmo(eWeaponType weaponType, uint32 ammo)
 		return;
 
 	GetWeapon(slot).m_nAmmoTotal += ammo;
-	if (weaponType < WEAPONTYPE_TOTALWEAPONS && weaponType > WEAPONTYPE_UNARMED && CWeaponInfo::ms_aMaxAmmoForWeapon[weaponType] >= 0) {
+	if (weaponType != WEAPONTYPE_UNARMED && CWeaponInfo::GetMaxAmmo(weaponType) >= 0) {
 
 		// Looks like abandoned idea. This block never runs, ms_aMaxAmmoForWeapon is always -1.
-		GetWeapon(slot).m_nAmmoTotal = Min(CWeaponInfo::ms_aMaxAmmoForWeapon[weaponType], GetWeapon(slot).m_nAmmoTotal);
+		GetWeapon(slot).m_nAmmoTotal = Min(CWeaponInfo::GetMaxAmmo(weaponType), GetWeapon(slot).m_nAmmoTotal);
 	} else {
 		GetWeapon(slot).m_nAmmoTotal = Min(99999, GetWeapon(slot).m_nAmmoTotal);
 	}
@@ -4805,10 +4870,10 @@ CPed::SetAmmo(eWeaponType weaponType, uint32 ammo)
 		return;
 
 	GetWeapon(slot).m_nAmmoTotal = ammo;
-	if (weaponType < WEAPONTYPE_TOTALWEAPONS && weaponType > WEAPONTYPE_UNARMED && CWeaponInfo::ms_aMaxAmmoForWeapon[weaponType] >= 0) {
+	if (weaponType != WEAPONTYPE_UNARMED && CWeaponInfo::GetMaxAmmo(weaponType) >= 0) {
 
 		// Looks like abandoned idea. This block never runs, ms_aMaxAmmoForWeapon is always -1.
-		GetWeapon(slot).m_nAmmoTotal = Min(CWeaponInfo::ms_aMaxAmmoForWeapon[weaponType], GetWeapon(slot).m_nAmmoTotal);
+		GetWeapon(slot).m_nAmmoTotal = Min(CWeaponInfo::GetMaxAmmo(weaponType), GetWeapon(slot).m_nAmmoTotal);
 	} else {
 		GetWeapon(slot).m_nAmmoTotal = Min(99999, GetWeapon(slot).m_nAmmoTotal);
 	}
@@ -5127,8 +5192,14 @@ CPlayerPed::GetMinigunMuzzle(CVector &position, CVector &direction)
 	// The active minigun2 model ends at local +0.288 m along the rotating barrel.
 	position = barrel * CVector(0.300f, 0.0f, 0.0f);
 	CVector forward = position + barrel.GetRight();
-	TransformToNode(position, PED_HANDR);
-	TransformToNode(forward, PED_HANDR);
+	RwMatrix model;
+	if (m_pedIK.GetSupportMatrix(model)) {
+		RwV3dTransformPoints(&position, &position, 1, &model);
+		RwV3dTransformPoints(&forward, &forward, 1, &model);
+	} else {
+		TransformToNode(position, PED_HANDR);
+		TransformToNode(forward, PED_HANDR);
+	}
 	direction = forward - position;
 	direction.Normalise();
 }
@@ -5148,21 +5219,30 @@ CPed::Render(void)
 		}
 	}
 
-	CEntity::Render();
+#ifdef MODERN_TPS_COMBAT
+	RwMatrix weaponRenderMatrix;
+	const bool hasSupportPose = m_pedIK.RenderWithWeaponSupportPose(weaponRenderMatrix);
+	if (!hasSupportPose)
+#endif
+		CEntity::Render();
 
 	if(m_pWeaponModel){
 		RpHAnimHierarchy *hier = GetAnimHierarchyFromSkinClump(GetClump());
 		int idx = RpHAnimIDGetIndex(hier, m_pFrames[PED_HANDR]->nodeID);
 		RwMatrix *mat = &RpHAnimHierarchyGetMatrixArray(hier)[idx];
 		RwFrame *frame = RpAtomicGetFrame(m_pWeaponModel);
+#ifdef MODERN_TPS_COMBAT
+		*RwFrameGetMatrix(frame) = hasSupportPose ? weaponRenderMatrix : *mat;
+#else
 		*RwFrameGetMatrix(frame) = *mat;
+#endif
 		RwFrameUpdateObjects(frame);
 		RpAtomicRender(m_pWeaponModel);
 		if (IsPlayer()) {
 			CPlayerPed *player = (CPlayerPed*)this;
 			if (player->m_pMinigunTopAtomic) {
 				frame = RpAtomicGetFrame(player->m_pMinigunTopAtomic);
-				*RwFrameGetMatrix(frame) = *mat;
+				*RwFrameGetMatrix(frame) = *RwFrameGetMatrix(RpAtomicGetFrame(m_pWeaponModel));
 
 				player->m_fGunSpinAngle = player->m_fGunSpinSpeed * CTimer::GetTimeStep() + player->m_fGunSpinAngle;
 				if (player->m_fGunSpinAngle > TWOPI)
@@ -9793,6 +9873,8 @@ CPed::Load(uint8*& buf)
 
 		if (bufWeapon.m_eWeaponType != WEAPONTYPE_UNARMED) {
 			int modelId = CWeaponInfo::GetWeaponInfo(bufWeapon.m_eWeaponType)->m_nModelId;
+			if (IsExtendedWeaponType(bufWeapon.m_eWeaponType) && !CWeaponInfo::IsExtendedModelAvailable(modelId))
+				continue;
 			if (modelId != -1) {
 				CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY);
 				int modelId2 = CWeaponInfo::GetWeaponInfo(bufWeapon.m_eWeaponType)->m_nModel2Id;

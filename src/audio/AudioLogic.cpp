@@ -4672,8 +4672,9 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
 	static uint8 iSound = 21;
 	static uint32 iSplashFrame = 0;
 
-	weapon = params.m_pPed->GetWeapon();
-	for (uint32 i = 0; i < m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_AudioEvents; i++) {
+	tAudioEntity &audioEntity = m_asAudioEntities[m_sQueueSample.m_nEntityIndex];
+	weapon = ped->GetWeapon();
+	for (uint32 i = 0; i < audioEntity.m_AudioEvents; i++) {
 		stereo = FALSE;
 		narrowSoundRange = FALSE;
 		SET_SOUND_REFLECTION(FALSE);
@@ -4905,7 +4906,9 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
 			break;
 		case SOUND_WEAPON_AK47_BULLET_ECHO:
 		{
-			uint32 weaponType = m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i];
+			uint32 weaponType = audioEntity.m_afVolume[i];
+			if (IsExtendedWeaponType(weaponType) && audioEntity.m_lastCustomWeaponShot == weaponType)
+				continue;
 			switch (weaponType) {
 			case WEAPONTYPE_SPAS12_SHOTGUN:
 				m_sQueueSample.m_nSampleIndex = SFX_SPAS12_TAIL_LEFT;
@@ -4923,6 +4926,8 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
 				break;
 			case WEAPONTYPE_M4:
 			case WEAPONTYPE_RUGER:
+			case WEAPONTYPE_M249:
+			case WEAPONTYPE_M16A1:
 			case WEAPONTYPE_SNIPERRIFLE:
 			case WEAPONTYPE_LASERSCOPE:
 				m_sQueueSample.m_nSampleIndex = SFX_RUGER_TAIL;
@@ -4940,6 +4945,12 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
 				break;
 			case WEAPONTYPE_TEC9:
 				m_sQueueSample.m_nFrequency = 13000;
+				break;
+			case WEAPONTYPE_M249:
+				m_sQueueSample.m_nFrequency = 13200;
+				break;
+			case WEAPONTYPE_M16A1:
+				m_sQueueSample.m_nFrequency = 14400;
 				break;
 			case WEAPONTYPE_M4:
 				m_sQueueSample.m_nFrequency = 15600;
@@ -4986,10 +4997,24 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
 			m_sQueueSample.m_bStatic = TRUE;
 			break;
 		case SOUND_WEAPON_SHOT_FIRED:
+		{
 			weapon = ped->GetWeapon();
 			if (!weapon)
 				continue;
-			switch (weapon->m_eWeaponType) {
+			const int32 firedType = audioEntity.m_afVolume[i];
+			const eWeaponType shotType = IsExtendedWeaponType(firedType) ? static_cast<eWeaponType>(firedType) : weapon->m_eWeaponType;
+			// Shot events have higher priority and are processed before a same-frame echo.
+			audioEntity.m_lastCustomWeaponShot = 0;
+			if (IsExtendedWeaponType(shotType)) {
+				CVector camRelPos;
+				TranslateEntity(&m_sQueueSample.m_vecPos, &camRelPos);
+				if (SampleManager.PlayCustomWeaponShotAudio(shotType, camRelPos.x, camRelPos.y, camRelPos.z, ped == FindPlayerPed())) {
+					audioEntity.m_lastCustomWeaponShot = shotType;
+					continue;
+				}
+			}
+
+			switch (shotType) {
 			case WEAPONTYPE_PYTHON:
 				m_sQueueSample.m_nSampleIndex = SFX_PYTHON_LEFT;
 				m_sQueueSample.m_nBankIndex = SFX_BANK_0;
@@ -5069,6 +5094,7 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
 				m_sQueueSample.m_nFramesToPlay = 6;
 				stereo = TRUE;
 				break;
+			case WEAPONTYPE_M249:
 			case WEAPONTYPE_M60:
 			case WEAPONTYPE_HELICANNON:
 				m_sQueueSample.m_nSampleIndex = SFX_M60_LEFT;
@@ -5076,6 +5102,8 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
 				m_sQueueSample.m_nCounter = iSound++;
 				narrowSoundRange = TRUE;
 				m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(SFX_M60_LEFT);
+				if (shotType == WEAPONTYPE_M249)
+					m_sQueueSample.m_nFrequency = m_sQueueSample.m_nFrequency * 116 / 100;
 				m_sQueueSample.m_nFrequency += RandomDisplacement(m_sQueueSample.m_nFrequency >> 5);
 				m_sQueueSample.m_nPriority = 3;
 				m_sQueueSample.m_fSpeedMultiplier = 0.0f;
@@ -5144,12 +5172,13 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
 				m_sQueueSample.m_bStatic = TRUE;
 				stereo = TRUE;
 				break;
+			case WEAPONTYPE_M16A1:
 			case WEAPONTYPE_RUGER:
 				m_sQueueSample.m_nSampleIndex = SFX_RUGER_LEFT;
 				m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 				m_sQueueSample.m_nCounter = iSound++;
 				narrowSoundRange = TRUE;
-				m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(SFX_RUGER_LEFT);
+				m_sQueueSample.m_nFrequency = shotType == WEAPONTYPE_M16A1 ? 38200 : SampleManager.GetSampleBaseFrequency(SFX_RUGER_LEFT);
 				m_sQueueSample.m_nFrequency += RandomDisplacement(m_sQueueSample.m_nFrequency >> 5);
 				m_sQueueSample.m_nPriority = 3;
 				m_sQueueSample.m_fSpeedMultiplier = 0.0f;
@@ -5270,6 +5299,7 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
 				continue;
 			}
 			break;
+		}
 		case SOUND_WEAPON_RELOAD:
 			switch ((int32)m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i]) {
 			case WEAPONTYPE_COLT45:
@@ -5282,6 +5312,8 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
 			case WEAPONTYPE_SILENCED_INGRAM:
 			case WEAPONTYPE_MP5:
 			case WEAPONTYPE_M4:
+			case WEAPONTYPE_M249:
+			case WEAPONTYPE_M16A1:
 			case WEAPONTYPE_M60:
 			case WEAPONTYPE_HELICANNON:
 				m_sQueueSample.m_nSampleIndex = SFX_AK47_RELOAD;

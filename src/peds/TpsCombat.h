@@ -16,6 +16,7 @@ enum eTpsHitMarker { TPS_HIT_NONE, TPS_HIT, TPS_KILL, TPS_HEADSHOT };
 struct CTpsWeaponTuning {
 	eTpsCamProfile camProfile;
 	bool isShotgun;
+	bool stationaryFire;
 	float moveCap, baseSpread, moveSpread, bloom, maxSpread, adsMult, pitchKick, yawKick;
 };
 

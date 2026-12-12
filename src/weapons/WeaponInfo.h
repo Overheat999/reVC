@@ -32,10 +32,10 @@ enum
 };
 
 class CWeaponInfo {
-	static char ms_aWeaponNames[WEAPONTYPE_TOTALWEAPONS][32];
+	static char ms_aWeaponNames[WEAPONTYPE_NUM_VALID][32];
+	static int32 ms_aMaxAmmoForWeapon[WEAPONTYPE_NUM_VALID];
+	static uint16 ms_aReloadSampleTime[WEAPONTYPE_NUM_VALID];
 public:
-	static uint16 ms_aReloadSampleTime[WEAPONTYPE_TOTALWEAPONS];
-	static int32 ms_aMaxAmmoForWeapon[WEAPONTYPE_TOTALWEAPONS];
 
 	eWeaponFire m_eWeaponFire;
 	float m_fRange;
@@ -66,7 +66,10 @@ public:
 	static void LoadWeaponData(void);
 	static CWeaponInfo *GetWeaponInfo(eWeaponType weaponType);
 	static eWeaponFire FindWeaponFireType(char *name);
-	static eWeaponType FindWeaponType(char *name);
+	static eWeaponType FindWeaponType(const char *name);
+	static uint16 GetReloadSampleTime(eWeaponType weapon);
+	static int32 GetMaxAmmo(eWeaponType weapon);
+	static bool IsExtendedModelAvailable(int32 model);
 	static void Shutdown(void);
 	static bool IsWeaponSlotAmmoMergeable(uint32 slot) { return slot == WEAPONSLOT_SHOTGUN || slot == WEAPONSLOT_SUBMACHINEGUN || slot == WEAPONSLOT_RIFLE; }
 	bool IsFlagSet(uint32 flag) const { return (m_Flags & flag) != 0; }

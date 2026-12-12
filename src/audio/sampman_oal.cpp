@@ -48,6 +48,7 @@
 #include "Frontend.h"
 #include "General.h"
 #include "Timer.h"
+#include "WeaponType.h"
 #ifdef AUDIO_OAL_USE_OPUS
 #include <opusfile.h>
 #endif
@@ -69,6 +70,28 @@ ALCcontext   *ALContext = NULL;
 static bool s_bDigitalHandleReleased = false;
 static ALfloat s_fFocusedListenerGain = 1.0f;
 static LPALCDEVICERESUMESOFT s_resumeAudioDevice = nil;
+
+static struct CustomWeaponShot {
+	int32 weaponType;
+	const char *path;
+	float gain;
+	float pitchJitter;
+	ALuint buffer;
+	bool triedLoad;
+} s_customWeaponShots[] = {
+	// Leave headroom for overlapping single-shot tails at each weapon's cyclic rate.
+	{ WEAPONTYPE_M249, "audio/wpn_m249_shot.wav", 0.74f, 0.04f, AL_NONE, false },
+	{ WEAPONTYPE_M16A1, "audio/wpn_m16a1_shot.wav", 0.67f, 0.03f, AL_NONE, false }
+};
+
+static ALuint s_weaponShotSources[8];
+static float s_weaponShotBaseGains[ARRAY_SIZE(s_weaponShotSources)];
+static uint64 s_weaponShotStarted[ARRAY_SIZE(s_weaponShotSources)];
+static uint64 s_weaponShotSerial;
+static bool s_weaponShotSourcesTried;
+static uint32 s_weaponShotPitch = 0x295216A1u;
+
+static const float CUSTOM_WEAPON_SHOT_MAX_DISTANCE = 110.0f;
 unsigned int _maxSamples;
 float        _fPrevEaxRatioDestination; 
 bool         _effectsSupported = false;
@@ -777,6 +800,7 @@ void cSampleManager::ReleaseDigitalHandle(void)
 #ifdef JET_ENGINE_SFX
 	StopAircraftAudio();
 #endif
+	StopCustomWeaponAudio();
 	// Suspending a context does not guarantee playback stops on every implementation.
 	alGetListenerf(AL_GAIN, &s_fFocusedListenerGain);
 	alListenerf(AL_GAIN, 0.0f);
@@ -1127,6 +1151,8 @@ static void DestroyGuardCommsAudio(bool resetTriedInit);
 void
 cSampleManager::Terminate(void)
 {
+	StopCustomWeaponAudio(TRUE);
+
 	for (int32 i = 0; i < MAX_STREAMS; i++)
 		aStream[i]->Close();
 
@@ -1240,6 +1266,13 @@ cSampleManager::UpdateEffectsVolume(void)
 			{
 				if ( nChannelVolume[i] != 0 )
 					aChannel[i].SetVolume(m_nEffectsFadeVolume*nChannelVolume[i]*m_nEffectsVolume >> 14);
+			}
+		}
+		if (alcGetCurrentContext() == ALContext && ALContext) {
+			const float masterGain = float(m_nEffectsVolume) * float(m_nEffectsFadeVolume) / SQR(float(MAX_VOLUME));
+			for (uint32 i = 0; i < ARRAY_SIZE(s_weaponShotSources); ++i) {
+				if (s_weaponShotSources[i] != AL_NONE)
+					alSourcef(s_weaponShotSources[i], AL_GAIN, s_weaponShotBaseGains[i] * masterGain);
 			}
 		}
 	}
@@ -2143,49 +2176,6 @@ cSampleManager::SetStreamedFileLoopFlag(bool8 nLoopFlag, uint8 nChannel)
 	nStreamLoopedFlag[nChannel] = nLoopFlag;
 }
 
-#ifdef JET_ENGINE_SFX
-#define MAX_JET_AUDIO_SLOTS 4
-
-struct JetEngineAudioSlot
-{
-	ALuint alCruiseBuf;
-	ALuint alCruiseSrc;
-	ALuint alAbBuf;
-	ALuint alAbSrc;
-	bool8  bStructInit;
-	bool8  bTriedInit;
-	bool8  bReady;
-	bool8  bActiveSources;
-	float  fSmoothCruiseGain;
-	float  fSmoothAbGain;
-	float  fSmoothCruisePitch;
-	float  fSmoothAbPitch;
-	char   szCruiseWav[64];
-	char   szAbWav[64];
-};
-
-static JetEngineAudioSlot s_jetSlots[MAX_JET_AUDIO_SLOTS];
-
-static JetEngineAudioSlot &
-GetJetAudioSlot(int32 slotIdx)
-{
-	int32 idx = Clamp(slotIdx, 0, MAX_JET_AUDIO_SLOTS - 1);
-	JetEngineAudioSlot &s = s_jetSlots[idx];
-	if (!s.bStructInit) {
-		memset(&s, 0, sizeof(s));
-		s.alCruiseBuf = AL_NONE;
-		s.alCruiseSrc = AL_NONE;
-		s.alAbBuf = AL_NONE;
-		s.alAbSrc = AL_NONE;
-		s.bStructInit = TRUE;
-		s.fSmoothCruisePitch = 0.72f;
-		s.fSmoothAbPitch = 0.90f;
-		strncpy(s.szCruiseWav, "audio/jet_cruise.wav", sizeof(s.szCruiseWav) - 1);
-		strncpy(s.szAbWav, "audio/jet_afterburner.wav", sizeof(s.szAbWav) - 1);
-	}
-	return s;
-}
-
 static bool8
 LoadPcmWavToALBuffer(const char *path, ALuint *outBuf)
 {
@@ -2313,6 +2303,166 @@ LoadPcmWavToALBuffer(const char *path, ALuint *outBuf)
 
 	*outBuf = buf;
 	return TRUE;
+}
+
+static bool
+InitCustomWeaponShotSources()
+{
+	if (s_weaponShotSourcesTried)
+		return s_weaponShotSources[0] != AL_NONE;
+
+	s_weaponShotSourcesTried = true;
+	alGetError();
+	alGenSources(ARRAY_SIZE(s_weaponShotSources), s_weaponShotSources);
+	bool ready = alGetError() == AL_NO_ERROR;
+	if (ready) {
+		for (ALuint source : s_weaponShotSources) {
+			alSourcei(source, AL_SOURCE_RELATIVE, AL_TRUE);
+			alSourcei(source, AL_LOOPING, AL_FALSE);
+			alSourcef(source, AL_REFERENCE_DISTANCE, 8.0f);
+			alSourcef(source, AL_ROLLOFF_FACTOR, 1.0f);
+			alSourcef(source, AL_MAX_DISTANCE, CUSTOM_WEAPON_SHOT_MAX_DISTANCE);
+		}
+		ready = alGetError() == AL_NO_ERROR;
+	}
+	if (!ready) {
+		for (ALuint &source : s_weaponShotSources) {
+			if (source != AL_NONE && alIsSource(source))
+				alDeleteSources(1, &source);
+			source = AL_NONE;
+		}
+	}
+	return ready;
+}
+
+bool8
+cSampleManager::PlayCustomWeaponShotAudio(int32 weaponType, float x, float y, float z, bool playerShot)
+{
+	if (!ALContext || alcGetCurrentContext() != ALContext)
+		return FALSE;
+	if (s_bDigitalHandleReleased || CTimer::GetIsPaused() ||
+		SQR(x) + SQR(y) + SQR(z) > SQR(CUSTOM_WEAPON_SHOT_MAX_DISTANCE))
+		return TRUE;
+
+	CustomWeaponShot *shot = nil;
+	for (CustomWeaponShot &entry : s_customWeaponShots) {
+		if (entry.weaponType == weaponType) {
+			shot = &entry;
+			break;
+		}
+	}
+	if (!shot)
+		return FALSE;
+
+	if (!shot->triedLoad) {
+		shot->triedLoad = true;
+		LoadPcmWavToALBuffer(shot->path, &shot->buffer);
+	}
+	if (shot->buffer == AL_NONE || !InitCustomWeaponShotSources())
+		return FALSE;
+
+	alGetError();
+	uint32 slot = 0;
+	for (uint32 i = 0; i < ARRAY_SIZE(s_weaponShotSources); ++i) {
+		ALint state = AL_PLAYING;
+		alGetSourcei(s_weaponShotSources[i], AL_SOURCE_STATE, &state);
+		if (state == AL_STOPPED || state == AL_INITIAL) {
+			slot = i;
+			break;
+		}
+		if (s_weaponShotStarted[i] < s_weaponShotStarted[slot])
+			slot = i;
+	}
+
+	const ALuint source = s_weaponShotSources[slot];
+	const float masterGain = float(m_nEffectsVolume) * float(m_nEffectsFadeVolume) / SQR(float(MAX_VOLUME));
+	s_weaponShotPitch = 1664525u * s_weaponShotPitch + 1013904223u;
+	const float pitchNoise = float(s_weaponShotPitch >> 8) * (2.0f / 16777216.0f) - 1.0f;
+	alSourceStop(source);
+	alSourcei(source, AL_BUFFER, shot->buffer);
+	alSource3f(source, AL_POSITION, -x, y, z);
+	const float baseGain = shot->gain * (playerShot ? 1.35f : 1.0f);
+	alSourcef(source, AL_GAIN, baseGain * masterGain);
+	alSourcef(source, AL_PITCH, 1.0f + shot->pitchJitter * pitchNoise);
+	if (alGetError() != AL_NO_ERROR)
+		return FALSE;
+
+	alSourcePlay(source);
+	if (alGetError() != AL_NO_ERROR)
+		return FALSE;
+
+	s_weaponShotBaseGains[slot] = baseGain;
+	s_weaponShotStarted[slot] = ++s_weaponShotSerial;
+	return TRUE;
+}
+
+void
+cSampleManager::StopCustomWeaponAudio(bool8 releaseResources)
+{
+	const bool hasContext = ALContext && alcGetCurrentContext() == ALContext;
+	for (ALuint &source : s_weaponShotSources) {
+		if (hasContext && source != AL_NONE) {
+			alSourceStop(source);
+			if (releaseResources)
+				alDeleteSources(1, &source);
+		}
+		if (releaseResources)
+			source = AL_NONE;
+	}
+	if (releaseResources) {
+		memset(s_weaponShotStarted, 0, sizeof(s_weaponShotStarted));
+		s_weaponShotSerial = 0;
+		for (CustomWeaponShot &shot : s_customWeaponShots) {
+			if (hasContext && shot.buffer != AL_NONE)
+				alDeleteBuffers(1, &shot.buffer);
+			shot.buffer = AL_NONE;
+			shot.triedLoad = false;
+		}
+		s_weaponShotSourcesTried = false;
+	}
+}
+
+#ifdef JET_ENGINE_SFX
+#define MAX_JET_AUDIO_SLOTS 4
+
+struct JetEngineAudioSlot
+{
+	ALuint alCruiseBuf;
+	ALuint alCruiseSrc;
+	ALuint alAbBuf;
+	ALuint alAbSrc;
+	bool8  bStructInit;
+	bool8  bTriedInit;
+	bool8  bReady;
+	bool8  bActiveSources;
+	float  fSmoothCruiseGain;
+	float  fSmoothAbGain;
+	float  fSmoothCruisePitch;
+	float  fSmoothAbPitch;
+	char   szCruiseWav[64];
+	char   szAbWav[64];
+};
+
+static JetEngineAudioSlot s_jetSlots[MAX_JET_AUDIO_SLOTS];
+
+static JetEngineAudioSlot &
+GetJetAudioSlot(int32 slotIdx)
+{
+	int32 idx = Clamp(slotIdx, 0, MAX_JET_AUDIO_SLOTS - 1);
+	JetEngineAudioSlot &s = s_jetSlots[idx];
+	if (!s.bStructInit) {
+		memset(&s, 0, sizeof(s));
+		s.alCruiseBuf = AL_NONE;
+		s.alCruiseSrc = AL_NONE;
+		s.alAbBuf = AL_NONE;
+		s.alAbSrc = AL_NONE;
+		s.bStructInit = TRUE;
+		s.fSmoothCruisePitch = 0.72f;
+		s.fSmoothAbPitch = 0.90f;
+		strncpy(s.szCruiseWav, "audio/jet_cruise.wav", sizeof(s.szCruiseWav) - 1);
+		strncpy(s.szAbWav, "audio/jet_afterburner.wav", sizeof(s.szAbWav) - 1);
+	}
+	return s;
 }
 
 #define JET_ENGINE_BUF_CACHE_CAP 12

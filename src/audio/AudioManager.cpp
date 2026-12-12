@@ -193,6 +193,7 @@ cAudioManager::CreateEntity(eAudioType type, void *entity)
 			m_asAudioEntities[i].m_awAudioEvent[2] = SOUND_NO_SOUND;
 			m_asAudioEntities[i].m_awAudioEvent[3] = SOUND_NO_SOUND;
 			m_asAudioEntities[i].m_AudioEvents = 0;
+			m_asAudioEntities[i].m_lastCustomWeaponShot = 0;
 			m_aAudioEntityOrderList[m_nAudioEntitiesCount++] = i;
 			return i;
 		}
@@ -348,6 +349,7 @@ cAudioManager::ResetTimers(uint32 time)
 		ClearMissionAudio(0);
 		ClearMissionAudio(1);
 		SampleManager.StopChannel(CHANNEL_POLICE_RADIO);
+		SampleManager.StopCustomWeaponAudio();
 #if defined(AUDIO_OAL) && defined(JET_ENGINE_SFX)
 		SampleManager.StopAircraftAudio();
 #endif
@@ -468,6 +470,7 @@ cAudioManager::SetCurrent3DProvider(uint8 which)
 #if defined(AUDIO_OAL) && defined(JET_ENGINE_SFX)
 	SampleManager.StopAircraftAudio();
 #endif
+	SampleManager.StopCustomWeaponAudio();
 	int8 current = SampleManager.SetCurrent3DProvider(which);
 	if (current > 0) {
 		m_nActiveSamples = SampleManager.GetMaximumSupportedChannels();
@@ -547,6 +550,7 @@ cAudioManager::ServiceSoundEffects()
 #endif
 	m_bReduceReleasingPriority = (m_FrameCounter++ % 5) == 0;
 	if (m_bIsPaused && !m_bWasPaused) {
+		SampleManager.StopCustomWeaponAudio();
 #ifdef GTA_PS2
 		if (m_bIsSurround) {
 			for (uint32 i = 0; i < NUM_CHANNELS_DTS_GENERIC; i++)

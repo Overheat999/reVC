@@ -4454,6 +4454,8 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 	case WEAPONTYPE_MP5:
 	case WEAPONTYPE_M4:
 	case WEAPONTYPE_RUGER:
+	case WEAPONTYPE_M249:
+	case WEAPONTYPE_M16A1:
 	case WEAPONTYPE_SNIPERRIFLE:
 	case WEAPONTYPE_LASERSCOPE:
 	case WEAPONTYPE_M60:
@@ -4528,6 +4530,8 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 			break;
 		case WEAPONTYPE_M4:
 		case WEAPONTYPE_RUGER:
+		case WEAPONTYPE_M249:
+		case WEAPONTYPE_M16A1:
 			if(!((CPed*)damagedBy)->IsPlayer())
 				accuracy = 15;
 			break;

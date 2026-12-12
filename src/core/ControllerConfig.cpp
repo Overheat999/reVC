@@ -223,6 +223,14 @@ void CControllerConfigManager::LoadSettings(int32 file)
 				CFileMgr::Read(file, (char *)&ControlsManager.m_aSettings[j][i], sizeof(tControllerConfigBind));
 			}
 		}
+		// Binary settings bypass the binding setter.
+		const eControllerType keyboardSlots[] = {KEYBOARD, OPTIONAL_EXTRA};
+		for (eControllerType type : keyboardSlots) {
+			if (!IsKeyboardKeyAllowedForAction(PED_FIREWEAPON, m_aSettings[PED_FIREWEAPON][type].m_Key)) {
+				ClearSettingsAssociatedWithAction(PED_FIREWEAPON, type);
+				ResetSettingOrder(PED_FIREWEAPON);
+			}
+		}
 	}
 }
 
@@ -280,7 +288,6 @@ void CControllerConfigManager::InitDefaultControlConfiguration()
 	SetControllerKeyAssociatedWithAction    (PED_DUCK,                            'C',        KEYBOARD);
 																		          
 	SetControllerKeyAssociatedWithAction    (PED_FIREWEAPON,                      rsPADINS,   KEYBOARD);
-	SetControllerKeyAssociatedWithAction    (PED_FIREWEAPON,                      rsLCTRL,    OPTIONAL_EXTRA);
 #ifdef BIND_VEHICLE_FIREWEAPON
 	SetControllerKeyAssociatedWithAction    (VEHICLE_FIREWEAPON,                  rsPADINS,   KEYBOARD);
 	SetControllerKeyAssociatedWithAction    (VEHICLE_FIREWEAPON,                  rsLCTRL,    OPTIONAL_EXTRA);
@@ -2941,8 +2948,16 @@ wchar *CControllerConfigManager::GetButtonComboText(e_ControllerAction action)
 	return NULL;
 }
 
+bool CControllerConfigManager::IsKeyboardKeyAllowedForAction(e_ControllerAction action, int32 key)
+{
+	return action != PED_FIREWEAPON || key != rsLCTRL;
+}
+
 void CControllerConfigManager::SetControllerKeyAssociatedWithAction(e_ControllerAction action, int32 key, eControllerType type)
 {
+	if ((type == KEYBOARD || type == OPTIONAL_EXTRA) && !IsKeyboardKeyAllowedForAction(action, key))
+		return;
+
 	ResetSettingOrder(action);
 	int numOfSettings = GetNumOfSettingsForAction(action);
 	

@@ -329,8 +329,10 @@ void CHud::Draw()
 		bool DrawCrossHairPC = false;
 
 		CPlayerPed *playerPed = FindPlayerPed();
-		eWeaponType WeaponType = playerPed->GetWeapon()->m_eWeaponType;
-		int32 Mode = TheCamera.Cams[TheCamera.ActiveCam].Mode;
+		eWeaponType WeaponType = playerPed ? playerPed->GetWeapon()->m_eWeaponType : WEAPONTYPE_UNARMED;
+		CCam &cam = TheCamera.Cams[TheCamera.ActiveCam];
+		int32 Mode = cam.Mode;
+		const bool thirdPersonMouse = cam.Using3rdPersonMouseCam();
 
 		if ((Mode == CCam::MODE_SNIPER || Mode == CCam::MODE_ROCKETLAUNCHER || Mode == CCam::MODE_M16_1STPERSON || Mode == CCam::MODE_HELICANNON_1STPERSON || Mode == CCam::MODE_CAMERA)
 			&& playerPed && !playerPed->GetWeapon()->IsTypeMelee())
@@ -338,19 +340,43 @@ void CHud::Draw()
 
 		if (Mode == CCam::MODE_M16_1STPERSON_RUNABOUT || Mode == CCam::MODE_ROCKETLAUNCHER_RUNABOUT || Mode == CCam::MODE_SNIPER_RUNABOUT)
 			DrawCrossHairPC = true;
-		if (TheCamera.Cams[TheCamera.ActiveCam].Using3rdPersonMouseCam() && (!CPad::GetPad(0)->GetLookBehindForPed() || TheCamera.m_bPlayerIsInGarage)
+		if ((thirdPersonMouse && (!CPad::GetPad(0)->GetLookBehindForPed() || TheCamera.m_bPlayerIsInGarage))
 			|| Mode == CCam::MODE_1STPERSON_RUNABOUT) {
 			if (playerPed) {
 				if (playerPed->m_nPedState != PED_ENTER_CAR && playerPed->m_nPedState != PED_CARJACK) {
 
 					if (WeaponType >= WEAPONTYPE_COLT45 && WeaponType <= WEAPONTYPE_RUGER
 						|| WeaponType == WEAPONTYPE_M60 || WeaponType == WEAPONTYPE_MINIGUN
-						|| WeaponType == WEAPONTYPE_FLAMETHROWER) {
+						|| WeaponType == WEAPONTYPE_FLAMETHROWER || IsExtendedWeaponType(WeaponType)) {
 						DrawCrossHairPC = 1;
 					}
 				}
 			}
 		}
+
+#ifdef MODERN_TPS_COMBAT
+		float viewX = 0.0f, viewY = 0.0f;
+		bool drawTpsCrosshair = false;
+		CPad *pad = CPad::GetPad(0);
+		const bool canAim = playerPed && !playerPed->OnGroundOrGettingUp()
+			&& (playerPed->InVehicle() || playerPed->IsPedInControl())
+			&& pad && !pad->ArePlayerControlsDisabled() && !CTimer::GetIsPaused()
+			&& !FrontEndMenuManager.GetIsMenuActive() && !CCutsceneMgr::IsRunning()
+			&& !CCutsceneMgr::IsCutsceneProcessing() && !TheCamera.WorldViewerBeingUsed
+			&& TheCamera.WhoIsInControlOfTheCamera == CAMCONTROL_GAME;
+		if (!canAim) {
+			DrawCrossHair = DrawCrossHairPC = false;
+		} else if (DrawCrossHairPC && thirdPersonMouse && GetTpsWeaponTuning(WeaponType)) {
+			const bool legacyLockOn = (playerPed->m_pPointGunAt || playerPed->m_bHasLockOnTarget)
+				&& pad->GetTarget()
+				&& (playerPed->m_nPedState == PED_AIM_GUN || playerPed->m_nPedState == PED_ATTACK);
+			// A blocked TPS pose or missing projection is not a switch to classic aiming.
+			if (!legacyLockOn) {
+				drawTpsCrosshair = IsModernTpsActive(playerPed) && TpsViewWindow(viewX, viewY);
+				DrawCrossHairPC = drawTpsCrosshair;
+			}
+		}
+#endif
 
 		if (DrawCrossHair || DrawCrossHairPC) {
 			RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEAR);
@@ -362,12 +388,11 @@ void CHud::Draw()
 			float fStep = Sin((CTimer::GetTimeInMilliseconds() & 1023)/1024.0f * 6.28f);
 			float fMultBright = SpriteBrightness * 0.03f * (0.25f * fStep + 0.75f);
 			CRect rect;
-			if (DrawCrossHairPC && TheCamera.Cams[TheCamera.ActiveCam].Using3rdPersonMouseCam()) {
+			if (DrawCrossHairPC && thirdPersonMouse) {
 				float f3rdX = SCREEN_WIDTH * TheCamera.m_f3rdPersonCHairMultX;
 				float f3rdY = SCREEN_HEIGHT * TheCamera.m_f3rdPersonCHairMultY;
 #ifdef MODERN_TPS_COMBAT
-				float viewX, viewY;
-				if(IsModernTpsActive(playerPed) && TpsViewWindow(viewX, viewY))
+				if (drawTpsCrosshair)
 					DrawTpsCrosshair(playerPed, f3rdX, f3rdY, viewX, viewY);
 				else
 #endif
@@ -375,7 +400,7 @@ void CHud::Draw()
 #ifdef ASPECT_RATIO_SCALE
 					f3rdY -= SCREEN_SCALE_Y(2.0f);
 #endif
-					if (playerPed && (WeaponType == WEAPONTYPE_M4 || WeaponType == WEAPONTYPE_RUGER || WeaponType == WEAPONTYPE_M60)) {
+					if (playerPed && (WeaponType == WEAPONTYPE_M4 || WeaponType == WEAPONTYPE_RUGER || WeaponType == WEAPONTYPE_M60 || IsExtendedWeaponType(WeaponType))) {
 						rect.left = f3rdX - SCREEN_SCALE_X(32.0f * 0.6f);
 						rect.top = f3rdY - SCREEN_SCALE_Y(32.0f  * 0.6f);
 						rect.right = f3rdX + SCREEN_SCALE_X(32.0f * 0.6f);

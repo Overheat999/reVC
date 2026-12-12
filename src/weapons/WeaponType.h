@@ -51,8 +51,41 @@ enum eWeaponType
 	WEAPONTYPE_FALL,
 	WEAPONTYPE_UNIDENTIFIED,
 	WEAPONTYPE_ANYMELEE,
-	WEAPONTYPE_ANYWEAPON
+	WEAPONTYPE_ANYWEAPON,
+
+	// Keep the original script and damage IDs intact.
+	WEAPONTYPE_EXT_START = 48,
+	WEAPONTYPE_M249 = WEAPONTYPE_EXT_START,
+	WEAPONTYPE_M16A1,
+	WEAPONTYPE_EXT_END,
+	WEAPONTYPE_NUM_VALID = WEAPONTYPE_TOTALWEAPONS + (WEAPONTYPE_EXT_END - WEAPONTYPE_EXT_START)
 };
+
+static_assert(WEAPONTYPE_CAMERA == 36 && WEAPONTYPE_TOTALWEAPONS == 37 &&
+	WEAPONTYPE_HEALTH == 37 && WEAPONTYPE_ANYWEAPON == 47 &&
+	WEAPONTYPE_M249 == 48 && WEAPONTYPE_M16A1 == 49, "Weapon IDs must stay stable");
+
+inline bool IsExtendedWeaponType(int32 weapon)
+{
+	return weapon >= WEAPONTYPE_EXT_START && weapon < WEAPONTYPE_EXT_END;
+}
+
+inline bool IsValidWeaponType(int32 weapon)
+{
+	return (weapon >= WEAPONTYPE_UNARMED && weapon < WEAPONTYPE_TOTALWEAPONS) || IsExtendedWeaponType(weapon);
+}
+
+// Only call for a validated weapon ID or table index.
+inline int32 WeaponTypeToIndex(eWeaponType weapon)
+{
+	return IsExtendedWeaponType(weapon) ? WEAPONTYPE_TOTALWEAPONS + weapon - WEAPONTYPE_EXT_START : int32(weapon);
+}
+
+inline eWeaponType IndexToWeaponType(int32 index)
+{
+	return static_cast<eWeaponType>(index < WEAPONTYPE_TOTALWEAPONS ? index :
+		WEAPONTYPE_EXT_START + index - WEAPONTYPE_TOTALWEAPONS);
+}
 
 enum {
 	WEAPONSLOT_UNARMED = 0,

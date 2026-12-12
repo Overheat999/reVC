@@ -68,7 +68,7 @@ CWeaponEffects::ClearCrossHair(void)
 void
 CWeaponEffects::Render(void)
 {
-	static float aCrossHairSize[WEAPONTYPE_TOTALWEAPONS] =
+	static float aCrossHairSize[WEAPONTYPE_NUM_VALID] =
 	{
 		1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f,
 		0.4f, 0.4f,
@@ -80,14 +80,16 @@ CWeaponEffects::Render(void)
 		1.0f,
 		0.6f,
 		0.7f,
-		0.0f, 0.0f
+		0.0f, 0.0f,
+		0.6f, 0.5f
 	};
 
 
 
 	if ( gCrossHair.m_bActive )
 	{
-		float size = aCrossHairSize[FindPlayerPed()->GetWeapon()->m_eWeaponType];
+		eWeaponType weapon = FindPlayerPed()->GetWeapon()->m_eWeaponType;
+		float size = IsValidWeaponType(weapon) ? aCrossHairSize[WeaponTypeToIndex(weapon)] : 0.0f;
 		
 		RwRenderStateSet(rwRENDERSTATEZWRITEENABLE,      (void *)FALSE);
 		RwRenderStateSet(rwRENDERSTATEZTESTENABLE,       (void *)FALSE);

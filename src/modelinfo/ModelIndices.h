@@ -477,6 +477,17 @@ enum
 	NUM_DEFAULT_MODELS,// = 300
 };
 
+enum {
+	MI_M249 = 4850,
+	MI_M16A1 = 4851
+};
+
+inline bool IsExtendedWeaponModel(int32 model)
+{
+	return model == MI_M249 || model == MI_M16A1;
+}
+
+
 enum{
 	NUM_OF_SPECIAL_CHARS = 21,
 	NUM_OF_CUTSCENE_OBJECTS = 5

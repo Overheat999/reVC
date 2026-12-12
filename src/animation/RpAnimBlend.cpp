@@ -457,12 +457,121 @@ struct TpsAnimFrameUpdate {
 	AnimBlendFrameUpdateData &animation;
 	void (*update)(AnimBlendFrameData *, void *);
 	int weaponAnimGroup;
+	bool compressed;
+	bool hasRoot;
+	bool hasPelvis;
+	bool hasMaskedWeapon;
+	CQuaternion qRootMove;
+	CQuaternion qRootUnmasked;
+	CQuaternion qPelvisMove;
+	CQuaternion qPelvisUnmasked;
+	AnimBlendFrameData *spineFrame;
 };
+
+static float
+GetGaitCycleDistance(CAnimBlendAssociation *assoc)
+{
+	CAnimBlendSequence *root = assoc->GetNode(0)->sequence;
+	if (!assoc->HasTranslation() || !root || !root->HasTranslation() || root->numFrames < 2)
+		return 0.0f;
+
+	CVector start, end;
+	const int32 last = root->numFrames - 1;
+	if (assoc->hierarchy->keepCompressed) {
+		static_cast<KeyFrameTransCompressed *>(root->GetKeyFrameCompressed(0))->GetTranslation(&start);
+		static_cast<KeyFrameTransCompressed *>(root->GetKeyFrameCompressed(last))->GetTranslation(&end);
+	} else {
+		start = static_cast<KeyFrameTrans *>(root->GetKeyFrame(0))->translation;
+		end = static_cast<KeyFrameTrans *>(root->GetKeyFrame(last))->translation;
+	}
+	return (end - start).Magnitude2D();
+}
+
+static CQuaternion
+RtQuatToCQuat(const RtQuat &q)
+{
+	return CQuaternion(q.imag.x, q.imag.y, q.imag.z, q.real);
+}
+
+static RtQuat
+CQuatToRtQuat(const CQuaternion &q)
+{
+	RtQuat rq;
+	rq.imag.x = q.x;
+	rq.imag.y = q.y;
+	rq.imag.z = q.z;
+	rq.real = q.w;
+	return rq;
+}
+
+static bool
+SampleNodeRotation(const CAnimBlendNode *n, float weight, bool compressed, CQuaternion &out)
+{
+	if (!n->sequence || !(n->sequence->type & CAnimBlendSequence::KF_ROT) || n->sequence->numFrames <= 0
+		|| n->frameA < 0 || n->frameB < 0 || n->frameA >= n->sequence->numFrames || n->frameB >= n->sequence->numFrames)
+		return false;
+
+	float blend = n->association->GetBlendAmount(weight);
+	if (blend <= 0.0f)
+		return false;
+
+	CQuaternion rotA, rotB;
+	float deltaTime = 0.0f;
+	if (compressed && n->sequence->keyFramesCompressed) {
+		KeyFrameCompressed *kfA = n->sequence->GetKeyFrameCompressed(n->frameA);
+		KeyFrameCompressed *kfB = n->sequence->GetKeyFrameCompressed(n->frameB);
+		kfA->GetRotation(&rotA);
+		kfB->GetRotation(&rotB);
+		deltaTime = kfA->GetDeltaTime();
+	} else if (n->sequence->keyFrames) {
+		KeyFrame *kfA = n->sequence->GetKeyFrame(n->frameA);
+		KeyFrame *kfB = n->sequence->GetKeyFrame(n->frameB);
+		rotA = kfA->rotation;
+		rotB = kfB->rotation;
+		deltaTime = kfA->deltaTime;
+	} else {
+		return false;
+	}
+
+	float t = deltaTime <= 0.0f ? 0.0f : Clamp((deltaTime - n->remainingTime) / deltaTime, 0.0f, 1.0f);
+	out.Slerp(rotB, rotA, n->theta, n->invSin, t);
+	out.Scale(blend);
+	return true;
+}
+
+static CQuaternion
+SampleUnmaskedFrameRotation(const AnimBlendFrameUpdateData &anim, bool compressed)
+{
+	float totalBlendAmount = 0.0f;
+	if (anim.foobar) {
+		for (CAnimBlendNode * const *it = anim.nodes; *it; ++it) {
+			const CAnimBlendNode *n = *it - 1;
+			if (n->sequence && n->association->IsPartial())
+				totalBlendAmount += n->association->blendAmount;
+		}
+	}
+
+	CQuaternion rot(0.0f, 0.0f, 0.0f, 0.0f);
+	for (CAnimBlendNode * const *it = anim.nodes; *it; ++it) {
+		const CAnimBlendNode *n = *it - 1;
+		CQuaternion q;
+		if (SampleNodeRotation(n, 1.0f - totalBlendAmount, compressed, q)) {
+			if (DotProduct(rot, q) < 0.0f)
+				rot -= q;
+			else
+				rot += q;
+		}
+	}
+	rot.Normalise();
+	return rot;
+}
 
 static bool
 IsTpsLocomotionBone(int32 bone)
 {
 	switch(bone) {
+	case BONE_root:
+	case BONE_pelvis:
 	case BONE_l_thigh:
 	case BONE_l_calf:
 	case BONE_l_foot:
@@ -483,22 +592,68 @@ UpdateTpsAnimFrame(AnimBlendFrameData *frame, void *arg)
 	float blend[ARRAY_SIZE(data.animation.nodes)];
 	size_t count = 0;
 
-	if(IsTpsLocomotionBone(frame->nodeID)) {
+	if (IsTpsLocomotionBone(frame->nodeID)) {
 		for(CAnimBlendNode **node = data.animation.nodes; *node; ++node) {
 			CAnimBlendAssociation *assoc = (*node)->association;
 			if(!(*node)->sequence || !assoc->IsPartial() || assoc->groupId != data.weaponAnimGroup
 				|| assoc->animId < ANIM_WEAPON_FIRE || assoc->animId > ANIM_WEAPON_FIRE_3RD)
 				continue;
 
-			// Keep the weapon's root and pelvis orientation. Only let walk/run drive the legs.
 			masked[count] = assoc;
 			blend[count++] = assoc->blendAmount;
 			assoc->blendAmount = 0.0f;
 		}
+		if (count > 0)
+			data.hasMaskedWeapon = true;
 	}
+
+	// Keep locomotion driving root/pelvis/legs while upper torso (spine+) absorbs the stance yaw.
 	data.update(frame, &data.animation);
-	for(size_t i = 0; i < count; ++i)
+	for (size_t i = 0; i < count; ++i)
 		masked[i]->blendAmount = blend[i];
+
+	if (!(frame->flag & AnimBlendFrameData::IGNORE_ROTATION)) {
+		if (frame->nodeID == BONE_root) {
+			data.qRootMove = RtQuatToCQuat(frame->hanimFrame->q);
+			data.qRootUnmasked = count > 0
+				? SampleUnmaskedFrameRotation(data.animation, data.compressed)
+				: data.qRootMove;
+			data.hasRoot = true;
+		} else if (frame->nodeID == BONE_pelvis) {
+			data.qPelvisMove = RtQuatToCQuat(frame->hanimFrame->q);
+			data.qPelvisUnmasked = count > 0
+				? SampleUnmaskedFrameRotation(data.animation, data.compressed)
+				: data.qPelvisMove;
+			data.hasPelvis = true;
+		} else if (frame->nodeID == BONE_spine) {
+			data.spineFrame = frame;
+		}
+	}
+}
+
+static void
+ApplyTpsSpineStanceCompensation(const TpsAnimFrameUpdate &tpsUpdate)
+{
+	if (!tpsUpdate.hasMaskedWeapon || !tpsUpdate.spineFrame || !tpsUpdate.hasRoot || !tpsUpdate.hasPelvis)
+		return;
+
+	CQuaternion qLowerMove, qLowerUnmasked;
+	qLowerMove.Multiply(tpsUpdate.qRootMove, tpsUpdate.qPelvisMove);
+	qLowerUnmasked.Multiply(tpsUpdate.qRootUnmasked, tpsUpdate.qPelvisUnmasked);
+	qLowerMove.Normalise();
+	qLowerUnmasked.Normalise();
+
+	CQuaternion qLowerMoveInv = qLowerMove;
+	qLowerMoveInv.Invert();
+
+	CQuaternion qDelta;
+	qDelta.Multiply(qLowerMoveInv, qLowerUnmasked);
+
+	CQuaternion qSpine = RtQuatToCQuat(tpsUpdate.spineFrame->hanimFrame->q);
+	CQuaternion qSpineFinal;
+	qSpineFinal.Multiply(qDelta, qSpine);
+	qSpineFinal.Normalise();
+	tpsUpdate.spineFrame->hanimFrame->q = CQuatToRtQuat(qSpineFinal);
 }
 #endif
 
@@ -517,6 +672,14 @@ RpAnimBlendClumpUpdateAnimations(RpClump *clump, float timeDelta, bool doRender)
 	if(clumpData->link.next == nil)
 		return;
 
+#ifdef MODERN_TPS_COMBAT
+	CPlayerPed *player = FindPlayerPed();
+	CPad *pad = CPad::GetPad(0);
+	const bool tpsMoving = player && player->m_rwObject && player->GetClump() == clump &&
+		IsClumpSkinned(clump) && !player->bIsDucking && IsInTpsCombatStrafe(player) &&
+		!IsTpsHeavyFireStance(player) && (pad->GetPedWalkLeftRight() || pad->GetPedWalkUpDown());
+	float gaitDistance = 0.0f;
+#endif
 	// Update blend and get node array
 	i = 0;
 	updateData.foobar = 0;
@@ -531,6 +694,10 @@ RpAnimBlendClumpUpdateAnimations(RpClump *clump, float timeDelta, bool doRender)
 				if(assoc->flags & ASSOC_MOVEMENT){
 					totalLength += assoc->hierarchy->totalLength/assoc->speed * assoc->blendAmount;
 					totalBlend += assoc->blendAmount;
+#ifdef MODERN_TPS_COMBAT
+					if (tpsMoving && assoc->blendAmount > 0.0f)
+						gaitDistance += GetGaitCycleDistance(assoc) * assoc->blendAmount;
+#endif
 				}else
 					updateData.foobar = 1;
 			}else
@@ -538,23 +705,40 @@ RpAnimBlendClumpUpdateAnimations(RpClump *clump, float timeDelta, bool doRender)
 		}
 	}
 
+	float movementRate = totalLength == 0.0f ? 1.0f : totalBlend / totalLength;
+#ifdef MODERN_TPS_COMBAT
+	if (tpsMoving && player->m_fMoveSpeed > 0.0f) {
+		if (gaitDistance > 0.01f && totalBlend > 0.0f) {
+			// Slow the clip itself to limit pace; its root step and feet stay in sync.
+			const float maxSpeed = player->m_fMoveSpeed * 1.6f; // metres per second
+			const float naturalSpeed = gaitDistance * movementRate / totalBlend;
+			movementRate *= Min(1.0f, maxSpeed / naturalSpeed);
+		} else {
+			// Start-walk clips lack ASSOC_MOVEMENT; match their cadence to moveCap as well.
+			movementRate *= Clamp(player->m_fMoveSpeed / 1.5f, 0.55f, 1.0f);
+		}
+	}
+#endif
 	for(link = clumpData->link.next; link; link = link->next){
 		assoc = CAnimBlendAssociation::FromLink(link);
-		assoc->UpdateTimeStep(timeDelta, totalLength == 0.0f ? 1.0f : totalBlend/totalLength);
+		assoc->UpdateTimeStep(timeDelta, movementRate);
 	}
 
 	updateData.nodes[i] = nil;
 
-	const auto updateFrames = [&](void (*update)(AnimBlendFrameData *, void *)) {
+	const auto updateFrames = [&](void (*update)(AnimBlendFrameData *, void *), bool compressed) {
 #ifdef MODERN_TPS_COMBAT
-		CPlayerPed *player = FindPlayerPed();
-		CPad *pad = CPad::GetPad(0);
-		if(player && player->m_rwObject && player->GetClump() == clump && IsClumpSkinned(clump)
-			&& !player->bIsDucking && IsInTpsCombatStrafe(player) && !IsTpsHeavyFireStance(player)
-			&& (pad->GetPedWalkLeftRight() || pad->GetPedWalkUpDown())) {
+		if(tpsMoving) {
 			const CWeaponInfo *weapon = CWeaponInfo::GetWeaponInfo(player->GetWeapon()->m_eWeaponType);
-			TpsAnimFrameUpdate tpsUpdate = {updateData, update, weapon->m_AnimToPlay};
+			TpsAnimFrameUpdate tpsUpdate = {
+				updateData, update, weapon->m_AnimToPlay, compressed,
+				false, false, false,
+				CQuaternion(0.0f, 0.0f, 0.0f, 1.0f), CQuaternion(0.0f, 0.0f, 0.0f, 1.0f),
+				CQuaternion(0.0f, 0.0f, 0.0f, 1.0f), CQuaternion(0.0f, 0.0f, 0.0f, 1.0f),
+				nil
+			};
 			clumpData->ForAllFrames(UpdateTpsAnimFrame, &tpsUpdate);
+			ApplyTpsSpineStanceCompensation(tpsUpdate);
 			return;
 		}
 #endif
@@ -564,18 +748,18 @@ RpAnimBlendClumpUpdateAnimations(RpClump *clump, float timeDelta, bool doRender)
 #ifdef ANIM_COMPRESSION
 	if(clumpData->frames[0].flag & AnimBlendFrameData::COMPRESSED){
 		if(IsClumpSkinned(clump))
-			updateFrames(FrameUpdateCallBackSkinnedCompressed);
+			updateFrames(FrameUpdateCallBackSkinnedCompressed, true);
 		else
-			updateFrames(FrameUpdateCallBackNonSkinnedCompressed);
+			updateFrames(FrameUpdateCallBackNonSkinnedCompressed, true);
 	}else
 #endif
 	if(doRender){
 		if(clumpData->frames[0].flag & AnimBlendFrameData::UPDATE_KEYFRAMES)
 			RpAnimBlendNodeUpdateKeyframes(clumpData->frames, &updateData, clumpData->numFrames);
 		if(IsClumpSkinned(clump))
-			updateFrames(FrameUpdateCallBackSkinned);
+			updateFrames(FrameUpdateCallBackSkinned, false);
 		else
-			updateFrames(FrameUpdateCallBackNonSkinned);
+			updateFrames(FrameUpdateCallBackNonSkinned, false);
 		clumpData->frames[0].flag &= ~AnimBlendFrameData::UPDATE_KEYFRAMES;
 	}else{
 		clumpData->ForAllFrames(FrameUpdateCallBackOffscreen, &updateData);
@@ -584,7 +768,7 @@ RpAnimBlendClumpUpdateAnimations(RpClump *clump, float timeDelta, bool doRender)
 
 	for(link = clumpData->link.next; link; link = link->next){
 		assoc = CAnimBlendAssociation::FromLink(link);
-		assoc->UpdateTime(timeDelta, totalLength == 0.0f ? 1.0f : totalBlend/totalLength);
+		assoc->UpdateTime(timeDelta, movementRate);
 	}
 	RwFrameUpdateObjects(RpClumpGetFrame(clump));
 }

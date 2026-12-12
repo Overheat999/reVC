@@ -566,6 +566,8 @@ void CBulletTraces::AddTrace(CVector* start, CVector* end, int32 weaponType, cla
 		break;
 	case WEAPONTYPE_M4:
 	case WEAPONTYPE_RUGER:
+	case WEAPONTYPE_M249:
+	case WEAPONTYPE_M16A1:
 	case WEAPONTYPE_SNIPERRIFLE:
 	case WEAPONTYPE_LASERSCOPE:
 	case WEAPONTYPE_M60:
