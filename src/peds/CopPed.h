@@ -38,10 +38,19 @@ public:
 	CCopPed(eCopType, int32 modifier = 0);
 	~CCopPed();
 
+	void EquipPatrolWeapon(void);
+#ifdef TACTICAL_NPC_COMBAT
+	static int PatrolSeatsAvailable();
+	static void InvalidatePatrolCount();
+	static void ResetPatrolPlanning();
+	bool SeekElevatedPlayer();
+#endif
+	void SelectPatrolWeapon(void);
 	void ClearPursuit(void);
 	void ProcessControl(void);
 	void SetArrestPlayer(CPed*);
-	void SetPursuit(bool);
+	void SetPursuit();
+	void ReleasePursuitSlot();
 	void ArrestPlayer(void);
 	void ScanForCrimes(void);
 	void CopAI(void);

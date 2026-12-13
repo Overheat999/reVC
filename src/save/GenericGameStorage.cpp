@@ -1,5 +1,7 @@
 #define WITHWINDOWS
 #include "common.h"
+#include "NpcCombatAI.h"
+#include "CarAI.h"
 #include "debugmenu.h"
 #include "TpsCombat.h"
 #include "crossplatform.h"
@@ -466,6 +468,10 @@ GenericSave(int file)
 bool
 GenericLoad()
 {
+#ifdef TACTICAL_NPC_COMBAT
+	CNpcCombatAI::Reset();
+	CCarAI::ResetPatrols();
+#endif
 #ifdef DEBUGMENU
 	DebugMenuResetSession();
 #endif

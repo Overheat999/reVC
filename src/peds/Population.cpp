@@ -368,6 +368,53 @@ CPopulation::DealWithZoneChange(eLevelName oldLevel, eLevelName newLevel, bool f
 {
 }
 
+// Scripted frenzy counters are not necessarily street rampages.
+static bool
+UseRampagePopulation()
+{
+#ifdef EXTENDED_RENDER_DISTANCE
+	return CDarkel::IsRampage() && !CGame::IsInInterior();
+#else
+	return false;
+#endif
+}
+
+static float
+GangVisibleMinDistance()
+{
+	return UseRampagePopulation() ? 36.0f : MIN_CREATION_DIST * CPopulation::PedCreationDistMultiplier();
+}
+
+// Passenger flags survive dismounts. Count occupied slots by current state instead;
+// the replayed passenger counter remains untouched.
+static uint32
+CountFootPopulation()
+{
+	CPedPool *pool = CPools::GetPedPool();
+	uint32 count = 0;
+	for (int i = pool->GetSize() - 1; i >= 0; --i) {
+		CPed *ped = pool->GetSlot(i);
+		if (!ped || ped->bInVehicle || ped->DyingOrDead())
+			continue;
+		switch (ped->m_nPedType) {
+		case PEDTYPE_PLAYER1: case PEDTYPE_PLAYER2: case PEDTYPE_PLAYER3: case PEDTYPE_PLAYER4:
+		case PEDTYPE_UNUSED1: case PEDTYPE_SPECIAL:
+			break;
+		default:
+			++count;
+		}
+	}
+	return count;
+}
+
+// Check complete batches, not just the first member. Forced police, mission
+// creation and vehicle occupants still use the original allocation paths.
+static bool
+HasAmbientCapacity(int amount)
+{
+	return CPools::GetPedPool()->GetNoOfFreeSpaces() >= 32 + amount;
+}
+
 void
 CPopulation::Update(bool addPeds)
 {
@@ -383,9 +430,7 @@ CPopulation::Update(bool addPeds)
 			ms_nTotalGangPeds = ms_nNumGang9 + ms_nNumGang8 + ms_nNumGang7
 				+ ms_nNumGang6 + ms_nNumGang5 + ms_nNumGang4 + ms_nNumGang3
 				+ ms_nNumGang2 + ms_nNumGang1;
-			ms_nTotalPeds = ms_nNumDummy + ms_nNumEmergency + ms_nNumCop
-				+ ms_nTotalGangPeds + ms_nNumCivFemale + ms_nNumCivMale;
-			ms_nTotalPeds -= ms_nTotalCarPassengerPeds;
+			ms_nTotalPeds = CountFootPopulation();
 			bool bSkipHighAltitudeSpawn = false;
 #ifdef EXTENDED_RENDER_DISTANCE
 			CVehicle *pPlayerVeh = FindPlayerVehicle();
@@ -405,8 +450,13 @@ CPopulation::Update(bool addPeds)
 				float maxOffD = pcdm * (MIN_CREATION_DIST + CREATION_RANGE) * OFFSCREEN_CREATION_MULT;
 				AddToPopulation(minD, maxD, minOffD, maxOffD);
 #ifdef EXTENDED_RENDER_DISTANCE
-				if (!CGame::IsInInterior() && ((int32)ms_nTotalPeds < MaxNumberOfPedsInUse / 2 || pPlayerVeh != nil))
-					AddToPopulation(minD, maxD, minOffD, maxOffD);
+				if (!CGame::IsInInterior()) {
+					// The first pass may have added a whole group.
+					ms_nTotalPeds = CountFootPopulation();
+					const int threshold = UseRampagePopulation() ? MaxNumberOfPedsInUse * 3 / 4 : MaxNumberOfPedsInUse / 2;
+					if ((int32)ms_nTotalPeds < threshold || pPlayerVeh != nil)
+						AddToPopulation(minD, maxD, minOffD, maxOffD);
+				}
 #endif
 			}
 		}
@@ -421,9 +471,7 @@ CPopulation::GeneratePedsAtStartOfGame()
 		ms_nTotalGangPeds = ms_nNumGang9 + ms_nNumGang8 + ms_nNumGang7
 			+ ms_nNumGang6 + ms_nNumGang5 + ms_nNumGang4
 			+ ms_nNumGang3 + ms_nNumGang2 + ms_nNumGang1;
-		ms_nTotalPeds = ms_nNumDummy + ms_nNumEmergency + ms_nNumCop
-			+ ms_nTotalGangPeds + ms_nNumCivFemale + ms_nNumCivMale;
-		ms_nTotalPeds -= ms_nTotalCarPassengerPeds;
+		ms_nTotalPeds = CountFootPopulation();
 
 		// Min dist is 10.0f only for start of the game (naturally)
 		AddToPopulation(10.0f, PedCreationDistMultiplier() * (MIN_CREATION_DIST + CREATION_RANGE),
@@ -584,9 +632,8 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 		if ((ms_nNumCop < maxCops || forceAddingCop) &&
 			(!playerInfo->m_pPed->bInVehicle &&
 				(CCarCtrl::NumLawEnforcerCars >= wantedInfo->m_MaximumLawEnforcerVehicles
-				|| CCarCtrl::NumRandomCars >= playerInfo->m_nTrafficMultiplier * CCarCtrl::CarDensityMultiplier
-				|| CCarCtrl::NumFiretrucksOnDuty + CCarCtrl::NumAmbulancesOnDuty + CCarCtrl::NumParkedCars
-				+ CCarCtrl::NumMissionCars + CCarCtrl::NumLawEnforcerCars + CCarCtrl::NumRandomCars >= CCarCtrl::MaxNumberOfCarsInUse) || forceAddingCop)) {
+				|| CCarCtrl::NumRandomCars >= playerInfo->m_nTrafficMultiplier * CCarCtrl::CarDensityMultiplier * CIniFile::CarNumberMultiplier
+				|| CCarCtrl::TrafficBudgetUsed() >= CCarCtrl::MaxNumberOfCarsInUse) || forceAddingCop)) {
 			addCop = true;
 			minDist = PedCreationDistMultiplier() * MIN_CREATION_DIST;
 			maxDist = PedCreationDistMultiplier() * (MIN_CREATION_DIST + CREATION_RANGE);
@@ -610,13 +657,24 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 #else
 	float pedAreaScale = 1.0f;
 #endif
+	const bool rampage = UseRampagePopulation();
+	const float density = rampage ? Max(1.0f, CIniFile::PedNumberMultiplier) :
+		(CDarkel::FrenzyOnGoing() ? 1.0f : CIniFile::PedNumberMultiplier);
 	float maxPossiblePedsForArea = (zoneInfo.pedDensity + zoneInfo.carDensity) * playerInfo->m_fRoadDensity * PedDensityMultiplier
-		* pedAreaScale * (CDarkel::FrenzyOnGoing() ? 1.f : CIniFile::PedNumberMultiplier) * missionAndWeatherMult;
+		* pedAreaScale * density * missionAndWeatherMult;
 	maxPossiblePedsForArea = Min(maxPossiblePedsForArea, selectedMaxPeds);
 
 	if (ms_nTotalPeds < maxPossiblePedsForArea || addCop) {
+		if (!addCop && !HasAmbientCapacity(1))
+			return;
 		int decisionThreshold = CGeneral::GetRandomNumberInRange(0, 1000);
 		if (decisionThreshold < zoneInfo.copPedThreshold || addCop) {
+#ifdef TACTICAL_NPC_COMBAT
+			if (!forceAddingCop && !CGame::IsInInterior() && wantedInfo->GetWantedLevel() &&
+			    !wantedInfo->m_bArmyRequired && !wantedInfo->m_bSwatRequired && !wantedInfo->m_bFbiRequired &&
+			    CCopPed::PatrolSeatsAvailable() == 0)
+				return;
+#endif
 			pedTypeToAdd = PEDTYPE_COP;
 			modelToAdd = ChoosePolicePedOccupation();
 		} else {
@@ -660,10 +718,17 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 
 		if (pedTypeToAdd >= PEDTYPE_GANG1 && pedTypeToAdd <= PEDTYPE_GANG9 && !isSecurityGuard) {
 #ifdef EXTENDED_RENDER_DISTANCE
-			minDist += 14.0f;
-			maxDist += 14.0f;
-			minDistOffScreen += 10.0f;
-			maxDistOffScreen += 14.0f;
+			if (rampage) {
+				minDist = GangVisibleMinDistance();
+				maxDist = 68.0f;
+				minDistOffScreen = 15.0f;
+				maxDistOffScreen = 48.0f;
+			} else {
+				minDist += 14.0f;
+				maxDist += 14.0f;
+				minDistOffScreen += 10.0f;
+				maxDistOffScreen += 14.0f;
+			}
 #else
 			minDist += 30.0f;
 			maxDist += 30.0f;
@@ -671,6 +736,9 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 			pedAmount = ComputeRandomisedGangSize();
 		} else
 			pedAmount = 1;
+
+		if (pedAmount > 1 && !HasAmbientCapacity(pedAmount))
+			return;
 
 		CVector generatedCoors;
 		int node1, node2;
@@ -700,7 +768,8 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 		}
 
 		if (man > -1 && woman > -1) {
-			PlaceCouple(PEDTYPE_CIVMALE, man, PEDTYPE_CIVFEMALE, woman, generatedCoors);
+			if (HasAmbientCapacity(2))
+				PlaceCouple(PEDTYPE_CIVMALE, man, PEDTYPE_CIVFEMALE, woman, generatedCoors);
 			return;
 		}
 
@@ -786,6 +855,10 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 			CPed *newPed = AddPed((ePedType)pedTypeToAdd, modelToAdd, generatedCoors);
 			if (!newPed)
 				break;
+#ifdef TACTICAL_NPC_COMBAT
+			if (newPed->m_nPedType == PEDTYPE_COP)
+				CCopPed::InvalidatePatrolCount();
+#endif
 			if (forceAddingCop && newPed->m_nPedType == PEDTYPE_COP)
 				((CCopPed*)newPed)->m_bThrowsSpikeTrap = true;
 
@@ -900,6 +973,10 @@ CPopulation::AddPedInCar(CVehicle* car, bool isDriver)
 					break;
 				}
 				// fall through if not
+			} else if (car->GetModelIndex() == MI_PATRIOT && car->bIsLawEnforcer && car->IsLawEnforcementVehicle()) {
+				preferredModel = COP_ARMY;
+				pedType = PEDTYPE_COP;
+				break;
 			} else if (car->GetModelIndex() == MI_VICECHEE) {
 				if (car->bIsLawEnforcer) {
 					preferredModel = COP_MIAMIVICE;
@@ -1092,6 +1169,14 @@ CPopulation::TestSafeForRealObject(CDummyObject *dummy)
 	return true;
 }
 
+static bool
+CanRecycleAmbientPed(CPed *ped)
+{
+	return ped->CharCreatedBy == RANDOM_CHAR && !ped->bCullExtraFarAway && ped->m_nPedType != PEDTYPE_COP &&
+		!(ped->bDeadPedInFrontOfCar && ped->m_vehicleInAccident) &&
+		(!ped->m_leader || !ped->m_leader->IsPlayer()) && ped->m_nPedState != PED_ATTACK && ped->m_nPedState != PED_FIGHT;
+}
+
 void
 CPopulation::ManagePopulation(void)
 {
@@ -1151,12 +1236,17 @@ CPopulation::ManagePopulation(void)
 				continue;
 			}
 
-			float dist = (ped->GetPosition() - playerPos).Magnitude2D();
+			const float actualDist = (ped->GetPosition() - playerPos).Magnitude2D();
+			float dist = actualDist;
 
 			bool pedIsFarAway = false;
 
 			if (ped->IsGangMember())
+#ifdef EXTENDED_RENDER_DISTANCE
+				dist -= (CGame::IsInInterior() || ped->bCullExtraFarAway) ? 30.0f : 12.0f;
+#else
 				dist -= 30.0f;
+#endif
 			else if (ped->bDeadPedInFrontOfCar && ped->m_vehicleInAccident)
 				dist = 0.0f;
 
@@ -1179,10 +1269,15 @@ CPopulation::ManagePopulation(void)
 						
 			}
 #elif defined(EXTENDED_RENDER_DISTANCE)
-			// Recycle out-of-sight non-cop peds past ~73m (~86m gangs) so behind-camera peds don't starve forward streets
-			else if (!CGame::IsInInterior() && !ped->bCullExtraFarAway && ped->m_nPedType != PEDTYPE_COP &&
-				dist > PedCreationDistMultiplier() * (PED_REMOVE_DIST * (ped->IsGangMember() ? 0.80f : 0.68f)) * PED_GEN_DIST_MULT) {
-				if (CTimer::GetTimeInMilliseconds() > ped->m_nExtendedRangeTimer && !ped->GetIsOnScreen()) {
+			// Use actual distance (without the gang retention bonus) for the
+			// offscreen budget. Preserve player followers and active combatants.
+			else if (!CGame::IsInInterior() && CanRecycleAmbientPed(ped) &&
+				actualDist > PedCreationDistMultiplier() * PED_REMOVE_DIST * PED_GEN_DIST_MULT *
+					(UseRampagePopulation() ? 0.45f : (ped->IsGangMember() ? 0.56f : 0.50f)) &&
+				!ped->GetIsOnScreen()) {
+				if (!ped->m_nExtendedRangeTimer)
+					ped->m_nExtendedRangeTimer = CTimer::GetTimeInMilliseconds() + 4000;
+				if (CTimer::GetTimeInMilliseconds() > ped->m_nExtendedRangeTimer) {
 					if (TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_SNIPER
 						&& TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_SNIPER_RUNABOUT
 						&& TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_CAMERA
@@ -1295,22 +1390,22 @@ void
 CPopulation::RemovePedsIfThePoolGetsFull(void)
 {
 	if ((CTimer::GetFrameCounter() & 7) == 5) {
-		if (CPools::GetPedPool()->GetNoOfFreeSpaces() < 8) {
-			CPed *closestPed = nil;
-			float closestDist = 10000000.0;
+		if (CPools::GetPedPool()->GetNoOfFreeSpaces() < 12) {
+			CPed *furthestPed = nil;
+			float furthestDist = -1.0f;
 			int poolSize = CPools::GetPedPool()->GetSize();
 			for (int i = poolSize - 1; i >= 0; i--) {
 				CPed* ped = CPools::GetPedPool()->GetSlot(i);
-				if (ped && ped->CanBeDeleted()) {
-					float dist = (TheCamera.GetPosition() - ped->GetPosition()).Magnitude();
-					if (dist < closestDist) {
-						closestDist = dist;
-						closestPed = ped;
+				if (ped && !ped->IsPlayer() && ped->CanBeDeleted() && CanRecycleAmbientPed(ped) && !ped->GetIsOnScreen()) {
+					float dist = (TheCamera.GetPosition() - ped->GetPosition()).MagnitudeSqr();
+					if (dist > furthestDist) {
+						furthestDist = dist;
+						furthestPed = ped;
 					}
 				}
 			}
-			if (closestPed) {
-				RemovePed(closestPed);
+			if (furthestPed) {
+				RemovePed(furthestPed);
 			}
 		}
 	}
@@ -1514,14 +1609,14 @@ CPopulation::PlaceGangMembersInFormation(ePedType pedType, int pedAmount, CVecto
 {
 	CPed *createdPeds[5];
 
-	if (!TheCamera.IsSphereVisible(coors, 3.0f) || MIN_CREATION_DIST * PedCreationDistMultiplier() <= (coors - FindPlayerPed()->GetPosition()).Magnitude2D()) {
+	if (!TheCamera.IsSphereVisible(coors, 3.0f) || GangVisibleMinDistance() <= (coors - FindPlayerPed()->GetPosition()).Magnitude2D()) {
 		if (CPedPlacement::IsPositionClearForPed(coors, 3.0f, -1, nil)) {
 			bool leaderFoundGround;
 			float leaderGroundZ = CWorld::FindGroundZFor3DCoord(coors.x, coors.y, coors.z, &leaderFoundGround) + 1.0f;
 			if (leaderFoundGround) {
 				float finalZ = coors.z > leaderGroundZ ? coors.z : leaderGroundZ;
 				int leaderModel = ChooseGangOccupation(pedType - PEDTYPE_GANG1);
-				if (((CPedModelInfo*)CModelInfo::GetModelInfo(leaderModel))->GetRwObject()) {
+				if (leaderModel >= 0 && CStreaming::HasModelLoaded(leaderModel) && CModelInfo::GetModelInfo(leaderModel)->GetRwObject()) {
 					CPed *leader = AddPed(pedType, leaderModel, CVector(coors.x, coors.y, finalZ));
 					if (leader) {
 						leader->SetObjective(OBJECTIVE_NONE);
@@ -1534,7 +1629,7 @@ CPopulation::PlaceGangMembersInFormation(ePedType pedType, int pedAmount, CVecto
 						createdPeds[0] = leader;
 						for (int i = 1; i < pedAmount; ++i) {
 							int memberModel = ChooseGangOccupation(pedType - PEDTYPE_GANG1);
-							if (!((CPedModelInfo*)CModelInfo::GetModelInfo(memberModel))->GetRwObject())
+							if (memberModel < 0 || !CStreaming::HasModelLoaded(memberModel) || !CModelInfo::GetModelInfo(memberModel)->GetRwObject())
 								continue;
 
 							CPed* memberPed = AddPed(pedType, memberModel, CVector(coors.x, coors.y, finalZ));
@@ -1564,7 +1659,7 @@ CPopulation::PlaceGangMembersInFormation(ePedType pedType, int pedAmount, CVecto
 							}
 							RemovePed(memberPed);
 						}
-						if (pedIdx >= 3) {
+						if (pedIdx >= (UseRampagePopulation() ? 2 : 3)) {
 							for (int j = 1; j < pedIdx; ++j)
 								createdPeds[j]->SetLeader(createdPeds[0]);
 
@@ -1593,7 +1688,7 @@ CPopulation::PlaceGangMembersInCircle(ePedType pedType, int pedAmount, CVector c
 	float circleR = Sqrt(0.5f / (1.0f - Cos(circleSector)));
 
 	if (!TheCamera.IsSphereVisible(coors, circleR) ||
-		MIN_CREATION_DIST * PedCreationDistMultiplier() <= (coors - FindPlayerPed()->GetPosition()).Magnitude2D()) {
+		GangVisibleMinDistance() <= (coors - FindPlayerPed()->GetPosition()).Magnitude2D()) {
 
 		if (CPedPlacement::IsPositionClearForPed(coors, circleR, -1, nil)) {
 			int pedIdx = 0;
@@ -1618,7 +1713,7 @@ CPopulation::PlaceGangMembersInCircle(ePedType pedType, int pedAmount, CVector c
 						leaderPos = finalPos;
 
 					int gangModel = ChooseGangOccupation(pedType - PEDTYPE_GANG1);
-					if (((CPedModelInfo*)CModelInfo::GetModelInfo(gangModel))->GetRwObject()) {
+					if (gangModel >= 0 && CStreaming::HasModelLoaded(gangModel) && CModelInfo::GetModelInfo(gangModel)->GetRwObject()) {
 						CEntity* obstacles[6] = { nil, nil, nil, nil, nil, nil };
 						CPedPlacement::IsPositionClearForPed(finalPos, CModelInfo::GetColModel(gangModel)->boundingSphere.radius, ARRAY_SIZE(obstacles), obstacles);
 						bool foundObstacle = false;
@@ -1667,7 +1762,7 @@ CPopulation::PlaceGangMembersInCircle(ePedType pedType, int pedAmount, CVector c
 					}
 				}
 			}
-			if (pedIdx >= 3) {
+			if (pedIdx >= (UseRampagePopulation() ? 2 : 3)) {
 				for (int j = 0; j < pedIdx / 2; ++j) {
 					createdPeds[j]->SetChat(createdPeds[pedIdx - 1 - j], 100000);
 					createdPeds[pedIdx - 1 - j]->SetChat(createdPeds[j], 100000);
@@ -1778,6 +1873,8 @@ CPopulation::PlaceMallPedsAsStationaryGroup(CVector const& coors, int32 group)
 		return;
 
 	int pedAmount = CGeneral::GetRandomNumberInRange(0, 4) + 3;
+	if (pedAmount > (int)ARRAY_SIZE(createdPeds) || !HasAmbientCapacity(pedAmount))
+		return;
 
 	float circleSector = TWOPI / pedAmount;
 
@@ -1810,6 +1907,8 @@ CPopulation::PlaceMallPedsAsStationaryGroup(CVector const& coors, int32 group)
 						leaderPos = finalPos;
 
 					int pedModel = ChooseCivilianOccupation(group);
+					if (pedModel < 0 || !CStreaming::HasModelLoaded(pedModel))
+						continue;
 					CPedModelInfo *pedModelInfo = (CPedModelInfo*)CModelInfo::GetModelInfo(pedModel);
 
 					if (pedModelInfo->GetRwObject()) {

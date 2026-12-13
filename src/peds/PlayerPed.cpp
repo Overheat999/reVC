@@ -1644,7 +1644,10 @@ CPlayerPed::FindNewAttackPoints(void)
 	for (int i=0; i<ARRAY_SIZE(m_pPedAtSafePos); i++) {
 		CPed *safeNeighbour = m_pPedAtSafePos[i];
 		if (safeNeighbour) {
-			if (safeNeighbour->m_nPedState == PED_DEAD || safeNeighbour->m_pedInObjective != this) {
+			CPedPool *pool = CPools::GetPedPool();
+			const int index = pool->GetJustIndex_NoFreeAssert(safeNeighbour);
+			if (index < 0 || index >= pool->GetSize() || pool->GetSlot(index) != safeNeighbour ||
+			    safeNeighbour->m_fHealth <= 0.0f || safeNeighbour->m_pedInObjective != this || !safeNeighbour->bDuckAndCover) {
 				m_vecSafePos[i].x = 0.0f;
 				m_vecSafePos[i].y = 0.0f;
 				m_vecSafePos[i].z = 0.0f;
@@ -1661,6 +1664,8 @@ CPlayerPed::FindNewAttackPoints(void)
 	float rightMult, fwdMult;
 	CWorld::FindObjectsInRange(GetPosition(), 18.0f, true, &numEnts, 6, entities, true, false, false, true, false);
 	for (int i = 0; i < numEnts; ++i) {
+		if (m_pPedAtSafePos[i])
+			continue; // Keep an occupied point stable when the world query changes order.
 		CEntity *ent = entities[i];
 		int16 mi = ent->GetModelIndex();
 		if (!ent->IsObject() || ((CObject*)ent)->m_nSpecialCollisionResponseCases == COLLRESPONSE_FENCEPART)
@@ -1717,8 +1722,7 @@ CPlayerPed::FindNewAttackPoints(void)
 		dirTowardsUs.Normalise();
 		dirTowardsUs *= 2.0f;
 		attackerPos = entAttackPoint - dirTowardsUs; // to make cop farther from us
-		CPedPlacement::FindZCoorForPed(&attackerPos);
-		if (CPedPlacement::IsPositionClearForPed(attackerPos))
+		if (CPedPlacement::FindZCoorForPed(&attackerPos) && CPedPlacement::IsPositionClearForPed(attackerPos))
 			m_vecSafePos[i] = attackerPos;
 	}
 }

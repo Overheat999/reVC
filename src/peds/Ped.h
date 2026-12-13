@@ -799,6 +799,7 @@ public:
 	void DeadPedMakesTyresBloody(void);
 	void MakeTyresMuddySectorList(CPtrList&);
 	bool DuckAndCover(void);
+	void LeaveTemporaryCover(uint32 cooldown);
 	void EndFight(uint8);
 	void EnterCar(void);
 	uint8 GetNearestTrainPedPosition(CVehicle*, CVector&);

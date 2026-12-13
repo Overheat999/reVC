@@ -23,6 +23,7 @@
 #include "PlayerPed.h"
 #include "Population.h"
 #include "Wanted.h"
+#include "CopPed.h"
 #include "Pools.h"
 #include "Renderer.h"
 #include "RoadBlocks.h"
@@ -136,6 +137,16 @@ IsPlayerFlyingVehicle(CVehicle* pVeh)
 	return false;
 }
 
+// Random patrols already count as random vehicles, including while pursuing.
+int32
+CCarCtrl::TrafficBudgetUsed()
+{
+	return NumFiretrucksOnDuty + NumAmbulancesOnDuty + NumParkedCars + NumMissionCars + NumRandomCars;
+}
+
+static uint32 stationarySample;
+static uint32 failedStationarySamples;
+
 void
 CCarCtrl::GenerateRandomCars()
 {
@@ -144,7 +155,7 @@ CCarCtrl::GenerateRandomCars()
 		return;
 	}
 #ifdef EXTENDED_RENDER_DISTANCE
-	if (NumRandomCars < Max(30, MaxNumberOfCarsInUse)){
+	if (NumRandomCars < Max(30, MaxNumberOfCarsInUse) || FindPlayerPed()->m_pWanted->GetWantedLevel() > 1){
 #else
 	if (NumRandomCars < 30){
 #endif
@@ -175,7 +186,6 @@ CCarCtrl::GenerateRandomCars()
 void
 CCarCtrl::GenerateOneRandomCar()
 {
-	static int32 unk = 0;
 	bool bTopDownCamera = false;
 	CPlayerInfo* pPlayer = &CWorld::Players[CWorld::PlayerInFocus];
 	CVector vecTargetPos = FindPlayerCentreOfWorld(CWorld::PlayerInFocus);
@@ -187,23 +197,39 @@ CCarCtrl::GenerateOneRandomCar()
 #else
 	pPlayer->m_nTrafficMultiplier = pPlayer->m_fRoadDensity * zone.carDensity;
 #endif
-	if (NumRandomCars >= pPlayer->m_nTrafficMultiplier * CarDensityMultiplier * CIniFile::CarNumberMultiplier)
-		return;
-	if (NumFiretrucksOnDuty + NumAmbulancesOnDuty + NumParkedCars + NumMissionCars + NumLawEnforcerCars + NumRandomCars >= MaxNumberOfCarsInUse)
-		return;
 	CWanted* pWanted = pPlayer->m_pPed->m_pWanted;
 	int carClass;
 	int carModel;
-	if (pWanted->GetWantedLevel() > 1 && NumLawEnforcerCars < pWanted->m_MaximumLawEnforcerVehicles &&
-		pWanted->m_CurrentCops < pWanted->m_MaxCops && !CGame::IsInInterior() && (
-			pWanted->GetWantedLevel() > 3 ||
-			pWanted->GetWantedLevel() > 2 && CTimer::GetTimeInMilliseconds() > LastTimeLawEnforcerCreated + 5000 ||
-			pWanted->GetWantedLevel() > 1 && CTimer::GetTimeInMilliseconds() > LastTimeLawEnforcerCreated + 8000)) {
-		/* Last pWanted->GetWantedLevel() > 1 is unnecessary but I added it for better readability. */
-		/* Wouldn't be surprised it was there originally but was optimized out. */
+	const int level = pWanted->GetWantedLevel();
+	int patrolSeats = 0;
+	if (level > 1 && NumLawEnforcerCars < pWanted->m_MaximumLawEnforcerVehicles &&
+	    pWanted->m_CurrentCops < pWanted->m_MaxCops && !CGame::IsInInterior()) {
+		uint32 interval = level == 2 ? 8000 : level == 3 ? 5000 : 0;
+#ifdef TACTICAL_NPC_COMBAT
+		const bool ordinary = !pWanted->m_bArmyRequired && !pWanted->m_bSwatRequired && !pWanted->m_bFbiRequired;
+		if (ordinary && level >= 4 && LastTimeLawEnforcerCreated)
+			interval = level == 4 ? 3000 : level == 5 ? 2500 : 2000;
+#endif
+		if (CTimer::GetTimeInMilliseconds() - LastTimeLawEnforcerCreated >= interval) {
+			patrolSeats = 4;
+#ifdef TACTICAL_NPC_COMBAT
+			if (ordinary)
+				patrolSeats = CCopPed::PatrolSeatsAvailable();
+#endif
+		}
+	}
+	if (patrolSeats >= 2) {
+		// Additional patrols may use only the wanted quota, not the mission reserve.
+		if (TrafficBudgetUsed() >= MaxNumberOfCarsInUse &&
+		    (TrafficBudgetUsed() >= MaxNumberOfCarsInUse + pWanted->m_MaximumLawEnforcerVehicles ||
+		     CPools::GetVehiclePool()->GetNoOfFreeSpaces() <= 24))
+			return;
 		carClass = COPS;
 		carModel = ChoosePoliceCarModel();
 	}else{
+		if (NumRandomCars >= pPlayer->m_nTrafficMultiplier * CarDensityMultiplier * CIniFile::CarNumberMultiplier ||
+		    TrafficBudgetUsed() >= MaxNumberOfCarsInUse)
+			return;
 		carModel = ChooseModel(&zone, &carClass);
 		if (carModel == -1 || (carClass == COPS && pWanted->GetWantedLevel() >= 1))
 			/* All cop spawns with wanted level are handled by condition above. */
@@ -339,6 +365,25 @@ CCarCtrl::GenerateOneRandomCar()
 			break;
 		}
 	}
+	// Rotate by attempt, not frame: two attempts in one frame must not sample the same ring.
+	const bool stationary = !bPlayerInAircraft && !bTopDownCamera && vecPlayerSpeed.MagnitudeSqr() < SQR(0.02f);
+	const bool retry = stationary && failedStationarySamples >= 8;
+	if (stationary) {
+		static const float distances[] = { REQUEST_ONSCREEN_DISTANCE, OFFSCREEN_SPAWN_PREFERRED,
+			100.0f, 52.0f, 145.0f, 92.0f };
+		const uint32 sample = stationarySample++ % ARRAY_SIZE(distances);
+		invertAngleLimitTest = (sample & 1) == 0;
+		preferredDistance = distances[sample] * (invertAngleLimitTest ? CAR_GEN_DIST_MULT : 1.0f);
+		if (retry) {
+			// Search the full circle; final visibility, road and overlap checks still apply.
+			angleLimit = -1.0f;
+			invertAngleLimitTest = true;
+			preferredDistance += CGeneral::GetRandomNumberInRange(-9.0f, 9.0f);
+		}
+		if (!retry)
+			++failedStationarySamples;
+	} else
+		failedStationarySamples = 0;
 	if (bPlayerInAircraft)
 		preferredDistance = Clamp(preferredDistance, 70.0f, 150.0f);
 	if (!ThePaths.GenerateCarCreationCoors(vecTargetPos.x, vecTargetPos.y, frontX, frontY,
@@ -707,7 +752,7 @@ CCarCtrl::GenerateOneRandomCar()
 	CVehicleModelInfo* pVehicleModel = pVehicle->GetModelInfo();
 	float radiusToTest = pVehicleModel->GetColModel()->boundingSphere.radius;
 	if (testForCollision){
-		CWorld::FindObjectsKindaColliding(pVehicle->GetPosition(), radiusToTest + 20.0f, true, &colliding, 2, nil, false, true, false, false, false);
+		CWorld::FindObjectsKindaColliding(pVehicle->GetPosition(), radiusToTest + (retry ? 10.0f : 20.0f), true, &colliding, 2, nil, false, true, false, false, false);
 		if (colliding){
 			delete pVehicle;
 			return;
@@ -718,15 +763,21 @@ CCarCtrl::GenerateOneRandomCar()
 		delete pVehicle;
 		return;
 	}
-	if (speedDifferenceWithTarget.x * distanceToTarget.x +
-		speedDifferenceWithTarget.y * distanceToTarget.y >= 0.0f){
+	const float radialDot = speedDifferenceWithTarget.x * distanceToTarget.x +
+		speedDifferenceWithTarget.y * distanceToTarget.y;
+	if (radialDot >= 0.0f && (!retry || radialDot > 0.2f * speedDifferenceWithTarget.Magnitude() * distanceToTarget.Magnitude())){
 		delete pVehicle;
 		return;
 	}
 	pVehicleModel->AvoidSameVehicleColour(&pVehicle->m_currentColour1, &pVehicle->m_currentColour2);
 	CWorld::Add(pVehicle);
-	if (carClass == COPS || carClass == COPS_BOAT)
-		CCarAI::AddPoliceCarOccupants(pVehicle);
+	failedStationarySamples = 0;
+	if (carClass == COPS || carClass == COPS_BOAT) {
+		CCarAI::AddPoliceCarOccupants(pVehicle, patrolSeats);
+#ifdef TACTICAL_NPC_COMBAT
+		CCopPed::InvalidatePatrolCount();
+#endif
+	}
 	else {
 		pVehicle->SetUpDriver();
 		int32 passengers = 0;
@@ -970,11 +1021,19 @@ CCarCtrl::ChoosePoliceCarModel(void)
 		CStreaming::HasModelLoaded(MI_FBIRANCH) &&
 		CStreaming::HasModelLoaded(MI_FBI))
 		return MI_FBIRANCH;
-	if (FindPlayerPed()->m_pWanted->AreArmyRequired() &&
-		CStreaming::HasModelLoaded(MI_RHINO) &&
-		CStreaming::HasModelLoaded(MI_BARRACKS) &&
-		CStreaming::HasModelLoaded(MI_ARMY))
-		return CGeneral::GetRandomTrueFalse() ? MI_BARRACKS : MI_RHINO;
+	CWanted *wanted = FindPlayerPed()->m_pWanted;
+	if (wanted->AreArmyRequired() && CStreaming::HasModelLoaded(MI_ARMY)) {
+		const bool truck = CStreaming::HasModelLoaded(MI_BARRACKS);
+		if (wanted->UseSixStarPatrols()) {
+			const bool patrol = CStreaming::HasModelLoaded(MI_PATRIOT);
+			if (truck && patrol)
+				return CGeneral::GetRandomTrueFalse() ? MI_BARRACKS : MI_PATRIOT;
+			if (truck || patrol)
+				return truck ? MI_BARRACKS : MI_PATRIOT;
+		} else if (truck && CStreaming::HasModelLoaded(MI_RHINO)) {
+			return CGeneral::GetRandomTrueFalse() ? MI_BARRACKS : MI_RHINO;
+		}
+	}
 	return MI_POLICE;
 }
 
@@ -1090,6 +1149,19 @@ CCarCtrl::PossiblyRemoveVehicle(CVehicle* pVehicle)
 #endif
 		if (pVehicle->bExtendedRange)
 			threshold *= EXTENDED_RANGE_DESPAWN_MULTIPLIER;
+		// CarAI refreshes this timer while moving. Retire only genuinely stranded
+		// background vehicles, never active traffic approaching from a new ring.
+		const uint32 now = CTimer::GetTimeInMilliseconds();
+		if (distanceToPlayer > 90.0f && pVehicle->VehicleCreatedBy == RANDOM_VEHICLE &&
+		    !pVehicle->bIsAmbulanceOnDuty && !pVehicle->bIsFireTruckOnDuty &&
+		    !pVehicle->bExtendedRange && !pVehicle->bIsCarParkVehicle && !pVehicle->bCreateRoadBlockPeds &&
+		    now >= pVehicle->m_nSetPieceExtendedRangeTime && pVehicle != FindPlayerVehicle() &&
+		    (pVehicle->GetStatus() == STATUS_PHYSICS || pVehicle->GetStatus() == STATUS_ABANDONED) &&
+		    pVehicle->GetMoveSpeed().MagnitudeSqr2D() < SQR(0.01f) &&
+		    now - pVehicle->AutoPilot.m_nTimeToStartMission > 15000 && !pVehicle->GetIsOnScreen() &&
+		    (pVehicle->GetStatus() == STATUS_ABANDONED ||
+		     (!CTrafficLights::ShouldCarStopForLight(pVehicle, true) && !CTrafficLights::ShouldCarStopForBridge(pVehicle))))
+			threshold = Min(threshold, 90.0f);
 		if (distanceToPlayer > threshold && !CGarages::IsPointWithinHideOutGarage(pVehicle->GetPosition())){
 			if (pVehicle->GetIsOnScreen()){
 				pVehicle->bFadeOut = true;
@@ -2281,6 +2353,10 @@ bool CCarCtrl::PickNextNodeToFollowPath(CVehicle* pVehicle)
 
 void CCarCtrl::Init(void)
 {
+#ifdef TACTICAL_NPC_COMBAT
+	CCarAI::ResetPatrols();
+#endif
+	stationarySample = failedStationarySamples = 0;
 	NumRandomCars = 0;
 	NumLawEnforcerCars = 0;
 	NumMissionCars = 0;
@@ -2311,6 +2387,10 @@ void CCarCtrl::Init(void)
 
 void CCarCtrl::ReInit(void)
 {
+#ifdef TACTICAL_NPC_COMBAT
+	CCarAI::ResetPatrols();
+#endif
+	stationarySample = failedStationarySamples = 0;
 	NumRandomCars = 0;
 	NumLawEnforcerCars = 0;
 	NumMissionCars = 0;
@@ -3271,8 +3351,7 @@ void CCarCtrl::GenerateEmergencyServicesCar(void)
 		return;
 	if (CGame::IsInInterior())
 		return;
-	if (NumFiretrucksOnDuty + NumAmbulancesOnDuty + NumParkedCars + NumMissionCars +
-		NumLawEnforcerCars + NumRandomCars > MaxNumberOfCarsInUse)
+	if (TrafficBudgetUsed() > MaxNumberOfCarsInUse)
 		return;
 	if (NumAmbulancesOnDuty == 0){
 		if (gAccidentManager.CountActiveAccidents() < 2){

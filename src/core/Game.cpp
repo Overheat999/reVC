@@ -1,4 +1,5 @@
 #include "common.h"
+#include "NpcCombatAI.h"
 #ifdef MODERN_TPS_COMBAT
 #include "PedIK.h"
 #endif
@@ -687,6 +688,9 @@ bool CGame::ShutDown(void)
 
 void CGame::ReInitGameObjectVariables(void)
 {
+#ifdef TACTICAL_NPC_COMBAT
+	CNpcCombatAI::Reset();
+#endif
 #ifdef DEBUGMENU
 	DebugMenuResetSession();
 #endif
@@ -984,12 +988,17 @@ void CGame::Process(void)
 		const uint32 spawnBudgetMs = 2;
 #endif
 #if defined FIX_BUGS && !defined SQUEEZE_PERFORMANCE
-		if (processTime > spawnBudgetMs) {
+		bool skipPeds = processTime > spawnBudgetMs;
 #else
-		if (processTime >= spawnBudgetMs) {
+		bool skipPeds = processTime >= spawnBudgetMs;
 #endif
+		// A persistent streaming overrun must not suppress both populations forever.
+		// Give pedestrians and vehicles separate, bounded retry opportunities.
+		static uint32 skippedPedFrames, skippedCarFrames;
+		if (skipPeds && ++skippedPedFrames < 16) {
 			CPopulation::Update(false);
 		} else {
+			skippedPedFrames = 0;
 			uint32 startTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond();
 			CPopulation::Update(true);
 			processTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond() - startTime;
@@ -1031,8 +1040,10 @@ void CGame::Process(void)
 		if (!CReplay::IsPlayingBack())
 		{
 			PUSH_MEMID(MEMID_CARS);
-			if (processTime <= spawnBudgetMs)
+			if (processTime <= spawnBudgetMs || ++skippedCarFrames >= 12) {
+				skippedCarFrames = 0;
 				CCarCtrl::GenerateRandomCars();
+			}
 			CRoadBlocks::GenerateRoadBlocks();
 			CCarCtrl::RemoveDistantCars();
 			CCarCtrl::RemoveCarsIfThePoolGetsFull();

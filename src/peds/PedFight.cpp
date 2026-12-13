@@ -1,4 +1,5 @@
 #include "common.h"
+#include "NpcCombatAI.h"
 #include "TpsCombat.h"
 
 #include "main.h"
@@ -185,6 +186,15 @@ EnsureWeaponAnimReady(AssocGroupId groupId, AnimationId animId)
 	}
 	return CAnimManager::GetAnimAssociation(groupId, animId) != nil;
 }
+
+#ifdef TACTICAL_NPC_COMBAT
+bool
+CNpcCombatAI::CrouchAnimReady(CWeaponInfo *info)
+{
+	AnimationId anim = CPed::GetCrouchFireAnim(info);
+	return anim && EnsureWeaponAnimReady(info->m_AnimToPlay, anim);
+}
+#endif
 
 #ifdef MODERN_TPS_COMBAT
 void ApplyTpsAimPose(CPlayerPed *player, bool canEnterPose)
@@ -1031,7 +1041,10 @@ CPed::Attack(void)
 				firePos = GetMatrix() * firePos;
 			}
 			
-			GetWeapon()->Fire(this, &firePos);
+#ifdef TACTICAL_NPC_COMBAT
+			if (CNpcCombatAI::CanFire(this))
+#endif
+				GetWeapon()->Fire(this, &firePos);
 
 			if (GetWeapon()->m_eWeaponType == WEAPONTYPE_MOLOTOV || GetWeapon()->m_eWeaponType == WEAPONTYPE_GRENADE || GetWeapon()->m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE ||
 				GetWeapon()->m_eWeaponType == WEAPONTYPE_TEARGAS) {

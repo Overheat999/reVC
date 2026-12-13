@@ -4930,6 +4930,9 @@ bool
 CVehicle::IsLawEnforcementVehicle(void)
 {
 	switch(GetModelIndex()){
+	case MI_PATRIOT:
+		// bIsLawEnforcer is cleared when the driver exits; retain the vehicle's origin.
+		return VehicleCreatedBy == RANDOM_VEHICLE && bCreatedAsPoliceVehicle;
 	case MI_POLICE:
 	case MI_ENFORCER:
 	case MI_PREDATOR:

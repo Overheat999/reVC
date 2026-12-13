@@ -1,4 +1,5 @@
 #include "common.h"
+#include "NpcCombatAI.h"
 #include "TpsCombat.h"
 
 #include "main.h"
@@ -372,6 +373,9 @@ CPed::CPed(uint32 pedType) : m_pedIK(this)
 
 CPed::~CPed(void)
 {
+#ifdef TACTICAL_NPC_COMBAT
+	CNpcCombatAI::Forget(this);
+#endif
 #ifdef USE_CUTSCENE_SHADOW_FOR_PED
 	if ( m_pRTShadow ) delete m_pRTShadow;
 #endif
@@ -1826,6 +1830,9 @@ CPed::ProcessBuoyancy(void)
 void
 CPed::ProcessControl(void)
 {
+#ifdef TACTICAL_NPC_COMBAT
+	CNpcCombatAI::Update(this);
+#endif
 	CColPoint foundCol;
 	CEntity *foundEnt = nil;
 
@@ -7256,6 +7263,8 @@ CPed::SetDie(AnimationId animId, float delta, float speed)
 	}
 
 	SetPedState(PED_DIE);
+	if (m_nPedType == PEDTYPE_COP)
+		((CCopPed*)this)->ReleasePursuitSlot();
 	if (animId == ANIM_STD_NUM) {
 		bIsPedDieAnimPlaying = false;
 	} else {
@@ -7306,6 +7315,8 @@ CPed::SetDead(void)
 		bIsVisible = false;
 
 	SetPedState(PED_DEAD);
+	if (m_nPedType == PEDTYPE_COP)
+		((CCopPed*)this)->ReleasePursuitSlot();
 	m_pVehicleAnim = nil;
 	m_pCollidingEntity = nil;
 

@@ -1533,10 +1533,15 @@ CPathFind::GeneratePedCreationCoors(float x, float y, float minDist, float maxDi
 	if(m_numPedPathNodes == 0)
 		return false;
 
+#ifdef EXTENDED_RENDER_DISTANCE
+	const int maxScanned = 400, maxAttempts = 8;
+#else
+	const int maxScanned = 230, maxAttempts = 5;
+#endif
 	int scanned = 0;
-	for(int attempt = 0; attempt < 5 && scanned < 230; attempt++){
+	for(int attempt = 0; attempt < maxAttempts && scanned < maxScanned; attempt++){
 		bool foundNode = false;
-		for(; scanned < 230; scanned++){
+		for(; scanned < maxScanned; scanned++){
 			node_cnt = (node_cnt + 1) % m_numPedPathNodes;
 			node1 = node_cnt + m_numCarPathNodes;
 			node1_dist = Distance2D(m_pathNodes[node1].GetPosition(), x, y);

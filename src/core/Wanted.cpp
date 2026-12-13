@@ -181,11 +181,7 @@ CWanted::RegisterCrime(eCrimeType type, const CVector &coors, uint32 id, bool po
 void
 CWanted::RegisterCrime_Immediately(eCrimeType type, const CVector &coors, uint32 id, bool policeDoesntCare)
 {
-#ifdef FIX_SIGNIFICANT_BUGS
 	if(!AddCrimeToQ(type, id, coors, true, policeDoesntCare))
-#else
-	if(!AddCrimeToQ(type, id, coors, false, policeDoesntCare))
-#endif
 		ReportCrimeNow(type, coors, policeDoesntCare);
 }
 
@@ -360,6 +356,8 @@ CWanted::UpdateWantedLevel()
 		m_RoadblockDensity = 30;
 	}
 
+	if (m_nWantedLevel < CurrWantedLevel)
+		RefreshPursuit();
 	if (CurrWantedLevel != m_nWantedLevel)
 		m_nLastWantedLevelChange = CTimer::GetTimeInMilliseconds();
 }
@@ -416,40 +414,83 @@ CWanted::Update(void)
 			}
 		}
 		UpdateCrimesQ();
-		bool orderMessedUp = false;
-		int currCopNum = 0;
-		bool foundEmptySlot = false;
-		for (int i = 0; i < ARRAY_SIZE(m_pCops); i++) {
-			if (m_pCops[i]) {
-				++currCopNum;
-				if (foundEmptySlot)
-					orderMessedUp = true;
-			} else {
-				foundEmptySlot = true;
-			}
+		RefreshPursuit();
+	}
+}
+
+// Remove all occurrences, even past holes or a recently reduced wanted limit.
+// This path also runs from destruction: never dereference the other slots here.
+void
+CWanted::RemovePursuer(CCopPed *cop)
+{
+	cop->m_bIsInPursuit = false;
+	int count = 0;
+	for (CCopPed *entry : m_pCops)
+		if (entry && entry != cop)
+			m_pCops[count++] = entry;
+	m_CurrentCops = count;
+	while (count < ARRAY_SIZE(m_pCops))
+		m_pCops[count++] = nil;
+}
+
+bool
+CWanted::AddPursuer(CCopPed *cop)
+{
+	if (!m_nWantedLevel || IsIgnored() || cop->DyingOrDead() || cop->m_fHealth <= 0.f)
+		return false;
+	for (CCopPed *entry : m_pCops)
+		if (entry == cop) {
+			cop->m_bIsInPursuit = true;
+			return false;
 		}
-		if (currCopNum != m_CurrentCops) {
-			printf("CopPursuit total messed up: re-setting\n");
-			m_CurrentCops = currCopNum;
+	if (m_CurrentCops >= m_MaxCops || m_CurrentCops >= ARRAY_SIZE(m_pCops))
+		return false;
+	for (CCopPed *&entry : m_pCops)
+		if (!entry) {
+			entry = cop;
+			cop->m_bIsInPursuit = true;
+			++m_CurrentCops;
+			return true;
 		}
-		if (orderMessedUp) {
-			printf("CopPursuit pointer list messed up: re-sorting\n");
-			bool fixed = true;
-			for (int i = 0; i < ARRAY_SIZE(m_pCops); i++) {
-				if (!m_pCops[i]) {
-					for (int j = i; j < ARRAY_SIZE(m_pCops); j++) {
-						if (m_pCops[j]) {
-							m_pCops[i] = m_pCops[j];
-							m_pCops[j] = nil;
-							fixed = false;
-							break;
-						}
-					}
-					if (fixed)
-						break;
-				}
-			}
+	return false;
+}
+
+void
+CWanted::RefreshPursuit()
+{
+	int count = 0;
+	CPedPool *pool = CPools::GetPedPool();
+	for (CCopPed *cop : m_pCops) {
+		if (!cop || !pool)
+			continue;
+		const int i = pool->GetJustIndex_NoFreeAssert(cop);
+		if (i < 0 || i >= pool->GetSize() || pool->GetSlot(i) != cop ||
+		    cop->m_nPedType != PEDTYPE_COP || !cop->m_bIsInPursuit)
+			continue;
+		if (cop->DyingOrDead() || cop->m_fHealth <= 0.f) {
+			cop->m_bIsInPursuit = false;
+			continue;
 		}
+		int j = 0;
+		while (j < count && m_pCops[j] != cop)
+			++j;
+		if (j == count)
+			m_pCops[count++] = cop;
+	}
+	m_CurrentCops = count;
+	while (count < ARRAY_SIZE(m_pCops))
+		m_pCops[count++] = nil;
+
+	// A drop in stars must also trim a group entirely inside the 10 m replacement radius.
+	while (m_CurrentCops > m_MaxCops) {
+		CCopPed *last = m_pCops[0];
+		for (int i = 1; i < m_CurrentCops; ++i)
+			if (m_pCops[i]->m_fDistanceToTarget > last->m_fDistanceToTarget)
+				last = m_pCops[i];
+		const int previous = m_CurrentCops;
+		last->ClearPursuit();
+		if (m_CurrentCops == previous)
+			RemovePursuer(last);
 	}
 }
 
@@ -506,5 +547,6 @@ CWanted::Suspend(void)
 	m_nLastTimeSuspended = CTimer::GetTimeInMilliseconds();
 	m_nChaos = 0;
 	m_nWantedLevel = 0;
+	m_MaxCops = 0;
 	ResetPolicePursuit();
 }

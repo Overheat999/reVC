@@ -39,6 +39,8 @@ public:
 	bool AreSwatRequired();
 	bool AreFbiRequired();
 	bool AreArmyRequired();
+	// An explicit script request keeps the original army vehicles and occupants.
+	bool UseSixStarPatrols() const { return m_nWantedLevel == 6 && !m_bArmyRequired; }
 	int32 NumOfHelisRequired();
 	void SetWantedLevel(int32);
 	void SetWantedLevelNoDrop(int32 level);
@@ -52,6 +54,9 @@ public:
 	void UpdateWantedLevel();
 	void Reset();
 	void ResetPolicePursuit();
+	void RefreshPursuit();
+	void RemovePursuer(CCopPed *cop);
+	bool AddPursuer(CCopPed *cop);
 	void UpdateCrimesQ();
 	void Update();
 

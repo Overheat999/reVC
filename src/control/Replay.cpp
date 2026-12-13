@@ -15,6 +15,8 @@
 #include "CivilianPed.h"
 #include "CopPed.h"
 #include "Wanted.h"
+#include "NpcCombatAI.h"
+#include "CarAI.h"
 #include "Clock.h"
 #include "DMAudio.h"
 #include "Draw.h"
@@ -1357,6 +1359,9 @@ void CReplay::StoreStuffInMem(void)
 #ifdef AIR_UNIT_MANAGER
 	CAirUnitMgr::SaveForReplay();
 #endif
+#ifdef TACTICAL_NPC_COMBAT
+	CNpcCombatAI::SaveForReplay();
+#endif
 	CPools::GetVehiclePool()->Store(pBuf0, pBuf1);
 	CPools::GetPedPool()->Store(pBuf2, pBuf3);
 	CPools::GetObjectPool()->Store(pBuf4, pBuf5);
@@ -1651,6 +1656,10 @@ void CReplay::RestoreStuffFromMem(void)
 	delete[] paProjectiles;
 	paProjectiles = nil;
 	CScriptPaths::Load_ForReplay();
+#ifdef TACTICAL_NPC_COMBAT
+	CNpcCombatAI::RestoreAfterReplay();
+	CCarAI::ResetPatrols();
+#endif
 #ifdef AIR_UNIT_MANAGER
 	CAirUnitMgr::RestoreAfterReplay();
 #endif

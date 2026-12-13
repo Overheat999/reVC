@@ -535,14 +535,17 @@ CAutomobile::ProcessControl(void)
 	case STATUS_PHYSICS:
 #ifdef AIR_UNIT_MANAGER
 		if(!CAirUnitMgr::IsManagedVehicle(this)){
-			CCarAI::UpdateCarAI(this);
-			CCarCtrl::SteerAICarWithPhysics(this);
+#endif
+#ifdef TACTICAL_NPC_COMBAT
+			if (!CCarAI::ProcessPatrolApproach(this))
+#endif
+			{
+				CCarAI::UpdateCarAI(this);
+				CCarCtrl::SteerAICarWithPhysics(this);
+			}
 			PlayHornIfNecessary();
+#ifdef AIR_UNIT_MANAGER
 		}
-#else
-		CCarAI::UpdateCarAI(this);
-		CCarCtrl::SteerAICarWithPhysics(this);
-		PlayHornIfNecessary();
 #endif
 
 		if(bIsBeingCarJacked){

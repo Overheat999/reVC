@@ -15,6 +15,7 @@
 #include "CarCtrl.h"
 #include "General.h"
 #include "Object.h"
+#include "Pools.h"
 
 #define ROADBLOCKDIST (90.0f)
 #define ROADBLOCK_OBJECT_WIDTH (4.0f)
@@ -63,6 +64,8 @@ CRoadBlocks::GenerateRoadBlockCopsForCar(CVehicle* pVehicle, int32 roadBlockType
 	CColModel* pPoliceColModel = CModelInfo::GetColModel(MI_POLICE);
 	float fRadius = pVehicle->GetBoundRadius() / pPoliceColModel->boundingSphere.radius;
 	for (int32 i = 0; i < 2; i++) {
+		if (CPools::GetPedPool()->GetNoOfFreeSpaces() == 0)
+			break;
 		const int32 roadBlockIndex = i + 2 * roadBlockType;
 		CVector posForZ = pVehicle->GetMatrix() * (fRadius * vecRoadBlockOffets[roadBlockIndex]);
 		int32 modelInfoId = MI_COP;
@@ -84,7 +87,13 @@ CRoadBlocks::GenerateRoadBlockCopsForCar(CVehicle* pVehicle, int32 roadBlockType
 		}
 		if (!CStreaming::HasModelLoaded(modelInfoId))
 			copType = COP_STREET;
+		if (copType == COP_STREET && !CStreaming::HasModelLoaded(MI_COP))
+			return;
 		CCopPed* pCopPed = new CCopPed(copType);
+		if (!pCopPed)
+			break;
+		if (copType == COP_ARMY && pVehicle->bCreatedAsPoliceVehicle && pVehicle->VehicleCreatedBy == RANDOM_VEHICLE)
+			pCopPed->EquipPatrolWeapon();
 		if (copType == COP_STREET)
 			pCopPed->SetCurrentWeapon(WEAPONTYPE_COLT45);
 		CPedPlacement::FindZCoorForPed(&posForZ);
@@ -161,7 +170,7 @@ CRoadBlocks::GenerateRoadBlocks(void)
 	if (!aScriptRoadBlocks[i].m_bInUse)
 		return;
 	if ((aScriptRoadBlocks[i].GetPosition() - FindPlayerCoors()).Magnitude() < 100.0f) {
-		CreateRoadBlockBetween2Points(aScriptRoadBlocks[i].m_vInf, aScriptRoadBlocks[i].m_vSup);
+		CreateRoadBlockBetween2Points(aScriptRoadBlocks[i].m_vInf, aScriptRoadBlocks[i].m_vSup, true);
 		aScriptRoadBlocks[i].m_bInUse = false;
 	}
 }
@@ -189,7 +198,7 @@ CRoadBlocks::RegisterScriptRoadBlock(CVector vInf, CVector vSup)
 }
 
 void 
-CRoadBlocks::CreateRoadBlockBetween2Points(CVector point1, CVector point2)
+CRoadBlocks::CreateRoadBlockBetween2Points(CVector point1, CVector point2, bool scripted)
 {
 #ifdef SECUROM
 	if (roadBlocksPirateCheck == 0)
@@ -256,6 +265,8 @@ CRoadBlocks::CreateRoadBlockBetween2Points(CVector point1, CVector point2)
 			if (pVehicle->GetUp().z > 0.94f) {
 				CVisibilityPlugins::SetClumpAlpha(pVehicle->GetClump(), 0);
 				CWorld::Add(pVehicle);
+				// Occupants are created later, possibly after a wanted-level change.
+				pVehicle->bCreatedAsPoliceVehicle = !scripted && vehicleId == MI_BARRACKS && FindPlayerPed()->m_pWanted->UseSixStarPatrols();
 				pVehicle->bCreateRoadBlockPeds = true;
 				pVehicle->m_nRoadblockType = DotProduct(pVehicle->GetRight(), pVehicle->GetPosition() - FindPlayerCoors()) >= 0.0f;
 				pVehicle->m_nSetPieceExtendedRangeTime = CTimer::GetTimeInMilliseconds() + 7000;

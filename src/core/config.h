@@ -557,6 +557,7 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 
 // Peds
 #define CANCELLABLE_CAR_ENTER
+#define TACTICAL_NPC_COMBAT
 
 // Camera
 #define IMPROVED_CAMERA		// Better Debug cam, and maybe more in the future

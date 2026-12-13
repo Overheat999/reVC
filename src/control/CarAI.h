@@ -13,10 +13,15 @@ public:
 	static float FindSwitchDistanceFar(CVehicle*);
 	static void BackToCruisingIfNoWantedLevel(CVehicle*);
 	static void UpdateCarAI(CVehicle*);
+#ifdef TACTICAL_NPC_COMBAT
+	static void ResetPatrols();
+	static bool ControlsPatrol(CVehicle*);
+	static bool ProcessPatrolApproach(CVehicle*);
+#endif
 	static void CarHasReasonToStop(CVehicle*);
 	static float GetCarToGoToCoors(CVehicle*, CVector*);
 	static float GetCarToParkAtCoors(CVehicle*, CVector*);
-	static void AddPoliceCarOccupants(CVehicle*);
+	static void AddPoliceCarOccupants(CVehicle*, int seats = 4);
 	static void AddAmbulanceOccupants(CVehicle*);
 	static void AddFiretruckOccupants(CVehicle*);
 	static void TellOccupantsToLeaveCar(CVehicle*);

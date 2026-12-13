@@ -5,6 +5,7 @@
 #include "Accident.h"
 #include "AutoPilot.h"
 #include "CarCtrl.h"
+#include "CopPed.h"
 #include "General.h"
 #include "HandlingMgr.h"
 #include "ModelIndices.h"
@@ -24,6 +25,259 @@
 #endif
 
 #define DISTANCE_TO_SWITCH_DISTANCE_GOTO 20.0f
+
+#ifdef TACTICAL_NPC_COMBAT
+#include "CutsceneMgr.h"
+#include "Replay.h"
+#include "WaterLevel.h"
+
+namespace {
+// Sidecar indexed by pool slot, validated by generation. Never part of vehicle saves.
+struct PatrolApproach {
+	int32 ref;
+	uint32 lastUpdate, slowSince, stationarySince, nextProbe, retryAt, reverseUntil;
+	bool slowing, stopped, deploying, bayClear, reversing, braking;
+};
+
+PatrolApproach patrols[NUMVEHICLES];
+
+bool IsTrafficPatrol(CVehicle *v)
+{
+	if (!v->bIsLawEnforcer || !v->bCreatedAsPoliceVehicle || v->VehicleCreatedBy != RANDOM_VEHICLE ||
+	    v->GetStatus() != STATUS_PHYSICS || !v->IsCar() || v->GetModelIndex() == MI_RHINO ||
+	    v->bExtendedRange || v->bCreateRoadBlockPeds || v->bIsBeingCarJacked || v->bIsInWater ||
+	    v->m_pCarFire || !v->pDriver || v->pDriver->m_nPedType != PEDTYPE_COP ||
+	    v->pDriver->CharCreatedBy != RANDOM_CHAR || v->pDriver->DyingOrDead())
+		return false;
+	for (CPed *passenger : v->pPassengers)
+		if (passenger && (passenger->CharCreatedBy != RANDOM_CHAR || passenger->m_nPedType != PEDTYPE_COP))
+			return false;
+	return true;
+}
+
+bool PatrolRoadSafe(CVehicle *v, CVector pos)
+{
+	bool found;
+	float z = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, v->GetPosition().z + 0.8f, &found);
+	if (!found || Abs(z - (v->GetPosition().z - v->GetHeightAboveRoad())) > 0.85f)
+		return false;
+	float water;
+	return !CWaterLevel::GetWaterLevel(pos.x, pos.y, z + 0.5f, &water, false) || water < z;
+}
+
+bool HasExitSpace(CVehicle *v)
+{
+	if (v->GetUp().z < 0.75f || v->m_nGettingInFlags)
+		return false;
+	const uint32 doors[] = { CAR_DOOR_LF, CAR_DOOR_RF, CAR_DOOR_LR, CAR_DOOR_RR };
+	for (int i = 0; i < 4; ++i) {
+		if (i && !v->pPassengers[i-1])
+			continue;
+		if (!v->IsRoomForPedToLeaveCar(doors[i], nil) ||
+		    !PatrolRoadSafe(v, CPed::GetPositionToOpenCarDoor(v, doors[i])))
+			return false;
+	}
+	return true;
+}
+
+// Brake for dismounted police even if the ordinary traffic weaver wants to swerve.
+bool PatrolPedAhead(CVehicle *v, float reach)
+{
+	CEntity *nearby[24];
+	int16 count = 0;
+	CWorld::FindObjectsInRange(v->GetPosition(), reach + 2.f, false, &count, ARRAY_SIZE(nearby),
+		nearby, false, false, true, false, false);
+	const float width = v->GetColModel()->boundingBox.max.x + 0.85f;
+	for (int i = 0; i < count; ++i) {
+		CPed *p = (CPed*)nearby[i];
+		if (p->m_nPedType != PEDTYPE_COP || p->bInVehicle || p->DyingOrDead())
+			continue;
+		CVector delta = p->GetPosition() - v->GetPosition();
+		const float along = DotProduct(delta, v->GetForward());
+		if (along > 0.f && along < reach && Abs(delta.z) < 2.5f &&
+		    Abs(DotProduct(delta, v->GetRight())) < width)
+			return true;
+	}
+	return false;
+}
+
+bool PatrolCanBackUp(CVehicle *v)
+{
+	const CVector rear = v->GetPosition() + v->GetForward() * (v->GetColModel()->boundingBox.min.y - 1.6f);
+	return PatrolRoadSafe(v, rear) &&
+		!CWorld::TestSphereAgainstWorld(rear, 1.5f, v, false, true, true, true, false, false) &&
+		CWorld::GetIsLineOfSightClear(v->GetPosition(), rear, true, false, false, true, true, false);
+}
+
+void ParkPatrol(CVehicle *v)
+{
+	v->m_fSteerAngle = v->m_fGasPedal = 0.f;
+	v->m_fBrakePedal = 1.f;
+	v->bIsHandbrakeOn = v->GetMoveSpeed().MagnitudeSqr2D() < sq(0.05f);
+	v->AutoPilot.m_nTempAction = TEMPACT_NONE;
+	v->AutoPilot.m_nAntiReverseTimer = CTimer::GetTimeInMilliseconds();
+}
+} // namespace
+
+void CCarAI::ResetPatrols()
+{
+	CCopPed::ResetPatrolPlanning();
+	for (PatrolApproach &s : patrols)
+		s = PatrolApproach{};
+}
+
+bool CCarAI::ControlsPatrol(CVehicle *v)
+{
+	if (!IsTrafficPatrol(v) || CReplay::IsPlayingBack() || CCutsceneMgr::IsRunning())
+		return false;
+	CWanted *wanted = FindPlayerPed()->m_pWanted;
+	if (!wanted->GetWantedLevel() || wanted->m_bIgnoredByEveryone || wanted->m_bIgnoredByCops ||
+	    CCullZones::NoPolice() || CCullZones::PoliceAbandonCars() || v->AutoPilot.m_bIgnorePathfinding)
+		return false;
+	switch (v->AutoPilot.m_nCarMission) {
+	case MISSION_RAMPLAYER_FARAWAY: case MISSION_BLOCKPLAYER_FARAWAY:
+	case MISSION_RAMPLAYER_CLOSE: case MISSION_BLOCKPLAYER_CLOSE:
+	case MISSION_BLOCKPLAYER_HANDBRAKESTOP: case MISSION_BLOCKPLAYER_FORWARDANDBACK:
+		break;
+	default:
+		return false;
+	}
+	CVehicle *target = FindPlayerVehicle();
+	return !target || target->GetVehicleAppearance() == VEHICLE_APPEARANCE_CAR ||
+		target->GetVehicleAppearance() == VEHICLE_APPEARANCE_BIKE;
+}
+
+bool CCarAI::ProcessPatrolApproach(CVehicle *v)
+{
+	if (!v->bIsLawEnforcer || CReplay::IsPlayingBack() || CCutsceneMgr::IsRunning())
+		return false;
+	// MISSION_NONE normally reissues a chase outside 10 m. Hold through the exit animation.
+	if (v->AutoPilot.m_nCarMission == MISSION_NONE && IsTrafficPatrol(v) &&
+	    (v->pDriver->m_objective == OBJECTIVE_LEAVE_CAR || v->m_nGettingOutFlags)) {
+		ParkPatrol(v);
+		return true;
+	}
+	if (!ControlsPatrol(v))
+		return false;
+
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	const int32 ref = CPools::GetVehicleRef(v);
+	PatrolApproach &s = patrols[ref >> 8];
+	if (s.ref != ref || now - s.lastUpdate > 500) {
+		s = PatrolApproach{};
+		s.ref = ref;
+	}
+	s.lastUpdate = now;
+
+	CVehicle *target = FindPlayerVehicle();
+	const float distance = (FindPlayerCoors() - v->GetPosition()).Magnitude2D();
+	const float speed = v->GetMoveSpeed().Magnitude2D();
+	const float targetSpeed = target ? target->GetMoveSpeed().Magnitude2D() : 0.f;
+	if (!target || target->IsUpsideDown()) {
+		s.deploying = true;
+		s.slowing = false;
+	} else if (targetSpeed > 0.08f) {
+		s = PatrolApproach{};
+	} else if (targetSpeed < 0.04f) {
+		if (!s.slowing) {
+			s.slowing = true;
+			s.slowSince = now;
+		}
+		if (now - s.slowSince >= 1000)
+			s.deploying = true;
+	} else if (!s.deploying) {
+		s.slowing = false;
+	}
+
+	const float reach = Clamp(4.f + speed * 28.f, 5.f, 23.f);
+	const bool pedestrian = distance < 75.f && PatrolPedAhead(v, reach);
+	if (distance > 60.f || (!s.deploying && !s.slowing)) {
+		s.stopped = s.reversing = s.braking = false;
+		if (!pedestrian)
+			return false;
+		ParkPatrol(v);
+		return true;
+	}
+
+	CAutoPilot &ap = v->AutoPilot;
+	v->m_nTimeBlocked = 0;
+	ap.m_nTempAction = TEMPACT_NONE;
+	ap.m_nAntiReverseTimer = now;
+	if (speed > 0.018f) {
+		ap.m_nTimeToStartMission = now;
+		s.stopped = false;
+	} else if (!s.stopped) {
+		s.stopped = true;
+		s.stationarySince = now;
+	}
+	const bool stuck = s.stopped && now - s.stationarySince >= 1400;
+	const float stopDistance = 18.f + float(v->m_randomSeed & 7);
+	const bool near = distance <= 40.f;
+	if (near && now >= s.nextProbe) {
+		s.bayClear = HasExitSpace(v);
+		s.nextProbe = now + 200;
+	}
+	// Keep braking once committed: the calculated stopping distance shrinks as
+	// speed falls and would otherwise alternate throttle and brake every frame.
+	if (!near || !s.bayClear || distance > stopDistance + 10.f)
+		s.braking = false;
+	else if (distance <= stopDistance + Min(9.f, speed * 20.f))
+		s.braking = true;
+	// A wall before the intended stop is a reason to dismount early, not to ram it.
+	const CVector front = v->GetPosition() + v->GetForward() *
+		(v->GetColModel()->boundingBox.max.y + Clamp(1.f + speed * 16.f, 1.f, 8.f));
+	const bool wall = near && !CWorld::GetIsLineOfSightClear(v->GetPosition(), front,
+		true, false, false, true, true, false);
+	const bool stop = pedestrian || wall || distance <= 18.f || stuck || s.braking;
+	if (s.reversing && now < s.reverseUntil && PatrolCanBackUp(v)) {
+		v->m_fSteerAngle = 0.f;
+		v->bIsHandbrakeOn = false;
+		v->m_fGasPedal = -0.25f;
+		v->m_fBrakePedal = 0.f;
+		return true;
+	}
+	s.reversing = false;
+	if (stop) {
+		ParkPatrol(v);
+		if (s.deploying && near && speed < 0.005f && v->CanPedExitCar(false) &&
+		    s.bayClear && HasExitSpace(v)) {
+			ap.m_nCruiseSpeed = 0;
+			ap.m_nCarMission = MISSION_NONE;
+			v->m_nTimeBlocked = 0;
+			v->m_bSirenOrAlarm = false;
+			TellOccupantsToLeaveCar(v);
+			s = PatrolApproach{};
+		} else if (stuck && !pedestrian && now >= s.retryAt && v->GetUp().z > 0.75f && PatrolCanBackUp(v)) {
+			// A short, checked retreat from a blocked door, not another run at the player.
+			s.retryAt = now + 3500;
+			s.reversing = true;
+			s.stopped = s.braking = false;
+			s.nextProbe = 0;
+			s.reverseUntil = now + 550;
+		}
+		return true;
+	}
+
+	// Stay on road nodes instead of switching to direct pursuit of a pedestrian.
+	if (ap.m_nCarMission != MISSION_RAMPLAYER_FARAWAY && ap.m_nCarMission != MISSION_BLOCKPLAYER_FARAWAY) {
+		if (CCarCtrl::JoinCarWithRoadSystemGotoCoors(v, FindPlayerCoors(), true)) {
+			ParkPatrol(v);
+			return true;
+		}
+		ap.m_nCarMission = MISSION_BLOCKPLAYER_FARAWAY;
+	}
+	const uint8 savedSpeed = ap.m_nCruiseSpeed;
+	const int limit = near ? int(6.f + (distance - 18.f) * 0.48f) : int(17.f + (distance - 40.f) * 0.7f);
+	ap.m_nCruiseSpeed = Min((int)savedSpeed, limit);
+	CCarCtrl::SteerAICarWithPhysics(v);
+	ap.m_nCruiseSpeed = savedSpeed;
+	if (speed * GAME_SPEED_TO_CARAI_SPEED > limit + 2.f) {
+		v->m_fGasPedal = 0.f;
+		v->m_fBrakePedal = Max(v->m_fBrakePedal, 0.65f);
+	}
+	return true;
+}
+#endif
 
 float CCarAI::FindSwitchDistanceClose(CVehicle* pVehicle)
 {
@@ -549,7 +803,7 @@ float CCarAI::GetCarToParkAtCoors(CVehicle* pVehicle, CVector* pTarget)
 	return (pVehicle->GetPosition() - *pTarget).Magnitude2D();
 }
 
-void CCarAI::AddPoliceCarOccupants(CVehicle* pVehicle)
+void CCarAI::AddPoliceCarOccupants(CVehicle* pVehicle, int seats)
 {
 	if (pVehicle->bOccupantsHaveBeenGenerated)
 		return;
@@ -558,16 +812,35 @@ void CCarAI::AddPoliceCarOccupants(CVehicle* pVehicle)
 	case MI_FBIRANCH:
 	case MI_ENFORCER:
 		pVehicle->SetUpDriver();
-		for (int i = 0; i < 3; i++)
+		for (int i = 0; i < 3 && i + 1 < seats; i++)
 			pVehicle->SetupPassenger(i);
 		return;
+	case MI_PATRIOT:
+		if (!pVehicle->bIsLawEnforcer || !pVehicle->IsLawEnforcementVehicle())
+			return;
+		// fall through
 	case MI_POLICE:
 	case MI_RHINO:
 	case MI_BARRACKS:
-		pVehicle->SetUpDriver();
-		if (FindPlayerPed()->m_pWanted->GetWantedLevel() > 1)
-			pVehicle->SetupPassenger(0);
+	{
+		CWanted *wanted = FindPlayerPed()->m_pWanted;
+		CPed *driver = pVehicle->SetUpDriver();
+		CPed *passenger = wanted->GetWantedLevel() > 1 ? pVehicle->SetupPassenger(0) : nil;
+		// Set pieces use this routine too, but only traffic pursuits carry both flags.
+		if (!pVehicle->bCreatedAsPoliceVehicle || !pVehicle->bIsLawEnforcer || pVehicle->VehicleCreatedBy != RANDOM_VEHICLE)
+			return;
+		if (pVehicle->GetModelIndex() == MI_POLICE) {
+			if (passenger && passenger->m_nPedType == PEDTYPE_COP && wanted->GetWantedLevel() >= 3 &&
+			    CGeneral::GetRandomNumberInRange(0, 100) < 35)
+				((CCopPed*)passenger)->EquipPatrolWeapon();
+		} else if (wanted->UseSixStarPatrols() && pVehicle->GetModelIndex() != MI_RHINO) {
+			if (driver && driver->m_nPedType == PEDTYPE_COP)
+				((CCopPed*)driver)->EquipPatrolWeapon();
+			if (passenger && passenger->m_nPedType == PEDTYPE_COP)
+				((CCopPed*)passenger)->EquipPatrolWeapon();
+		}
 		return;
+	}
 	case MI_PREDATOR:
 		pVehicle->SetUpDriver();
 		return;
@@ -619,7 +892,12 @@ void CCarAI::TellOccupantsToLeaveCar(CVehicle* pVehicle)
 			break;
 		}
 	}
-	int timer = 100;
+	uint32 timer = 100;
+#ifdef TACTICAL_NPC_COMBAT
+	// OBJECTIVE_LEAVE_CAR compares an absolute timestamp. Do not change script or boat timing.
+	if (IsTrafficPatrol(pVehicle))
+		timer += CTimer::GetTimeInMilliseconds();
+#endif
 	for (int i = 0; i < pVehicle->m_nNumMaxPassengers; i++){
 		if (pVehicle->pPassengers[i]) {
 			pVehicle->pPassengers[i]->m_leaveCarTimer = timer;

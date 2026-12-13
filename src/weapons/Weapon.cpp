@@ -1,4 +1,5 @@
 #include "common.h"
+#include "NpcCombatAI.h"
 #include "TpsCombat.h"
 
 #include "Weapon.h"
@@ -1079,7 +1080,11 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				target.z += CGeneral::GetRandomNumberInRange(-0.2f, 0.2f) * newInaccuracy;
 				FindPlayerPed()->m_fAttackButtonCounter += info->m_nDamage * 0.04f;
 			}
-			else if (inaccuracy > 0.f)
+			else if (inaccuracy > 0.f
+#ifdef TACTICAL_NPC_COMBAT
+			    && !CNpcCombatAI::ApplySpread(shooterPed, *fireSource, target, inaccuracy)
+#endif
+			)
 			{
 				if (threatAttack == FindPlayerPed())
 				{
@@ -2134,14 +2139,10 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 					{
 						CPed *shooterPed = (CPed *)shooter;
 
-						if ( shooterPed->bNotAllowedToDuck )
-						{
-							if ( shooterPed->bKindaStayInSamePlace && victim != shooterPed->m_pPointGunAt )
-							{
-								shooterPed->bKindaStayInSamePlace = false;
-								shooterPed->m_duckAndCoverTimer   = CTimer::GetTimeInMilliseconds() + 15000;
-							}
-						}
+						if (shooterPed->CharCreatedBy != MISSION_CHAR && !shooterPed->bStopAndShoot &&
+						    !shooterPed->m_attachedTo && shooterPed->bDuckAndCover && shooterPed->bKindaStayInSamePlace &&
+						    victim != shooterPed->m_pPointGunAt)
+							shooterPed->LeaveTemporaryCover(15000);
 					}
 
 					break;

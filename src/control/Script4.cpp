@@ -1,4 +1,5 @@
 #include "common.h"
+#include "NpcCombatAI.h"
 
 #include "Script.h"
 #include "ScriptCommands.h"
@@ -624,6 +625,10 @@ int8 CRunningScript::ProcessCommands800To899(int32 command)
 		CollectParameters(&m_nIp, 2);
 		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 		script_assert(pPed);
+#ifdef TACTICAL_NPC_COMBAT
+		if (ScriptParams[1])
+			CNpcCombatAI::YieldToScript(pPed);
+#endif
 		pPed->bKindaStayInSamePlace = (ScriptParams[1] != 0);
 		return 0;
 	}

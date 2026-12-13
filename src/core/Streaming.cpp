@@ -1693,13 +1693,18 @@ CStreaming::StreamVehiclesAndPeds(void)
 			SetModelIsDeletable(MI_FBI);
 	}
 
-	if(FindPlayerPed()->m_pWanted->AreArmyRequired()){
-		RequestModel(MI_RHINO, STREAMFLAGS_DONT_REMOVE);
+	CWanted *wanted = FindPlayerPed()->m_pWanted;
+	if(wanted->AreArmyRequired()){
+		const bool patrol = wanted->UseSixStarPatrols();
+		RequestModel(patrol ? MI_PATRIOT : MI_RHINO, STREAMFLAGS_DONT_REMOVE);
+		SetModelIsDeletable(patrol ? MI_RHINO : MI_PATRIOT);
 		RequestModel(MI_BARRACKS, STREAMFLAGS_DONT_REMOVE);
 		RequestModel(MI_ARMY, STREAMFLAGS_DONT_REMOVE);
 	}else{
 		SetModelIsDeletable(MI_RHINO);
+		SetModelIsDeletable(MI_PATRIOT);
 		SetModelIsDeletable(MI_BARRACKS);
+		// Ordinary civilian Patriots must not keep the army model pinned.
 		if(!HasModelLoaded(MI_RHINO) && !HasModelLoaded(MI_BARRACKS))
 			SetModelIsDeletable(MI_ARMY);
 	}

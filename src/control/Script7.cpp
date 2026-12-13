@@ -1,4 +1,5 @@
 #include "common.h"
+#include "NpcCombatAI.h"
 
 #include "Script.h"
 #include "ScriptCommands.h"
@@ -430,6 +431,10 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 		CollectParameters(&m_nIp, 3);
 		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 		script_assert(pPed);
+#ifdef TACTICAL_NPC_COMBAT
+		// Script takes ownership even when its requested pose matches ours.
+		CNpcCombatAI::YieldToScript(pPed);
+#endif
 		if (ScriptParams[1]) {
 			pPed->bCrouchWhenShooting = true;
 			pPed->SetDuck(ScriptParams[2], true);
@@ -1364,6 +1369,9 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 		script_assert(pPed);
 		if (ScriptParams[1]) {
+#ifdef TACTICAL_NPC_COMBAT
+			CNpcCombatAI::YieldToScript(pPed);
+#endif
 			pPed->bKindaStayInSamePlace = true;
 			pPed->bStopAndShoot = true;
 		}

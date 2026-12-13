@@ -1,4 +1,5 @@
 #include "common.h"
+#include "NpcCombatAI.h"
 
 #include "main.h"
 #include "Particle.h"
@@ -12,6 +13,7 @@
 #include "Replay.h"
 #include "Camera.h"
 #include "PedPlacement.h"
+#include "Pools.h"
 #include "ZoneCull.h"
 #include "Pad.h"
 #include "Pickups.h"
@@ -781,6 +783,13 @@ CPed::ProcessObjective(void)
 		bClearObjective = false;
 	}
 	UpdateFromLeader();
+#ifdef TACTICAL_NPC_COMBAT
+	// A gang member can stop fighting without entering KillCharOnFootMelee.
+	if (bDuckAndCover && IsGangMember() &&
+	    ((m_objective != OBJECTIVE_KILL_CHAR_ON_FOOT && m_objective != OBJECTIVE_KILL_CHAR_ANY_MEANS) ||
+	     !m_pedInObjective || m_pedInObjective->DyingOrDead()))
+		LeaveTemporaryCover(0);
+#endif
 
 	CVector carOrOurPos;
 	CVector targetCarOrHisPos;
@@ -901,6 +910,11 @@ CPed::ProcessObjective(void)
 						break;
 					}
 					if (InVehicle()) {
+#ifdef TACTICAL_NPC_COMBAT
+						// The car coordinates the entire crew; do not independently restart pursuit or exit.
+						if (m_pedInObjective->IsPlayer() && CCarAI::ControlsPatrol(m_pMyVehicle))
+							break;
+#endif
 						if (distWithTarget.Magnitude() >= 20.0f || m_pMyVehicle->m_vecMoveSpeed.MagnitudeSqr() >= sq(0.02f)) {
 
 							if (((m_pMyVehicle->pDriver == this && m_pMyVehicle->AutoPilot.m_nCarMission == MISSION_NONE) || m_pMyVehicle->AutoPilot.m_nCarMission == MISSION_CRUISE)
@@ -1014,6 +1028,13 @@ CPed::ProcessObjective(void)
 					break;
 				}
 				if (m_pedInObjective) {
+#ifdef TACTICAL_NPC_COMBAT
+					if (m_nPedType == PEDTYPE_COP && m_pedInObjective->IsPlayer() &&
+					    ((CCopPed*)this)->SeekElevatedPlayer()) {
+						SetMoveAnim();
+						break;
+					}
+#endif
 					int status;
 					if (GetWeapon()->IsTypeMelee())
 						status = KillCharOnFootMelee(carOrOurPos, targetCarOrHisPos, distWithTarget);
@@ -2258,7 +2279,8 @@ CPed::ReactToAttack(CEntity *attacker)
 			CPed *attackerPed = (CPed*)attacker; 
 			if (bNotAllowedToDuck) {
 				if (!attackerPed->GetWeapon()->IsTypeMelee()) {
-					m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds();
+					if (!bDuckAndCover)
+						m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds();
 					return;
 				}
 			} else if (bCrouchWhenShooting || bKindaStayInSamePlace) {
@@ -5680,15 +5702,45 @@ CPed::FindBestCoordsFromNodes(CVector unused, CVector *bestCoords)
 	return false;
 }
 
+// bDuckAndCover owns both the walk to cover and the temporary hold.
+// A script/roadblock stay flag alone never authorizes clearing the position.
+void
+CPed::LeaveTemporaryCover(uint32 cooldown)
+{
+	if (!bDuckAndCover)
+		return;
+	bDuckAndCover = false;
+	if (CharCreatedBy == MISSION_CHAR || bStopAndShoot || m_attachedTo)
+		return;
+	if (bKindaStayInSamePlace) {
+		bKindaStayInSamePlace = false;
+		if (bIsDucking)
+			ClearDuck(true);
+		bCrouchWhenShooting = false;
+	}
+	m_headingRate = 10.0f;
+	m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds() + cooldown;
+}
+
+static bool
+UsableCoverCar(CVehicle *veh)
+{
+	return veh->IsCar() && veh->m_vecMoveSpeed.MagnitudeSqr() <= sq(0.02f)
+		&& !veh->bIsBus && !veh->bIsVan && !veh->bIsBig
+		&& veh->m_fHealth > 350.0f && !veh->m_pCarFire && veh->GetStatus() != STATUS_WRECKED;
+}
+
 bool
 CPed::DuckAndCover(void)
 {
-	if (!m_pedInObjective || CTimer::GetTimeInMilliseconds() <= m_duckAndCoverTimer)
+	if (!m_pedInObjective || CharCreatedBy == MISSION_CHAR || bStopAndShoot || m_attachedTo)
+		return false;
+	if (!bDuckAndCover && (bKindaStayInSamePlace || CTimer::GetTimeInMilliseconds() <= m_duckAndCoverTimer))
 		return false;
 
-	if (bKindaStayInSamePlace){
+	if (bKindaStayInSamePlace) {
 
-		if (CTimer::GetTimeInMilliseconds() <= m_leaveCarTimer) {
+		if (CTimer::GetTimeInMilliseconds() <= m_duckAndCoverTimer) {
 			if (!m_pLookTarget || m_pLookTarget != m_pedInObjective) {
 				m_pLookTarget = m_pedInObjective;
 				m_pLookTarget->RegisterReference((CEntity **) &m_pLookTarget);
@@ -5697,162 +5749,120 @@ CPed::DuckAndCover(void)
 				SetAimFlag(m_pedInObjective);
 
 		} else {
-			bKindaStayInSamePlace = false;
-			if (bIsDucking)
-				ClearDuck(true);
-
-			bCrouchWhenShooting = false;
-			bDuckAndCover = false;
-			m_headingRate = 10.0f;
-			m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds() + CGeneral::GetRandomNumberInRange(20000,30000);
-			if (m_pSeekTarget && m_pSeekTarget->IsVehicle())
-				((CVehicle*)m_pSeekTarget)->m_numPedsUseItAsCover--;
+			LeaveTemporaryCover(CGeneral::GetRandomNumberInRange(20000, 30000));
 		}
 		return false;
 	}
-	
-	int16 lastVehicle = 0;
-	CEntity* vehicles[8];
 
-	bool justDucked = false;
-	CVehicle *foundVeh = nil;
-	float maxDist = 225.0f;
-	if (bIsDucking)
-		ClearDuck(true);
+	if (bDuckAndCover && (m_nPedState != PED_SEEK_POS ||
+	    CTimer::GetTimeInMilliseconds() > m_duckAndCoverTimer ||
+	    (m_pSeekTarget && m_pSeekTarget->IsVehicle() && !UsableCoverCar((CVehicle*)m_pSeekTarget)))) {
+		LeaveTemporaryCover(3000);
+		return false;
+	}
 
-	bCrouchWhenShooting = false;
-	bool duckingWithoutVeh = false;
-	if (CTimer::GetTimeInMilliseconds() > m_leaveCarTimer) {
+	if (!bDuckAndCover) {
+		if (CTimer::GetTimeInMilliseconds() <= m_leaveCarTimer || !IsPedInControl() || m_nPedState == PED_FOLLOW_PATH)
+			return false;
 
-		for(int i = 0; i < 6; i++) {
-			CPlayerPed *player = (CPlayerPed*)m_pedInObjective;
-
-			if (player->m_pPedAtSafePos[i] == this) {
-				duckingWithoutVeh = true;
-				CVector &safePos = player->m_vecSafePos[i];
-				bool notRunningToSafePos = false;
-
-				if (m_vecSeekPos.x != safePos.x && m_vecSeekPos.y != safePos.y && m_vecSeekPos.z != safePos.z)
-					notRunningToSafePos = true;
-
-				if (!notRunningToSafePos) {
-					CVector target = player->m_vecSafePos[i];
-					SetSeek(target, 1.0f);
-					duckingWithoutVeh = true;
-					m_attackTimer = CTimer::GetTimeInMilliseconds() + 6000;
-					bDuckAndCover = true;
-				}
-				break;
-			}
-		}
-		if (!duckingWithoutVeh) {
-			for (int i = 0; i < 6; i++) {
-				CPlayerPed* player = (CPlayerPed*)m_pedInObjective;
-				if (!player->m_pPedAtSafePos[i] && player->m_vecSafePos[i].x != 0.0f) {
-					player->m_pPedAtSafePos[i] = this;
-					CVector target = player->m_vecSafePos[i];
-					SetSeek(target, 1.0f);
-					m_headingRate = 15.0f;
-					ClearPointGunAt();
-					duckingWithoutVeh = 1;
-					bIsRunning = true;
-					bDuckAndCover = true;
-					justDucked = true;
-					m_leaveCarTimer = CTimer::GetTimeInMilliseconds() + 500;
+		CPlayerPed *player = FindPlayerPed();
+		if (m_pedInObjective != player)
+			player = nil;
+		int safeSlot = -1;
+		CVector duckPos;
+		if (player) {
+			for (int i = 0; i < ARRAY_SIZE(player->m_vecSafePos); ++i) {
+				const CVector &pos = player->m_vecSafePos[i];
+				if (!player->m_pPedAtSafePos[i] && pos.x != 0.0f && Abs(pos.z - GetPosition().z) < 0.8f) {
+					safeSlot = i;
+					duckPos = pos;
 					break;
 				}
 			}
 		}
-		if (!duckingWithoutVeh) {
+
+		CVehicle *foundVeh = nil;
+		if (safeSlot < 0) {
+			int16 lastVehicle = 0;
+			CEntity *vehicles[6];
 			CVector pos = GetPosition();
 			CWorld::FindObjectsInRange(pos, CHECK_NEARBY_THINGS_MAX_DIST, true, &lastVehicle, 6, vehicles, false, true, false, false, false);
-		}
-
-		for (int i = 0; i < lastVehicle; i++) {
-			CVehicle *veh = (CVehicle*) vehicles[i];
-			if (veh->IsCar() && veh->m_vecMoveSpeed.Magnitude() <= 0.02f
-				&& !veh->bIsBus && !veh->bIsVan && !veh->bIsBig
-				&& veh->m_numPedsUseItAsCover < 3) {
-
-				float dist = (GetPosition() - veh->GetPosition()).MagnitudeSqr();
-				if (dist < maxDist) {
+			float maxDist = sq(15.0f);
+			for (int i = 0; i < lastVehicle; ++i) {
+				CVehicle *veh = (CVehicle*)vehicles[i];
+				float dist = (pos - veh->GetPosition()).MagnitudeSqr();
+				if (dist < maxDist && UsableCoverCar(veh)) {
 					maxDist = dist;
 					foundVeh = veh;
 				}
 			}
-		}
-		if (foundVeh) {
-			// Unused.
-			// CVector lfWheelPos, rfWheelPos;
-			// foundVeh->GetComponentWorldPosition(CAR_WHEEL_RF, rfWheelPos);
-			// foundVeh->GetComponentWorldPosition(CAR_WHEEL_LF, lfWheelPos);
-			CVector rightSide, leftSide;
-
-			// 3 persons can use the car as cover. Found the correct position for us.
-			if (foundVeh->m_numPedsUseItAsCover == 2) {
-				rightSide = CVector(1.5f, -0.5f, 0.0f);
-				leftSide = CVector(-1.5f, -0.5f, 0.0f);
-			} else if (foundVeh->m_numPedsUseItAsCover == 1) {
-				rightSide = CVector(1.5f, 0.5f, 0.0f);
-				leftSide = CVector(-1.5f, 0.5f, 0.0f);
-			} else if (foundVeh->m_numPedsUseItAsCover == 0) {
-				rightSide = CVector(1.5f, 0.0f, 0.0f);
-				leftSide = CVector(-1.5f, 0.0f, 0.0f);
+			if (!foundVeh) {
+				m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds() + 500;
+				return false;
 			}
 
-			CMatrix vehMatrix(foundVeh->GetMatrix());
-			CVector duckAtRightSide = Multiply3x3(vehMatrix, rightSide) + foundVeh->GetPosition();
-
-			CVector duckAtLeftSide = Multiply3x3(vehMatrix, leftSide) + foundVeh->GetPosition();
-
-			CVector distWithPedRightSide = m_pedInObjective->GetPosition() - duckAtRightSide;
-			CVector distWithPedLeftSide = m_pedInObjective->GetPosition() - duckAtLeftSide;
-
-			CVector duckPos;
-			if (distWithPedRightSide.MagnitudeSqr() <= distWithPedLeftSide.MagnitudeSqr())
-				duckPos = duckAtLeftSide;
-			else
-				duckPos = duckAtRightSide;
-
-			if (CWorld::TestSphereAgainstWorld(duckPos, 0.5f, nil, true, true, true, false, false, false)) {
-				SetSeek(duckPos, 1.0f);
-				m_headingRate = 15.0f;
-				bIsRunning = true;
-				bDuckAndCover = true;
-				justDucked = true;
-				m_leaveCarTimer = CTimer::GetTimeInMilliseconds() + 500;
-				if (foundVeh->bIsLawEnforcer) {
-					m_carInObjective = foundVeh;
-					m_carInObjective->RegisterReference((CEntity**)&m_carInObjective);
+			// SetAimFlag replaces m_pSeekTarget. Count live reservations instead of
+			// incrementing a vehicle counter that can no longer be released on exit.
+			const CVector &centre = foundVeh->GetPosition();
+			const float side = DotProduct(m_pedInObjective->GetPosition() - centre, foundVeh->GetRight()) > 0.0f ? -1.5f : 1.5f;
+			const CVector base = centre + foundVeh->GetRight() * side;
+			const float offset[] = { 0.0f, 0.8f, -0.8f };
+			bool occupied[3] = {};
+			CPedPool *pool = CPools::GetPedPool();
+			for (int i = pool->GetSize() - 1; i >= 0; --i) {
+				CPed *other = pool->GetSlot(i);
+				if (!other || !other->bDuckAndCover || other->m_fHealth <= 0.0f)
+					continue;
+				const CVector &spot = other->bKindaStayInSamePlace ? other->GetPosition() : other->m_vecSeekPos;
+				for (int j = 0; j < ARRAY_SIZE(offset); ++j)
+					if ((spot - base - foundVeh->GetForward() * offset[j]).MagnitudeSqr2D() < sq(0.75f))
+						occupied[j] = true;
+			}
+			bool clear = false;
+			for (int j = 0; j < ARRAY_SIZE(offset); ++j) {
+				if (occupied[j])
+					continue;
+				duckPos = base + foundVeh->GetForward() * offset[j];
+				if (CPedPlacement::FindZCoorForPed(&duckPos) && Abs(duckPos.z - pos.z) < 0.8f &&
+				    !CWorld::TestSphereAgainstWorld(duckPos, 0.5f, this, true, true, true, true, false, false)) {
+					clear = true;
+					break;
 				}
-				m_pSeekTarget = foundVeh;
-				m_pSeekTarget->RegisterReference((CEntity**)&m_pSeekTarget);
-				ClearPointGunAt();
-			} else {
-				m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds() + CGeneral::GetRandomNumberInRange(10000, 15000);
-				bDuckAndCover = false;
 			}
-		} else if (!duckingWithoutVeh) {
-			bDuckAndCover = false;
+			if (!clear) {
+				m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds() + CGeneral::GetRandomNumberInRange(10000, 15000);
+				return false;
+			}
+		}
+
+		// Issue one seek per reservation. Reissuing every frame keeps extending the attack timer.
+		SetSeek(duckPos, 1.0f);
+		if (m_nPedState != PED_SEEK_POS)
+			return false;
+		m_headingRate = 15.0f;
+		bIsRunning = true;
+		bDuckAndCover = true;
+		m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds() + 6000;
+		ClearPointGunAt();
+		if (m_pSeekTarget)
+			m_pSeekTarget->CleanUpOldReference(&m_pSeekTarget);
+		m_pSeekTarget = foundVeh;
+		if (foundVeh) {
+			foundVeh->RegisterReference(&m_pSeekTarget);
+			if (foundVeh->bIsLawEnforcer && m_nPedType == PEDTYPE_COP) {
+				m_carInObjective = foundVeh;
+				foundVeh->RegisterReference((CEntity**)&m_carInObjective);
+			}
+		} else {
+			player->m_pPedAtSafePos[safeSlot] = this;
 		}
 	}
 
-	if (!justDucked && !bDuckAndCover)
-		return false;
-	
-	if (!Seek()) {
-		if (m_nMoveState == PEDMOVE_STILL) {
-			bDuckAndCover = false;
-			return false;
-		} else
-			return true;
-	}
+	if (!Seek())
+		return true;
 
 	bKindaStayInSamePlace = true;
-	bDuckAndCover = false;
 	m_vecSeekPos = CVector(0.0f, 0.0f, 0.0f);
-	if (m_pSeekTarget && m_pSeekTarget->IsVehicle())
-		((CVehicle*)m_pSeekTarget)->m_numPedsUseItAsCover++;
 	
 	SetIdle();
 	SetMoveState(PEDMOVE_STILL);
@@ -5862,7 +5872,7 @@ CPed::DuckAndCover(void)
 		m_pLookTarget->RegisterReference((CEntity **) &m_pLookTarget);
 	}
 
-	m_leaveCarTimer = CTimer::GetTimeInMilliseconds() + CGeneral::GetRandomNumberInRange(3000, 6000);
+	m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds() + CGeneral::GetRandomNumberInRange(3000, 6000);
 	bCrouchWhenShooting = true;
 	SetDuck(CGeneral::GetRandomNumberInRange(2000, 5000), true);
 	return false;
@@ -6542,21 +6552,22 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 	if (m_pedInObjective->IsPlayer() && CCullZones::NoPolice())
 		killPlayerInNoPoliceZone = true;
 
-	if (!bNotAllowedToDuck || killPlayerInNoPoliceZone) {
-		if (m_nPedType == PEDTYPE_COP && !m_pedInObjective->GetWeapon()->IsTypeMelee())
-			bNotAllowedToDuck = true;
-	} else {
-		if (!m_pedInObjective->bInVehicle) {
-			if (m_pedInObjective->GetWeapon()->IsTypeMelee()) {
-				bNotAllowedToDuck = false;
-				bCrouchWhenShooting = false;
-			} else if (DuckAndCover()) {
-				return CANT_ATTACK;
-			}
-		} else {
-			bNotAllowedToDuck = false;
-			bCrouchWhenShooting = false;
-		}
+	const bool fixed = CharCreatedBy == MISSION_CHAR || bStopAndShoot || m_attachedTo ||
+		(bKindaStayInSamePlace && !bDuckAndCover);
+	if (fixed) {
+		bDuckAndCover = false;
+	} else if (killPlayerInNoPoliceZone || m_pedInObjective->bInVehicle || m_pedInObjective->GetWeapon()->IsTypeMelee()) {
+		LeaveTemporaryCover(0);
+		bNotAllowedToDuck = false;
+#ifdef TACTICAL_NPC_COMBAT
+	} else if (bDuckAndCover || ((bNotAllowedToDuck || IsGangMember()) && CNpcCombatAI::UsesCover(this))) {
+#else
+	} else if (bDuckAndCover || bNotAllowedToDuck) {
+#endif
+		if (DuckAndCover())
+			return CANT_ATTACK;
+	} else if (m_nPedType == PEDTYPE_COP) {
+		bNotAllowedToDuck = true;
 	}
 	if (m_leaveCarTimer > CTimer::GetTimeInMilliseconds() && !bKindaStayInSamePlace) {
 		SetMoveState(PEDMOVE_STILL);
@@ -6606,6 +6617,10 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 			if (m_pedInObjective->m_nPedState != PED_ARRESTED) {
 				if (m_attackTimer < CTimer::GetTimeInMilliseconds() && distWithTargetSc < wepRange && distWithTargetSc > 3.0f) {
 
+#ifdef TACTICAL_NPC_COMBAT
+					if (!CNpcCombatAI::PrepareAttack(this, wepInfo, distWithTargetSc, true))
+						return CANT_ATTACK;
+#endif
 					SetAttack(vehOfTarget);
 					SetWeaponLockOnTarget(vehOfTarget);
 					SetShootTimer(CGeneral::GetRandomNumberInRange(500, 2000));
@@ -6628,7 +6643,11 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 						SetAttackTimer(CGeneral::GetRandomNumberInRange(2000, 5000));
 					}
 					return ATTACK_IN_PROGRESS;
-				} else if (m_nPedState != PED_ATTACK && !bKindaStayInSamePlace && !killPlayerInNoPoliceZone) {
+				} else if (m_nPedState != PED_ATTACK && !bKindaStayInSamePlace && !killPlayerInNoPoliceZone
+#ifdef TACTICAL_NPC_COMBAT
+				    && !bStopAndShoot && !m_attachedTo
+#endif
+				    ) {
 					if (vehOfTarget) {
 						if (m_nPedType == PEDTYPE_COP || vehOfTarget->bIsBus) {
 							GoToNearestDoor(vehOfTarget);
@@ -6691,7 +6710,11 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 		}
 	}
 
-	if (!bKindaStayInSamePlace && !bStopAndShoot && m_nPedState != PED_ATTACK && !bDuckAndCover && !killPlayerInNoPoliceZone) {
+	if (!bKindaStayInSamePlace && !bStopAndShoot && m_nPedState != PED_ATTACK && !bDuckAndCover && !killPlayerInNoPoliceZone
+#ifdef TACTICAL_NPC_COMBAT
+	    && !m_attachedTo
+#endif
+	    ) {
 		if (distWithTargetSc > wepRange
 			|| m_pedInObjective->m_getUpTimer > CTimer::GetTimeInMilliseconds()
 			|| m_pedInObjective->m_nPedState == PED_ARRESTED
@@ -6742,9 +6765,17 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 			bIsDucking = false;
 			return CANT_ATTACK;
 		}
+#ifdef TACTICAL_NPC_COMBAT
+		if (!CNpcCombatAI::PrepareAttack(this, wepInfo, distWithTargetSc, killPlayerInNoPoliceZone))
+			return CANT_ATTACK;
+#endif
 		bObstacleShowedUpDuringKillObjective = false;
 		SetAttack(m_pedInObjective);
 		SetWeaponLockOnTarget(m_pedInObjective);
+#ifdef TACTICAL_NPC_COMBAT
+		if (CNpcCombatAI::ScheduleBurst(this, distWithTargetSc <= wepRangeAdjusted))
+			return ATTACK_IN_PROGRESS;
+#endif
 		SetShootTimer(CGeneral::GetRandomNumberInRange(600.0f, 1500.0f));
 
 		int time;
@@ -6761,7 +6792,11 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 		}
 
 		if (m_nPedState != PED_ATTACK && m_nPedState != PED_FIGHT) {
-			if (bNotAllowedToDuck && bKindaStayInSamePlace && !bIsDucking && bCrouchWhenShooting) {
+#ifdef TACTICAL_NPC_COMBAT
+			if (CNpcCombatAI::HoldPause(this, distWithTargetSc, killPlayerInNoPoliceZone))
+				return ATTACK_IN_PROGRESS;
+#endif
+			if (bDuckAndCover && bKindaStayInSamePlace && !bIsDucking && bCrouchWhenShooting) {
 				SetDuck(CGeneral::GetRandomNumberInRange(1000, 5000), false);
 				return CANT_ATTACK;
 			}
@@ -6788,7 +6823,11 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 				}
 			} else {
 				if (m_nPedState != PED_SEEK_ENTITY && m_nPedState != PED_SEEK_POS
-					&& !bStopAndShoot && !killPlayerInNoPoliceZone && !bKindaStayInSamePlace) {
+					&& !bStopAndShoot && !killPlayerInNoPoliceZone && !bKindaStayInSamePlace
+#ifdef TACTICAL_NPC_COMBAT
+					&& !m_attachedTo
+#endif
+				    ) {
 					Say(SOUND_PED_ATTACK);
 					SetSeek(m_pedInObjective, wepRangeAdjusted);
 					bIsRunning = true;
@@ -6836,6 +6875,7 @@ CPed::KillCharOnFootMelee(CVector &ourPos, CVector &targetPos, CVector &distWith
 			killPlayerInNoPoliceZone = true;
 		}
 	}
+	LeaveTemporaryCover(0);
 	bNotAllowedToDuck = false;
 	bStopAndShoot = false;
 	b158_8 = false;
