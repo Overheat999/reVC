@@ -783,13 +783,11 @@ CPed::ProcessObjective(void)
 		bClearObjective = false;
 	}
 	UpdateFromLeader();
-#ifdef TACTICAL_NPC_COMBAT
-	// A gang member can stop fighting without entering KillCharOnFootMelee.
-	if (bDuckAndCover && IsGangMember() &&
+	// Combat can end outside KillCharOnFootArmed: pursuit reset, objective change, dead target.
+	if (bDuckAndCover &&
 	    ((m_objective != OBJECTIVE_KILL_CHAR_ON_FOOT && m_objective != OBJECTIVE_KILL_CHAR_ANY_MEANS) ||
 	     !m_pedInObjective || m_pedInObjective->DyingOrDead()))
 		LeaveTemporaryCover(0);
-#endif
 
 	CVector carOrOurPos;
 	CVector targetCarOrHisPos;
@@ -5702,17 +5700,21 @@ CPed::FindBestCoordsFromNodes(CVector unused, CVector *bestCoords)
 	return false;
 }
 
-// bDuckAndCover owns both the walk to cover and the temporary hold.
-// A script/roadblock stay flag alone never authorizes clearing the position.
+// bDuckAndCover owns both the walk to cover and the temporary hold. While it is set,
+// PED_SEEK_POS and bKindaStayInSamePlace belong to the cover logic, never to a script.
 void
 CPed::LeaveTemporaryCover(uint32 cooldown)
 {
 	if (!bDuckAndCover)
 		return;
+	const bool holding = bKindaStayInSamePlace;
 	bDuckAndCover = false;
-	if (CharCreatedBy == MISSION_CHAR || bStopAndShoot || m_attachedTo)
+	// Leaving during the walk must not keep running to the old cover point.
+	if (!holding && m_nPedState == PED_SEEK_POS && IsPedInControl())
+		ClearSeek();
+	if (bStopAndShoot || m_attachedTo)
 		return;
-	if (bKindaStayInSamePlace) {
+	if (holding) {
 		bKindaStayInSamePlace = false;
 		if (bIsDucking)
 			ClearDuck(true);
@@ -5739,23 +5741,27 @@ CPed::DuckAndCover(void)
 		return false;
 
 	if (bKindaStayInSamePlace) {
-
-		if (CTimer::GetTimeInMilliseconds() <= m_duckAndCoverTimer) {
+#ifdef TACTICAL_NPC_COMBAT
+		const bool coverValid = CNpcCombatAI::IsCoverVehicleStillValid(this);
+#else
+		const bool coverValid = true;
+#endif
+		if (coverValid && CTimer::GetTimeInMilliseconds() <= m_duckAndCoverTimer) {
 			if (!m_pLookTarget || m_pLookTarget != m_pedInObjective) {
 				m_pLookTarget = m_pedInObjective;
 				m_pLookTarget->RegisterReference((CEntity **) &m_pLookTarget);
 			}
 			if (!bIsAimingGun)
 				SetAimFlag(m_pedInObjective);
-
 		} else {
-			LeaveTemporaryCover(CGeneral::GetRandomNumberInRange(20000, 30000));
+			LeaveTemporaryCover(coverValid ? CGeneral::GetRandomNumberInRange(20000, 30000) : 3000);
 		}
 		return false;
 	}
 
 	if (bDuckAndCover && (m_nPedState != PED_SEEK_POS ||
 	    CTimer::GetTimeInMilliseconds() > m_duckAndCoverTimer ||
+	    (m_vecSeekPos.x == 0.0f && m_vecSeekPos.y == 0.0f) ||   // zeroed by an enemy switch
 	    (m_pSeekTarget && m_pSeekTarget->IsVehicle() && !UsableCoverCar((CVehicle*)m_pSeekTarget)))) {
 		LeaveTemporaryCover(3000);
 		return false;
@@ -5773,7 +5779,8 @@ CPed::DuckAndCover(void)
 		if (player) {
 			for (int i = 0; i < ARRAY_SIZE(player->m_vecSafePos); ++i) {
 				const CVector &pos = player->m_vecSafePos[i];
-				if (!player->m_pPedAtSafePos[i] && pos.x != 0.0f && Abs(pos.z - GetPosition().z) < 0.8f) {
+				if (!player->m_pPedAtSafePos[i] && pos.x != 0.0f && Abs(pos.z - GetPosition().z) < 0.8f &&
+				    (pos - player->GetPosition()).MagnitudeSqr2D() < sq(21.0f)) {
 					safeSlot = i;
 					duckPos = pos;
 					break;
@@ -5787,49 +5794,63 @@ CPed::DuckAndCover(void)
 			CEntity *vehicles[6];
 			CVector pos = GetPosition();
 			CWorld::FindObjectsInRange(pos, CHECK_NEARBY_THINGS_MAX_DIST, true, &lastVehicle, 6, vehicles, false, true, false, false, false);
-			float maxDist = sq(15.0f);
+			// Nearest first; try every usable car before the long cooldown.
+			CVehicle *candidates[6];
+			float candidateDist[6];
+			int numCandidates = 0;
 			for (int i = 0; i < lastVehicle; ++i) {
 				CVehicle *veh = (CVehicle*)vehicles[i];
-				float dist = (pos - veh->GetPosition()).MagnitudeSqr();
-				if (dist < maxDist && UsableCoverCar(veh)) {
-					maxDist = dist;
-					foundVeh = veh;
+				const float dist = (pos - veh->GetPosition()).MagnitudeSqr();
+				if (dist >= sq(15.0f) || !UsableCoverCar(veh))
+					continue;
+				int at = numCandidates++;
+				while (at > 0 && candidateDist[at - 1] > dist) {
+					candidates[at] = candidates[at - 1];
+					candidateDist[at] = candidateDist[at - 1];
+					--at;
 				}
+				candidates[at] = veh;
+				candidateDist[at] = dist;
 			}
-			if (!foundVeh) {
+			if (numCandidates == 0) {
 				m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds() + 500;
 				return false;
 			}
-
-			// SetAimFlag replaces m_pSeekTarget. Count live reservations instead of
-			// incrementing a vehicle counter that can no longer be released on exit.
-			const CVector &centre = foundVeh->GetPosition();
-			const float side = DotProduct(m_pedInObjective->GetPosition() - centre, foundVeh->GetRight()) > 0.0f ? -1.5f : 1.5f;
-			const CVector base = centre + foundVeh->GetRight() * side;
 			const float offset[] = { 0.0f, 0.8f, -0.8f };
-			bool occupied[3] = {};
 			CPedPool *pool = CPools::GetPedPool();
-			for (int i = pool->GetSize() - 1; i >= 0; --i) {
-				CPed *other = pool->GetSlot(i);
-				if (!other || !other->bDuckAndCover || other->m_fHealth <= 0.0f)
-					continue;
-				const CVector &spot = other->bKindaStayInSamePlace ? other->GetPosition() : other->m_vecSeekPos;
-				for (int j = 0; j < ARRAY_SIZE(offset); ++j)
-					if ((spot - base - foundVeh->GetForward() * offset[j]).MagnitudeSqr2D() < sq(0.75f))
-						occupied[j] = true;
-			}
-			bool clear = false;
-			for (int j = 0; j < ARRAY_SIZE(offset); ++j) {
-				if (occupied[j])
-					continue;
-				duckPos = base + foundVeh->GetForward() * offset[j];
-				if (CPedPlacement::FindZCoorForPed(&duckPos) && Abs(duckPos.z - pos.z) < 0.8f &&
-				    !CWorld::TestSphereAgainstWorld(duckPos, 0.5f, this, true, true, true, true, false, false)) {
-					clear = true;
+			for (int c = 0; c < numCandidates && !foundVeh; ++c) {
+				CVehicle *veh = candidates[c];
+				const CVector &centre = veh->GetPosition();
+				// Just outside the body: half width plus a ped radius, not a fixed 1.5 m.
+				const float lateral = veh->GetColModel()->boundingBox.max.x + 0.45f;
+				const float side = DotProduct(m_pedInObjective->GetPosition() - centre, veh->GetRight()) > 0.0f ? -lateral : lateral;
+				const CVector base = centre + veh->GetRight() * side;
+				bool occupied[3] = {};
+				for (int i = pool->GetSize() - 1; i >= 0; --i) {
+					CPed *other = pool->GetSlot(i);
+					if (!other || other == this || !other->bDuckAndCover || other->m_fHealth <= 0.0f)
+						continue;
+					const CVector &spot = other->bKindaStayInSamePlace ? other->GetPosition() : other->m_vecSeekPos;
+					for (int j = 0; j < ARRAY_SIZE(offset); ++j)
+						if ((spot - base - veh->GetForward() * offset[j]).MagnitudeSqr2D() < sq(0.75f))
+							occupied[j] = true;
+				}
+				for (int j = 0; j < ARRAY_SIZE(offset); ++j) {
+					if (occupied[j])
+						continue;
+					CVector spot = base + veh->GetForward() * offset[j];
+					if (!CPedPlacement::FindZCoorForPed(&spot) || Abs(spot.z - pos.z) >= 0.8f)
+						continue;
+					// The cover car is meant to touch this point; test everything else.
+					CEntity *blocker = CWorld::TestSphereAgainstWorld(spot, 0.4f, veh, true, true, true, true, false, false);
+					if (blocker && blocker != this)
+						continue;
+					duckPos = spot;
+					foundVeh = veh;
 					break;
 				}
 			}
-			if (!clear) {
+			if (!foundVeh) {
 				m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds() + CGeneral::GetRandomNumberInRange(10000, 15000);
 				return false;
 			}
@@ -5843,6 +5864,9 @@ CPed::DuckAndCover(void)
 		bIsRunning = true;
 		bDuckAndCover = true;
 		m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds() + 6000;
+#ifdef TACTICAL_NPC_COMBAT
+		CNpcCombatAI::RegisterCoverVehicle(this, foundVeh);
+#endif
 		ClearPointGunAt();
 		if (m_pSeekTarget)
 			m_pSeekTarget->CleanUpOldReference(&m_pSeekTarget);
@@ -5873,8 +5897,15 @@ CPed::DuckAndCover(void)
 	}
 
 	m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds() + CGeneral::GetRandomNumberInRange(3000, 6000);
-	bCrouchWhenShooting = true;
-	SetDuck(CGeneral::GetRandomNumberInRange(2000, 5000), true);
+	CWeaponInfo *coverWep = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
+#ifdef TACTICAL_NPC_COMBAT
+	if (CNpcCombatAI::CrouchAnimReady(coverWep)) {
+#else
+	if (GetCrouchFireAnim(coverWep) != 0) {
+#endif
+		bCrouchWhenShooting = true;
+		SetDuck(CGeneral::GetRandomNumberInRange(2000, 5000), true);
+	}
 	return false;
 }
 
@@ -6555,7 +6586,7 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 	const bool fixed = CharCreatedBy == MISSION_CHAR || bStopAndShoot || m_attachedTo ||
 		(bKindaStayInSamePlace && !bDuckAndCover);
 	if (fixed) {
-		bDuckAndCover = false;
+		LeaveTemporaryCover(0);   // also releases AI-owned hold flags
 	} else if (killPlayerInNoPoliceZone || m_pedInObjective->bInVehicle || m_pedInObjective->GetWeapon()->IsTypeMelee()) {
 		LeaveTemporaryCover(0);
 		bNotAllowedToDuck = false;
@@ -6796,7 +6827,11 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 			if (CNpcCombatAI::HoldPause(this, distWithTargetSc, killPlayerInNoPoliceZone))
 				return ATTACK_IN_PROGRESS;
 #endif
-			if (bDuckAndCover && bKindaStayInSamePlace && !bIsDucking && bCrouchWhenShooting) {
+			if (bDuckAndCover && bKindaStayInSamePlace && !bIsDucking && bCrouchWhenShooting
+#ifdef TACTICAL_NPC_COMBAT
+			    && CNpcCombatAI::ShouldReDuckInCover(this)
+#endif
+			) {
 				SetDuck(CGeneral::GetRandomNumberInRange(1000, 5000), false);
 				return CANT_ATTACK;
 			}

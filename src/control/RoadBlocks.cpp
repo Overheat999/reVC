@@ -53,7 +53,7 @@ CRoadBlocks::Init(void)
 	ClearScriptRoadBlocks();
 }
 
-void
+bool
 CRoadBlocks::GenerateRoadBlockCopsForCar(CVehicle* pVehicle, int32 roadBlockType)
 {
 	static const CVector vecRoadBlockOffets[6] = { CVector(-1.5, 1.8f, 0.0f), CVector(-1.5f, -1.8f, 0.0f), CVector(1.5f, 1.8f, 0.0f),
@@ -63,9 +63,16 @@ CRoadBlocks::GenerateRoadBlockCopsForCar(CVehicle* pVehicle, int32 roadBlockType
 		pEntityToAttack = (CEntity*)FindPlayerPed();
 	CColModel* pPoliceColModel = CModelInfo::GetColModel(MI_POLICE);
 	float fRadius = pVehicle->GetBoundRadius() / pPoliceColModel->boundingSphere.radius;
-	for (int32 i = 0; i < 2; i++) {
+	// Count posts already manned so a retry fills only the missing ones.
+	int32 existing = 0;
+	for (int32 p = CPools::GetPedPool()->GetSize() - 1; p >= 0; p--) {
+		CPed *ped = CPools::GetPedPool()->GetSlot(p);
+		if (ped && ped->m_nPedType == PEDTYPE_COP && ((CCopPed*)ped)->m_nRoadblockVeh == pVehicle)
+			existing++;
+	}
+	for (int32 i = existing; i < 2; i++) {
 		if (CPools::GetPedPool()->GetNoOfFreeSpaces() == 0)
-			break;
+			return false;
 		const int32 roadBlockIndex = i + 2 * roadBlockType;
 		CVector posForZ = pVehicle->GetMatrix() * (fRadius * vecRoadBlockOffets[roadBlockIndex]);
 		int32 modelInfoId = MI_COP;
@@ -88,10 +95,10 @@ CRoadBlocks::GenerateRoadBlockCopsForCar(CVehicle* pVehicle, int32 roadBlockType
 		if (!CStreaming::HasModelLoaded(modelInfoId))
 			copType = COP_STREET;
 		if (copType == COP_STREET && !CStreaming::HasModelLoaded(MI_COP))
-			return;
+			return false;
 		CCopPed* pCopPed = new CCopPed(copType);
 		if (!pCopPed)
-			break;
+			return false;
 		if (copType == COP_ARMY && pVehicle->bCreatedAsPoliceVehicle && pVehicle->VehicleCreatedBy == RANDOM_VEHICLE)
 			pCopPed->EquipPatrolWeapon();
 		if (copType == COP_STREET)
@@ -117,6 +124,7 @@ CRoadBlocks::GenerateRoadBlockCopsForCar(CVehicle* pVehicle, int32 roadBlockType
 		CVisibilityPlugins::SetClumpAlpha(pCopPed->GetClump(), 0);
 		CWorld::Add(pCopPed);
 	}
+	return true;
 }
 
 void 

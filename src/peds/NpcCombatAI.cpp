@@ -54,10 +54,12 @@ const Timing *Window(eWeaponType type)
 
 enum Sight { CLEAR_LINE, SOLID, ALLY };
 struct State {
-	bool used, ownsCrouch, cached, focused, canStep, stepping, wasRunning, reloading;
+	bool used, ownsCrouch, cached, cachedDucking, focused, canStep, stepping, wasRunning, forcedRunning,
+		reloading, coverPeeked;
 	int32 owner, target, vehicle;
+	int32 coverVehicle = -1;
 	eWeaponType weapon;
-	uint32 touched, checked, firstShot, lastShot, nextDuck, nextStep, stepEnd, pauseEnd;
+	uint32 touched, checked, firstShot, lastShot, nextDuck, nextStep, stepEnd, pauseEnd, coverPeekUntil;
 	Sight sight;
 	float preferredSide;
 	CVector destination = CVector(0.f, 0.f, 0.f);
@@ -109,15 +111,23 @@ bool OurSeek(CPed *p, State &s)
 		(p->m_vecSeekPos - s.destination).MagnitudeSqr() < 0.001f;
 }
 
+// SetObjective(KILL_*) zeroes m_vecSeekPos on an enemy switch; a zeroed seek is still our step.
+bool StaleSeek(CPed *p)
+{
+	return p->m_nPedState == PED_SEEK_POS && !p->bDuckAndCover &&
+		p->m_vecSeekPos.x == 0.f && p->m_vecSeekPos.y == 0.f;
+}
+
 void EndStep(CPed *p, State &s)
 {
 	if (!s.stepping)
 		return;
 	s.stepping = false;
-	if (OurSeek(p, s) && p->IsPedInControl()) {
+	const bool ours = OurSeek(p, s) || StaleSeek(p);
+	if (p->bIsRunning == s.forcedRunning)
 		p->bIsRunning = s.wasRunning;
+	if (ours && p->IsPedInControl())
 		p->ClearSeek();
-	}
 }
 
 int32 VehicleRef(CPed *t)
@@ -175,7 +185,7 @@ bool Friendly(CPed *p, CPed *other)
 		(p->IsGangMember() && p->m_threatEntity != other && other->m_threatEntity != p);
 }
 
-Sight Trace(CPed *p, CVector start, float &side)
+Sight Trace(CPed *p, CVector start, float &side, CEntity *cover = nil)
 {
 	CPed *target = p->m_pedInObjective;
 	CVehicle *vehicle = target->bInVehicle ? target->m_pMyVehicle : nil;
@@ -189,6 +199,19 @@ Sight Trace(CPed *p, CVector start, float &side)
 	CEntity *previous = CWorld::pIgnoreEntity;
 	CWorld::pIgnoreEntity = p;
 	bool blocked = CWorld::ProcessLineOfSight(start, end, point, hit, true, true, true, true, true, true, false, true);
+	if (blocked && cover && hit == cover) {
+		// A cover holder peeks over its own car: continue the ray behind it.
+		CVector dir = end - start;
+		const float lenSq = dir.MagnitudeSqr();
+		if (lenSq > 0.0001f) {
+			dir *= 1.f / Sqrt(lenSq);
+			const float rem = (end - point.point).Magnitude();
+			const CVector resume = point.point + dir * Min(0.1f, rem * 0.5f);
+			CWorld::pIgnoreEntity = cover;
+			hit = nil;
+			blocked = CWorld::ProcessLineOfSight(resume, end, point, hit, true, true, true, true, true, true, false, true);
+		}
+	}
 	CWorld::pIgnoreEntity = previous;
 	if (!blocked || !hit || hit == target || hit == vehicle)
 		return CLEAR_LINE;
@@ -202,11 +225,16 @@ Sight Trace(CPed *p, CVector start, float &side)
 
 Sight Evaluate(CPed *p, State &s)
 {
-	if (!s.cached || Now() - s.checked >= 200) {
+	const bool ducking = !!p->bIsDucking;
+	if (!s.cached || s.cachedDucking != ducking || Now() - s.checked >= 200) {
 		s.cached = true;
+		s.cachedDucking = ducking;
 		s.checked = Now();
+		CEntity *cover = nil;
+		if (!ducking && p->bDuckAndCover && p->bKindaStayInSamePlace && s.coverVehicle >= 0)
+			cover = CPools::GetVehicle(s.coverVehicle);
 		s.sight = Trace(p, p->GetPosition() + p->GetForward() * 0.35f +
-			p->GetUp() * (p->bIsDucking ? 0.15f : 0.45f), s.preferredSide);
+			p->GetUp() * (ducking ? 0.15f : 0.45f), s.preferredSide, cover);
 	}
 	return s.sight;
 }
@@ -256,7 +284,8 @@ bool Step(CPed *p, State &s, float distance, Sight reason)
 		if (!OurSeek(p, s))
 			return false;
 		s.wasRunning = p->bIsRunning;
-		p->bIsRunning = Tier(p) >= 2 || reason != CLEAR_LINE;
+		s.forcedRunning = Tier(p) >= 2 || reason != CLEAR_LINE;
+		p->bIsRunning = s.forcedRunning;
 		s.stepping = true;
 		s.stepEnd = Now() + 1400;
 		s.cached = false;
@@ -314,6 +343,13 @@ void CNpcCombatAI::Update(CPed *p)
 	State *s = Find(p);
 	if (!s)
 		return;
+	if (p->bDuckAndCover)
+		s->touched = Now();
+	else if (s->coverVehicle >= 0) {
+		s->coverVehicle = -1;
+		s->coverPeeked = false;
+		s->coverPeekUntil = 0;
+	}
 	if (!Eligible(p) || !Matches(p, *s) || p->m_pedInObjective->DyingOrDead() ||
 	    !p->IsPedInControl() || Now() - s->touched > 5000) {
 		Stand(p, *s);
@@ -346,15 +382,30 @@ bool CNpcCombatAI::UsesCover(CPed *p)
 	return !s || !s->stepping;
 }
 
+bool CNpcCombatAI::IsStepping(CPed *p)
+{
+	State *s = Find(p);
+	return s && s->stepping && OurSeek(p, *s);
+}
+
 bool CNpcCombatAI::CanFire(CPed *p)
 {
 	if (!Eligible(p))
 		return true;
-	State *s = Find(p);
-	if (!s || !Matches(p, *s))
+	CPed *t = p->m_pedInObjective;
+	CEntity *target = t->bInVehicle && t->m_pMyVehicle ? (CEntity*)t->m_pMyVehicle : (CEntity*)t;
+	if (p->m_pPointGunAt && p->m_pPointGunAt != target)
 		return true;
-	CEntity *target = s->vehicle >= 0 ? (CEntity*)p->m_pedInObjective->m_pMyVehicle : (CEntity*)p->m_pedInObjective;
-	return (p->m_pPointGunAt && p->m_pPointGunAt != target) || Evaluate(p, *s) == CLEAR_LINE;
+	State *s = Find(p);
+	if (!s || !Matches(p, *s)) {
+		// No slot (pool full or just switched): vanilla walls are allowed, friendly fire is not.
+		float unused;
+		return Trace(p, p->GetPosition() + p->GetForward() * 0.35f +
+			p->GetUp() * (p->bIsDucking ? 0.15f : 0.45f), unused) != ALLY;
+	}
+	if (Now() - s->checked >= 100)   // firing uses a fresher result than movement decisions
+		s->cached = false;
+	return Evaluate(p, *s) == CLEAR_LINE;
 }
 
 bool CNpcCombatAI::PrepareAttack(CPed *p, CWeaponInfo *info, float distance, bool restricted)
@@ -371,8 +422,24 @@ bool CNpcCombatAI::PrepareAttack(CPed *p, CWeaponInfo *info, float distance, boo
 	s->canStep = false;
 	if (sight != CLEAR_LINE) {
 		Stand(p, *s);
+		if (p->bDuckAndCover && p->bKindaStayInSamePlace && !p->bIsDucking && sight == SOLID) {
+			// Standing up still does not clear the line: this cover is useless, leave it.
+			p->LeaveTemporaryCover(3000);
+			s->coverPeeked = false;
+			s->coverPeekUntil = 0;
+			s->coverVehicle = -1;
+			if (!Step(p, *s, distance, sight))
+				p->bObstacleShowedUpDuringKillObjective = true;
+			p->m_attackTimer = Now() + 250;
+			s->pauseEnd = p->m_attackTimer;
+			return false;
+		}
 		const bool immobile = restricted || Fixed(p) || p->bDuckAndCover;
-		p->m_attackTimer = Now() + (immobile ? 250 : CGeneral::GetRandomNumberInRange(250, sight == ALLY ? 400 : 450));
+		uint32 nextTry = Now() + (immobile ? 250 : CGeneral::GetRandomNumberInRange(250, sight == ALLY ? 400 : 450));
+		// Be ready the moment the cover duck ends.
+		if (p->bDuckAndCover && p->bKindaStayInSamePlace && p->bIsDucking && p->m_duckTimer > Now())
+			nextTry = Min(nextTry, p->m_duckTimer);
+		p->m_attackTimer = nextTry;
 		s->pauseEnd = p->m_attackTimer;
 		if (immobile) {
 			p->SetLookFlag(p->m_pedInObjective, false);
@@ -415,6 +482,60 @@ bool CNpcCombatAI::ScheduleBurst(CPed *p, bool close)
 	p->SetAttackTimer(pause);
 	s->pauseEnd = p->m_attackTimer;
 	s->canStep = true;
+	if (p->bDuckAndCover && p->bKindaStayInSamePlace && !p->bIsDucking) {
+		s->coverPeeked = true;
+		s->coverPeekUntil = 0;
+	}
+	return true;
+}
+
+bool CNpcCombatAI::ShouldReDuckInCover(CPed *p)
+{
+	if (!Eligible(p))
+		return true;
+	State *s = Acquire(p);
+	if (!s)
+		return true;
+	if (s->coverPeeked) {            // fired one burst while standing: duck again
+		s->coverPeeked = false;
+		s->coverPeekUntil = 0;
+		return true;
+	}
+	if (s->coverPeekUntil == 0) {    // just stood up: open a 0.9 s peek window
+		s->coverPeekUntil = Now() + 900;
+		s->cached = false;
+		p->m_attackTimer = Now();
+		return false;
+	}
+	if (Now() < s->coverPeekUntil)
+		return false;
+	s->coverPeekUntil = 0;
+	return true;
+}
+
+void CNpcCombatAI::RegisterCoverVehicle(CPed *p, CVehicle *veh)
+{
+	if (!Eligible(p))
+		return;
+	if (State *s = Acquire(p)) {
+		s->coverVehicle = veh ? CPools::GetVehicleRef(veh) : -1;
+		s->coverPeeked = false;
+		s->coverPeekUntil = 0;
+	}
+}
+
+bool CNpcCombatAI::IsCoverVehicleStillValid(CPed *p)
+{
+	State *s = Find(p);
+	if (!s || s->coverVehicle < 0)
+		return true;
+	CVehicle *veh = CPools::GetVehicle(s->coverVehicle);
+	if (!veh || !veh->IsCar() || veh->m_vecMoveSpeed.MagnitudeSqr() > sq(0.02f) ||
+	    veh->m_fHealth <= 350.0f || veh->m_pCarFire || veh->GetStatus() == STATUS_WRECKED ||
+	    (veh->GetPosition() - p->GetPosition()).MagnitudeSqr2D() > sq(4.0f)) {
+		s->coverVehicle = -1;
+		return false;
+	}
 	return true;
 }
 

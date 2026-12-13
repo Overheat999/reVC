@@ -2445,8 +2445,8 @@ CBike::BurstTyre(uint8 wheel, bool applyForces)
 		return;
 
 	switch(wheel){
-	case CAR_PIECE_WHEEL_LF: wheel = BIKEWHEEL_FRONT; break;
-	case CAR_PIECE_WHEEL_LR: wheel = BIKEWHEEL_REAR; break;
+	case CAR_PIECE_WHEEL_LF: case CAR_PIECE_WHEEL_RF: wheel = BIKEWHEEL_FRONT; break;
+	case CAR_PIECE_WHEEL_LR: case CAR_PIECE_WHEEL_RR: wheel = BIKEWHEEL_REAR; break;
 	case BIKEWHEEL_FRONT:
 	case BIKEWHEEL_REAR: break;
 	default: return;

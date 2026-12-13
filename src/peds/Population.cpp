@@ -668,13 +668,21 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 		if (!addCop && !HasAmbientCapacity(1))
 			return;
 		int decisionThreshold = CGeneral::GetRandomNumberInRange(0, 1000);
-		if (decisionThreshold < zoneInfo.copPedThreshold || addCop) {
+		bool copAllowed = true;
 #ifdef TACTICAL_NPC_COMBAT
-			if (!forceAddingCop && !CGame::IsInInterior() && wantedInfo->GetWantedLevel() &&
-			    !wantedInfo->m_bArmyRequired && !wantedInfo->m_bSwatRequired && !wantedInfo->m_bFbiRequired &&
-			    CCopPed::PatrolSeatsAvailable() == 0)
+		if (!forceAddingCop && !CGame::IsInInterior() && wantedInfo->GetWantedLevel() &&
+		    !wantedInfo->m_bArmyRequired && !wantedInfo->m_bSwatRequired && !wantedInfo->m_bFbiRequired &&
+		    (decisionThreshold < zoneInfo.copPedThreshold || addCop) &&
+		    CCopPed::PatrolSeatsAvailable() == 0) {
+			if (addCop)
+				return;           // wanted-driven cop blocked by the roster: skip this round
+			if (zoneInfo.copPedThreshold >= 1000)
 				return;
+			copAllowed = false;   // zone cop blocked: re-roll into civilians/gangs range
+			decisionThreshold = CGeneral::GetRandomNumberInRange(zoneInfo.copPedThreshold, 1000);
+		}
 #endif
+		if ((decisionThreshold < zoneInfo.copPedThreshold && copAllowed) || addCop) {
 			pedTypeToAdd = PEDTYPE_COP;
 			modelToAdd = ChoosePolicePedOccupation();
 		} else {
@@ -1170,11 +1178,19 @@ CPopulation::TestSafeForRealObject(CDummyObject *dummy)
 }
 
 static bool
+InActiveCombat(CPed *ped)
+{
+	return (ped->m_objective == OBJECTIVE_KILL_CHAR_ON_FOOT || ped->m_objective == OBJECTIVE_KILL_CHAR_ANY_MEANS) &&
+		ped->m_pedInObjective && !ped->m_pedInObjective->DyingOrDead();
+}
+
+static bool
 CanRecycleAmbientPed(CPed *ped)
 {
 	return ped->CharCreatedBy == RANDOM_CHAR && !ped->bCullExtraFarAway && ped->m_nPedType != PEDTYPE_COP &&
 		!(ped->bDeadPedInFrontOfCar && ped->m_vehicleInAccident) &&
-		(!ped->m_leader || !ped->m_leader->IsPlayer()) && ped->m_nPedState != PED_ATTACK && ped->m_nPedState != PED_FIGHT;
+		(!ped->m_leader || !ped->m_leader->IsPlayer()) && ped->m_nPedState != PED_ATTACK && ped->m_nPedState != PED_FIGHT &&
+		!InActiveCombat(ped);
 }
 
 void
@@ -1391,22 +1407,25 @@ CPopulation::RemovePedsIfThePoolGetsFull(void)
 {
 	if ((CTimer::GetFrameCounter() & 7) == 5) {
 		if (CPools::GetPedPool()->GetNoOfFreeSpaces() < 12) {
-			CPed *furthestPed = nil;
-			float furthestDist = -1.0f;
-			int poolSize = CPools::GetPedPool()->GetSize();
-			for (int i = poolSize - 1; i >= 0; i--) {
-				CPed* ped = CPools::GetPedPool()->GetSlot(i);
-				if (ped && !ped->IsPlayer() && ped->CanBeDeleted() && CanRecycleAmbientPed(ped) && !ped->GetIsOnScreen()) {
-					float dist = (TheCamera.GetPosition() - ped->GetPosition()).MagnitudeSqr();
-					if (dist > furthestDist) {
-						furthestDist = dist;
-						furthestPed = ped;
-					}
+			CPed *best = nil;
+			float bestScore = -1.0f;
+			for (int i = CPools::GetPedPool()->GetSize() - 1; i >= 0; i--) {
+				CPed *ped = CPools::GetPedPool()->GetSlot(i);
+				if (!ped || ped->IsPlayer() || !ped->CanBeDeleted() || ped->CharCreatedBy != RANDOM_CHAR ||
+				    ped->bCullExtraFarAway || (ped->bDeadPedInFrontOfCar && ped->m_vehicleInAccident) ||
+				    (ped->m_leader && ped->m_leader->IsPlayer()))
+					continue;
+				// Recyclable off-screen > any off-screen > on-screen; farthest within a tier.
+				float score = (TheCamera.GetPosition() - ped->GetPosition()).MagnitudeSqr();
+				if (!ped->GetIsOnScreen())
+					score += CanRecycleAmbientPed(ped) ? 2.0e8f : 1.0e8f;
+				if (score > bestScore) {
+					bestScore = score;
+					best = ped;
 				}
 			}
-			if (furthestPed) {
-				RemovePed(furthestPed);
-			}
+			if (best)
+				RemovePed(best);
 		}
 	}
 }

@@ -188,11 +188,22 @@ EnsureWeaponAnimReady(AssocGroupId groupId, AnimationId animId)
 }
 
 #ifdef TACTICAL_NPC_COMBAT
+// Decide on a crouch with what is already streamed; never pin an anim block for it.
 bool
 CNpcCombatAI::CrouchAnimReady(CWeaponInfo *info)
 {
-	AnimationId anim = CPed::GetCrouchFireAnim(info);
-	return anim && EnsureWeaponAnimReady(info->m_AnimToPlay, anim);
+	const AnimationId anim = CPed::GetCrouchFireAnim(info);
+	const AssocGroupId group = info->m_AnimToPlay;
+	if (!anim || group < 0 || group >= NUM_ANIM_ASSOC_GROUPS)
+		return false;
+	const char *blockName = CAnimManager::GetAnimBlockName(group);
+	if (blockName && strcasecmp(blockName, "ped") != 0) {
+		const int32 blockIdx = CAnimManager::GetAnimationBlockIndex(blockName);
+		CAnimBlock *block = blockIdx != -1 ? CAnimManager::GetAnimationBlock(blockIdx) : nil;
+		if (!block || !block->isLoaded)
+			return false;
+	}
+	return CAnimManager::GetAnimAssociation(group, anim) != nil;
 }
 #endif
 
@@ -1042,9 +1053,20 @@ CPed::Attack(void)
 			}
 			
 #ifdef TACTICAL_NPC_COMBAT
-			if (CNpcCombatAI::CanFire(this))
+			if (!CNpcCombatAI::CanFire(this)) {
+				m_shootTimer = CTimer::GetTimeInMilliseconds();
+				bIsAttacking = false;
+				weaponAnimAssoc->callbackType = CAnimBlendAssociation::CB_NONE;
+				weaponAnimAssoc->flags &= ~ASSOC_RUNNING;
+				weaponAnimAssoc->flags |= ASSOC_DELETEFADEDOUT;
+				weaponAnimAssoc->blendDelta = -8.0f;
+				FinishedAttackCB(weaponAnimAssoc, this);
+				if (m_nPedState == PED_ATTACK)
+					SetIdle();
+				return;
+			}
 #endif
-				GetWeapon()->Fire(this, &firePos);
+			GetWeapon()->Fire(this, &firePos);
 
 			if (GetWeapon()->m_eWeaponType == WEAPONTYPE_MOLOTOV || GetWeapon()->m_eWeaponType == WEAPONTYPE_GRENADE || GetWeapon()->m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE ||
 				GetWeapon()->m_eWeaponType == WEAPONTYPE_TEARGAS) {

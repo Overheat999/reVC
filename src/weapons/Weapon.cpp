@@ -2468,7 +2468,7 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 					CVector2D posOffset((*fireSource).x-pos.x, (*fireSource).y-pos.y);
 					int32 localDir = victimPed->GetLocalDirection(posOffset);
 
-					victimPed->ReactToAttack(FindPlayerPed());
+					victimPed->ReactToAttack(shooter);   // damage below already uses shooter
 
 					posOffset.Normalise();
 

@@ -1722,7 +1722,11 @@ CPlayerPed::FindNewAttackPoints(void)
 		dirTowardsUs.Normalise();
 		dirTowardsUs *= 2.0f;
 		attackerPos = entAttackPoint - dirTowardsUs; // to make cop farther from us
-		if (CPedPlacement::FindZCoorForPed(&attackerPos) && CPedPlacement::IsPositionClearForPed(attackerPos))
+		bool duplicate = false;
+		for (int j = 0; j < ARRAY_SIZE(m_vecSafePos); j++)
+			if (j != i && m_pPedAtSafePos[j] && (m_vecSafePos[j] - attackerPos).MagnitudeSqr2D() < sq(1.0f))
+				duplicate = true;
+		if (!duplicate && CPedPlacement::FindZCoorForPed(&attackerPos) && CPedPlacement::IsPositionClearForPed(attackerPos))
 			m_vecSafePos[i] = attackerPos;
 	}
 }
@@ -1740,6 +1744,13 @@ CPlayerPed::ProcessControl(void)
 
 	if (m_pWanted->GetWantedLevel() > 0)
 		FindNewAttackPoints();
+	else {
+		// Attack points are refreshed only while wanted. Drop them so gangs do not run to an old scene.
+		for (int i = 0; i < ARRAY_SIZE(m_vecSafePos); i++) {
+			m_vecSafePos[i] = CVector(0.0f, 0.0f, 0.0f);
+			m_pPedAtSafePos[i] = nil;
+		}
+	}
 	
 	UpdateMeleeAttackers();
 

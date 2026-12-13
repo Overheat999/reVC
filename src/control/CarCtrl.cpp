@@ -1060,10 +1060,12 @@ CCarCtrl::RemoveDistantCars()
 		if (!pVehicle)
 			continue;
 		PossiblyRemoveVehicle(pVehicle);
+		if (CPools::GetVehiclePool()->GetSlot(i) != pVehicle)
+			continue;   // removed: the slot is free now, do not touch the object
 		if (pVehicle->bCreateRoadBlockPeds){
 			if ((pVehicle->GetPosition() - FindPlayerCentreOfWorld(CWorld::PlayerInFocus)).Magnitude2D() < DISTANCE_TO_SPAWN_ROADBLOCK_PEDS) {
-				CRoadBlocks::GenerateRoadBlockCopsForCar(pVehicle, pVehicle->m_nRoadblockType);
-				pVehicle->bCreateRoadBlockPeds = false;
+				if (CRoadBlocks::GenerateRoadBlockCopsForCar(pVehicle, pVehicle->m_nRoadblockType))
+					pVehicle->bCreateRoadBlockPeds = false;   // keep retrying until both posts are filled
 			}
 		}
 	}

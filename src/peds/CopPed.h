@@ -44,6 +44,7 @@ public:
 	static void InvalidatePatrolCount();
 	static void ResetPatrolPlanning();
 	bool SeekElevatedPlayer();
+	bool IsSeekingElevatedView() const;
 #endif
 	void SelectPatrolWeapon(void);
 	void ClearPursuit(void);

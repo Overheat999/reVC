@@ -253,7 +253,7 @@ CCivilianPed::ProcessControl(void)
 
 			// fall through
 		case PED_SEEK_POS:
-			if (Seek()) {
+			if (!bDuckAndCover && Seek()) {
 				if ((m_objective == OBJECTIVE_GOTO_AREA_ON_FOOT || m_objective == OBJECTIVE_RUN_TO_AREA || m_objective == OBJECTIVE_SPRINT_TO_AREA ||
 					IsUseAttractorObjective(m_objective)) && m_pNextPathNode) {
 					m_pNextPathNode = nil;

@@ -20,6 +20,7 @@
 #include "Ropes.h"
 #include "Stinger.h"
 #ifdef TACTICAL_NPC_COMBAT
+#include "NpcCombatAI.h"
 #include "Replay.h"
 #include "CutsceneMgr.h"
 #include "ModelInfo.h"
@@ -56,6 +57,26 @@ UpdatePatrolGait(CCopPed *cop)
 		old->blendDelta = -1000.f;
 		old->flags |= ASSOC_DELETEFADEDOUT;
 	}
+}
+
+static void
+FinishPatrolLoadout(CCopPed *cop)
+{
+	if (cop->CharCreatedBy != RANDOM_CHAR || cop->m_delayedWeapon != WEAPONTYPE_UNIDENTIFIED)
+		return;
+	const bool army = cop->m_nCopType == COP_ARMY;
+	if (!army && cop->m_nCopType != COP_STREET)
+		return;
+	const eWeaponType primary = army ? WEAPONTYPE_M16A1 : WEAPONTYPE_SHOTGUN;
+	const eWeaponType original = army ? WEAPONTYPE_MP5 : WEAPONTYPE_COLT45;
+	CWeapon &main = cop->GetWeapon(cop->GetWeaponSlot(primary));
+	CWeapon &old = cop->GetWeapon(cop->GetWeaponSlot(original));
+	if (main.m_eWeaponType != primary || old.m_eWeaponType != original)
+		return;   // not an equipped patrol, or already finished
+	old.Shutdown();
+	cop->SetCurrentWeapon(primary);
+	if (cop->bInVehicle)
+		cop->RemoveWeaponWhenEnteringVehicle();
 }
 
 static bool
@@ -141,8 +162,12 @@ int CCopPed::PatrolSeatsAvailable()
 			continue;
 		if (cop->bInVehicle) {
 			CVehicle *v = cop->m_pMyVehicle;
+			// Count a car only while it is unloading, or still driving within 150 m in the last 8 s.
 			if (v && v->IsCar() && v->bCreatedAsPoliceVehicle && v->VehicleCreatedBy == RANDOM_VEHICLE &&
-			    !v->bExtendedRange && (v->bIsLawEnforcer || cop->m_objective == OBJECTIVE_LEAVE_CAR))
+			    !v->bExtendedRange && (v->bIsLawEnforcer || cop->m_objective == OBJECTIVE_LEAVE_CAR) &&
+			    (cop->m_objective == OBJECTIVE_LEAVE_CAR ||
+			     ((v->GetPosition() - player).MagnitudeSqr() < sq(150.f) &&
+			      CTimer::GetTimeInMilliseconds() - v->AutoPilot.m_nTimeToStartMission < 8000)))
 				++present;
 			continue;
 		}
@@ -263,6 +288,14 @@ static bool PatrolFindView(CCopPed *cop, CVector player, PatrolView &view, uint3
 	return false;
 }
 
+bool CCopPed::IsSeekingElevatedView() const
+{
+	const int ref = CPools::GetPedRef(const_cast<CCopPed*>(this));
+	const PatrolView &v = views[ref >> 8];
+	return v.ref == ref && v.moving && m_nPedState == PED_SEEK_POS &&
+		(m_vecSeekPos - v.goal).MagnitudeSqr() < 0.01f;
+}
+
 bool CCopPed::SeekElevatedPlayer()
 {
 	const int ref = CPools::GetPedRef(this);
@@ -324,11 +357,14 @@ bool CCopPed::SeekElevatedPlayer()
 			}
 		}
 	}
-	if (!v.blocked || delta.MagnitudeSqr2D() > sq(16.f))
+	if (!v.blocked || delta.z < 4.f || delta.MagnitudeSqr2D() > sq(6.f))
 		return false;
 	if (m_nPedState == PED_SEEK_ENTITY || m_nPedState == PED_SEEK_POS || m_nPedState == PED_WANDER_PATH)
 		SetIdle();
 	SetMoveState(PEDMOVE_STILL);
+	SetLookFlag(FindPlayerPed(), false);
+	TurnBody();
+	bIsPointingGunAt = true;
 	return true;
 }
 
@@ -345,8 +381,10 @@ FollowFootPatrol(CCopPed *cop)
 	if (!OrdinaryPatrol(cop) || CGame::IsInInterior())
 		return;
 	if (!IsPatrolReserve(cop)) {
-		if (cop->m_nPedState == PED_SEEK_ENTITY)
+		if (cop->m_nPedState == PED_SEEK_ENTITY) {
+			cop->bIsRunning = false;
 			cop->ClearSeek();
+		}
 		if (cop->m_nPedState == PED_IDLE)
 			cop->SetWanderPath(cop->m_randomSeed & 7);
 		return;
@@ -354,9 +392,11 @@ FollowFootPatrol(CCopPed *cop)
 	const CVector delta = FindPlayerCoors() - cop->GetPosition();
 	const float radius = 10.f + (cop->m_randomSeed & 3);
 	if (delta.MagnitudeSqr2D() > sq(radius + 1.f) && (delta.z < 3.f || PatrolVisible(cop->GetPosition(), FindPlayerCoors()))) {
+		cop->bIsRunning = true;   // Seek() otherwise turns RUN back into WALK for an objective-less cop
 		cop->SetSeek(FindPlayerPed(), radius);
 		cop->SetMoveState(PEDMOVE_RUN);
 	} else {
+		cop->bIsRunning = false;
 		if (cop->m_nPedState != PED_IDLE)
 			cop->SetIdle();
 		cop->m_fRotationDest = CGeneral::GetRadianAngleBetweenPoints(
@@ -472,15 +512,17 @@ CCopPed::EquipPatrolWeapon(void)
 	const eWeaponType primary = army ? WEAPONTYPE_M16A1 : WEAPONTYPE_SHOTGUN;
 	const eWeaponType original = army ? WEAPONTYPE_MP5 : WEAPONTYPE_COLT45;
 	// Replace the delayed request or retire the already loaded default, never both loadouts.
+	if (army)
+		m_wepAccuracy = 80;
 	GiveDelayedWeapon(primary, army ? 1000 : 40);
+	if (m_delayedWeapon == primary)
+		return;   // still streaming: keep the default armed, FinishPatrolLoadout retires it on delivery
 	SetCurrentWeapon(primary);
 	CWeapon &old = GetWeapon(GetWeaponSlot(original));
 	if (old.m_eWeaponType == original)
 		old.Shutdown();
 	if (bInVehicle)
 		RemoveWeaponWhenEnteringVehicle();
-	if (army)
-		m_wepAccuracy = 80;
 }
 
 void
@@ -683,8 +725,10 @@ CCopPed::CopAI(void)
 	if (!m_bIsInPursuit && CharCreatedBy == RANDOM_CHAR && m_objective == OBJECTIVE_NONE &&
 	    m_nPedState == PED_SEEK_ENTITY && m_pSeekTarget == FindPlayerPed() &&
 	    (!wantedLevel || wanted->m_bIgnoredByEveryone || wanted->m_bIgnoredByCops ||
-	     m_fDistanceToTarget > 45.f || !CanJoinFootPatrol(this)))
+	     m_fDistanceToTarget > 45.f || !CanJoinFootPatrol(this))) {
+		bIsRunning = false;
 		ClearSeek();
+	}
 #endif
 
 	if (wanted->m_bIgnoredByEveryone || wanted->m_bIgnoredByCops) {
@@ -967,11 +1011,21 @@ CCopPed::ProcessControl(void)
 
 #ifdef TACTICAL_NPC_COMBAT
 	UpdatePatrolGait(this);
+	FinishPatrolLoadout(this);
 #endif
 	CPed::ProcessControl();
 
+	// A strip already on the road keeps working after its owner falls; a dead owner never deploys a new one.
+	if (m_pStinger && m_pStinger->bIsDeployed && CGame::currArea != AREA_MALL &&
+	    (m_pStinger->m_nSpikeState == STINGERSTATE_DEPLOYED ||
+	     (DyingOrDead() && m_pStinger->m_nSpikeState != STINGERSTATE_NONE)))
+		m_pStinger->Process();
+
 	if (DyingOrDead()) {
 		ReleasePursuitSlot();
+		LeaveTemporaryCover(0);
+		if (m_nPedState == PED_DEAD)
+			m_objective = OBJECTIVE_NONE;   // as v41: a revived cop must not keep the old kill objective
 		return;
 	}
 	if (m_bThrowsSpikeTrap) {
@@ -979,9 +1033,6 @@ CCopPed::ProcessControl(void)
 			ProcessStingerCop();
 		return;
 	}
-
-	if (m_pStinger && m_pStinger->bIsDeployed && m_pStinger->m_nSpikeState == STINGERSTATE_DEPLOYED && CGame::currArea != AREA_MALL)
-		m_pStinger->Process();
 
 	if (bWasPostponed)
 		return;
@@ -1084,17 +1135,24 @@ CCopPed::ProcessControl(void)
 				SetLookTimer(1000);
 				RestorePreviousObjective();
 			} else {
-				if (player->m_pMyVehicle && player->m_pMyVehicle->m_nNumGettingIn != 0) {
+#ifdef TACTICAL_NPC_COMBAT
+				// Tactical steps and elevated-view moves end away from the player.
+				const bool tacticalSeek = CNpcCombatAI::IsStepping(this) || IsSeekingElevatedView();
+#else
+				const bool tacticalSeek = false;
+#endif
+				if (!tacticalSeek && player->m_pMyVehicle && player->m_pMyVehicle->m_nNumGettingIn != 0)
 					m_distanceToCountSeekDone = 1.3f;
-				}
 
-				if (!bDuckAndCover && Seek()) {
+				if (!bDuckAndCover && Seek() && !tacticalSeek) {
 					CVehicle *playerVeh = FindPlayerVehicle();
-					if (!playerVeh && player && player->EnteringCar()) {
+					// Only a cop that actually reached the player (or his car) may arrest or drag him out.
+					if (!playerVeh && player && player->EnteringCar() && m_fDistanceToTarget < 3.0f) {
 						SetArrestPlayer(player);
 					} else if (1.5f + GetPosition().z <= m_vecSeekPos.z || GetPosition().z - 0.3f >= m_vecSeekPos.z) {
 						SetMoveState(PEDMOVE_STILL);
-					} else if (playerVeh && playerVeh->CanPedEnterCar() && playerVeh->m_nNumGettingIn == 0) {
+					} else if (playerVeh && m_fDistanceToTarget < playerVeh->GetColModel()->boundingSphere.radius + 1.0f &&
+					           playerVeh->CanPedEnterCar() && playerVeh->m_nNumGettingIn == 0) {
 						SetCarJack(playerVeh);
 					}
 				}

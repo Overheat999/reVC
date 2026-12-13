@@ -2,6 +2,7 @@
 
 #ifdef TACTICAL_NPC_COMBAT
 class CPed;
+class CVehicle;
 class CWeaponInfo;
 
 class CNpcCombatAI
@@ -14,11 +15,15 @@ public:
 	static void YieldToScript(CPed *ped);
 	static void Update(CPed *ped);
 	static bool UsesCover(CPed *ped);
+	static bool IsStepping(CPed *ped);
 	static bool CanFire(CPed *ped);
 	static bool PrepareAttack(CPed *ped, CWeaponInfo *info, float distance, bool restricted);
 	static bool ScheduleBurst(CPed *ped, bool close);
 	static bool HoldPause(CPed *ped, float distance, bool restricted);
 	static bool ApplySpread(CPed *ped, const CVector &source, CVector &end, int accuracyLoss);
 	static bool CrouchAnimReady(CWeaponInfo *info);
+	static bool ShouldReDuckInCover(CPed *ped);
+	static void RegisterCoverVehicle(CPed *ped, CVehicle *veh);
+	static bool IsCoverVehicleStillValid(CPed *ped);
 };
 #endif
