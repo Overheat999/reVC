@@ -15,7 +15,18 @@ for bound in (.06, .12):
     LIMITS += [(-bound, bound)] * 3 + [(-30, 30)] * 3
 
 
-def read(path):
+DUAL = ("M249", "M16A1", "M4", "Ruger", "Shotgun", "SPAS-12", "Stubby", "Sniper",
+        "Laser Scope", "M60", "Minigun", "Flamethrower", "Rocket Launcher", "Chainsaw", "Camera")
+HYBRID = ("Colt45", "Python", "MP5", "Tec9", "Silenced Ingram")
+READY = ["Baseball Bat Ready", "Katana Ready", "Golf Club Ready"]
+SINGLE = ("Brass Knuckles", "Screwdriver", "Nightstick", "Knife", "Hammer", "Cleaver",
+          "Machete", "Grenade", "Remote Grenade", "Tear Gas", "Molotov", "Detonator")
+PAIRED = [f"{name} {mode}" for name in DUAL + HYBRID for mode in ("Carry", "Aim")]
+CANONICAL = PAIRED + READY + ["Uzi Carry", "Uzi Aim"] + [f"{name} Carry" for name in SINGLE] + ["Settings"]
+LEGACY = PAIRED[:2 * len(DUAL)] + [f"{name} Aim" for name in HYBRID] + READY + ["Settings"]
+
+
+def read(path, allow_legacy=False):
     rows = {}
     for line in path.read_text(encoding="ascii").splitlines():
         key, _, raw = line.partition(":")
@@ -28,7 +39,9 @@ def read(path):
             for v, (lo, hi) in zip(values, limits)
         ):
             raise ValueError(f"{path}: invalid or duplicate pose {key!r}")
-        rows[key] = values
+        rows[key] = tuple(float(f"{x:.6f}") for x in values)
+    if list(rows) != CANONICAL and not (allow_legacy and list(rows) == LEGACY):
+        raise ValueError(f"{path}: wrong pose schema or order")
     return rows
 
 
@@ -46,22 +59,18 @@ def deploy(game, sync=False, check=False):
     target = game / "data/weapon_pose.dat"
     user = game / "weapon_pose_user.dat"
     official = read(OFFICIAL)
-    if len(official) != 58 or "Settings" not in official or not target.parent.is_dir():
+    if not target.parent.is_dir():
         raise ValueError("Incomplete release or pose table")
     merged = official.copy()
+    if sync and user.exists():
+        raise ValueError("Unpublished user snapshot; publish before --sync")
+    baseline = read(target, True) if target.exists() or not sync else {}
     if not sync:
-        saved = read(user)
-        baseline = read(target)
-        # Old snapshots have only the original 38 poses and Settings.
-        legacy = [k for k in official if k not in {
-            "Colt45 Carry", "Python Carry", "MP5 Carry", "Tec9 Carry", "Silenced Ingram Carry"
-        }][:38] + ["Settings"]
+        saved = read(user, True)
         for rows in (saved, baseline):
-            if list(rows) == legacy:
+            if list(rows) == LEGACY:
                 for key in official.keys() - rows.keys():
                     rows[key] = official[key]
-            elif list(rows) != list(official):
-                raise ValueError("Wrong pose schema")
         for key, value in saved.items():
             if value != baseline[key]:
                 if official[key] not in (baseline[key], value):
@@ -69,7 +78,8 @@ def deploy(game, sync=False, check=False):
                 merged[key] = value
     data = "".join(k + ": " + " ".join(f"{x:.6f}" for x in v) + "\n"
                    for k, v in merged.items()).encode("ascii")
-    print("Changed:", [k for k in merged if official[k] != merged[k]])
+    before = baseline if sync else official
+    print("Changed:", [k for k in merged if before.get(k) != merged[k]])
     if check:
         return
     backup = game / "pose_backups" / datetime.now().strftime("%Y%m%d_%H%M%S_%f")

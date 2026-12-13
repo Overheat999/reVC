@@ -213,16 +213,18 @@ CWeaponInfo::LoadWeaponData(void)
 	char line[256], weaponName[32], fireType[32];
 	char animToPlay[32];
 
-	size_t bp, buflen;
+	ssize_t bp, buflen;
 	int lp, linelen;
 		
 	CFileMgr::SetDir("DATA");
 	buflen = CFileMgr::LoadFile("WEAPON.DAT", work_buff, sizeof(work_buff), "r");
+	CFileMgr::SetDir("");
 
 	for (bp = 0; bp < buflen; ) {
 		// read file line by line
-		for (linelen = 0; work_buff[bp] != '\n' && bp < buflen; bp++) {
-			line[linelen++] = work_buff[bp];
+		for (linelen = 0; bp < buflen && work_buff[bp] != '\n'; bp++) {
+			if (linelen < int(sizeof(line)) - 1)
+				line[linelen++] = work_buff[bp];
 		}
 		bp++;
 		line[linelen] = '\0';
@@ -278,11 +280,17 @@ CWeaponInfo::LoadWeaponData(void)
 			&flags,
 			&weaponSlot);
 
+		if (fieldsRead < 1)
+			continue;
 		if (strncmp(weaponName, "ENDWEAPONDATA", 13) == 0)
 			break;
 
 		eWeaponType weaponType = FindWeaponType(weaponName);
-		if (fieldsRead != 26 || !IsValidWeaponType(weaponType))
+		if (fieldsRead != 26) {
+			debug("WeaponInfo: skipped malformed line for %s (%d fields)\n", weaponName, fieldsRead);
+			continue;
+		}
+		if (!IsValidWeaponType(weaponType))
 			continue;
 
 		CWeaponInfo &info = *GetWeaponInfo(weaponType);

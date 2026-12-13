@@ -641,6 +641,20 @@ psInitialize(void)
 	PsGlobal.joy1	= nil;
 	PsGlobal.joy2	= nil;
 
+	// Shortcuts may start outside the game. Preserve a valid external data root.
+	if (GetFileAttributesA("data\\default.ide") == INVALID_FILE_ATTRIBUTES) {
+		char exe[MAX_PATH];
+		const DWORD len = GetModuleFileNameA(NULL, exe, MAX_PATH);
+		if (len && len < MAX_PATH) {
+			if (char *slash = strrchr(exe, '\\')) {
+				*slash = 0;
+				char ide[MAX_PATH + 20];
+				snprintf(ide, sizeof(ide), "%s\\data\\default.ide", exe);
+				if (GetFileAttributesA(ide) != INVALID_FILE_ATTRIBUTES)
+					SetCurrentDirectoryA(exe);
+			}
+		}
+	}
 	CFileMgr::Initialise();
 
 #ifdef PS2_MENU

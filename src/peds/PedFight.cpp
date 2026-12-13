@@ -757,6 +757,39 @@ CPed::CheckForPointBlankPeds(CPed *pedToVerify)
 	return NO_POINT_BLANK_PED;
 }
 
+// A reload can outlive PED_ATTACK. Preserve normalized progress on stance
+// changes and transfer the finish callback instead of replaying it twice.
+void
+CPed::UpdateReloadPose()
+{
+	CWeapon *weapon = GetWeapon();
+	const int32 remaining = int32(weapon->m_nTimer - CTimer::GetTimeInMilliseconds());
+	const uint8 pose = bIsDucking ? 2 : 1;
+	if (!weapon->m_reloadPose || weapon->m_reloadPose == pose || remaining <= 250 || InVehicle() || !IsPedInControl())
+		return;
+	CWeaponInfo *info = weapon->GetInfo();
+	const AnimationId next = bIsDucking ? GetCrouchReloadAnim(info) : GetReloadAnim(info);
+	if (!next || !EnsureWeaponAnimReady(info->m_AnimToPlay, next))
+		return;
+	const AnimationId old = bIsDucking ? GetReloadAnim(info) : GetCrouchReloadAnim(info);
+	CAnimBlendAssociation *assoc = RpAnimBlendClumpGetAssociation(GetClump(), old);
+	float phase = 1.0f - float(remaining) / Max(1.0f, float(info->m_nReload));
+	if (assoc) {
+		phase = assoc->GetProgress();
+		assoc->callbackType = CAnimBlendAssociation::CB_NONE;
+		assoc->flags |= ASSOC_DELETEFADEDOUT;
+		assoc->blendDelta = -12.0f;
+	}
+	phase = Clamp(phase, 0.0f, 0.99f);
+	assoc = CAnimManager::BlendAnimation(GetClump(), info->m_AnimToPlay, next, 12.0f);
+	const float length = assoc->hierarchy->totalLength;
+	assoc->SetCurrentTime(phase * length);
+	assoc->SetRun();
+	assoc->speed = (1.0f - phase) * length * 1000.0f / remaining;
+	assoc->SetFinishCallback(FinishedReloadCB, this);
+	weapon->m_reloadPose = pose;
+}
+
 void
 CPed::Attack(void)
 {
@@ -811,7 +844,9 @@ CPed::Attack(void)
 		animLoopStart = Max(0.0f, Min(animLoopStart, delayBetweenAnimAndFire) - .001f);
 #endif
 
-	if (GetReloadAnim(ourWeapon)) {
+	if (GetWeapon()->m_eWeaponType == WEAPONTYPE_M249 && GetWeapon()->m_reloadPose == 2 && GetCrouchReloadAnim(ourWeapon))
+		reloadAnimAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetCrouchReloadAnim(ourWeapon));
+	if (GetReloadAnim(ourWeapon) && !reloadAnimAssoc) {
 		reloadAnimAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetReloadAnim(ourWeapon));
 	}
 
@@ -976,7 +1011,7 @@ CPed::Attack(void)
 				if (ourWeapon->m_eWeaponFire != WEAPON_FIRE_MELEE) {
 #ifdef MODERN_TPS_COMBAT
 					bool adjustedMuzzle = false;
-					if(tps) {
+					if(tps || IsClumpSkinned(GetClump())) {
 						// AimGun has updated the joint poses; sample the current muzzle, not last frame's.
 						GetMatrix().UpdateRW();
 						UpdateRwFrame();
@@ -1065,6 +1100,11 @@ CPed::Attack(void)
 		if (weaponAnimTime > 1.0f && weaponAnimTime - weaponAnimAssoc->timeStep <= 1.0f && weaponAnimAssoc->IsRunning()) {
 			firePos = ourWeapon->m_vecFireOffset;
 #ifdef MODERN_TPS_COMBAT
+			if (IsClumpSkinned(GetClump())) {
+				GetMatrix().UpdateRW();
+				UpdateRwFrame();
+				UpdateRpHAnim();
+			}
 			if (!m_pedIK.GetCoupledGripMuzzle(firePos))
 #endif
 				TransformToNode(firePos, PED_HANDR);
@@ -1075,6 +1115,11 @@ CPed::Attack(void)
 				firePos.z - 0.15f * GetUp().z
 			);
 
+#ifdef MODERN_TPS_COMBAT
+			CVector face, normal, shell;
+			if (tps && m_pedIK.GetTpsEffectPoints(face, normal, shell))
+				gunshellPos = shell;
+#endif
 			CVector2D gunshellRot(
 				GetRight().x,
 				GetRight().y
@@ -1128,8 +1173,9 @@ CPed::Attack(void)
 				CWeapon *weapon = GetWeapon();
 				const bool singleReload = weapon->m_eWeaponType == WEAPONTYPE_M249;
 				const int32 remainingReloadMs = int32(weapon->m_nTimer - CTimer::GetTimeInMilliseconds());
+				const uint8 reloadPose = reloadAnimId == GetReloadAnim(ourWeapon) ? 1 : 2;
 				if (!CWorld::Players[CWorld::PlayerInFocus].m_bFastReload
-					&& (!singleReload || (!weapon->m_bReloadAnimStarted && remainingReloadMs > 0))
+					&& (!singleReload || (!weapon->m_reloadPose && remainingReloadMs > 0))
 					&& EnsureWeaponAnimReady(ourWeapon->m_AnimToPlay, reloadAnimId)) {
 					CAnimBlendAssociation *newReloadAssoc = CAnimManager::BlendAnimation(
 						GetClump(), ourWeapon->m_AnimToPlay, reloadAnimId, 8.0f);
@@ -1137,7 +1183,7 @@ CPed::Attack(void)
 						// The rifle clip is shorter than the M249 timer. Fit one pass to the remaining reload.
 						const float remainingSeconds = remainingReloadMs * 0.001f;
 						newReloadAssoc->speed = Min(newReloadAssoc->speed, newReloadAssoc->hierarchy->totalLength / remainingSeconds);
-						weapon->m_bReloadAnimStarted = true;
+						weapon->m_reloadPose = reloadPose;
 					}
 					newReloadAssoc->SetFinishCallback(FinishedReloadCB, this);
 				}

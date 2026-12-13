@@ -28,7 +28,7 @@ int align4bytes(int32 size);
 
 #ifdef FORK_VERSIONED_SAVES
 #define ACE_SAVE_MAGIC   0x31454341u // 'ACE1'
-#define ACE_SAVE_VERSION 1u
+#define ACE_SAVE_VERSION 2u
 #endif
 
 #ifdef FIX_INCOMPATIBLE_SAVES

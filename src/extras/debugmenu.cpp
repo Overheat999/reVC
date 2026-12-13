@@ -1118,6 +1118,17 @@ DebugMenuClose(void)
 }
 
 void
+DebugMenuResetSession(void)
+{
+#ifdef MODERN_TPS_COMBAT
+	// Do not restore the previous session's camera into a new world.
+	previewFlying = previewHidden = consumedCameraKey = false;
+#endif
+	DebugMenuClose();
+	CTimer::SetWeaponPosePreviewPaused(false);
+}
+
+void
 DebugMenuProcess(void)
 {
 #ifdef MODERN_TPS_COMBAT

@@ -1,5 +1,6 @@
 #define WITHWINDOWS
 #include "common.h"
+#include "debugmenu.h"
 #include "TpsCombat.h"
 #include "crossplatform.h"
 #include "main.h"
@@ -465,6 +466,9 @@ GenericSave(int file)
 bool
 GenericLoad()
 {
+#ifdef DEBUGMENU
+	DebugMenuResetSession();
+#endif
 	uint8 *buf;
 	int32 file;
 	uint32 size;

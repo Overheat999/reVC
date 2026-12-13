@@ -4907,8 +4907,11 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
 		case SOUND_WEAPON_AK47_BULLET_ECHO:
 		{
 			uint32 weaponType = audioEntity.m_afVolume[i];
-			if (IsExtendedWeaponType(weaponType) && audioEntity.m_lastCustomWeaponShot == weaponType)
+			if (IsExtendedWeaponType(weaponType) && audioEntity.m_lastCustomWeaponShot == weaponType) {
+				// The release event can arrive after the last shot. Consume its tail only once.
+				audioEntity.m_lastCustomWeaponShot = 0;
 				continue;
+			}
 			switch (weaponType) {
 			case WEAPONTYPE_SPAS12_SHOTGUN:
 				m_sQueueSample.m_nSampleIndex = SFX_SPAS12_TAIL_LEFT;
@@ -5008,7 +5011,12 @@ cAudioManager::ProcessPedOneShots(cPedParams &params)
 			if (IsExtendedWeaponType(shotType)) {
 				CVector camRelPos;
 				TranslateEntity(&m_sQueueSample.m_vecPos, &camRelPos);
-				if (SampleManager.PlayCustomWeaponShotAudio(shotType, camRelPos.x, camRelPos.y, camRelPos.z, ped == FindPlayerPed())) {
+				float pitchScale = 1.0f;
+#ifdef USE_TIME_SCALE_FOR_AUDIO
+				pitchScale = m_bIsPaused ? 1.0f : CTimer::GetTimeScale();
+#endif
+				if (SampleManager.PlayCustomWeaponShotAudio(shotType, camRelPos.x, camRelPos.y, camRelPos.z,
+						ped == FindPlayerPed(), pitchScale, m_nGlobalSfxVolumeMultiplier / 127.0f)) {
 					audioEntity.m_lastCustomWeaponShot = shotType;
 					continue;
 				}

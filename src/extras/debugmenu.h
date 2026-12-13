@@ -157,6 +157,7 @@ void DebugMenuProcess(void);
 bool DebugMenuConsumedCameraKey();
 void DebugMenuRender(void);
 void DebugMenuClose(void);
+void DebugMenuResetSession(void);
 
 
 // Some overloads for simplicity

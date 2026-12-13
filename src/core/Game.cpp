@@ -687,6 +687,9 @@ bool CGame::ShutDown(void)
 
 void CGame::ReInitGameObjectVariables(void)
 {
+#ifdef DEBUGMENU
+	DebugMenuResetSession();
+#endif
 #ifdef MODERN_TPS_COMBAT
 	ResetTpsCombat();
 #endif

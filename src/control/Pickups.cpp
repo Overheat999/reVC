@@ -1161,7 +1161,7 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 							break; 
 						player->GiveWeapon(weaponType, GetWeaponShopAmmo(weaponType));
 						player->m_nSelectedWepSlot = player->GetWeaponSlot(weaponType);
-						DMAudio.PlayFrontEndSound(SOUND_PICKUP_WEAPON_BOUGHT, m_pObject->GetModelIndex() - MI_GRENADE);
+						DMAudio.PlayFrontEndSound(SOUND_PICKUP_WEAPON_BOUGHT, IsExtendedWeaponModel(m_pObject->GetModelIndex()) ? 0 : m_pObject->GetModelIndex() - MI_GRENADE);
 					}
 					result = true;
 					Remove();
@@ -1492,6 +1492,9 @@ CPickups::Init(void)
 	for (int i = 0; i < NUMPICKUPS; i++) {
 		aPickUps[i].m_eType = PICKUP_NONE;
 		aPickUps[i].m_nIndex = 1;
+		aPickUps[i].m_bRemoved = false;
+		aPickUps[i].m_eModelIndex = 0;
+		aPickUps[i].m_vecPos = CVector(0, 0, 0);
 		aPickUps[i].m_pObject = nil;
 		aPickUps[i].m_pExtraObject = nil;
 	}

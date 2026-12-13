@@ -1059,7 +1059,7 @@ ReloadAircraftSpecsCmd(void)
 void
 DebugMenuPopulate(void)
 {
-#ifdef MODERN_TPS_COMBAT
+#if defined(MODERN_TPS_COMBAT) && defined(DEBUGMENU)
 	CPedIK::RegisterWeaponSupportDebugMenu();
 #endif
 	if(1){

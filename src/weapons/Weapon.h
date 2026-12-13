@@ -22,7 +22,7 @@ public:
 	int32 m_nAmmoTotal;
 	uint32 m_nTimer;
 	bool m_bAddRotOffset;
-	bool m_bReloadAnimStarted = false; // Runtime only; occupies existing weapon padding.
+	uint8 m_reloadPose = 0; // Runtime only; occupies existing weapon padding.
 	
 	static bool bPhotographHasBeenTaken;
 	

@@ -65,10 +65,13 @@ public:
 #ifdef MODERN_TPS_COMBAT
 	bool RenderWithWeaponSupportPose(RwMatrix &weaponRenderMatrix);
 	bool GetCoupledGripMuzzle(CVector &muzzle) const;
+	bool GetTpsEffectPoints(CVector &origin, CVector &direction, CVector &shell) const;
 	bool GetSupportMatrix(RwMatrix &model) const;
 	static void LoadWeaponSupport();
+#ifdef DEBUGMENU
 	static void BeginWeaponSupportPreview();
 	static void RegisterWeaponSupportDebugMenu();
+#endif
 #endif
 };
 

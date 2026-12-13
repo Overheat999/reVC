@@ -1,4 +1,7 @@
+#define WITHWINDOWS
 #include "common.h"
+#include "FileMgr.h"
+#include "Pools.h"
 
 #include "Bones.h"
 #include "Camera.h"
@@ -518,6 +521,7 @@ int8 carryClearanceEnabled = 1;
 int8 rightGripPilotEnabled = 1;
 bool supportPreviewAimHeld = false;
 bool supportPreviewTps = false;
+bool supportPreviewAimPose = false;
 
 struct GripPilotProfile
 {
@@ -525,6 +529,29 @@ struct GripPilotProfile
 	CVector muzzle;
 	float maxShift;
 };
+
+// Vertex/triangle pairs from the calibrated replacement pack, indexed by
+// default.ide model ID. An unknown mesh retains the original game transform.
+bool MatchesPoseMesh(CPed &ped)
+{
+	if (IsExtendedWeaponType(ped.GetWeapon()->m_eWeaponType))
+		return true;
+	static const struct { int vertices, triangles; } meshes[] = {
+		{2026,2592}, {1393,410}, {760,1036}, {1282,1610}, {3156,2162}, {3456,1152}, // 259..264
+		{1542,1495}, {5274,1758}, {3873,2446}, {7126,7564}, {40198,12220},
+		{1670,2353}, {3275,3477}, {2185,1833}, {0,0}, {6154,7916}, // 270..274
+		{6775,5802}, {10110,11188}, {18982,12630}, {9295,8841}, {43215,27320},
+		{16639,21013}, {8642,11246}, {22129,24646}, {5602,3642}, {10747,13523}, // 280..284
+		{12461,18026}, {35526,18260}, {7286,8234}, {12621,10555}, {29977,28395},
+		{15208,12514}, {2059,1216}, {12597,16396}
+	};
+	const int index = ped.m_wepModelID - 259;
+	if (index < 0 || index >= int(ARRAY_SIZE(meshes)) || !ped.m_pWeaponModel)
+		return false;
+	const RpGeometry *geo = RpAtomicGetGeometry(ped.m_pWeaponModel);
+	return geo && RpGeometryGetNumVertices(geo) == meshes[index].vertices &&
+		RpGeometryGetNumTriangles(geo) == meshes[index].triangles;
+}
 
 const GripPilotProfile *FindGripPilot(eWeaponType weapon)
 {
@@ -599,7 +626,8 @@ CVector SupportTransformVector(const RwMatrix &matrix, const CVector &local)
 	return CVector(matrix.right) * local.x + CVector(matrix.up) * local.y + CVector(matrix.at) * local.z;
 }
 
-bool FitArmToWrist(RwMatrix (&arm)[4], const CVector &target, const RwMatrix &wrist, bool requireReach = false)
+bool FitArmToWrist(RwMatrix (&arm)[4], const CVector &target, const RwMatrix &wrist, bool requireReach = false,
+	RwMatrix *transported = nil)
 {
 	const RwMatrix animatedHand = arm[2];
 	const CVector shoulder = arm[0].pos;
@@ -614,8 +642,13 @@ bool FitArmToWrist(RwMatrix (&arm)[4], const CVector &target, const RwMatrix &wr
 		return false;
 
 	const CVector direction = reach * (1.0f / distance);
-	// Keep the elbow on the animated side of the arm, and release when that plane is degenerate.
-	CVector pole = upper - direction * DotProduct(upper, direction);
+	// Transport the animated bend plane instead of projecting an unrotated elbow
+	// onto the new reach (which can flip sides as the hand crosses the chest).
+	SupportArc plane;
+	if (!plane.Set(upper + lower, reach))
+		return false;
+	const CVector reference = plane.Rotate(upper);
+	CVector pole = reference - direction * DotProduct(reference, direction);
 	const float poleLength = pole.Magnitude();
 	if (poleLength < 0.01f)
 		return false;
@@ -631,6 +664,13 @@ bool FitArmToWrist(RwMatrix (&arm)[4], const CVector &target, const RwMatrix &wr
 	SupportArc upperArc, lowerArc;
 	if (!upperArc.Set(upper, newUpper) || !lowerArc.Set(upperArc.Rotate(lower), newLower))
 		return false;
+
+	if (transported) {
+		*transported = animatedHand;
+		RotateSupportBone(*transported, upperArc, wristPosition);
+		RotateSupportBone(*transported, lowerArc, wristPosition);
+		return true;
+	}
 
 	RotateSupportBone(arm[0], upperArc, shoulder);
 	RotateSupportBone(arm[1], upperArc, shoulder + newUpper);
@@ -674,12 +714,21 @@ bool FitSupportArm(RwMatrix (&arm)[4], const RwMatrix &weapon, const SupportPose
 	CMatrix wristOffset;
 	wristOffset.SetRotate(DEGTORAD(pose.wrist.x * weight), DEGTORAD(pose.wrist.y * weight),
 		DEGTORAD(pose.wrist.z * weight));
-	RwMatrix wrist = animatedHand;
-	wrist.right = SupportTransformVector(animatedHand, wristOffset.GetRight());
-	wrist.up = SupportTransformVector(animatedHand, wristOffset.GetForward());
-	wrist.at = SupportTransformVector(animatedHand, wristOffset.GetUp());
-	const CVector desiredWrist = targetPalm - SupportTransformVector(wrist, fingersLocal * 0.60f);
-	const CVector target = CVector(animatedHand.pos) + weight * (desiredWrist - CVector(animatedHand.pos));
+	// The palm anchor is not the wrist pivot. Refine the pivot using the transported
+	// hand frame, always starting from the same unmodified animation.
+	RwMatrix basis = animatedHand, wrist = animatedHand;
+	CVector target = animatedHand.pos;
+	for (int pass = 0; pass < 3; ++pass) {
+		wrist.right = SupportTransformVector(basis, wristOffset.GetRight());
+		wrist.up = SupportTransformVector(basis, wristOffset.GetForward());
+		wrist.at = SupportTransformVector(basis, wristOffset.GetUp());
+		const CVector desired = targetPalm - SupportTransformVector(wrist, fingersLocal * 0.60f);
+		target = CVector(animatedHand.pos) + weight * (desired - CVector(animatedHand.pos));
+		if (pass == 2 || (target - CVector(basis.pos)).MagnitudeSqr() < sq(0.001f))
+			break;
+		if (!FitArmToWrist(arm, target, wrist, false, &basis))
+			return false;
+	}
 	return FitArmToWrist(arm, target, wrist);
 }
 
@@ -712,166 +761,102 @@ SupportArc SupportRotation(const CVector &axis, float angle)
 	return {axis * Sin(angle * 0.5f), Cos(angle * 0.5f)};
 }
 
-// Work only on the final render copy: the model transform and contact solver stay independent.
-void RelaxSupportWrist(RenderArm &arm)
+// Swing/twist decomposition of child * parent^T. The vector part of the
+// quaternion projected onto the bone axis excludes ordinary elbow flexion.
+struct SkinFrame {
+	CVector v[3];
+	bool Read(const RwMatrix &bone, const RwMatrix &bind)
+	{
+		v[0] = SupportTransformVector(bone, bind.right);
+		v[1] = SupportTransformVector(bone, bind.up);
+		v[2] = SupportTransformVector(bone, bind.at);
+		for (const CVector &axis : v)
+			if (!(Abs(axis.MagnitudeSqr() - 1.0f) < 0.02f))
+				return false;
+		return true;
+	}
+	SkinFrame Rotated(const SupportArc &arc) const
+	{
+		return {{arc.Rotate(v[0]), arc.Rotate(v[1]), arc.Rotate(v[2])}};
+	}
+};
+
+float SkinTwist(const SkinFrame &parent, const SkinFrame &child, const CVector &axis)
 {
-	const RwMatrix *base = arm.original;
-	RwMatrix *bones = arm.solved;
-	const CVector shoulder = base[0].pos;
-	const CVector wrist = bones[2].pos;
-	const CVector reach = wrist - shoulder;
-	const float length = reach.Magnitude();
-	if (length < 0.01f)
-		return;
-	const CVector direction = reach * (1.0f / length);
-	// Transport the original elbow plane when the projected pole would flip sides.
-	SupportArc transport;
-	if (transport.Set(CVector(base[2].pos) - shoulder, reach)) {
-		const CVector reference = transport.Rotate(CVector(base[1].pos) - shoulder);
-		const CVector pole = reference - direction * DotProduct(direction, reference);
-		const CVector upper = CVector(bones[1].pos) - shoulder;
-		const CVector bend = upper - direction * DotProduct(direction, upper);
-		const float radius = bend.Magnitude();
-		if (radius > 0.01f && pole.MagnitudeSqr() > sq(0.01f)) {
-			const CVector normal = pole * (1.0f / pole.Magnitude());
-			const float angle = Atan2(DotProduct(direction, CrossProduct(normal, bend)), DotProduct(normal, bend));
-			const float limit = DEGTORAD(50.0f);
-			if (Abs(angle) > limit) {
-				const float bounded = Clamp(angle, -limit, limit) * Clamp((PI - Abs(angle)) / DEGTORAD(40.0f), 0.0f, 1.0f);
-				const CVector elbow = shoulder + upper - bend + SupportRotation(direction, bounded).Rotate(normal) * radius;
-				SupportArc u, l;
-				if (u.Set(upper, elbow - shoulder) && l.Set(wrist - CVector(bones[1].pos), wrist - elbow)) {
-					RotateSupportBone(bones[0], u, shoulder);
-					RotateSupportBone(bones[1], l, elbow);
-				}
-			}
-		}
-	}
-
-	CVector axis = wrist - CVector(bones[1].pos);
-	if (axis.MagnitudeSqr() < sq(0.01f))
-		return;
-	axis.Normalise();
-	// Transport the animated wrist with its parent, then decompose the extra hand
-	// rotation into swing and axial roll. Never split the absolute animation pose.
-	const auto follow = [&](const CVector &v) {
-		return SupportTransformVector(bones[1], CVector(DotProduct(base[1].right, v),
-			DotProduct(base[1].up, v), DotProduct(base[1].at, v)));
-	};
-	const CVector from[] = {follow(base[2].right), follow(base[2].up), follow(base[2].at)};
-	const CVector to[] = {bones[2].right, bones[2].up, bones[2].at};
-	CVector skew(0, 0, 0), swung(0, 0, 0);
-	float trace = 0;
+	float trace = 1.0f;
+	CVector skew(0, 0, 0);
 	for (int i = 0; i < 3; ++i) {
-		skew += CrossProduct(from[i], to[i]);
-		trace += DotProduct(from[i], to[i]);
-		swung += to[i] * DotProduct(from[i], axis);
+		trace += DotProduct(parent.v[i], child.v[i]);
+		skew += CrossProduct(parent.v[i], child.v[i]);
 	}
-	const float cosine = Clamp(DotProduct(axis, swung), -1.0f, 1.0f);
-	const float twist = 2.0f * Atan2(DotProduct(skew, axis), Max(0.0f, 1.0f + trace));
-	const float fade = Clamp((1.0f + trace) / 0.12f, 0.0f, 1.0f);
-	const float roll = Clamp(twist, -DEGTORAD(75.0f), DEGTORAD(75.0f)) * fade;
-	RotateSupportBone(bones[1], SupportRotation(axis, roll * 0.60f), bones[1].pos);
-
-	const float angle = Acos(cosine);
-	if (angle <= DEGTORAD(50.0f) && Abs(twist - roll) < 0.0001f)
-		return;
-	CVector swingAxis = CrossProduct(axis, swung);
-	const float sine = swingAxis.Magnitude();
-	if (sine > 0.00001f)
-		swingAxis *= 1.0f / sine;
-	const float swing = Min(angle, DEGTORAD(50.0f)) * Clamp((1.0f + cosine) / 0.12f, 0.0f, 1.0f);
-	const SupportArc tilt = SupportRotation(swingAxis, swing);
-	const SupportArc turn = SupportRotation(axis, roll);
-	const auto relax = [&](const CVector &v) {
-		const CVector relative = from[0] * DotProduct(to[0], v) + from[1] * DotProduct(to[1], v)
-			+ from[2] * DotProduct(to[2], v);
-		return tilt.Rotate(turn.Rotate(relative));
-	};
-	const CVector fingers = CVector(bones[3].pos) - wrist;
-	for (int i = 2; i <= 3; ++i) {
-		bones[i].right = relax(bones[i].right);
-		bones[i].up = relax(bones[i].up);
-		bones[i].at = relax(bones[i].at);
-		if (i == 3)
-			bones[i].pos = wrist + relax(fingers);
-		RwMatrixUpdate(&bones[i]);
+	const float projected = DotProduct(skew, axis);
+	if (trace < 0.00001f && Abs(projected) < 0.00001f) {
+		// At pi the skew vanishes for both pure bend and pure twist.
+		float axial = 0.0f;
+		for (int i = 0; i < 3; ++i)
+			axial += DotProduct(axis, parent.v[i]) * DotProduct(axis, child.v[i]);
+		return axial > -0.999f ? DEGTORAD(180.0f) : 0.0f;
 	}
+	return 2.0f * Atan2(projected, Max(0.0f, trace));
 }
 
-// Linear skinning shrinks a 50/50 joint by cos(relative angle / 2).
-// Compare the actual skin transforms (pose * inverse bind), not bone-local axes.
-// Rotation about the elbow-wrist line leaves both endpoints and the palm fixed.
-void BalanceSkinRoll(RenderArm &arm, const RwMatrix *inverseBind, int count)
+void BalanceSkinRoll(RenderArm &arm, const RwMatrix *inverseBind, int count,
+	const RwMatrix *matrices, int clavicle)
 {
-	if (!inverseBind)
+	if (!inverseBind || !matrices || clavicle < 0 || clavicle >= count)
 		return;
-	CVector axis = CVector(arm.solved[2].pos) - CVector(arm.solved[1].pos);
-	if (axis.MagnitudeSqr() < sq(0.01f))
+	SkinFrame shoulder, skin[3];
+	if (!shoulder.Read(matrices[clavicle], inverseBind[clavicle]))
 		return;
-	axis.Normalise();
-	CVector basis[3][3];
 	for (int i = 0; i < 3; ++i) {
 		const int index = arm.indices[i];
-		if (index < 0 || index >= count)
+		if (index < 0 || index >= count || !skin[i].Read(arm.solved[i], inverseBind[index]))
 			return;
-		const RwMatrix &bind = inverseBind[index];
-		basis[i][0] = SupportTransformVector(arm.solved[i], bind.right);
-		basis[i][1] = SupportTransformVector(arm.solved[i], bind.up);
-		basis[i][2] = SupportTransformVector(arm.solved[i], bind.at);
-		for (const CVector &v : basis[i])
-			if (!(Abs(v.MagnitudeSqr() - 1.0f) < 0.02f))
-				return;
 	}
-
-	// Trace of the relative rotation after rolling by t: fixed + c*cos(t) + s*sin(t).
-	struct Joint {
-		float fixed, c, s;
-		float Trace(float cosine, float sine) const { return fixed + c*cosine + s*sine; }
-	};
-	Joint joints[2] = {};
-	for (int j = 0; j < 2; ++j) {
-		for (int i = 0; i < 3; ++i) {
-			const CVector &v = basis[1][i], &other = basis[j*2][i];
-			const float parallel = DotProduct(v, axis) * DotProduct(other, axis);
-			joints[j].fixed += parallel;
-			joints[j].c += DotProduct(v, other) - parallel;
-			joints[j].s += DotProduct(CrossProduct(axis, v), other);
-		}
-	}
-	const auto quality = [&](float cosine, float sine) {
-		const float elbow = joints[0].Trace(cosine, sine);
-		const float wrist = joints[1].Trace(cosine, sine);
-		return Min(elbow, wrist) + 0.20f * wrist;
-	};
-	const float before = quality(1, 0);
-	const float worst = Min(joints[0].Trace(1, 0), joints[1].Trace(1, 0));
-	if (worst >= 1.0f)
+	CVector upper = CVector(arm.solved[1].pos) - CVector(arm.solved[0].pos);
+	CVector lower = CVector(arm.solved[2].pos) - CVector(arm.solved[1].pos);
+	if (upper.MagnitudeSqr() < sq(0.01f) || lower.MagnitudeSqr() < sq(0.01f))
 		return;
-	// Search both directions even near 180 degrees where the signed axis is ambiguous.
-	float best = before, angle = 0.0f;
-	const float step = DEGTORAD(5.0f);
-	const float c = Cos(step), s = Sin(step);
-	float x = 1.0f, y = 0.0f;
-	for (int i = 1; i <= 16; ++i) {
-		const float next = x*c - y*s;
-		y = y*c + x*s;
-		x = next;
-		for (float sign : {-1.0f, 1.0f}) {
-			const float score = quality(x, sign*y) - 0.12f * (1.0f - x);
-			if (score > best) {
+	upper.Normalise();
+	lower.Normalise();
+	const float a = SkinTwist(shoulder, skin[0], upper);
+	const float b = SkinTwist(skin[0], skin[1], lower);
+	const float c = SkinTwist(skin[1], skin[2], lower);
+	const float worst = Max(Abs(a), Max(Abs(b), Abs(c)));
+	const float fade = Clamp((worst - DEGTORAD(45.0f)) / DEGTORAD(20.0f), 0.0f, 1.0f);
+	if (fade <= 0.0f)
+		return;
+
+	// Aim for 28/42/30, but verify on the actual bind pose: the two bone
+	// axes are not parallel and a nominal improvement can worsen the elbow.
+	const auto cost = [](float x, float y, float z) {
+		return sq(x) + sq(y) + sq(z) + 3.0f * sq(Max(0.0f, Abs(x) - DEGTORAD(55.0f)))
+			+ 2.0f * sq(Max(Abs(x), Max(Abs(y), Abs(z))));
+	};
+	float best = cost(a, b, c), bestUpper = 0.0f, bestLower = 0.0f;
+	const float total = a + b + c;
+	const float du = Clamp(0.28f * total - a, -DEGTORAD(55.0f), DEGTORAD(55.0f)) * fade;
+	const float dl = Clamp(c - 0.30f * total, -DEGTORAD(95.0f), DEGTORAD(95.0f)) * fade;
+	for (float u : {du, du * 0.5f, 0.0f}) {
+		const SkinFrame up = skin[0].Rotated(SupportRotation(upper, u));
+		const float x = SkinTwist(shoulder, up, upper);
+		for (float l : {dl, dl * 0.5f, 0.0f}) {
+			const SkinFrame fore = skin[1].Rotated(SupportRotation(lower, l));
+			const float y = SkinTwist(up, fore, lower);
+			const float z = SkinTwist(fore, skin[2], lower);
+			const float score = cost(x, y, z);
+			if (score < best && Max(Abs(x), Max(Abs(y), Abs(z))) <= worst) {
 				best = score;
-				angle = sign * step * i;
+				bestUpper = u;
+				bestLower = l;
 			}
 		}
 	}
-	if (best <= before)
-		return;
-	angle *= Clamp((1.0f - worst) / 0.55f, 0.0f, 1.0f);
-	const float cx = Cos(angle), sy = Sin(angle);
-	if (Min(joints[0].Trace(cx, sy), joints[1].Trace(cx, sy)) <= worst || quality(cx, sy) <= before)
-		return;
-	RotateSupportBone(arm.solved[1], SupportRotation(axis, angle), arm.solved[1].pos);
+	// Axial rotations only: never rewrite the solved hand or fingers.
+	if (bestUpper != 0.0f)
+		RotateSupportBone(arm.solved[0], SupportRotation(upper, bestUpper), arm.solved[0].pos);
+	if (bestLower != 0.0f)
+		RotateSupportBone(arm.solved[1], SupportRotation(lower, bestLower), arm.solved[1].pos);
 }
 
 struct WeaponSupportFit
@@ -883,22 +868,16 @@ struct WeaponSupportFit
 	bool leftArmMoved = false;
 	bool rightArmMoved = false;
 	bool gripAdjusted = false;
+	bool pilotCommitted = false;
+	CVector palmTarget = CVector(0,0,0);
 };
 
 CVector GetPilotPalmOffset(CPed &ped, const RwMatrix &hand, const CVector &wristToFinger)
 {
-	const int32 modelIndex = ped.GetModelIndex();
-	CBaseModelInfo *model = modelIndex >= 0 ? CModelInfo::GetModelInfo(modelIndex) : nil;
-	if (model && !CGeneral::faststricmp(model->GetModelName(), "player")) {
-		RpAtomic *atomic = GetFirstAtomic(ped.GetClump());
-		const RpGeometry *geometry = atomic ? RpAtomicGetGeometry(atomic) : nil;
-		if (geometry && RpGeometryGetNumVertices(geometry) == 1893) {
-			// Installed player.dff: median of palm vertices weighted to the right hand,
-			// transformed by the skin's inverse bind matrix into that bone's local frame.
-			const CVector palmLocal(0.035f, 0.051f, 0.035f);
-			return SupportTransformVector(hand, palmLocal);
-		}
-	}
+	// Player outfits share the same hand skeleton. Changing only the mesh
+	// (including its vertex count) must not shift the calibrated palm.
+	if (ped.IsPlayer())
+		return SupportTransformVector(hand, CVector(0.035f, 0.051f, 0.035f));
 	return 0.42f * wristToFinger;
 }
 
@@ -1116,8 +1095,25 @@ float BodyOverlap(const BodySegment (&body)[4], const CarryContact *probes, cons
 	return score;
 }
 
+// Reserve slot zero for the player. Reuse only a complete, identical skeleton
+// within one simulation frame; do not cache interactive edits while frozen.
+struct PoseFrame {
+	const RpAtomic *model;
+	int32 ref, count, modelId;
+	uint32 frame, pushFrame;
+	float aim, weight, pump, manual;
+	int flags;
+	CVector push;
+	RwMatrix input[64];
+	WeaponSupportFit fit{};
+};
+PoseFrame poseFrames[16];
+#ifdef DEBUGMENU
+int8 showContactError;
+#endif
+
 void AvoidBody(CPed &ped, RpHAnimHierarchy *hier, WeaponSupportFit &fit, const SupportPose &pose,
-	float weight, float limit)
+	float weight, float limit, PoseFrame &history)
 {
 	const CarryContact *probes = MeshProbes(ped);
 	if (!probes)
@@ -1137,16 +1133,30 @@ void AvoidBody(CPed &ped, RpHAnimHierarchy *hier, WeaponSupportFit &fit, const S
 	CVector push(0,0,0);
 	const float score = BodyOverlap(parts, probes, fit.weapon, &push);
 	if (score < sq(0.003f) || push.MagnitudeSqr() < 0.000001f)
+		push = CVector(0,0,0);
+	else {
+		push.Normalise();
+		push *= Min(settings.bodyLimit, Sqrt(score) - 0.003f) * weight;
+	}
+	const uint32 frame = CTimer::GetFrameCounter();
+	if (!CTimer::GetIsWeaponPosePreviewPaused()) {
+		if (frame - history.pushFrame <= 1) {
+			const float rate = push.MagnitudeSqr() > history.push.MagnitudeSqr() ? 22.0f : 8.0f;
+			const float step = frame == history.pushFrame ? 0.0f : Clamp(CTimer::GetTimeStepInSeconds() * rate, 0.0f, 1.0f);
+			push = history.push + (push - history.push) * step;
+		}
+		history.push = push;
+		history.pushFrame = frame;
+	}
+	if (push.MagnitudeSqr() < sq(0.0005f))
 		return;
 	const int32 rightTags[] = {BONE_r_upperarm, BONE_r_forearm, BONE_r_hand, BONE_r_finger};
 	if (!fit.rightArmMoved && !fit.right.Read(hier, fit.matrices, rightTags))
 		return;
-	push.Normalise();
-	push *= Min(settings.bodyLimit, Sqrt(score) - 0.003f) * weight;
 	for (int trial = 0; trial < 2; ++trial, push *= 0.5f) {
 		RwMatrix model = fit.weapon;
 		model.pos = CVector(model.pos) + push;
-		if (BodyOverlap(parts, probes, model, nil) >= score)
+		if (BodyOverlap(parts, probes, model, nil) > score)
 			continue;
 		RenderArm right = fit.right, left = fit.left;
 		const RwMatrix wrist = right.solved[2];
@@ -1162,6 +1172,8 @@ void AvoidBody(CPed &ped, RpHAnimHierarchy *hier, WeaponSupportFit &fit, const S
 		fit.left = left;
 		fit.weapon = model;
 		fit.rightArmMoved = fit.gripAdjusted = true;
+		if (!CTimer::GetIsWeaponPosePreviewPaused())
+			history.push = push; // Store the accepted correction, not a rejected full trial.
 		return;
 	}
 }
@@ -1200,9 +1212,9 @@ bool BuildWeaponSupportPose(CPed &ped, WeaponSupportFit &fit, const GripPilotPro
 	}
 	const bool hybrid = profile->mode == SUPPORT_HYBRID;
 	const bool oneHanded = hybrid || profile->mode == SUPPORT_SINGLE || profile->mode == SUPPORT_SINGLE_AIM;
-	const bool aimed = aimingOrAttacking && targetHeld;
+	const bool aimed = preview ? supportPreviewAimPose : aimingOrAttacking && targetHeld;
 	CWeaponInfo *info = CWeaponInfo::GetWeaponInfo(weapon.m_eWeaponType);
-	if (ped.m_wepModelID != info->m_nModelId || !ped.GetClump() || !IsClumpSkinned(ped.GetClump()))
+	if (ped.m_wepModelID != info->m_nModelId || !MatchesPoseMesh(ped) || !ped.GetClump() || !IsClumpSkinned(ped.GetClump()))
 		return false;
 
 	float aim = 0.0f;
@@ -1244,8 +1256,8 @@ bool BuildWeaponSupportPose(CPed &ped, WeaponSupportFit &fit, const GripPilotPro
 		&& fit.left.Read(hier, fit.matrices, leftTags);
 	fit.weapon = fit.matrices[rightHand];
 	// A frozen pose can still reference the previous item's animation group.
-	if (preview && targetHeld && aimingOrAttacking && aim == 0.0f)
-		aim = 1.0f;
+	if (preview && HasAimPose(profile->mode))
+		aim = supportPreviewAimPose ? 1.0f : 0.0f;
 	aim = Clamp(aim, 0.0f, 1.0f);
 	SupportPose pose = profile->carry;
 	if (HasAimPose(profile->mode)) {
@@ -1263,8 +1275,11 @@ bool BuildWeaponSupportPose(CPed &ped, WeaponSupportFit &fit, const GripPilotPro
 			offset.position += aim * (target.position - offset.position);
 			offset.angles += aim * (target.angles - offset.angles);
 		}
-		pose.palm += aim * (profile->aim.palm - profile->carry.palm);
-		pose.wrist += aim * (profile->aim.wrist - profile->carry.wrist);
+		// Hybrid poses already have their full Aim anchor; only the IK weight fades.
+		if (!hybrid) {
+			pose.palm += aim * (profile->aim.palm - profile->carry.palm);
+			pose.wrist += aim * (profile->aim.wrist - profile->carry.wrist);
+		}
 	}
 
 	pose.palm.x -= pump * settings.pumpTravel;
@@ -1289,7 +1304,30 @@ bool BuildWeaponSupportPose(CPed &ped, WeaponSupportFit &fit, const GripPilotPro
 		&& idle && !ped.bIsAimingGun && !ped.bIsDucking && !ped.m_pPointGunAt && aim < 0.01f
 		&& !hasReload && weapon.m_eWeaponState != WEAPONSTATE_RELOADING && weapon.m_eWeaponState != WEAPONSTATE_FIRING
 		&& !targetHeld && (!player || (pad && !pad->GetWeapon()));
-	fit.rightArmMoved = useLeft && carrying && (player || distanceSq < sq(settings.npcRange * 0.5f)) && FitCarryClearance(ped, hier, fit.matrices, isM249 ? 0 : 1,
+	const bool nearBody = player || distanceSq < sq(settings.npcRange * 0.5f);
+	const bool pilot = grip && !hasReload && (preview ? supportPreviewTps : IsModernTpsActive(static_cast<CPlayerPed *>(&ped)));
+	const int flags = int(useLeft) | (carrying << 1) | (nearBody << 2) | (pilot << 3) | (hasReload << 4)
+		| (carryClearanceEnabled << 5) | (rightGripPilotEnabled << 6) | ((grip != nil) << 7);
+	const int32 ref = player ? -1 : CPools::GetPedRef(&ped);
+	PoseFrame &cache = poseFrames[player ? 0 : 1 + (uint32(ref) >> 8) % 15];
+	const uint32 frame = CTimer::GetFrameCounter();
+	if (cache.ref != ref || cache.model != ped.m_pWeaponModel || cache.modelId != ped.m_wepModelID ||
+		cache.fit.matrices != fit.matrices || frame - cache.frame > 1) {
+		cache.modelId = ped.m_wepModelID;
+		cache.model = ped.m_pWeaponModel;
+		cache.ref = ref;
+		cache.count = 0;
+		cache.pushFrame = frame - 2;
+	}
+	const bool cacheable = !preview && !CTimer::GetIsPaused() && hier->numNodes <= int(ARRAY_SIZE(cache.input));
+	const size_t bytes = sizeof(RwMatrix) * hier->numNodes;
+	if (cacheable && cache.frame == frame && cache.count == hier->numNodes && cache.flags == flags
+		&& cache.aim == aim && cache.weight == supportWeight && cache.pump == pump && cache.manual == manualWeight
+		&& !memcmp(cache.input, fit.matrices, bytes)) {
+		fit = cache.fit;
+		return true;
+	}
+	fit.rightArmMoved = useLeft && carrying && nearBody && FitCarryClearance(ped, hier, fit.matrices, isM249 ? 0 : 1,
 		pose, fit.left, fit.right, fit.weapon);
 	// The single-handed source animation starts farther from the support point.
 	const float correctionLimit = profile->mode == SUPPORT_HYBRID ? 0.50f : 0.32f;
@@ -1297,15 +1335,14 @@ bool BuildWeaponSupportPose(CPed &ped, WeaponSupportFit &fit, const GripPilotPro
 		FitSupportArm(fit.left.solved, fit.weapon, pose, supportWeight, correctionLimit));
 
 	// Reloading, or a reload pose that is blending out, keeps the original gun and hand relationship.
-	if (fit.leftArmMoved && grip && !hasReload && weapon.m_eWeaponState != WEAPONSTATE_RELOADING
-		&& (preview ? supportPreviewTps : IsModernTpsActive(static_cast<CPlayerPed *>(&ped)))) {
+	if (fit.leftArmMoved && pilot && weapon.m_eWeaponState != WEAPONSTATE_RELOADING) {
 		const int32 finger = RpHAnimIDGetIndex(hier, BONE_r_finger);
 		if (finger >= 0 && finger < hier->numNodes) {
 			const CVector wristToFinger = CVector(fit.matrices[finger].pos) - CVector(fit.weapon.pos);
 			const float fingerDistance = wristToFinger.MagnitudeSqr();
 			if (fingerDistance >= sq(0.01f) && fingerDistance <= sq(0.16f)) {
 				const CVector palmOffset = GetPilotPalmOffset(ped, fit.weapon, wristToFinger);
-				fit.gripAdjusted = FitCoupledGrip(*grip, palmOffset, pose, fit);
+				fit.pilotCommitted = fit.gripAdjusted = FitCoupledGrip(*grip, palmOffset, pose, fit);
 			}
 		}
 	}
@@ -1368,9 +1405,21 @@ bool BuildWeaponSupportPose(CPed &ped, WeaponSupportFit &fit, const GripPilotPro
 	};
 	if (!applyManual(manualWeight) && !applyManual(manualWeight * 0.5f))
 		applyManual(manualWeight * 0.25f);
-	if (fit.leftArmMoved && carryClearanceEnabled && settings.bodyLimit > 0 && !hasReload && !oneHanded
-		&& (player || distanceSq < sq(settings.npcRange * 0.5f)))
-		AvoidBody(ped, hier, fit, pose, supportWeight, correctionLimit);
+	if (fit.leftArmMoved && carryClearanceEnabled && settings.bodyLimit > 0 && !hasReload && nearBody)
+		AvoidBody(ped, hier, fit, pose, supportWeight, correctionLimit, cache);
+	fit.palmTarget = CVector(fit.weapon.pos) + SupportTransformVector(fit.weapon, pose.palm);
+	cache.count = 0;
+	if (cacheable) {
+		cache.frame = frame;
+		cache.count = hier->numNodes;
+		cache.flags = flags;
+		cache.aim = aim;
+		cache.weight = supportWeight;
+		cache.manual = manualWeight;
+		cache.pump = pump;
+		memcpy(cache.input, fit.matrices, bytes);
+		cache.fit = fit;
+	}
 	return true;
 }
 
@@ -1447,8 +1496,23 @@ bool TransferTuning(FILE *file, bool save)
 	return !ferror(file);
 }
 
-bool ReadTuning(const char *path, bool *invalid = nil)
+bool PosePath(const char *relative, char (&path)[FILEMGR_PATH_SIZE])
 {
+	const char *root = CFileMgr::GetRootDirName();
+	if (!root || !*root)
+		return false;
+	const int n = snprintf(path, sizeof(path), "%s%s", root, relative);
+	return n > 0 && n < int(sizeof(path)) - 6;
+}
+
+bool ReadTuning(const char *relative, bool *invalid = nil)
+{
+	char path[FILEMGR_PATH_SIZE];
+	if (!PosePath(relative, path)) {
+		if (invalid)
+			*invalid = true;
+		return false;
+	}
 	FILE *file = fopen(path, "r");
 	if (invalid)
 		*invalid = !file && errno != ENOENT;
@@ -1485,32 +1549,49 @@ bool LoadTuning(bool startup = false)
 	return true;
 }
 
+#ifdef DEBUGMENU
 const char *draftFile = "weapon_pose_draft.dat";
 bool tuningDirty;
 int8 allowDiscard;
 
-bool WriteSnapshot(const char *path)
+bool WriteSnapshot(const char *relative)
 {
-	char tmp[96], backup[96];
+	char path[FILEMGR_PATH_SIZE], tmp[FILEMGR_PATH_SIZE], backup[FILEMGR_PATH_SIZE];
+	if (!PosePath(relative, path))
+		return false;
 	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
 	snprintf(backup, sizeof(backup), "%s.prev", path);
 	FILE *file = fopen(tmp, "w");
 	if (!file)
 		return false;
-	const bool saved = TransferTuning(file, true);
-	if (fclose(file) || !saved)
+	bool saved = TransferTuning(file, true) && !ferror(file);
+	if (fclose(file) || !saved) {
+		remove(tmp);
 		return false;
-	FILE *old = fopen(path, "r");
-	const bool hadOld = old != nil;
-	if (hadOld) {
-		fclose(old);
-		remove(backup);
-		if (rename(path, backup))
-			return false;
 	}
-	if (rename(tmp, path)) {
-		if (hadOld)
-			rename(backup, path);
+	// Never move the live snapshot out of the way. A missing user file after
+	// publication is intentional; .prev is a manual recovery copy only.
+#ifdef _WIN32
+	if ((!CopyFileA(path, backup, FALSE) && GetLastError() != ERROR_FILE_NOT_FOUND) ||
+		!MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+#else
+	FILE *old = fopen(path, "rb");
+	if (old) {
+		FILE *copy = fopen(backup, "wb");
+		char bytes[4096];
+		size_t n;
+		saved = copy != nil;
+		while (saved && (n = fread(bytes, 1, sizeof(bytes), old)) != 0)
+			saved = fwrite(bytes, 1, n, copy) == n;
+		saved = saved && !ferror(old);
+		fclose(old);
+		if (copy && fclose(copy))
+			saved = false;
+	} else
+		saved = errno == ENOENT;
+	if (!saved || rename(tmp, path)) {
+#endif
+		remove(tmp);
 		return false;
 	}
 	return true;
@@ -1613,6 +1694,7 @@ void AddOffsetMenu(const char *menu, PoseOffset &offset, float limit)
 	DebugMenuAddVar(menu, "Pitch", &offset.angles.y, PoseEdited, 1.0f, -30.0f, 30.0f);
 	DebugMenuAddVar(menu, "Yaw", &offset.angles.z, PoseEdited, 1.0f, -30.0f, 30.0f);
 }
+#endif
 } // namespace
 
 bool
@@ -1620,7 +1702,7 @@ CPedIK::RenderWithWeaponSupportPose(RwMatrix &weaponRenderMatrix)
 {
 	CPed &ped = *m_ped;
 	const GripPilotProfile *grip = rightGripPilotEnabled && ped.IsPlayer() ? FindGripPilot(ped.GetWeapon()->m_eWeaponType) : nil;
-	WeaponSupportFit fit;
+	WeaponSupportFit fit{};
 	if (!BuildWeaponSupportPose(ped, fit, grip) || (!fit.leftArmMoved && !fit.rightArmMoved))
 		return false;
 
@@ -1628,19 +1710,38 @@ CPedIK::RenderWithWeaponSupportPose(RwMatrix &weaponRenderMatrix)
 	// Only this draw sees the fitted bone matrices, never the simulation.
 	RpAtomic *atomic = GetFirstAtomic(ped.GetClump());
 	RpSkin *skin = atomic ? RpSkinGeometryGetSkin(RpAtomicGetGeometry(atomic)) : nil;
-	const auto relax = [&](RenderArm &arm) {
-		RelaxSupportWrist(arm);
-		if (skin)
-			BalanceSkinRoll(arm, RpSkinGetSkinToBoneMatrices(skin), int(RpSkinGetNumBones(skin)));
+	const auto relax = [&](RenderArm &arm, int tag) {
+		RpHAnimHierarchy *hier = GetAnimHierarchyFromSkinClump(ped.GetClump());
+		const int index = RpHAnimIDGetIndex(hier, tag);
+		if (skin && index >= 0 && index < hier->numNodes)
+			BalanceSkinRoll(arm, RpSkinGetSkinToBoneMatrices(skin), int(RpSkinGetNumBones(skin)), fit.matrices, index);
 	};
 	if (fit.leftArmMoved)
-		relax(fit.left);
+		relax(fit.left, BONE_l_clavicle);
 	if (fit.rightArmMoved) {
-		relax(fit.right);
+		relax(fit.right, BONE_r_clavicle);
 		fit.right.Write(fit.matrices, false);
 	}
 	if (fit.leftArmMoved)
 		fit.left.Write(fit.matrices, false);
+#ifdef DEBUGMENU
+	if (showContactError && ped.IsPlayer() && CTimer::GetIsWeaponPosePreviewPaused()) {
+		static uint32 lastPrint;
+		const uint32 now = CTimer::GetTimeInMillisecondsPauseMode();
+		if (now - lastPrint >= 500) {
+			lastPrint = now;
+			const float left = fit.leftArmMoved ? (SupportPalm(fit.left.solved) - fit.palmTarget).Magnitude() * 1000.0f : -1.0f;
+			float right = -1.0f;
+			if (fit.pilotCommitted && grip) {
+				const RwMatrix &hand = fit.matrices[RpHAnimIDGetIndex(GetAnimHierarchyFromSkinClump(ped.GetClump()), BONE_r_hand)];
+				const RwMatrix &finger = fit.matrices[RpHAnimIDGetIndex(GetAnimHierarchyFromSkinClump(ped.GetClump()), BONE_r_finger)];
+				const CVector palm = CVector(hand.pos) + GetPilotPalmOffset(ped, hand, CVector(finger.pos) - CVector(hand.pos));
+				right = (palm - CVector(fit.weapon.pos) - SupportTransformVector(fit.weapon, grip->grip)).Magnitude() * 1000.0f;
+			}
+			debug("Pose contact gap (mm, -1 unavailable): L %.1f R %.1f\n", left, right);
+		}
+	}
+#endif
 	ped.CEntity::Render();
 	if (fit.leftArmMoved)
 		fit.left.Write(fit.matrices, true);
@@ -1654,25 +1755,96 @@ CPedIK::GetSupportMatrix(RwMatrix &model) const
 {
 	const GripPilotProfile *grip = rightGripPilotEnabled && m_ped->IsPlayer()
 		? FindGripPilot(m_ped->GetWeapon()->m_eWeaponType) : nil;
-	WeaponSupportFit fit;
+	WeaponSupportFit fit{};
 	if (!BuildWeaponSupportPose(*m_ped, fit, grip) || !(fit.gripAdjusted || fit.rightArmMoved))
 		return false;
 	model = fit.weapon;
 	return true;
 }
 
+// Anchors are in DFF-local metres, not hand or camera space. The face normal
+// controls the flash and smoke only; aiming remains camera-driven.
+// Shell particles start 2 mm outside the sampled side surface.
+bool
+CPedIK::GetTpsEffectPoints(CVector &origin, CVector &direction, CVector &shell) const
+{
+	struct Anchor {
+		eWeaponType type;
+		CVector face, normal, shell;
+	};
+	static const Anchor anchors[] = {
+		{ WEAPONTYPE_COLT45,          {.2363f, .0403f, .1141f}, {.99f, .07f, .15f}, {.112f, 0.0164f, .096f} },
+		{ WEAPONTYPE_PYTHON,          {.3436f, .0258f, .0960f}, {1.f, -.03f, 0.f},  {.145f, 0.0106f, .096f} },
+		{ WEAPONTYPE_TEC9,            {.3434f, .0357f, .1202f}, {1.f, .04f, .09f},  {.138f, 0.0029f, .102f} },
+		{ WEAPONTYPE_UZI,             {.4036f,-.0021f, .1261f}, {1.f,-.07f, .06f},  {.124f,-0.0101f, .106f} },
+		{ WEAPONTYPE_SILENCED_INGRAM, {.2646f, .0220f, .1065f}, {1.f,-.03f, .07f},  {.100f, 0.0044f, .094f} },
+		{ WEAPONTYPE_MP5,             {.4903f,-.0110f, .1388f}, {.99f,-.10f, .06f}, {.160f,-0.0057f, .115f} },
+		{ WEAPONTYPE_SHOTGUN,         {.7104f,-.0406f, .1950f}, {.98f,-.11f, .16f}, {.175f, 0.0019f, .106f} },
+		{ WEAPONTYPE_SPAS12_SHOTGUN,  {.7849f,-.0366f, .2333f}, {.98f,-.10f, .17f}, {.170f, 0.0038f, .130f} },
+		{ WEAPONTYPE_STUBBY_SHOTGUN,  {.5696f,-.0195f, .1946f}, {.98f,-.10f, .19f}, {.160f, 0.0035f, .106f} },
+		{ WEAPONTYPE_RUGER,           {.7574f,-.0365f, .1497f}, {.99f,-.10f, .07f}, {.155f, 0.0021f, .110f} },
+		{ WEAPONTYPE_M4,              {.6258f,-.0189f, .1376f}, {1.f,-.08f, .05f},  {.145f,-0.0002f, .111f} },
+		{ WEAPONTYPE_M249,            {.7409f,-.0201f, .1676f}, {.99f,-.06f, .08f}, {.160f,-0.0068f, .125f} },
+		{ WEAPONTYPE_M16A1,           {.8508f,-.0279f, .1537f}, {1.f,-.09f, .05f},  {.147f, 0.0123f, .118f} },
+		{ WEAPONTYPE_M60,             {.8098f,-.0237f, .1637f}, {1.f,-.06f, .06f},  {.180f,-0.0105f, .112f} },
+		{ WEAPONTYPE_FLAMETHROWER,    {1.106f,-.0198f, .4699f}, {.89f,-.04f, .46f}, {0,0,0} }
+	};
+
+	if (!m_ped || !m_ped->IsPlayer() || !m_ped->m_pWeaponModel ||
+		m_ped->m_wepModelID != m_ped->GetWeapon()->GetInfo()->m_nModelId || !MatchesPoseMesh(*m_ped))
+		return false;
+	const eWeaponType type = m_ped->GetWeapon()->m_eWeaponType;
+	const auto matches = [](RpAtomic *atomic, int vertices, int triangles) {
+		const RpGeometry *geo = atomic ? RpAtomicGetGeometry(atomic) : nil;
+		return geo && RpGeometryGetNumVertices(geo) == vertices && RpGeometryGetNumTriangles(geo) == triangles;
+	};
+	if ((type == WEAPONTYPE_M249 && !matches(m_ped->m_pWeaponModel, 49461, 47710)) ||
+		(type == WEAPONTYPE_M16A1 && !matches(m_ped->m_pWeaponModel, 13677, 12691)))
+		return false;
+
+	RwMatrix model;
+	if (!GetSupportMatrix(model)) {
+		if (!m_ped->GetClump() || !IsClumpSkinned(m_ped->GetClump()))
+			return false;
+		RpHAnimHierarchy *hier = GetAnimHierarchyFromSkinClump(m_ped->GetClump());
+		const int hand = hier ? RpHAnimIDGetIndex(hier, BONE_r_hand) : -1;
+		if (hand < 0 || hand >= hier->numNodes || !RpHAnimHierarchyGetMatrixArray(hier))
+			return false;
+		model = RpHAnimHierarchyGetMatrixArray(hier)[hand];
+	}
+	if (type == WEAPONTYPE_MINIGUN) {
+		CPlayerPed *player = static_cast<CPlayerPed *>(m_ped);
+		if (!matches(player->m_pMinigunTopAtomic, 2895, 2691))
+			return false;
+		player->GetMinigunMuzzle(origin, direction);
+		shell = CVector(model.pos) + SupportTransformVector(model, CVector(.350f, -.0245f, -.050f));
+		return true;
+	}
+	for (const Anchor &anchor : anchors) {
+		if (anchor.type != type)
+			continue;
+		origin = CVector(model.pos) + SupportTransformVector(model, anchor.face);
+		direction = SupportTransformVector(model, anchor.normal);
+		direction.Normalise();
+		shell = CVector(model.pos) + SupportTransformVector(model, anchor.shell);
+		return true;
+	}
+	return false;
+}
+
 bool
 CPedIK::GetCoupledGripMuzzle(CVector &muzzle) const
 {
-	RwMatrix model;
-	if (!GetSupportMatrix(model))
-		return false;
 	const GripPilotProfile *grip = rightGripPilotEnabled && m_ped->IsPlayer()
 		? FindGripPilot(m_ped->GetWeapon()->m_eWeaponType) : nil;
-	muzzle = CVector(model.pos) + SupportTransformVector(model, grip ? grip->muzzle : muzzle);
+	WeaponSupportFit fit{};
+	if (!BuildWeaponSupportPose(*m_ped, fit, grip) || !(fit.gripAdjusted || fit.rightArmMoved))
+		return false;
+	muzzle = CVector(fit.weapon.pos) + SupportTransformVector(fit.weapon, fit.pilotCommitted && grip ? grip->muzzle : muzzle);
 	return true;
 }
 
+#ifdef DEBUGMENU
 void
 CPedIK::BeginWeaponSupportPreview()
 {
@@ -1684,7 +1856,7 @@ CPedIK::BeginWeaponSupportPreview()
 	// A TPS pose can be frozen even without a support-hand profile (Uzi).
 	supportPreviewTps = IsModernTpsActive(player);
 	if (!supportPreviewTps) {
-		WeaponSupportFit fit;
+		WeaponSupportFit fit{};
 		if (TheCamera.Cams[TheCamera.ActiveCam].CamTargetEntity != player
 			|| !BuildWeaponSupportPose(*player, fit, nil))
 			return;
@@ -1692,22 +1864,31 @@ CPedIK::BeginWeaponSupportPreview()
 
 	// Capture the gameplay input before the debug menu disables it.
 	supportPreviewAimHeld = CPad::GetPad(0)->GetTarget();
+	supportPreviewAimPose = supportPreviewAimHeld && (supportPreviewTps ||
+		player->GetPedState() == PED_AIM_GUN || player->GetPedState() == PED_ATTACK);
 	CTimer::SetWeaponPosePreviewPaused(true);
 }
 
+#endif
 void
 CPedIK::LoadWeaponSupport()
 {
 	for (auto &entry : poseBounds)
 		entry.geometry = nil;
+	for (auto &entry : poseFrames)
+		entry.model = nil;
 	LoadTuning(true);
+#ifdef DEBUGMENU
 	tuningDirty = false;
 	allowDiscard = 0;
+#endif
 }
 
+#ifdef DEBUGMENU
 void
 CPedIK::RegisterWeaponSupportDebugMenu()
 {
+	DebugMenuAddVarBool8("Weapon Support", "Log contact gaps", &showContactError, nil);
 	DebugMenuAddVarBool8("Weapon Support", "Enable left-hand IK", &supportPoseEnabled, nil);
 	DebugMenuAddVarBool8("Weapon Support", "Enable carry clearance", &carryClearanceEnabled, nil);
 	DebugMenuAddVarBool8("Weapon Support", "Enable coupled right grip", &rightGripPilotEnabled, nil);
@@ -1721,6 +1902,16 @@ CPedIK::RegisterWeaponSupportDebugMenu()
 	DebugMenuAddVar("Weapon Support", "Pump travel", &settings.pumpTravel, PoseEdited, 0.002f, 0.0f, 0.12f);
 	DebugMenuAddVarBool8("Weapon Support", "Allow replace", &allowDiscard, nil);
 	DebugMenuAddCmd("Weapon Support", "Restore draft", RestoreDraft);
+	DebugMenuAddCmd("Weapon Support", "Restore previous user save", []() {
+		if (!AllowPoseReplace())
+			return;
+		if (!ReadTuning("weapon_pose_user.dat.prev")) {
+			DebugMenuNotice("No valid previous save - current edits retained");
+			return;
+		}
+		tuningDirty = true;
+		DebugMenuNotice("Previous save restored in memory - Save tuning to keep");
+	});
 	DebugMenuAddCmd("Weapon Support", "Reload tuning", []() {
 		if (!AllowPoseReplace())
 			return;
@@ -1766,4 +1957,5 @@ CPedIK::RegisterWeaponSupportDebugMenu()
 		DebugMenuNotice("Reset in memory - draft retained");
 	});
 }
+#endif
 #endif

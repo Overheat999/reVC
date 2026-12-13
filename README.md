@@ -207,6 +207,13 @@ system that ingests this repository records that it did, one row in
 [`PROOF_OF_USAGE.md`](PROOF_OF_USAGE.md), and names this repository in the credits of whatever
 that produced. Nothing is owed, nothing phones home, and no human is asked for anything.
 
+## v41 compatibility
+
+New saves use version 2. Existing v1 fork saves from v39/v40 remain readable.
+Older executables reject v2 saves. For a downgrade restore the matching executable,
+data (including default.ide), models and a pre-upgrade save together. A v40 v1
+save containing the new items is **not** safe to load in v39.
+
 ## Weapon pose tuning (modern TPS)
 
 ### Preview and edit
@@ -214,7 +221,7 @@ that produced. Nothing is owed, nothing phones home, and no human is asked for a
 1. Set up the pose you want to inspect. Press **Ctrl+B** to freeze a supported pose and move the camera. Carry and Ready do not require the aim button. For Aim, hold the right mouse button until the animation settles before freezing.
 2. Drag the left mouse button to look around. Use **W/S** to move forward/back, **A/D** to strafe, **E/Q** to rise/lower and **Left Shift** for slow movement.
 3. Press **Ctrl+M** to lock the camera and open **Weapon Support**. Press it again to resume camera movement, then **Ctrl+B** to exit preview. You can also open **Ctrl+M** directly to edit from the current view.
-4. Click an item name or press **Enter** on it to equip it. This changes the player inventory and can replace an item in the same slot. Highlighting a name does not equip it. Select the pose matching the frozen animation; selecting a parameter group does not play that animation.
+4. Click an item name or press **Enter** on it to equip it. This changes the player inventory and can replace an item in the same slot. Highlighting a name does not equip it. Aim/Carry stays latched when switching items in preview. Select the pose matching the frozen animation; selecting a parameter group does not play that animation.
 5. Use **Up/Down** to select, **Left/Right** to adjust and **Backspace** to go back. Click **Save tuning** and check the message at the top. Export is optional.
 
 | Control | What changes |
@@ -223,23 +230,26 @@ that produced. Nothing is owed, nothing phones home, and no human is asked for a
 | Right Hand | Adjusts the wrist independently of left-hand reach or the left-hand IK switch. |
 | Left Hand | Adjusts palm contact and wrist rotation where the pose supports a second hand. |
 
-Translation steps are 2 mm and rotation steps are 1 degree, in local coordinates. The solver can reduce or reject unreachable offsets. It uses the character skin's inverse bind matrices to balance forearm roll between elbow and wrist without moving the palm. This reduces twisting but cannot fix every replacement mesh or skin weight.
+Translation steps are 2 mm and rotation steps are 1 degree, in local coordinates. The solver can reduce or reject unreachable offsets. The elbow follows the animated bend plane. The solver separates bend from axial twist and balances roll across shoulder, elbow and wrist without moving the solved palm. **Log contact gaps** prints the final left and pilot right contact errors in millimetres during preview (-1 means unavailable). This reduces twisting but cannot fix every replacement mesh or skin weight.
 
 ### Pose coverage
 
 The table has 57 poses for 36 handheld items. Uzi uses single-hand Carry and Aim. Colt45, Python, MP5, Tec9 and Silenced Ingram use single-hand Carry and optional left support in Aim. Other single-hand items expose Carry only. Bat, katana and golf club use Ready; swings and throws retain native animation.
 
-Body clearance uses model bounds and four body capsules. Nearby NPCs use full clearance within half the configured range; support fades over the last 5 m. The default range is 25 m. The pose settings also include maximum extra body correction (40 mm) and shotgun pump travel (65 mm). The three IK comparison switches are session-only.
+The bundled calibration targets the replacement mesh pack. For original item IDs, a vertex/triangle mismatch uses the native animation and offsets instead of applying an unrelated calibration. The two bundled additions keep their own profiles. Hybrid Aim is applied once, with weight controlling the transition.
+
+Body clearance uses smoothed model offsets and four body capsules. Nearby NPCs use full clearance within half the configured range; support fades over the last 5 m. The default range is 25 m. The pose settings also include maximum extra body correction (40 mm) and shotgun pump travel (65 mm). The three IK comparison switches are session-only.
 
 ### Save and recover
 
-Paths are relative to the game working directory. Pose files are separate from game saves.
+Pose paths are anchored to the game root, not the current working directory. Pose files are separate from game saves.
 
 | Action | Result |
 | --- | --- |
 | Edit a value | Writes a recovery snapshot to `weapon_pose_draft.dat`. It is not automatically applied at startup. |
 | Save tuning | Writes `weapon_pose_user.dat`, which overrides `data/weapon_pose.dat` at startup. |
 | Export tuning to TXT | Writes `weapon_support_pose_dump.txt` without changing the user save. |
+| Restore previous user save | Explicitly loads the previous user snapshot into memory. Publication never triggers automatic recovery. |
 | Restore draft | Loads the draft into memory, trying its `.prev` backup if needed. Save to keep it. |
 | Reload tuning | Reads the published table, then the user snapshot. |
 | Reset tuning | Restores published values in memory. Save to keep them. |
@@ -255,6 +265,6 @@ python tools/deploy_weapon_pose.py --check
 python tools/deploy_weapon_pose.py
 ```
 
-The first command lists changed rows without writing. The second merges changes against the installed baseline, rejects conflicting edits, backs up under `pose_backups/`, updates both `gamefiles/data/weapon_pose.dat` and the installed table, then removes the deployed user snapshot. In a running game, enable **Allow replace** and select **Reload tuning**.
+The first command lists changed rows without writing. Both validate the ordered schema and compare values at six decimal places. For a fresh installation only, use --sync (optionally with --check); it refuses to replace a baseline with pending user edits. The second merges changes against the installed baseline, rejects conflicting edits, backs up under `pose_backups/`, updates both `gamefiles/data/weapon_pose.dat` and the installed table, then removes the deployed user snapshot. In a running game, enable **Allow replace** and select **Reload tuning**.
 
 Use `--game PATH` for a different game directory. Use `--sync` only to install published data, after publishing any pending edits. Older 38-row snapshots remain readable. Each pose row stores left palm XYZ / wrist angles, right wrist XYZ / angles, then model XYZ / angles, in metres and degrees. The final Settings row stores the NPC switch, NPC range, maximum extra body correction and pump travel.

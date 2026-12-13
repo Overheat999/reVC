@@ -360,11 +360,11 @@ void CHud::Draw()
 		CPad *pad = CPad::GetPad(0);
 		const bool canAim = playerPed && !playerPed->OnGroundOrGettingUp()
 			&& (playerPed->InVehicle() || playerPed->IsPedInControl())
-			&& pad && !pad->ArePlayerControlsDisabled() && !CTimer::GetIsPaused()
-			&& !FrontEndMenuManager.GetIsMenuActive() && !CCutsceneMgr::IsRunning()
-			&& !CCutsceneMgr::IsCutsceneProcessing() && !TheCamera.WorldViewerBeingUsed
+			&& pad && !pad->ArePlayerControlsDisabled()
 			&& TheCamera.WhoIsInControlOfTheCamera == CAMCONTROL_GAME;
-		if (!canAim) {
+		const bool hideAll = CTimer::GetIsPaused() || FrontEndMenuManager.GetIsMenuActive()
+			|| CCutsceneMgr::IsRunning() || CCutsceneMgr::IsCutsceneProcessing() || TheCamera.WorldViewerBeingUsed;
+		if (hideAll || (thirdPersonMouse && !canAim)) {
 			DrawCrossHair = DrawCrossHairPC = false;
 		} else if (DrawCrossHairPC && thirdPersonMouse && GetTpsWeaponTuning(WeaponType)) {
 			const bool legacyLockOn = (playerPed->m_pPointGunAt || playerPed->m_bHasLockOnTarget)

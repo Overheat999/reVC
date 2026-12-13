@@ -2336,7 +2336,7 @@ InitCustomWeaponShotSources()
 }
 
 bool8
-cSampleManager::PlayCustomWeaponShotAudio(int32 weaponType, float x, float y, float z, bool playerShot)
+cSampleManager::PlayCustomWeaponShotAudio(int32 weaponType, float x, float y, float z, bool playerShot, float pitchScale, float mixGain)
 {
 	if (!ALContext || alcGetCurrentContext() != ALContext)
 		return FALSE;
@@ -2381,9 +2381,9 @@ cSampleManager::PlayCustomWeaponShotAudio(int32 weaponType, float x, float y, fl
 	alSourceStop(source);
 	alSourcei(source, AL_BUFFER, shot->buffer);
 	alSource3f(source, AL_POSITION, -x, y, z);
-	const float baseGain = shot->gain * (playerShot ? 1.35f : 1.0f);
+	const float baseGain = shot->gain * mixGain * (playerShot ? 1.35f : 1.0f);
 	alSourcef(source, AL_GAIN, baseGain * masterGain);
-	alSourcef(source, AL_PITCH, 1.0f + shot->pitchJitter * pitchNoise);
+	alSourcef(source, AL_PITCH, Max(0.01f, pitchScale) * (1.0f + shot->pitchJitter * pitchNoise));
 	if (alGetError() != AL_NO_ERROR)
 		return FALSE;
 

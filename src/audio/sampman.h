@@ -196,10 +196,10 @@ public:
 	void ReacquireDigitalHandle(void);
 
 #ifdef AUDIO_OAL
-	bool8 PlayCustomWeaponShotAudio(int32 weaponType, float camRelX, float camRelY, float camRelZ, bool playerShot);
+	bool8 PlayCustomWeaponShotAudio(int32 weaponType, float camRelX, float camRelY, float camRelZ, bool playerShot, float pitchScale, float mixGain);
 	void StopCustomWeaponAudio(bool8 releaseResources = FALSE);
 #else
-	inline bool8 PlayCustomWeaponShotAudio(int32, float, float, float, bool) { return FALSE; }
+	inline bool8 PlayCustomWeaponShotAudio(int32, float, float, float, bool, float, float) { return FALSE; }
 	inline void StopCustomWeaponAudio(bool8 = FALSE) {}
 #endif
 	

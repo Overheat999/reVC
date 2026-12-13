@@ -713,15 +713,18 @@ RpAnimBlendClumpUpdateAnimations(RpClump *clump, float timeDelta, bool doRender)
 			const float maxSpeed = player->m_fMoveSpeed * 1.6f; // metres per second
 			const float naturalSpeed = gaitDistance * movementRate / totalBlend;
 			movementRate *= Min(1.0f, maxSpeed / naturalSpeed);
-		} else {
-			// Start-walk clips lack ASSOC_MOVEMENT; match their cadence to moveCap as well.
-			movementRate *= Clamp(player->m_fMoveSpeed / 1.5f, 0.55f, 1.0f);
 		}
 	}
 #endif
 	for(link = clumpData->link.next; link; link = link->next){
 		assoc = CAnimBlendAssociation::FromLink(link);
-		assoc->UpdateTimeStep(timeDelta, movementRate);
+		float clipDelta = timeDelta;
+#ifdef MODERN_TPS_COMBAT
+		// STARTWALK does not consume the movement association rate.
+		if (tpsMoving && assoc->animId == ANIM_STD_STARTWALK)
+			clipDelta *= Clamp(player->m_fMoveSpeed / 1.5f, 0.55f, 1.0f);
+#endif
+		assoc->UpdateTimeStep(clipDelta, movementRate);
 	}
 
 	updateData.nodes[i] = nil;

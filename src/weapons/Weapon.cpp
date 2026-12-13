@@ -128,7 +128,7 @@ CWeapon::UpdateWeapons(void)
 void
 CWeapon::Initialise(eWeaponType type, int32 ammo)
 {
-	m_bReloadAnimStarted = false;
+	m_reloadPose = 0;
 	m_eWeaponType = type;
 	m_eWeaponState = WEAPONSTATE_READY;
 	m_nAmmoTotal = Min(ammo, 99999);
@@ -412,7 +412,7 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
 				}
 
 				m_eWeaponState = WEAPONSTATE_RELOADING;
-				m_bReloadAnimStarted = false;
+				m_reloadPose = 0;
 				m_nTimer = CTimer::GetTimeInMilliseconds() + GetInfo()->m_nReload;
 
 				if (shooter == FindPlayerPed())
@@ -481,7 +481,7 @@ CWeapon::FireFromCar(CVehicle *shooter, bool left, bool right)
 				return true;
 
 			m_eWeaponState = WEAPONSTATE_RELOADING;
-			m_bReloadAnimStarted = false;
+			m_reloadPose = 0;
 			m_nTimer = CTimer::GetTimeInMilliseconds() + GetInfo()->m_nReload;
 
 			return true;
@@ -1013,6 +1013,11 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 	ScopedTpsGunSource shot(shooter);
 	CPlayerPed *player = FindPlayerPed();
 	const bool tps = player && shooter == player && IsModernTpsActive(player);
+	CVector meshOrigin, flashDirection, shellOrigin;
+	const bool calibrated = tps && player->GetWeapon() == this &&
+		player->m_pedIK.GetTpsEffectPoints(meshOrigin, flashDirection, shellOrigin);
+	if (calibrated)
+		fireSource = &meshOrigin;
 	CVector tpsDirection, bridge;
 	const bool tpsRay = tps && TpsAimRay(*fireSource, bridge, tpsDirection);
 #endif
@@ -1590,8 +1595,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 
 #ifdef MODERN_TPS_COMBAT
 	CVector flashMuzzle = *fireSource;
-	CVector flashDirection;
-	if(tps) {
+	if(tps && !calibrated) {
 		if(m_eWeaponType == WEAPONTYPE_MINIGUN && player->m_pMinigunTopAtomic)
 			player->GetMinigunMuzzle(flashMuzzle, flashDirection);
 		else
@@ -1635,7 +1639,12 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				}
 
 				CVector gunshellPos = *fireSource;
-				gunshellPos -= CVector(0.65f*ahead.x, 0.65f*ahead.y, 0.0f);
+#ifdef MODERN_TPS_COMBAT
+				if (calibrated)
+					gunshellPos = shellOrigin;
+				else
+#endif
+					gunshellPos -= CVector(0.65f*ahead.x, 0.65f*ahead.y, 0.0f);
 				CVector dir = CrossProduct(CVector(ahead.x, ahead.y, 0.0f), CVector(0.0f, 0.0f, 5.0f));
 				dir.Normalise2D();
 				AddGunshell(shooter, gunshellPos, CVector2D(dir.x, dir.y), 0.02f);
@@ -1680,11 +1689,21 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			}
 
 			CVector gunsmokePos = *fireSource;
+			CVector smokeDir(ahead.x, ahead.y, 0.0f);
+#ifdef MODERN_TPS_COMBAT
+			if (calibrated)
+				smokeDir = flashDirection;
+#endif
 			float rnd = CGeneral::GetRandomNumberInRange(0.05f, 0.25f);
-			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, CVector(ahead.x*rnd, ahead.y*rnd, 0.0f));
+			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * rnd);
 
 			CVector gunshellPos = *fireSource;
-			gunshellPos -= CVector(0.2f*ahead.x, 0.2f*ahead.y, 0.0f);
+#ifdef MODERN_TPS_COMBAT
+			if (calibrated)
+				gunshellPos = shellOrigin;
+			else
+#endif
+				gunshellPos -= CVector(0.2f*ahead.x, 0.2f*ahead.y, 0.0f);
 			CVector dir = CrossProduct(CVector(ahead.x, ahead.y, 0.0f), CVector(0.0f, 0.0f, 5.0f));
 			dir.Normalise2D();
 			AddGunshell(shooter, gunshellPos, CVector2D(dir.x, dir.y), 0.015f);
@@ -1720,12 +1739,22 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			}
 
 			CVector gunsmokePos = *fireSource;
-			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, CVector(ahead.x*0.10f, ahead.y*0.10f, 0.0f), nil, 0.005f);
-			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, CVector(ahead.x*0.15f, ahead.y*0.15f, 0.0f), nil, 0.015f);
-			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, CVector(ahead.x*0.20f, ahead.y*0.20f, 0.0f), nil, 0.025f);
+			CVector smokeDir(ahead.x, ahead.y, 0.0f);
+#ifdef MODERN_TPS_COMBAT
+			if (calibrated)
+				smokeDir = flashDirection;
+#endif
+			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.10f, nil, 0.005f);
+			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.15f, nil, 0.015f);
+			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.20f, nil, 0.025f);
 
 			CVector gunshellPos = *fireSource;
-			gunshellPos -= CVector(0.2f*ahead.x, 0.2f*ahead.y, 0.0f);
+#ifdef MODERN_TPS_COMBAT
+			if (calibrated)
+				gunshellPos = shellOrigin;
+			else
+#endif
+				gunshellPos -= CVector(0.2f*ahead.x, 0.2f*ahead.y, 0.0f);
 			CVector dir = CrossProduct(CVector(ahead.x, ahead.y, 0.0f), CVector(0.0f, 0.0f, 5.0f));
 			dir.Normalise2D();
 			AddGunshell(shooter, gunshellPos, CVector2D(dir.x, dir.y), 0.015f);
@@ -2212,10 +2241,17 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 	CVector2D rotOffset(-Sin(angle), Cos(angle));
 	rotOffset.Normalise();
 
+	CVector smokeDir(rotOffset.x, rotOffset.y, 0.0f);
 #ifdef MODERN_TPS_COMBAT
-	if(tps)
-		EmitTpsMuzzleFlash(*fireSource, GetTpsHandBarrelDirection(player), .11f);
-	else
+	CVector meshOrigin, flashDirection, shellOrigin;
+	if(tps) {
+		if (player->GetWeapon() == this && player->m_pedIK.GetTpsEffectPoints(meshOrigin, flashDirection, shellOrigin)) {
+			fireSource = &meshOrigin;
+			smokeDir = flashDirection;
+		} else
+			flashDirection = GetTpsHandBarrelDirection(player);
+		EmitTpsMuzzleFlash(*fireSource, flashDirection, .11f);
+	} else
 #endif
 	{
 		CVector gunflashPos = *fireSource;
@@ -2229,10 +2265,10 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 	}
 
 	CVector gunsmokePos = *fireSource;
-	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, CVector(rotOffset.x*0.10f, rotOffset.y*0.10f, 0.0f), nil, 0.1f);
-	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, CVector(rotOffset.x*0.15f, rotOffset.y*0.15f, 0.0f), nil, 0.1f);
-	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, CVector(rotOffset.x*0.20f, rotOffset.y*0.20f, 0.0f), nil, 0.1f);
-	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, CVector(rotOffset.x*0.25f, rotOffset.y*0.25f, 0.0f), nil, 0.1f);
+	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.10f, nil, 0.1f);
+	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.15f, nil, 0.1f);
+	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.20f, nil, 0.1f);
+	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.25f, nil, 0.1f);
 
 	CEventList::RegisterEvent(EVENT_GUNSHOT, EVENT_ENTITY_PED, shooter, (CPed*)shooter, 1000);
 
@@ -2753,6 +2789,13 @@ CWeapon::FireAreaEffect(CEntity *shooter, CVector *fireSource)
 {
 	ASSERT(shooter!=nil);
 	ASSERT(fireSource!=nil);
+#ifdef MODERN_TPS_COMBAT
+	CPlayerPed *player = FindPlayerPed();
+	CVector meshOrigin, meshDirection, shellOrigin;
+	if (player && shooter == player && player->GetWeapon() == this && IsModernTpsActive(player) &&
+		player->m_pedIK.GetTpsEffectPoints(meshOrigin, meshDirection, shellOrigin))
+		fireSource = &meshOrigin;
+#endif
 
 	CWeaponInfo *info = GetInfo();
 
@@ -3557,12 +3600,14 @@ CWeapon::Update(int32 audioEntity, CPed *pedToAdjustSound)
 
 		case WEAPONSTATE_RELOADING:
 		{
+			if (m_eWeaponType == WEAPONTYPE_M249 && pedToAdjustSound && pedToAdjustSound->GetWeapon() == this)
+				pedToAdjustSound->UpdateReloadPose();
 			if  ( AEHANDLE_IS_OK(audioEntity) && IsValidWeaponType(m_eWeaponType))
 			{
 				CAnimBlendAssociation *reloadAssoc = nil;
 				if (pedToAdjustSound) {
 					if (CPed::GetReloadAnim(info) && (!CWorld::Players[CWorld::PlayerInFocus].m_bFastReload || !pedToAdjustSound->IsPlayer())) {
-						reloadAssoc = RpAnimBlendClumpGetAssociation(pedToAdjustSound->GetClump(), CPed::GetReloadAnim(info));
+						reloadAssoc = RpAnimBlendClumpGetAssociation(pedToAdjustSound->GetClump(), m_reloadPose == 2 ? CPed::GetCrouchReloadAnim(info) : CPed::GetReloadAnim(info));
 						if (!reloadAssoc) {
 							reloadAssoc = RpAnimBlendClumpGetAssociation(pedToAdjustSound->GetClump(), CPed::GetCrouchReloadAnim(info));
 						}
@@ -3971,7 +4016,7 @@ CWeapon::Save(uint8*& buf)
 void
 CWeapon::Load(uint8*& buf)
 {
-	m_bReloadAnimStarted = false;
+	m_reloadPose = 0;
 	CopyFromBuf(buf, m_eWeaponType);
 	CopyFromBuf(buf, m_eWeaponState);
 	CopyFromBuf(buf, m_nAmmoInClip);

@@ -4675,6 +4675,11 @@ CPed::RequestDelayedWeapon()
 {
 	if (m_delayedWeapon != WEAPONTYPE_UNIDENTIFIED) {
 		int modelId1 = CWeaponInfo::GetWeaponInfo(m_delayedWeapon)->m_nModelId;
+		if (IsExtendedWeaponType(m_delayedWeapon) && !CWeaponInfo::IsExtendedModelAvailable(modelId1)) {
+			m_delayedWeapon = WEAPONTYPE_UNIDENTIFIED;
+			m_delayedWeaponAmmo = 0;
+			return;
+		}
 		int modelId2 = CWeaponInfo::GetWeaponInfo(m_delayedWeapon)->m_nModel2Id;
 		if (modelId1 != -1)
 			CStreaming::RequestModel(modelId1, STREAMFLAGS_DEPENDENCY);
@@ -4694,20 +4699,7 @@ CPed::GiveDelayedWeapon(eWeaponType weapon, uint32 ammo)
 {
 	m_delayedWeapon = weapon;
 	m_delayedWeaponAmmo = ammo;
-	if (m_delayedWeapon != WEAPONTYPE_UNIDENTIFIED) {
-		int modelId1 = CWeaponInfo::GetWeaponInfo(m_delayedWeapon)->m_nModelId;
-		int modelId2 = CWeaponInfo::GetWeaponInfo(m_delayedWeapon)->m_nModel2Id;
-		if (modelId1 != -1)
-			CStreaming::RequestModel(modelId1, STREAMFLAGS_DEPENDENCY);
-		if (modelId2 != -1)
-			CStreaming::RequestModel(modelId2, STREAMFLAGS_DEPENDENCY);
-
-		if ((modelId1 == -1 || CStreaming::HasModelLoaded(modelId1))
-			&& (modelId2 == -1 || CStreaming::HasModelLoaded(modelId2))) {
-			GiveWeapon(m_delayedWeapon, m_delayedWeaponAmmo, true);
-			m_delayedWeapon = WEAPONTYPE_UNIDENTIFIED;
-		}
-	}
+	RequestDelayedWeapon();
 }
 
 static void
@@ -5189,8 +5181,10 @@ void
 CPlayerPed::GetMinigunMuzzle(CVector &position, CVector &direction)
 {
 	const CMatrix barrel = GetMinigunBarrelLocalTransform(m_fGunSpinAngle);
-	// The active minigun2 model ends at local +0.288 m along the rotating barrel.
-	position = barrel * CVector(0.300f, 0.0f, 0.0f);
+	// The actual end face is at +0.2881; ignore the isolated vertex at +0.400.
+	const RpGeometry *geo = m_pMinigunTopAtomic ? RpAtomicGetGeometry(m_pMinigunTopAtomic) : nil;
+	const bool calibrated = geo && RpGeometryGetNumVertices(geo) == 2895 && RpGeometryGetNumTriangles(geo) == 2691;
+	position = barrel * CVector(calibrated ? 0.2881f : 0.300f, 0.0f, 0.0f);
 	CVector forward = position + barrel.GetRight();
 	RwMatrix model;
 	if (m_pedIK.GetSupportMatrix(model)) {

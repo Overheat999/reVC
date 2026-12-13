@@ -297,6 +297,10 @@ CDarkel::StartFrenzy(eWeaponType weaponType, int32 time, uint16 kill, int32 mode
 	else
 		fixedWeapon = weaponType;
 
+	if (IsExtendedWeaponType(fixedWeapon) && !CWeaponInfo::IsExtendedModelAvailable(CWeaponInfo::GetWeaponInfo(fixedWeapon)->m_nModelId)) {
+		Status = KILLFRENZY_FAILED;
+		return;
+	}
 	WeaponType = weaponType;
 	Status = KILLFRENZY_ONGOING;
 	KillsNeeded = kill;
@@ -321,17 +325,26 @@ CDarkel::StartFrenzy(eWeaponType weaponType, int32 time, uint16 kill, int32 mode
 	CPlayerPed *player = FindPlayerPed();
 	if (IsValidWeaponType(fixedWeapon)) {
 		InterruptedWeaponSelected = player->GetWeapon()->m_eWeaponType;
-#if (defined FIX_BUGS || !defined GTA_PS2)
-		player->RemoveWeaponAnims(InterruptedWeaponSelected, -1000.0f);
-#endif
 		InterruptedWeaponType = player->GetWeapon(player->GetWeaponSlot(fixedWeapon)).m_eWeaponType;
 		AmmoInterruptedWeapon = player->GetWeapon(player->GetWeaponSlot(fixedWeapon)).m_nAmmoTotal;
-		if (InterruptedWeaponType)
-			CModelInfo::GetModelInfo(CWeaponInfo::GetWeaponInfo((eWeaponType)InterruptedWeaponType)->m_nModelId)->AddRef();
-#if (!defined FIX_BUGS && defined GTA_PS2)
+		CBaseModelInfo *held = nil;
+		if (InterruptedWeaponType) {
+			const int32 id = CWeaponInfo::GetWeaponInfo((eWeaponType)InterruptedWeaponType)->m_nModelId;
+			held = id >= 0 && id < MODELINFOSIZE ? CModelInfo::GetModelInfo(id) : nil;
+			if (!held) {
+				Status = KILLFRENZY_FAILED;
+				return;
+			}
+			held->AddRef();
+		}
 		player->RemoveWeaponAnims(InterruptedWeaponSelected, -1000.0f);
-#endif
-		player->GiveWeapon(fixedWeapon, 30000);
+		if (player->GiveWeapon(fixedWeapon, 30000) < 0) {
+			// No slot was replaced: undo only the reference acquired above.
+			if (held)
+				held->RemoveRef();
+			Status = KILLFRENZY_FAILED;
+			return;
+		}
 		player->SetCurrentWeapon(fixedWeapon);
 		player->MakeChangesForNewWeapon(player->m_nSelectedWepSlot);
 
@@ -369,7 +382,8 @@ CDarkel::Update()
 			PreviousTime = PrevTime;
 		}
 
-	} else {
+	} else if (KillsNeeded > 0) {
+		// Preserve a final kill on the timeout frame without running both cleanup paths.
 		CPopulation::m_AllRandomPedsThisType = -1;
 		Status = KILLFRENZY_FAILED;
 		TimeOfFrenzyStart = CTimer::GetTimeInMilliseconds();
@@ -417,7 +431,9 @@ CDarkel::DealWithWeaponChangeAtEndOfFrenzy()
 		FindPlayerPed()->GetWeapon(slot).m_nAmmoInClip = 0;
 		FindPlayerPed()->GetWeapon(slot).m_eWeaponState = WEAPONSTATE_READY;
 		FindPlayerPed()->RemoveWeaponAnims(fixedWeapon, -1000.0f);
-		CModelInfo::GetModelInfo(CWeaponInfo::GetWeaponInfo(fixedWeapon)->m_nModelId)->RemoveRef();
+		const int32 id = CWeaponInfo::GetWeaponInfo(fixedWeapon)->m_nModelId;
+		if (id >= 0 && id < MODELINFOSIZE && CModelInfo::GetModelInfo(id))
+			CModelInfo::GetModelInfo(id)->RemoveRef();
 	}
 
 	CPlayerPed* player = FindPlayerPed();
