@@ -315,6 +315,13 @@ CPed::SetObjective(eObjective newObj, void *entity)
 					}
 				}
 			}
+			if (newObj == OBJECTIVE_LEAVE_CAR && m_nPedType == PEDTYPE_COP &&
+				m_carInObjective && m_carInObjective->IsLawEnforcementVehicle() &&
+				m_carInObjective->VehicleCreatedBy == RANDOM_VEHICLE) {
+				const uint32 leaveNow = CTimer::GetTimeInMilliseconds();
+				if (m_leaveCarTimer == 0 || (leaveNow > m_leaveCarTimer && leaveNow - m_leaveCarTimer > 100))
+					m_leaveCarTimer = leaveNow > 1 ? leaveNow - 1 : 1;
+			}
 
 			break;
 		case OBJECTIVE_DESTROY_OBJECT:
@@ -4424,7 +4431,8 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 			}
 			const uint32 exitNow = CTimer::GetTimeInMilliseconds();
 			const bool copStuckInCar = m_nPedType == PEDTYPE_COP && m_objective == OBJECTIVE_LEAVE_CAR &&
-				veh->IsLawEnforcementVehicle() && !veh->m_nGettingOutFlags &&
+				veh->IsLawEnforcementVehicle() && veh->VehicleCreatedBy == RANDOM_VEHICLE &&
+				!veh->m_nGettingOutFlags && m_leaveCarTimer > 0 &&
 				exitNow >= m_leaveCarTimer && exitNow - m_leaveCarTimer >= 1200;
 			if (trySideSeat) {
 				if (!pedOnSideSeat || (!IsPlayer() && CharCreatedBy != MISSION_CHAR && !copStuckInCar))
@@ -5714,9 +5722,12 @@ CPed::LeaveTemporaryCover(uint32 cooldown)
 		return;
 	const bool holding = bKindaStayInSamePlace;
 	bDuckAndCover = false;
-	// Leaving during the walk must not keep running to the old cover point.
-	if (!holding && m_nPedState == PED_SEEK_POS && IsPedInControl())
+	// Leaving during the walk must not keep running to the old cover point
+	// or restore an orphan PED_SEEK_POS after a vehicle walk-around finishes.
+	if (!holding && (m_nPedState == PED_SEEK_POS || m_nPedState == PED_FOLLOW_PATH) && IsPedInControl()) {
+		m_pathNodeTimer = 0;
 		ClearSeek();
+	}
 	if (bStopAndShoot || m_attachedTo)
 		return;
 	if (holding) {
@@ -5868,7 +5879,7 @@ CPed::DuckAndCover(void)
 					if (blocker && blocker != this)
 						continue;
 					const CVector up(0.0f, 0.0f, 0.45f);
-					if (!CWorld::GetIsLineOfSightClear(pos + up, spot + up, true, false, false, true, true, false))
+					if (!CWorld::GetIsLineOfSightClear(pos + up, spot + up, true, true, false, true, true, false))
 						continue;
 					duckPos = spot;
 					foundVeh = veh;
@@ -6857,7 +6868,11 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 			    && CNpcCombatAI::ShouldReDuckInCover(this)
 #endif
 			) {
+#ifdef TACTICAL_NPC_COMBAT
+				SetDuck(CGeneral::GetRandomNumberInRange(1200, 3200), false);
+#else
 				SetDuck(CGeneral::GetRandomNumberInRange(1000, 5000), false);
+#endif
 				return CANT_ATTACK;
 			}
 			if (bObstacleShowedUpDuringKillObjective) {

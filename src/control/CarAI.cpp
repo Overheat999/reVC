@@ -200,11 +200,23 @@ bool CCarAI::ProcessPatrolApproach(CVehicle *v)
 					v->pPassengers[i]->RestorePreviousObjective();
 			v->m_nTimeBlocked = 0;
 			v->AutoPilot.m_nTempAction = TEMPACT_NONE;
-			v->AutoPilot.m_nCarMission = CCarCtrl::JoinCarWithRoadSystemGotoCoors(v, FindPlayerCoors(), true) ?
-				MISSION_BLOCKPLAYER_CLOSE : FindPoliceCarMissionForWantedLevel();
 			v->AutoPilot.m_nCruiseSpeed = FindPoliceCarSpeedForWantedLevel(v);
 			v->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
 			s.exitWaitSince = 0;
+			const float distToPlayer = (FindPlayerCoors() - v->GetPosition()).Magnitude2D();
+			if (distToPlayer < 12.f && v->GetUp().z > 0.75f && PatrolCanBackUp(v)) {
+				v->AutoPilot.m_nCarMission = MISSION_BLOCKPLAYER_FARAWAY;
+				s.reversing = true;
+				s.reverseUntil = now + 700;
+				s.retryAt = now + 3500;
+				v->m_fSteerAngle = 0.f;
+				v->bIsHandbrakeOn = false;
+				v->m_fGasPedal = -0.25f;
+				v->m_fBrakePedal = 0.f;
+				return true;
+			}
+			v->AutoPilot.m_nCarMission = CCarCtrl::JoinCarWithRoadSystemGotoCoors(v, FindPlayerCoors(), true) ?
+				MISSION_BLOCKPLAYER_CLOSE : FindPoliceCarMissionForWantedLevel();
 			s.handBackUntil = now + 4000;
 			return false;
 		}
@@ -1007,10 +1019,16 @@ void CCarAI::TellOccupantsToLeaveCar(CVehicle* pVehicle)
 #else
 	const bool trafficPatrol = false;
 #endif
+	const bool randomPolice = pVehicle->IsLawEnforcementVehicle() && pVehicle->VehicleCreatedBy == RANDOM_VEHICLE;
+	const uint32 immediateStamp = now > 1 ? now - 1 : 1;
 	if (pVehicle->pDriver){
-		if (trafficPatrol)
-			pVehicle->pDriver->m_leaveCarTimer = now > 0 ? now - 1 : 0;
-		pVehicle->pDriver->SetObjective(OBJECTIVE_LEAVE_CAR, pVehicle);
+		const bool driverLeaving = pVehicle->pDriver->m_objective == OBJECTIVE_LEAVE_CAR &&
+			pVehicle->pDriver->m_carInObjective == pVehicle;
+		if (!driverLeaving) {
+			if (trafficPatrol || randomPolice)
+				pVehicle->pDriver->m_leaveCarTimer = immediateStamp;
+			pVehicle->pDriver->SetObjective(OBJECTIVE_LEAVE_CAR, pVehicle);
+		}
 		switch (pVehicle->GetModelIndex()) {
 		case MI_FIRETRUCK:
 		case MI_FBICAR:
@@ -1029,8 +1047,12 @@ void CCarAI::TellOccupantsToLeaveCar(CVehicle* pVehicle)
 		timer = now + 50;
 	for (int i = 0; i < pVehicle->m_nNumMaxPassengers; i++){
 		if (pVehicle->pPassengers[i]) {
-			pVehicle->pPassengers[i]->m_leaveCarTimer = timer;
-			pVehicle->pPassengers[i]->SetObjective(OBJECTIVE_LEAVE_CAR, pVehicle);
+			const bool passengerLeaving = pVehicle->pPassengers[i]->m_objective == OBJECTIVE_LEAVE_CAR &&
+				pVehicle->pPassengers[i]->m_carInObjective == pVehicle;
+			if (!passengerLeaving) {
+				pVehicle->pPassengers[i]->m_leaveCarTimer = (!trafficPatrol && randomPolice) ? immediateStamp : timer;
+				pVehicle->pPassengers[i]->SetObjective(OBJECTIVE_LEAVE_CAR, pVehicle);
+			}
 			timer += trafficPatrol ? CGeneral::GetRandomNumberInRange(120, 220) : CGeneral::GetRandomNumberInRange(200, 400);
 		}
 	}

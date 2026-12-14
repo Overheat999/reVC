@@ -362,8 +362,9 @@ CPed::SetAttack(CEntity *victim)
 	if (m_attackTimer > CTimer::GetTimeInMilliseconds() || m_nWaitState == WAITSTATE_SURPRISE || (bIsDucking && !bCrouchWhenShooting))
 		return;
 
-	if (curWeapon->IsFlagSet(WEAPONFLAG_RELOAD) &&
-		(RpAnimBlendClumpGetAssociation(GetClump(), GetReloadAnim(curWeapon)) || RpAnimBlendClumpGetAssociation(GetClump(), GetCrouchReloadAnim(curWeapon)))) {
+	if ((!IsPlayer() && GetWeapon()->m_eWeaponState == WEAPONSTATE_RELOADING) ||
+		(curWeapon->IsFlagSet(WEAPONFLAG_RELOAD) &&
+		(RpAnimBlendClumpGetAssociation(GetClump(), GetReloadAnim(curWeapon)) || RpAnimBlendClumpGetAssociation(GetClump(), GetCrouchReloadAnim(curWeapon))))) {
 		if (!IsPlayer() || m_nPedState != PED_ATTACK || ((CPlayerPed*)this)->m_bHaveTargetSelected)
 			bIsAttacking = false;
 		else
@@ -1209,7 +1210,7 @@ CPed::Attack(void)
 				const bool singleReload = weapon->m_eWeaponType == WEAPONTYPE_M249;
 				const int32 remainingReloadMs = int32(weapon->m_nTimer - CTimer::GetTimeInMilliseconds());
 				const uint8 reloadPose = reloadAnimId == GetReloadAnim(ourWeapon) ? 1 : 2;
-				if (!CWorld::Players[CWorld::PlayerInFocus].m_bFastReload
+				if ((!IsPlayer() || !CWorld::Players[CWorld::PlayerInFocus].m_bFastReload)
 					&& (!singleReload || (!weapon->m_reloadPose && remainingReloadMs > 0))
 					&& EnsureWeaponAnimReady(ourWeapon->m_AnimToPlay, reloadAnimId)) {
 					CAnimBlendAssociation *newReloadAssoc = CAnimManager::BlendAnimation(

@@ -75,15 +75,10 @@ CanJoinFootPatrol(CCopPed *cop)
 namespace {
 struct PatrolCount {
 	uint32 frame;
-	int assigned, level, seats, reserve[2];
+	int assigned, level, seats;
 	bool valid;
 };
 PatrolCount patrolCount;
-
-int ReserveLimit(int level)
-{
-	return level >= 4 ? 2 : level >= 2 ? 1 : 0;
-}
 
 bool OrdinaryPatrol(CCopPed *cop)
 {
@@ -91,108 +86,57 @@ bool OrdinaryPatrol(CCopPed *cop)
 		!cop->m_bThrowsSpikeTrap && !cop->m_attachedTo && cop->m_nCopType != COP_HELI_SWAT;
 }
 
-struct PatrolView {
-	int32 ref;
-	uint32 nextCheck, expires, avoidUntil;
-	CVector goal = CVector(0.f, 0.f, 0.f), player = CVector(0.f, 0.f, 0.f);
-	bool moving, blocked;
+// Compact 12-slot sidecar for active pursuers (m_pCops holds at most 10).
+struct ElevatedView {
+	int32 ref = -1;
+	uint32 nextCheck = 0, expires = 0, avoidUntil = 0;
+	CVector goal = CVector(0.f, 0.f, 0.f);
+	CVector player = CVector(0.f, 0.f, 0.f);
+	bool moving = false, blocked = false;
 };
-PatrolView views[NUMPEDS];
-uint32 lastViewFrame;
-} // namespace
+ElevatedView elevatedViews[12];
+uint32 lastElevatedSearchFrame;
 
-void CCopPed::InvalidatePatrolCount()
+ElevatedView *FindElevatedView(const CCopPed *cop)
 {
-	patrolCount.valid = false;
+	const int32 ref = CPools::GetPedRef(const_cast<CCopPed*>(cop));
+	for (ElevatedView &v : elevatedViews)
+		if (v.ref == ref)
+			return &v;
+	return nil;
 }
 
-void CCopPed::ResetPatrolPlanning()
+void ForgetElevatedView(const CCopPed *cop)
 {
-	InvalidatePatrolCount();
-	for (PatrolView &view : views)
-		view = PatrolView{};
-	lastViewFrame = 0;
+	if (ElevatedView *v = FindElevatedView(cop))
+		*v = ElevatedView{};
 }
 
-int CCopPed::PatrolSeatsAvailable()
+ElevatedView *AcquireElevatedView(CCopPed *cop, uint32 now)
 {
-	CWanted *wanted = FindPlayerPed()->m_pWanted;
-	if (wanted->IsIgnored() || !wanted->GetWantedLevel() || CCullZones::NoPolice())
-		return 0;
-	const uint32 frame = CTimer::GetFrameCounter();
-	PatrolCount &s = patrolCount;
-	if (s.valid && s.frame == frame && s.assigned == wanted->m_CurrentCops && s.level == wanted->GetWantedLevel())
-		return s.seats;
-	s = PatrolCount{};
-	s.valid = true;
-	s.frame = frame;
-	s.level = wanted->GetWantedLevel();
-	s.assigned = wanted->m_CurrentCops;
-	s.reserve[0] = s.reserve[1] = -1;
-	const CVector player = FindPlayerCoors();
-	float nearest[2] = { sq(45.f), sq(45.f) };
-	int present = s.assigned;
-	CPedPool *pool = CPools::GetPedPool();
-	for (int i = 0; i < pool->GetSize(); ++i) {
-		CPed *p = pool->GetSlot(i);
-		if (!p || p->m_nPedType != PEDTYPE_COP || p->DyingOrDead() || p->m_fHealth <= 0.f)
-			continue;
-		CCopPed *cop = (CCopPed*)p;
-		if (cop->m_bIsInPursuit || !OrdinaryPatrol(cop))
-			continue;
-		if (cop->bInVehicle) {
-			CVehicle *v = cop->m_pMyVehicle;
-			// Count a car only while it is unloading, or still driving within 150 m in the last 8 s.
-			if (v && v->IsCar() && v->bCreatedAsPoliceVehicle && v->VehicleCreatedBy == RANDOM_VEHICLE &&
-			    !v->bExtendedRange && (v->bIsLawEnforcer || cop->m_objective == OBJECTIVE_LEAVE_CAR) &&
-			    (cop->m_objective == OBJECTIVE_LEAVE_CAR ||
-			     ((v->GetPosition() - player).MagnitudeSqr() < sq(150.f) &&
-			      CTimer::GetTimeInMilliseconds() >= v->AutoPilot.m_nTimeToStartMission &&
-			      CTimer::GetTimeInMilliseconds() - v->AutoPilot.m_nTimeToStartMission < 8000)))
-				++present;
-			continue;
+	if (ElevatedView *v = FindElevatedView(cop))
+		return v;
+	for (ElevatedView &v : elevatedViews) {
+		CPed *owner = v.ref >= 0 ? CPools::GetPed(v.ref) : nil;
+		if (!owner || owner->m_nPedType != PEDTYPE_COP || !((CCopPed*)owner)->m_bIsInPursuit ||
+		    (!v.moving && now >= v.nextCheck && now - v.nextCheck >= 5000u)) {
+			v = ElevatedView{};
+			v.ref = CPools::GetPedRef(cop);
+			return &v;
 		}
-		const float d = (cop->GetPosition() - player).MagnitudeSqr();
-		// Include the outer band used by Population for incoming pedestrians.
-		if (d > sq(95.f))
-			continue;
-		++present;
-		if (d >= nearest[1] || cop->m_objective != OBJECTIVE_NONE || !cop->IsPedInControl() ||
-		    CTimer::GetTimeInMilliseconds() < cop->field_61C || !CanJoinFootPatrol(cop))
-			continue;
-		const int at = d < nearest[0] ? 0 : 1;
-		if (!at) {
-			nearest[1] = nearest[0];
-			s.reserve[1] = s.reserve[0];
-		}
-		nearest[at] = d;
-		s.reserve[at] = CPools::GetPedRef(cop);
 	}
-	// Do not dispatch solely to fill the reserve. A final car may carry a spare.
-	if (present < wanted->m_MaxCops)
-		s.seats = Min(4, wanted->m_MaxCops + ReserveLimit(s.level) - present);
-	return s.seats;
+	return nil;
 }
 
-static bool IsPatrolReserve(CCopPed *cop)
-{
-	CCopPed::PatrolSeatsAvailable();
-	const int ref = CPools::GetPedRef(cop);
-	for (int i = 0; i < ReserveLimit(patrolCount.level); ++i)
-		if (patrolCount.reserve[i] == ref)
-			return true;
-	return false;
-}
-
-static bool PatrolVisible(CVector from, CVector player)
+bool PatrolVisible(const CVector &from, const CVector &player)
 {
 	return CWorld::GetIsLineOfSightClear(from + CVector(0.f, 0.f, 0.45f), player + CVector(0.f, 0.f, 0.35f),
 		true, true, false, true, true, false);
 }
 
-static bool PatrolWalkable(CVector from, CVector &to)
+bool PatrolWalkable(const CVector &from, CVector &to)
 {
-	// Only use short local links. A clear destination alone does not rule out a ledge or canal.
+	// Step along the segment to rule out ledges, canals, or unwalkable drops.
 	const CVector delta = to - from;
 	const int steps = 1 + int(delta.Magnitude2D() / 1.5f);
 	CVector prev = from;
@@ -212,23 +156,24 @@ static bool PatrolWalkable(CVector from, CVector &to)
 		CWorld::GetIsLineOfSightClear(from - up, to - up, true, true, false, true, true, false);
 }
 
-static bool PatrolPointFree(CCopPed *self, CVector point, uint32 now)
+bool ElevatedPointFree(CCopPed *self, const CVector &point, uint32 now)
 {
 	for (CCopPed *other : FindPlayerPed()->m_pWanted->m_pCops) {
 		if (!other || other == self)
 			continue;
-		const int ref = CPools::GetPedRef(other);
-		const PatrolView &v = views[ref >> 8];
-		if ((point - other->GetPosition()).MagnitudeSqr() < sq(2.f) ||
-		    (v.ref == ref && v.moving && now < v.expires && (point - v.goal).MagnitudeSqr() < sq(2.5f)))
+		if ((point - other->GetPosition()).MagnitudeSqr() < sq(2.f))
+			return false;
+		const ElevatedView *v = FindElevatedView(other);
+		if (v && v->moving && now < v->expires && (point - v->goal).MagnitudeSqr() < sq(2.5f))
 			return false;
 	}
 	return true;
 }
 
-static bool PatrolFindView(CCopPed *cop, CVector player, PatrolView &view, uint32 now)
+bool FindElevatedViewPoint(CCopPed *cop, const CVector &player, ElevatedView &view, uint32 now)
 {
 	const CVector from = cop->GetPosition();
+	const float maxRange = Max(8.f, CWeaponInfo::GetWeaponInfo(cop->GetWeapon()->m_eWeaponType)->m_fRange - 1.5f);
 	const int root = ThePaths.FindNodeClosestToCoors(from, PATH_PED, 22.f, true, true);
 	CVector away = from - player;
 	away.z = 0.f;
@@ -236,7 +181,7 @@ static bool PatrolFindView(CCopPed *cop, CVector player, PatrolView &view, uint3
 		away = CVector(1.f, 0.f, 0.f);
 	away.Normalise();
 	const int links = root >= 0 ? Min(4, int(ThePaths.m_pathNodes[root].numLinks)) : -1;
-	// Prefer nearby pedestrian nodes. Also sample open ground when a building has no local path graph.
+	// Prefer nearby pedestrian nodes; fall back to pullback fan samples on open ground.
 	for (int i = 0; i <= links + 10; ++i) {
 		CVector point;
 		if (i <= links) {
@@ -249,18 +194,19 @@ static bool PatrolFindView(CCopPed *cop, CVector player, PatrolView &view, uint3
 			point = node.GetPosition();
 		} else {
 			const int k = i - links - 1;
-			const int side = ((cop->m_randomSeed & 1) ? 1 : -1);
+			const int side = (cop->m_randomSeed & 1) ? 1 : -1;
 			const float angle = DEGTORAD(43.f) * (((k + cop->m_randomSeed) % 5) - 2) * side;
 			const CVector dir = away * Cos(angle) + CVector(-away.y, away.x, 0.f) * Sin(angle);
 			point = from + dir * (k < 5 ? 6.f : 13.f);
 		}
-		const float travel = (point - from).MagnitudeSqr2D();
-		if (travel < sq(2.f) || travel > sq(17.f) || (point - player).MagnitudeSqr2D() < sq(5.f))
+		const float travelSq = (point - from).MagnitudeSqr2D();
+		if (travelSq < sq(2.f) || travelSq > sq(17.f) || (point - player).MagnitudeSqr2D() < sq(5.f))
 			continue;
 		point.z = from.z;
 		if ((now < view.avoidUntil && (point - view.goal).MagnitudeSqr2D() < sq(2.f)) ||
-		    !PatrolPointFree(cop, point, now) || !PatrolVisible(point, player) ||
-		    !PatrolWalkable(from, point) || !PatrolVisible(point, player))
+		    !ElevatedPointFree(cop, point, now) || !PatrolVisible(point, player) ||
+		    !PatrolWalkable(from, point) || (point - player).MagnitudeSqr() >= sq(maxRange) ||
+		    !PatrolVisible(point, player))
 			continue;
 		view.goal = point;
 		view.avoidUntil = 0;
@@ -268,48 +214,120 @@ static bool PatrolFindView(CCopPed *cop, CVector player, PatrolView &view, uint3
 	}
 	return false;
 }
+} // namespace
+
+void CCopPed::InvalidatePatrolCount()
+{
+	patrolCount.valid = false;
+}
+
+void CCopPed::ResetPatrolPlanning()
+{
+	InvalidatePatrolCount();
+	for (ElevatedView &view : elevatedViews)
+		view = ElevatedView{};
+	lastElevatedSearchFrame = 0;
+}
+
+int CCopPed::PatrolSeatsAvailable()
+{
+	CWanted *wanted = FindPlayerPed()->m_pWanted;
+	if (wanted->IsIgnored() || !wanted->GetWantedLevel() || CCullZones::NoPolice())
+		return 0;
+	const uint32 frame = CTimer::GetFrameCounter();
+	PatrolCount &s = patrolCount;
+	if (s.valid && s.frame == frame && s.assigned == wanted->m_CurrentCops && s.level == wanted->GetWantedLevel())
+		return s.seats;
+	s = PatrolCount{};
+	s.valid = true;
+	s.frame = frame;
+	s.level = wanted->GetWantedLevel();
+	s.assigned = wanted->m_CurrentCops;
+	const CVector player = FindPlayerCoors();
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	int present = s.assigned;
+	CPedPool *pool = CPools::GetPedPool();
+	for (int i = 0; i < pool->GetSize(); ++i) {
+		CPed *p = pool->GetSlot(i);
+		if (!p || p->m_nPedType != PEDTYPE_COP || p->DyingOrDead() || p->m_fHealth <= 0.f)
+			continue;
+		CCopPed *cop = (CCopPed*)p;
+		if (cop->m_bIsInPursuit || !OrdinaryPatrol(cop))
+			continue;
+		if (cop->bInVehicle) {
+			CVehicle *v = cop->m_pMyVehicle;
+			// Count a car only while it is unloading, or still driving within 150 m in the last 8 s.
+			if (v && v->IsCar() && v->bCreatedAsPoliceVehicle && v->VehicleCreatedBy == RANDOM_VEHICLE &&
+			    !v->bExtendedRange && (v->bIsLawEnforcer || cop->m_objective == OBJECTIVE_LEAVE_CAR) &&
+			    (cop->m_objective == OBJECTIVE_LEAVE_CAR ||
+			     ((v->GetPosition() - player).MagnitudeSqr() < sq(150.f) &&
+			      now >= v->AutoPilot.m_nTimeToStartMission &&
+			      now - v->AutoPilot.m_nTimeToStartMission < 8000)))
+				++present;
+			continue;
+		}
+		if ((cop->GetPosition() - player).MagnitudeSqr() <= sq(95.f))
+			++present;
+	}
+	if (present < wanted->m_MaxCops)
+		s.seats = Clamp(wanted->m_MaxCops - present, 2, 4);
+	return s.seats;
+}
 
 bool CCopPed::IsSeekingElevatedView() const
 {
-	const int ref = CPools::GetPedRef(const_cast<CCopPed*>(this));
-	const PatrolView &v = views[ref >> 8];
-	return v.ref == ref && v.moving && m_nPedState == PED_SEEK_POS &&
-		(m_vecSeekPos - v.goal).MagnitudeSqr() < 0.01f;
+	const ElevatedView *v = FindElevatedView(this);
+	return v && v->moving && m_nPedState == PED_SEEK_POS && !bDuckAndCover &&
+		((m_vecSeekPos - v->goal).MagnitudeSqr() < 0.01f ||
+		 (m_vecSeekPos.x == 0.f && m_vecSeekPos.y == 0.f));
 }
 
 bool CCopPed::SeekElevatedPlayer()
 {
-	const int ref = CPools::GetPedRef(this);
-	PatrolView &v = views[ref >> 8];
 	const uint32 now = CTimer::GetTimeInMilliseconds();
 	const CVector target = FindPlayerCoors();
 	const CVector delta = target - GetPosition();
-	const bool own = v.ref == ref && v.moving && m_nPedState == PED_SEEK_POS &&
-		(m_vecSeekPos - v.goal).MagnitudeSqr() < 0.01f;
+	ElevatedView *existing = FindElevatedView(this);
+	const bool exactOwn = existing && existing->moving && m_nPedState == PED_SEEK_POS && !bDuckAndCover &&
+		(m_vecSeekPos - existing->goal).MagnitudeSqr() < 0.01f;
+	const bool staleOwn = existing && existing->moving && m_nPedState == PED_SEEK_POS && !bDuckAndCover &&
+		m_vecSeekPos.x == 0.f && m_vecSeekPos.y == 0.f;
+	const bool own = exactOwn || staleOwn;
 	if (delta.z < 3.f || delta.MagnitudeSqr2D() > sq(32.f) || !m_bIsInPursuit ||
-	    !OrdinaryPatrol(this) || !CanJoinFootPatrol(this) ||
+	    !OrdinaryPatrol(this) || !CanJoinFootPatrol(this) || GetWeapon()->IsTypeMelee() ||
 	    CGame::IsInInterior() || FindPlayerVehicle() || FindPlayerPed()->bIsInWater ||
 	    FindPlayerPed()->m_pWanted->IsIgnored() || !IsPedInControl() || !bIsStanding ||
 	    bDuckAndCover || bIsDucking || m_pCurrentPhysSurface || m_nPedState == PED_FOLLOW_PATH ||
 	    m_nPedState == PED_ATTACK || m_nPedState == PED_FIGHT) {
-		if (own && IsPedInControl() && !bDuckAndCover)
-			ClearSeek();
-		if (v.moving || v.nextCheck)
-			v = PatrolView{};
+		if (IsPedInControl() && !bDuckAndCover) {
+			if (own) {
+				ClearSeek();
+			} else if (existing && existing->moving &&
+			           m_nPedState == PED_FOLLOW_PATH && m_nLastPedState == PED_SEEK_POS) {
+				m_pathNodeTimer = 0;
+				ClearSeek();
+			}
+		}
+		if (existing)
+			*existing = ElevatedView{};
 		return false;
 	}
-	if (v.ref != ref || (target - v.player).MagnitudeSqr() > sq(4.f)) {
+	ElevatedView *slot = AcquireElevatedView(this, now);
+	if (!slot)
+		return false;
+	ElevatedView &v = *slot;
+	if ((target - v.player).MagnitudeSqr() > sq(4.f)) {
 		if (own)
 			ClearSeek();
-		v = PatrolView{};
+		const int32 ref = v.ref;
+		v = ElevatedView{};
 		v.ref = ref;
 		v.player = target;
 	}
 	if (v.moving) {
-		if (own && (GetPosition() - v.goal).MagnitudeSqr2D() > sq(1.f)) {
+		if (exactOwn && (GetPosition() - v.goal).MagnitudeSqr2D() > sq(1.f)) {
 			if (now < v.expires)
 				return true;
-			// A location that looked reachable may now be blocked by traffic.
 			v.avoidUntil = now + 4000;
 		}
 		if (own)
@@ -321,13 +339,12 @@ bool CCopPed::SeekElevatedPlayer()
 		v.blocked = !PatrolVisible(GetPosition(), target);
 		v.nextCheck = now + 300;
 		if (v.blocked) {
-			// At most one local graph query per frame across the entire roster.
-			if (lastViewFrame == CTimer::GetFrameCounter())
+			if (lastElevatedSearchFrame == CTimer::GetFrameCounter()) {
 				v.nextCheck = now;
-			else {
-				lastViewFrame = CTimer::GetFrameCounter();
+			} else {
+				lastElevatedSearchFrame = CTimer::GetFrameCounter();
 				v.nextCheck = now + 1000 + (m_randomSeed & 511);
-				if (PatrolFindView(this, target, v, now)) {
+				if (FindElevatedViewPoint(this, target, v, now)) {
 					SetSeek(v.goal, 0.8f);
 					if (m_nPedState == PED_SEEK_POS && (m_vecSeekPos - v.goal).MagnitudeSqr() < 0.01f) {
 						v.moving = true;
@@ -338,6 +355,8 @@ bool CCopPed::SeekElevatedPlayer()
 			}
 		}
 	}
+	// Only hold ground inside the steep vertical dead zone (< 6 m horizontal, >= 4 m vertical);
+	// outside 6 m, let vanilla pathing climb stairs or ramps normally.
 	if (!v.blocked || delta.z < 4.f || delta.MagnitudeSqr2D() > sq(6.f))
 		return false;
 	if (m_nPedState == PED_SEEK_ENTITY || m_nPedState == PED_SEEK_POS || m_nPedState == PED_WANDER_PATH)
@@ -347,42 +366,6 @@ bool CCopPed::SeekElevatedPlayer()
 	TurnBody();
 	bIsPointingGunAt = true;
 	return true;
-}
-
-// A spare officer can follow without consuming a wanted slot or acquiring an attack objective.
-static void
-FollowFootPatrol(CCopPed *cop)
-{
-	if (cop->m_objective != OBJECTIVE_NONE || cop->m_fDistanceToTarget > 45.f ||
-	    !CanJoinFootPatrol(cop) || CTimer::GetTimeInMilliseconds() < cop->field_61C)
-		return;
-	if (cop->m_nPedState != PED_IDLE && cop->m_nPedState != PED_WANDER_PATH &&
-	    !(cop->m_nPedState == PED_SEEK_ENTITY && cop->m_pSeekTarget == FindPlayerPed()))
-		return;
-	if (!OrdinaryPatrol(cop) || CGame::IsInInterior())
-		return;
-	if (!IsPatrolReserve(cop)) {
-		if (cop->m_nPedState == PED_SEEK_ENTITY) {
-			cop->bIsRunning = false;
-			cop->ClearSeek();
-		}
-		if (cop->m_nPedState == PED_IDLE)
-			cop->SetWanderPath(cop->m_randomSeed & 7);
-		return;
-	}
-	const CVector delta = FindPlayerCoors() - cop->GetPosition();
-	const float radius = 10.f + (cop->m_randomSeed & 3);
-	if (delta.MagnitudeSqr2D() > sq(radius + 1.f) && (delta.z < 3.f || PatrolVisible(cop->GetPosition(), FindPlayerCoors()))) {
-		cop->bIsRunning = true;   // Seek() otherwise turns RUN back into WALK for an objective-less cop
-		cop->SetSeek(FindPlayerPed(), radius);
-		cop->SetMoveState(PEDMOVE_RUN);
-	} else {
-		cop->bIsRunning = false;
-		if (cop->m_nPedState != PED_IDLE)
-			cop->SetIdle();
-		cop->m_fRotationDest = CGeneral::GetRadianAngleBetweenPoints(
-			FindPlayerCoors().x, FindPlayerCoors().y, cop->GetPosition().x, cop->GetPosition().y);
-	}
 }
 #endif
 
@@ -467,6 +450,9 @@ CCopPed::CCopPed(eCopType copType, int32 modifier) : CPed(PEDTYPE_COP)
 void
 CCopPed::ReleasePursuitSlot()
 {
+#ifdef TACTICAL_NPC_COMBAT
+	ForgetElevatedView(this);
+#endif
 	if (m_bIsInPursuit && FindPlayerPed() && FindPlayerPed()->m_pWanted)
 		FindPlayerPed()->m_pWanted->RemovePursuer(this);
 }
@@ -570,6 +556,9 @@ CCopPed::ClearPursuit(void)
 	CWanted *wanted = player->m_pWanted;
 	if (!wanted || !m_bIsInPursuit)
 		return;
+#ifdef TACTICAL_NPC_COMBAT
+	ForgetElevatedView(this);
+#endif
 	wanted->RemovePursuer(this);
 	m_objective = OBJECTIVE_NONE;
 	m_prevObjective = OBJECTIVE_NONE;
@@ -584,9 +573,9 @@ CCopPed::ClearPursuit(void)
 	ClearObjective();
 	if (IsPedInControl()) {
 #ifdef TACTICAL_NPC_COMBAT
-		if (wanted->GetWantedLevel() && !wanted->m_bIgnoredByEveryone && !wanted->m_bIgnoredByCops &&
-		    (GetPosition() - FindPlayerCoors()).MagnitudeSqr() <= sq(45.f) && CanJoinFootPatrol(this)) {
+		if (wanted->GetWantedLevel() && !wanted->IsIgnored() && CanJoinFootPatrol(this)) {
 			SetIdle();
+			SetWanderPath(CGeneral::GetRandomNumberInRange(0, 8));
 			return;
 		}
 #endif
@@ -692,15 +681,6 @@ CCopPed::CopAI(void)
 	CWanted *wanted = FindPlayerPed()->m_pWanted;
 	int wantedLevel = wanted->GetWantedLevel();
 	CPhysical *playerOrHisVeh = FindPlayerVehicle() ? (CPhysical*)FindPlayerVehicle() : (CPhysical*)FindPlayerPed();
-#ifdef TACTICAL_NPC_COMBAT
-	if (!m_bIsInPursuit && CharCreatedBy == RANDOM_CHAR && m_objective == OBJECTIVE_NONE &&
-	    m_nPedState == PED_SEEK_ENTITY && m_pSeekTarget == FindPlayerPed() &&
-	    (!wantedLevel || wanted->m_bIgnoredByEveryone || wanted->m_bIgnoredByCops ||
-	     m_fDistanceToTarget > 45.f || !CanJoinFootPatrol(this))) {
-		bIsRunning = false;
-		ClearSeek();
-	}
-#endif
 
 	if (wanted->m_bIgnoredByEveryone || wanted->m_bIgnoredByCops) {
 		if (m_nPedState != PED_ARREST_PLAYER)
@@ -785,12 +765,8 @@ CCopPed::CopAI(void)
 				SetPursuit();
 			}
 
-			if (!m_bIsInPursuit) {
-#ifdef TACTICAL_NPC_COMBAT
-				FollowFootPatrol(this);
-#endif
+			if (!m_bIsInPursuit)
 				return;
-			}
 #ifdef TACTICAL_NPC_COMBAT
 			if (m_objective == OBJECTIVE_NONE && CanJoinFootPatrol(this)) {
 				SetObjective(OBJECTIVE_KILL_CHAR_ON_FOOT, FindPlayerPed());
@@ -1123,8 +1099,8 @@ CCopPed::ProcessControl(void)
 				RestorePreviousObjective();
 			} else {
 #ifdef TACTICAL_NPC_COMBAT
-				// Tactical steps and elevated-view moves end away from the player.
-				const bool tacticalSeek = CNpcCombatAI::IsStepping(this) || IsSeekingElevatedView();
+				// Elevated-view repositions end away from the player; never treat arrival as reaching him.
+				const bool tacticalSeek = IsSeekingElevatedView();
 #else
 				const bool tacticalSeek = false;
 #endif
@@ -1141,6 +1117,8 @@ CCopPed::ProcessControl(void)
 					} else if (playerVeh && m_fDistanceToTarget < playerVeh->GetColModel()->boundingSphere.radius + 1.0f &&
 					           playerVeh->CanPedEnterCar() && playerVeh->m_nNumGettingIn == 0) {
 						SetCarJack(playerVeh);
+					} else {
+						SetIdle();
 					}
 				}
 			}
@@ -1200,53 +1178,60 @@ CCopPed::ProcessControl(void)
 	}
 
 	if (field_624 >= 2 && m_objective == OBJECTIVE_KILL_CHAR_ON_FOOT) {
-		CVector centre = GetPosition() + CVector(0.f, 0.f, 0.65f);
-		if (CWorld::TestSphereAgainstWorld(centre, 0.35f, this, true, false, false, false, false, false)) {
+#ifdef TACTICAL_NPC_COMBAT
+		if (bDuckAndCover) {
+			// Cover walks have their own timeout in DuckAndCover; never drop pursuit or clear seek here.
 			field_624 = 0;
-#ifdef TACTICAL_NPC_COMBAT
-			CWeaponInfo *wep = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
-			if (!GetWeapon()->IsTypeMelee() && m_fDistanceToTarget < wep->m_fRange &&
-			    (PatrolVisible(GetPosition(), FindPlayerCoors()) ||
-			     CNpcCombatAI::HasRecentTargetSight(this) ||
-			     CNpcCombatAI::IsStepping(this) || bDuckAndCover)) {
-				// Still has a shot, recent sight, active detour, or cover: hold ground instead of wandering.
-				SetIdle();
-				SetMoveState(PEDMOVE_STILL);
-				SetLookFlag(player, false);
-				TurnBody();
-				bIsPointingGunAt = true;
-			} else
+		} else
 #endif
-			{
-				m_bStopAndShootDisabledZone = true;
-				ClearPursuit();
-				SetObjective(OBJECTIVE_NONE);
+		{
+			CVector centre = GetPosition() + CVector(0.f, 0.f, 0.65f);
+			if (CWorld::TestSphereAgainstWorld(centre, 0.35f, this, true, false, false, false, false, false)) {
+				field_624 = 0;
 #ifdef TACTICAL_NPC_COMBAT
-				if (player->m_pWanted->GetWantedLevel() && !player->m_pWanted->m_bIgnoredByEveryone &&
-				    !player->m_pWanted->m_bIgnoredByCops && CanJoinFootPatrol(this)) {
-					m_bStopAndShootDisabledZone = false;
+				CWeaponInfo *wep = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
+				if (!GetWeapon()->IsTypeMelee() && m_fDistanceToTarget < wep->m_fRange &&
+				    (PatrolVisible(GetPosition(), FindPlayerCoors()) ||
+				     CNpcCombatAI::HasFireLine(this))) {
+					// Still has a clear/rim shot or active suppression: hold ground instead of turning away.
 					SetIdle();
-					SetWanderPath(CGeneral::GetRandomNumberInRange(0,8));
-					field_61C = CTimer::GetTimeInMilliseconds() + 5000;
+					SetMoveState(PEDMOVE_STILL);
+					SetLookFlag(player, false);
+					TurnBody();
+					bIsPointingGunAt = true;
 				} else
 #endif
 				{
-					SetWanderPath(CGeneral::GetRandomNumberInRange(0,8));
-					field_61C = CTimer::GetTimeInMilliseconds() + 30000;
-				}
-			}
-		} else {
-			field_624 = 0;
-			if (GetWeapon()->IsTypeMelee()) {
-				// TODO(Miami): enum
-				for (int i = 3; i < 7; i++) {
-					if (HasWeaponSlot(i)) {
-						SetCurrentWeapon(i);
-						break;
+					m_bStopAndShootDisabledZone = true;
+					ClearPursuit();
+					SetObjective(OBJECTIVE_NONE);
+#ifdef TACTICAL_NPC_COMBAT
+					if (player->m_pWanted->GetWantedLevel() && !player->m_pWanted->m_bIgnoredByEveryone &&
+					    !player->m_pWanted->m_bIgnoredByCops && CanJoinFootPatrol(this)) {
+						m_bStopAndShootDisabledZone = false;
+						SetIdle();
+						SetWanderPath(CGeneral::GetRandomNumberInRange(0,8));
+						field_61C = CTimer::GetTimeInMilliseconds() + 5000;
+					} else
+#endif
+					{
+						SetWanderPath(CGeneral::GetRandomNumberInRange(0,8));
+						field_61C = CTimer::GetTimeInMilliseconds() + 30000;
 					}
 				}
-				SetMoveState(PEDMOVE_STILL);
-				bStopAndShoot = true;
+			} else {
+				field_624 = 0;
+				if (GetWeapon()->IsTypeMelee()) {
+					// TODO(Miami): enum
+					for (int i = 3; i < 7; i++) {
+						if (HasWeaponSlot(i)) {
+							SetCurrentWeapon(i);
+							break;
+						}
+					}
+					SetMoveState(PEDMOVE_STILL);
+					bStopAndShoot = true;
+				}
 			}
 		}
 	} else if (CTimer::GetTimeStep() / 100.f <= m_fDistanceTravelled)

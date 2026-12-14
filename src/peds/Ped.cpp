@@ -3508,7 +3508,7 @@ CPed::GetLocalDirection(const CVector2D &posOffset)
 bool
 CPed::SetDirectionToWalkAroundVehicle(CVehicle* veh)
 {
-	return SetFollowPath(m_vecSeekPos, 0.0f, m_nMoveState, veh, m_pedInObjective, m_nMoveState == PEDMOVE_WALK ? 2000 : 250);
+	return SetFollowPath(m_vecSeekPos, 0.0f, m_nMoveState, veh, m_pedInObjective, m_nMoveState == PEDMOVE_WALK ? 2000 : 1000);
 }
 
 void

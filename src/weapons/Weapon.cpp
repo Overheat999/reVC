@@ -1080,11 +1080,12 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				target.z += CGeneral::GetRandomNumberInRange(-0.2f, 0.2f) * newInaccuracy;
 				FindPlayerPed()->m_fAttackButtonCounter += info->m_nDamage * 0.04f;
 			}
-			else if (inaccuracy > 0.f
 #ifdef TACTICAL_NPC_COMBAT
-			    && !CNpcCombatAI::ApplySpread(shooterPed, *fireSource, target, inaccuracy)
+			else if (CNpcCombatAI::ApplySpread(shooterPed, *fireSource, target, inaccuracy))
+			{
+			}
 #endif
-			)
+			else if (inaccuracy > 0.f)
 			{
 				if (threatAttack == FindPlayerPed())
 				{
@@ -1927,7 +1928,13 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 								shooterPed->bObstacleShowedUpDuringKillObjective = false;
 								shooterPed->m_shotTime = 0;
 							}
-							else
+							else if (
+#ifdef TACTICAL_NPC_COMBAT
+								!CNpcCombatAI::IgnoreCoverObstacleHit(shooterPed, victim, *source, point->point)
+#else
+								true
+#endif
+							)
 							{
 								shooterPed->bObstacleShowedUpDuringKillObjective = true;
 								shooterPed->m_shootTimer = 0;
@@ -2141,7 +2148,8 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 
 						if (shooterPed->CharCreatedBy != MISSION_CHAR && !shooterPed->bStopAndShoot &&
 						    !shooterPed->m_attachedTo && shooterPed->bDuckAndCover && shooterPed->bKindaStayInSamePlace &&
-						    victim != shooterPed->m_pPointGunAt)
+						    victim != shooterPed->m_pPointGunAt &&
+						    (point->point - *source).MagnitudeSqr() < SQR(4.0f))
 							shooterPed->LeaveTemporaryCover(15000);
 					}
 
@@ -2385,11 +2393,14 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 					CVector pos;
 					if (shooterPed->m_pPointGunAt->IsPed()) {
 						((CPed*)shooterPed->m_pPointGunAt)->m_pedIK.GetComponentPosition(pos, PED_MID);
+#ifdef TACTICAL_NPC_COMBAT
+						CNpcCombatAI::AdjustShotgunTarget(shooterPed, pos);
+#endif
 					} else {
 						pos = ((CPed*)shooterPed->m_pPointGunAt)->GetPosition();
 					}
 
-					float distToTarget = (pos - (*fireSource)).Magnitude2D();
+					float distToTarget = Max((pos - (*fireSource)).Magnitude2D(), 0.01f);
 					target.z += info->m_fRange / distToTarget * (pos.z - target.z);
 				}
 			}
@@ -2438,7 +2449,13 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 										shooterPed->bObstacleShowedUpDuringKillObjective = false;
 										shooterPed->m_shotTime = 0;
 									}
-									else
+									else if (
+#ifdef TACTICAL_NPC_COMBAT
+										!CNpcCombatAI::IgnoreCoverObstacleHit(shooterPed, victim, *fireSource, point.point)
+#else
+										true
+#endif
+									)
 									{
 										shooterPed->bObstacleShowedUpDuringKillObjective = true;
 										shooterPed->m_shootTimer = 0;
