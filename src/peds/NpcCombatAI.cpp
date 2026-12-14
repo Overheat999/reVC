@@ -55,11 +55,11 @@ const Timing *Window(eWeaponType type)
 enum Sight { CLEAR_LINE, SOLID, ALLY };
 struct State {
 	bool used, ownsCrouch, cached, cachedDucking, focused, canStep, stepping, wasRunning, forcedRunning,
-		reloading, coverPeeked;
+		reloading, coverPeeked, seen, detouring;
 	int32 owner, target, vehicle;
 	int32 coverVehicle = -1;
 	eWeaponType weapon;
-	uint32 touched, checked, firstShot, lastShot, nextDuck, nextStep, stepEnd, pauseEnd, coverPeekUntil;
+	uint32 touched, checked, firstShot, lastShot, lastSeen, suppressUntil, nextDuck, nextStep, stepEnd, pauseEnd, coverPeekUntil;
 	Sight sight;
 	float preferredSide;
 	CVector destination = CVector(0.f, 0.f, 0.f);
@@ -122,7 +122,11 @@ void EndStep(CPed *p, State &s)
 {
 	if (!s.stepping)
 		return;
+	const bool wasDetour = s.detouring;
 	s.stepping = false;
+	s.detouring = false;
+	if (wasDetour)
+		s.nextStep = Now();
 	const bool ours = OurSeek(p, s) || StaleSeek(p);
 	if (p->bIsRunning == s.forcedRunning)
 		p->bIsRunning = s.wasRunning;
@@ -185,15 +189,9 @@ bool Friendly(CPed *p, CPed *other)
 		(p->IsGangMember() && p->m_threatEntity != other && other->m_threatEntity != p);
 }
 
-Sight Trace(CPed *p, CVector start, float &side, CEntity *cover = nil)
+Sight RayTrace(CPed *p, CPed *target, CVehicle *vehicle, const CVector &start, const CVector &end,
+	CEntity *cover, float &side, float &hitDistSq)
 {
-	CPed *target = p->m_pedInObjective;
-	CVehicle *vehicle = target->bInVehicle ? target->m_pMyVehicle : nil;
-	CVector end;
-	if (vehicle)
-		end = vehicle->GetPosition();
-	else
-		target->m_pedIK.GetComponentPosition(end, PED_MID);
 	CColPoint point;
 	CEntity *hit = nil;
 	CEntity *previous = CWorld::pIgnoreEntity;
@@ -215,12 +213,31 @@ Sight Trace(CPed *p, CVector start, float &side, CEntity *cover = nil)
 	CWorld::pIgnoreEntity = previous;
 	if (!blocked || !hit || hit == target || hit == vehicle)
 		return CLEAR_LINE;
-	if (!hit->IsPed())
+	if (!hit->IsPed()) {
+		hitDistSq = (point.point - start).MagnitudeSqr();
 		return SOLID;
+	}
 	if (!Friendly(p, (CPed*)hit))
 		return CLEAR_LINE;
 	side = CrossProduct(end - start, hit->GetPosition() - start).z > 0.f ? -1.f : 1.f;
 	return ALLY;
+}
+
+Sight Trace(CPed *p, CVector start, float &side, CEntity *cover = nil)
+{
+	CPed *target = p->m_pedInObjective;
+	CVehicle *vehicle = target->bInVehicle ? target->m_pMyVehicle : nil;
+	CVector end;
+	if (vehicle)
+		end = vehicle->GetPosition();
+	else
+		target->m_pedIK.GetComponentPosition(end, PED_MID);
+	float hitDistSq = 0.f;
+	Sight s = RayTrace(p, target, vehicle, start, end, cover, side, hitDistSq);
+	// If distant low cover hides PED_MID, probe cover-rim height (+0.55 m) so cops hold suppressive pressure.
+	if (s == SOLID && !vehicle && hitDistSq > sq(1.2f))
+		s = RayTrace(p, target, vehicle, start, end + CVector(0.f, 0.f, 0.55f), cover, side, hitDistSq);
+	return s;
 }
 
 Sight Evaluate(CPed *p, State &s)
@@ -235,16 +252,49 @@ Sight Evaluate(CPed *p, State &s)
 			cover = CPools::GetVehicle(s.coverVehicle);
 		s.sight = Trace(p, p->GetPosition() + p->GetForward() * 0.35f +
 			p->GetUp() * (ducking ? 0.15f : 0.45f), s.preferredSide, cover);
+		if (s.sight == CLEAR_LINE) {
+			s.seen = true;
+			s.lastSeen = s.checked;
+		}
 	}
 	return s.sight;
 }
 
-bool Ground(CVector &point, float z)
+bool CanSuppress(const State &s, CWeaponInfo *info, float distance, Sight sight)
+{
+	return sight == SOLID && s.seen && Now() - s.lastSeen <= 4500u &&
+		distance >= 3.5f && distance <= info->m_fRange;
+}
+
+bool Ground(CVector &point, float z, float maxDz = 0.55f)
 {
 	float water;
-	if (!CPedPlacement::FindZCoorForPed(&point) || Abs(point.z - z) > 0.55f)
+	if (!CPedPlacement::FindZCoorForPed(&point) || Abs(point.z - z) > maxDz)
 		return false;
 	return !CWaterLevel::GetWaterLevel(point, &water, false) || point.z - FEET_OFFSET >= water + 0.05f;
+}
+
+bool FindNodeDetour(CPed *p, CVector &dest)
+{
+	const bool prevNodeSeek = p->bUsePedNodeSeek;
+	CPathNode *prevNode = p->m_pNextPathNode;
+	const CVector prevSeek = p->m_vecSeekPos;
+	p->bUsePedNodeSeek = true;
+	p->m_pNextPathNode = nil;
+	p->m_vecSeekPos = p->m_pedInObjective->GetPosition();
+	CVector nodePos;
+	const bool found = p->FindBestCoordsFromNodes(CVector(0.f, 0.f, 0.f), &nodePos);
+	p->bUsePedNodeSeek = prevNodeSeek;
+	p->m_pNextPathNode = prevNode;
+	p->m_vecSeekPos = prevSeek;
+	if (!found)
+		return false;
+	const CVector origin = p->GetPosition();
+	const float distSq2D = (nodePos - origin).MagnitudeSqr2D();
+	if (distSq2D < sq(1.2f) || distSq2D > sq(45.f) || !Ground(nodePos, origin.z, 4.5f))
+		return false;
+	dest = nodePos;
+	return true;
 }
 
 bool CrowdsAlly(CPed *p, const CVector &dest)
@@ -277,16 +327,20 @@ bool Step(CPed *p, State &s, float distance, Sight reason)
 {
 	const float range = CWeaponInfo::GetWeaponInfo(s.weapon)->m_fRange;
 	const float minD = reason == CLEAR_LINE ? 7.0f : 5.5f;
-	const float maxD = reason == CLEAR_LINE ? Min(22.f, range * 0.75f) : Min(26.f, range * 0.8f);
+	const float maxD = reason == CLEAR_LINE ? Min(22.f, range * 0.75f) : range;
 	if (Fixed(p) || (p->m_nPedType == PEDTYPE_COP && ((CCopPed*)p)->IsSeekingElevatedView()) ||
 	    !p->IsPedInControl() || !p->bIsStanding || p->bDuckAndCover || p->bIsDucking ||
 	    p->bCrouchWhenShooting || p->m_nPedState == PED_ATTACK || p->m_nPedState == PED_FIGHT ||
 	    p->m_nPedState == PED_FOLLOW_PATH || p->m_pCurrentPhysSurface || s.vehicle >= 0 ||
 	    distance < minD || distance > maxD || Now() < s.nextStep)
 		return false;
-	s.nextStep = Now() + (reason == CLEAR_LINE ? (7500u + (p->m_randomSeed & 3071u)) : 3000u);
-	if (reason == CLEAR_LINE && CGeneral::GetRandomNumberInRange(0, 100) >= profiles[Tier(p)].step)
-		return false;
+	if (reason == CLEAR_LINE) {
+		s.nextStep = Now() + 7500u + (p->m_randomSeed & 3071u);
+		if (CGeneral::GetRandomNumberInRange(0, 100) >= profiles[Tier(p)].step)
+			return false;
+	} else {
+		s.nextStep = Now() + 1800u;
+	}
 	CVector origin = p->GetPosition();
 	CVector fwd = p->m_pedInObjective->GetPosition() - origin;
 	fwd.z = 0.f;
@@ -297,6 +351,9 @@ bool Step(CPed *p, State &s, float distance, Sight reason)
 	float length = reason == SOLID ? CGeneral::GetRandomNumberInRange(1.8f, 2.5f) :
 		CGeneral::GetRandomNumberInRange(1.4f, 2.0f);
 	const CVector up(0.f, 0.f, 0.45f);
+	CVector chosenDest;
+	bool hasStep = false;
+	bool isDetour = false;
 	for (int i = 0; i < 2; ++i, sign = -sign) {
 		CVector dest = origin + CVector(-fwd.y, fwd.x, 0.f) * (sign * length);
 		dest += fwd * (distance < 8.f ? -0.35f : distance > 16.f ? 0.5f : 0.f);
@@ -309,20 +366,28 @@ bool Step(CPed *p, State &s, float distance, Sight reason)
 		    !CWorld::GetIsLineOfSightClear(origin - up, dest - up, true, true, false, true, true, false) ||
 		    Trace(p, dest + up, unused) != CLEAR_LINE)
 			continue;
-		p->SetSeek(dest, 0.75f);
-		s.destination = dest;
-		if (!OurSeek(p, s))
-			return false;
-		s.wasRunning = p->bIsRunning;
-		// Only sprint when clearing a solid obstacle or closing from long range; walk for minor adjustments.
-		s.forcedRunning = (reason == SOLID) || (reason == ALLY && distance > 18.f);
-		p->bIsRunning = s.forcedRunning;
-		s.stepping = true;
-		s.stepEnd = Now() + 1400;
-		s.cached = false;
-		return true;
+		chosenDest = dest;
+		hasStep = true;
+		break;
 	}
-	return false;
+	if (!hasStep && reason == SOLID && FindNodeDetour(p, chosenDest)) {
+		hasStep = true;
+		isDetour = true;
+	}
+	if (!hasStep)
+		return false;
+	p->SetSeek(chosenDest, 0.75f);
+	s.destination = chosenDest;
+	if (!OurSeek(p, s))
+		return false;
+	s.wasRunning = p->bIsRunning;
+	s.forcedRunning = isDetour ? (distance > 14.f) : (distance > 18.f);
+	p->bIsRunning = s.forcedRunning;
+	s.stepping = true;
+	s.detouring = isDetour;
+	s.stepEnd = Now() + (isDetour ? 2200u : 1400u);
+	s.cached = false;
+	return true;
 }
 } // namespace
 
@@ -420,6 +485,14 @@ bool CNpcCombatAI::IsStepping(CPed *p)
 	return s && s->stepping && (OurSeek(p, *s) || StaleSeek(p));
 }
 
+bool CNpcCombatAI::HasRecentTargetSight(CPed *p)
+{
+	if (!Eligible(p))
+		return false;
+	State *s = Find(p);
+	return s && Matches(p, *s) && s->seen && Now() - s->lastSeen <= 5000u;
+}
+
 bool CNpcCombatAI::CanFire(CPed *p)
 {
 	if (!Eligible(p))
@@ -437,7 +510,12 @@ bool CNpcCombatAI::CanFire(CPed *p)
 	}
 	if (Now() - s->checked >= 100)   // firing uses a fresher result than movement decisions
 		s->cached = false;
-	return Evaluate(p, *s) == CLEAR_LINE;
+	const Sight sight = Evaluate(p, *s);
+	if (sight == CLEAR_LINE)
+		return true;
+	if (sight == ALLY)
+		return false;
+	return s->seen && (Now() < s->suppressUntil || Now() - s->lastSeen <= 1200u);
 }
 
 bool CNpcCombatAI::PrepareAttack(CPed *p, CWeaponInfo *info, float distance, bool restricted)
@@ -447,24 +525,37 @@ bool CNpcCombatAI::PrepareAttack(CPed *p, CWeaponInfo *info, float distance, boo
 	State *s = Acquire(p);
 	if (!s)
 		return true;
-	if (s->stepping && !restricted && !Fixed(p) && distance >= 5.5f && Now() < s->stepEnd)
-		return false;
+	if (s->stepping && !restricted && !Fixed(p) && distance >= 5.5f && Now() < s->stepEnd) {
+		if (!(s->detouring && Evaluate(p, *s) == CLEAR_LINE))
+			return false;
+	}
 	EndStep(p, *s);
 	Sight sight = Evaluate(p, *s);
 	s->canStep = false;
 	if (sight != CLEAR_LINE) {
 		Stand(p, *s);
+		const bool suppress = CanSuppress(*s, info, distance, sight) && !(p->bDuckAndCover && p->bIsDucking);
 		if (p->bDuckAndCover && p->bKindaStayInSamePlace && !p->bIsDucking && sight == SOLID) {
-			// Standing up still does not clear the line: this cover is useless, leave it.
-			p->LeaveTemporaryCover(6500);
-			s->coverPeeked = false;
-			s->coverPeekUntil = 0;
-			s->coverVehicle = -1;
-			if (!Step(p, *s, distance, sight))
-				p->bObstacleShowedUpDuringKillObjective = true;
-			p->m_attackTimer = Now() + 600;
-			s->pauseEnd = p->m_attackTimer;
-			return false;
+			if (suppress) {
+				s->suppressUntil = Now() + 1000u;
+				return true;
+			}
+			// Keep cover for 5 s after losing sight instead of abandoning it the instant the player ducks.
+			if (!s->seen || Now() - s->lastSeen > 5000u) {
+				p->LeaveTemporaryCover(6500);
+				s->coverPeeked = false;
+				s->coverPeekUntil = 0;
+				s->coverVehicle = -1;
+				if (!Step(p, *s, distance, sight))
+					p->bObstacleShowedUpDuringKillObjective = true;
+				p->m_attackTimer = Now() + 600;
+				s->pauseEnd = p->m_attackTimer;
+				return false;
+			}
+		}
+		if (suppress) {
+			s->suppressUntil = Now() + 1000u;
+			return true;
 		}
 		const bool immobile = restricted || Fixed(p) || p->bDuckAndCover;
 		uint32 nextTry = Now() + (immobile ? 250 : CGeneral::GetRandomNumberInRange(300, sight == ALLY ? 450 : 600));
@@ -507,13 +598,21 @@ bool CNpcCombatAI::ScheduleBurst(CPed *p, bool close)
 	if (!s || !Matches(p, *s) || p->m_nPedState != PED_ATTACK || !Eligible(p))
 		return false;
 	const Timing &t = *Window(s->weapon);
-	const int duration = CGeneral::GetRandomNumberInRange(t.minFire, t.maxFire);
-	const int pause = close ? CGeneral::GetRandomNumberInRange(t.minClose, t.maxClose) :
-		CGeneral::GetRandomNumberInRange(t.minPause, t.maxPause);
-	p->SetShootTimer(Clamp(int(duration / profiles[Tier(p)].discipline), t.minFire, t.maxFire));
+	const bool suppress = s->sight == SOLID;
+	const int duration = suppress
+		? CGeneral::GetRandomNumberInRange(t.minFire, Min(t.maxFire, t.minFire + 250))
+		: CGeneral::GetRandomNumberInRange(t.minFire, t.maxFire);
+	const int pause = suppress
+		? CGeneral::GetRandomNumberInRange(t.minPause + 400, t.maxPause + 550)
+		: (close ? CGeneral::GetRandomNumberInRange(t.minClose, t.maxClose) :
+			CGeneral::GetRandomNumberInRange(t.minPause, t.maxPause));
+	const int shootMs = Clamp(int(duration / profiles[Tier(p)].discipline), t.minFire, t.maxFire);
+	p->SetShootTimer(shootMs);
 	p->SetAttackTimer(pause);
 	s->pauseEnd = p->m_attackTimer;
-	s->canStep = true;
+	s->canStep = !suppress;
+	if (suppress)
+		s->suppressUntil = Now() + shootMs + 150u;
 	if (p->bDuckAndCover && p->bKindaStayInSamePlace && !p->bIsDucking) {
 		s->coverPeeked = true;
 		s->coverPeekUntil = 0;

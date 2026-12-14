@@ -371,6 +371,14 @@ CPed::CPed(uint32 pedType) : m_pedIK(this)
 	m_lastComment = UINT32_MAX;
 }
 
+static void
+ReleaseLawEnforcerDriverSlot(CPed *ped)
+{
+	if (ped->m_nPedType == PEDTYPE_COP && ped->bInVehicle && ped->m_pMyVehicle &&
+	    ped->m_pMyVehicle->pDriver == ped && ped->m_pMyVehicle->IsLawEnforcementVehicle())
+		ped->m_pMyVehicle->ChangeLawEnforcerState(false);
+}
+
 CPed::~CPed(void)
 {
 #ifdef TACTICAL_NPC_COMBAT
@@ -385,9 +393,10 @@ CPed::~CPed(void)
 	CRadar::ClearBlipForEntity(BLIP_CHAR, CPools::GetPedPool()->GetIndex(this));
 	if (InVehicle()){
 		uint8 door_flag = GetCarDoorFlag(m_vehDoor);
-		if (m_pMyVehicle->pDriver == this)
+		if (m_pMyVehicle->pDriver == this) {
+			ReleaseLawEnforcerDriverSlot(this);
 			m_pMyVehicle->pDriver = nil;
-		else {
+		} else {
 			// FIX: Passenger counter now being decreased after removing ourself from vehicle.
 			m_pMyVehicle->RemovePassenger(this);
 		}
@@ -7280,6 +7289,7 @@ CPed::SetDie(AnimationId animId, float delta, float speed)
 		QuitEnteringCar();
 	}
 
+	ReleaseLawEnforcerDriverSlot(this);
 	SetPedState(PED_DIE);
 	if (m_nPedType == PEDTYPE_COP)
 		((CCopPed*)this)->ReleasePursuitSlot();
@@ -7332,6 +7342,7 @@ CPed::SetDead(void)
 	if (m_nPedState == PED_DRIVING)
 		bIsVisible = false;
 
+	ReleaseLawEnforcerDriverSlot(this);
 	SetPedState(PED_DEAD);
 	if (m_nPedType == PEDTYPE_COP)
 		((CCopPed*)this)->ReleasePursuitSlot();
@@ -9106,6 +9117,7 @@ CPed::FlagToDestroyWhenNextProcessed(void)
 	if (!InVehicle())
 		return;
 	if (m_pMyVehicle->pDriver == this){
+		ReleaseLawEnforcerDriverSlot(this);
 		m_pMyVehicle->pDriver = nil;
 		if (IsPlayer() && m_pMyVehicle->GetStatus() != STATUS_WRECKED)
 			m_pMyVehicle->SetStatus(STATUS_ABANDONED);

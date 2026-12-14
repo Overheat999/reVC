@@ -16,6 +16,7 @@ public:
 	static void Update(CPed *ped);
 	static bool UsesCover(CPed *ped);
 	static bool IsStepping(CPed *ped);
+	static bool HasRecentTargetSight(CPed *ped);
 	static bool CanFire(CPed *ped);
 	static bool PrepareAttack(CPed *ped, CWeaponInfo *info, float distance, bool restricted);
 	static bool ScheduleBurst(CPed *ped, bool close);

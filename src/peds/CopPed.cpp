@@ -981,8 +981,21 @@ CCopPed::CopAI(void)
 void
 CCopPed::ProcessControl(void)
 {
-	if (m_nCopType == COP_HELI_SWAT)
-		ProcessHeliSwat();
+	if (m_nCopType == COP_HELI_SWAT) {
+		if (DyingOrDead() || m_fHealth <= 0.0f) {
+			// Detach dying abseilers before ProcessHeliSwat can overwrite PED_DIE/PED_DEAD back to alive states.
+			m_nCopType = COP_SWAT;
+			m_pRopeEntity = nil;
+			if (!DyingOrDead()) {
+				bUsesCollision = true;
+				SetDie();
+			} else if (m_nPedState == PED_DIE) {
+				bUsesCollision = true;
+			}
+		} else {
+			ProcessHeliSwat();
+		}
+	}
 
 #ifdef TACTICAL_NPC_COMBAT
 	UpdatePatrolGait(this);
@@ -1193,8 +1206,10 @@ CCopPed::ProcessControl(void)
 #ifdef TACTICAL_NPC_COMBAT
 			CWeaponInfo *wep = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
 			if (!GetWeapon()->IsTypeMelee() && m_fDistanceToTarget < wep->m_fRange &&
-			    PatrolVisible(GetPosition(), FindPlayerCoors())) {
-				// Still has a clean shot: hold ground and engage instead of turning around to wander.
+			    (PatrolVisible(GetPosition(), FindPlayerCoors()) ||
+			     CNpcCombatAI::HasRecentTargetSight(this) ||
+			     CNpcCombatAI::IsStepping(this) || bDuckAndCover)) {
+				// Still has a shot, recent sight, active detour, or cover: hold ground instead of wandering.
 				SetIdle();
 				SetMoveState(PEDMOVE_STILL);
 				SetLookFlag(player, false);
