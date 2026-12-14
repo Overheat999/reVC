@@ -59,26 +59,6 @@ UpdatePatrolGait(CCopPed *cop)
 	}
 }
 
-static void
-FinishPatrolLoadout(CCopPed *cop)
-{
-	if (cop->CharCreatedBy != RANDOM_CHAR || cop->m_delayedWeapon != WEAPONTYPE_UNIDENTIFIED)
-		return;
-	const bool army = cop->m_nCopType == COP_ARMY;
-	if (!army && cop->m_nCopType != COP_STREET)
-		return;
-	const eWeaponType primary = army ? WEAPONTYPE_M16A1 : WEAPONTYPE_SHOTGUN;
-	const eWeaponType original = army ? WEAPONTYPE_MP5 : WEAPONTYPE_COLT45;
-	CWeapon &main = cop->GetWeapon(cop->GetWeaponSlot(primary));
-	CWeapon &old = cop->GetWeapon(cop->GetWeaponSlot(original));
-	if (main.m_eWeaponType != primary || old.m_eWeaponType != original)
-		return;   // not an equipped patrol, or already finished
-	old.Shutdown();
-	cop->SetCurrentWeapon(primary);
-	if (cop->bInVehicle)
-		cop->RemoveWeaponWhenEnteringVehicle();
-}
-
 static bool
 CanJoinFootPatrol(CCopPed *cop)
 {
@@ -167,6 +147,7 @@ int CCopPed::PatrolSeatsAvailable()
 			    !v->bExtendedRange && (v->bIsLawEnforcer || cop->m_objective == OBJECTIVE_LEAVE_CAR) &&
 			    (cop->m_objective == OBJECTIVE_LEAVE_CAR ||
 			     ((v->GetPosition() - player).MagnitudeSqr() < sq(150.f) &&
+			      CTimer::GetTimeInMilliseconds() >= v->AutoPilot.m_nTimeToStartMission &&
 			      CTimer::GetTimeInMilliseconds() - v->AutoPilot.m_nTimeToStartMission < 8000)))
 				++present;
 			continue;
@@ -510,19 +491,9 @@ CCopPed::EquipPatrolWeapon(void)
 		return; // Keep the constructor's MP5, including any pending load.
 
 	const eWeaponType primary = army ? WEAPONTYPE_M16A1 : WEAPONTYPE_SHOTGUN;
-	const eWeaponType original = army ? WEAPONTYPE_MP5 : WEAPONTYPE_COLT45;
-	// Replace the delayed request or retire the already loaded default, never both loadouts.
 	if (army)
 		m_wepAccuracy = 80;
 	GiveDelayedWeapon(primary, army ? 1000 : 40);
-	if (m_delayedWeapon == primary)
-		return;   // still streaming: keep the default armed, FinishPatrolLoadout retires it on delivery
-	SetCurrentWeapon(primary);
-	CWeapon &old = GetWeapon(GetWeaponSlot(original));
-	if (old.m_eWeaponType == original)
-		old.Shutdown();
-	if (bInVehicle)
-		RemoveWeaponWhenEnteringVehicle();
 }
 
 void
@@ -796,11 +767,15 @@ CCopPed::CopAI(void)
 					float threshold = Max(10.f, m_fDistanceToTarget);
 #ifdef TACTICAL_NPC_COMBAT
 					if (m_fDistanceToTarget > 10.f && CanJoinFootPatrol(this))
-						threshold += 3.f;
+						threshold += 8.f;
 #endif
 					CCopPed *farthest = nil;
 					for (CCopPed *cop : wanted->m_pCops)
-						if (cop && cop->m_fDistanceToTarget > threshold) {
+						if (cop && cop->m_fDistanceToTarget > threshold
+#ifdef TACTICAL_NPC_COMBAT
+						    && cop->m_nPedState != PED_ATTACK && !cop->bDuckAndCover
+#endif
+						) {
 							threshold = cop->m_fDistanceToTarget;
 							farthest = cop;
 						}
@@ -1011,7 +986,6 @@ CCopPed::ProcessControl(void)
 
 #ifdef TACTICAL_NPC_COMBAT
 	UpdatePatrolGait(this);
-	FinishPatrolLoadout(this);
 #endif
 	CPed::ProcessControl();
 
@@ -1216,21 +1190,35 @@ CCopPed::ProcessControl(void)
 		CVector centre = GetPosition() + CVector(0.f, 0.f, 0.65f);
 		if (CWorld::TestSphereAgainstWorld(centre, 0.35f, this, true, false, false, false, false, false)) {
 			field_624 = 0;
-			m_bStopAndShootDisabledZone = true;
-			ClearPursuit();
-			SetObjective(OBJECTIVE_NONE);
 #ifdef TACTICAL_NPC_COMBAT
-			if (player->m_pWanted->GetWantedLevel() && !player->m_pWanted->m_bIgnoredByEveryone &&
-			    !player->m_pWanted->m_bIgnoredByCops && CanJoinFootPatrol(this)) {
-				m_bStopAndShootDisabledZone = false;
+			CWeaponInfo *wep = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
+			if (!GetWeapon()->IsTypeMelee() && m_fDistanceToTarget < wep->m_fRange &&
+			    PatrolVisible(GetPosition(), FindPlayerCoors())) {
+				// Still has a clean shot: hold ground and engage instead of turning around to wander.
 				SetIdle();
-				SetWanderPath(CGeneral::GetRandomNumberInRange(0,8));
-				field_61C = CTimer::GetTimeInMilliseconds() + 1500;
+				SetMoveState(PEDMOVE_STILL);
+				SetLookFlag(player, false);
+				TurnBody();
+				bIsPointingGunAt = true;
 			} else
 #endif
 			{
-				SetWanderPath(CGeneral::GetRandomNumberInRange(0,8));
-				field_61C = CTimer::GetTimeInMilliseconds() + 30000;
+				m_bStopAndShootDisabledZone = true;
+				ClearPursuit();
+				SetObjective(OBJECTIVE_NONE);
+#ifdef TACTICAL_NPC_COMBAT
+				if (player->m_pWanted->GetWantedLevel() && !player->m_pWanted->m_bIgnoredByEveryone &&
+				    !player->m_pWanted->m_bIgnoredByCops && CanJoinFootPatrol(this)) {
+					m_bStopAndShootDisabledZone = false;
+					SetIdle();
+					SetWanderPath(CGeneral::GetRandomNumberInRange(0,8));
+					field_61C = CTimer::GetTimeInMilliseconds() + 5000;
+				} else
+#endif
+				{
+					SetWanderPath(CGeneral::GetRandomNumberInRange(0,8));
+					field_61C = CTimer::GetTimeInMilliseconds() + 30000;
+				}
 			}
 		} else {
 			field_624 = 0;

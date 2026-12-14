@@ -18,8 +18,8 @@ struct Profile {
 	float focusMs, discipline;
 };
 const Profile profiles[] = {
-	{10, 20, 1400.f, 0.85f}, {28, 42, 1050.f, 1.f},
-	{35, 45, 1000.f, 1.f}, {50, 60, 750.f, 1.15f}
+	{10, 8, 1400.f, 0.85f}, {28, 14, 1050.f, 1.f},
+	{35, 15, 1000.f, 1.f}, {50, 22, 750.f, 1.15f}
 };
 
 int Tier(CPed *p)
@@ -247,15 +247,44 @@ bool Ground(CVector &point, float z)
 	return !CWaterLevel::GetWaterLevel(point, &water, false) || point.z - FEET_OFFSET >= water + 0.05f;
 }
 
+bool CrowdsAlly(CPed *p, const CVector &dest)
+{
+	const CVector2D from(p->GetPosition()), to(dest), target(p->m_pedInObjective->GetPosition());
+	CPedPool *pool = CPools::GetPedPool();
+	for (int i = 0; i < p->m_numNearPeds; ++i) {
+		CPed *other = p->m_nearPeds[i];
+		if (!other || other == p)
+			continue;
+		const int slot = pool->GetJustIndex_NoFreeAssert(other);
+		if (slot < 0 || slot >= pool->GetSize() || pool->GetSlot(slot) != other ||
+		    other->bInVehicle || !Friendly(p, other) ||
+		    Abs(other->GetPosition().z - dest.z) > 2.f)
+			continue;
+		const CVector2D a(other->GetPosition());
+		if ((to - a).MagnitudeSqr() < sq(1.5f))
+			return true;
+		if (other->m_pedInObjective != p->m_pedInObjective && other->m_pPointGunAt != p->m_pedInObjective)
+			continue;
+		const float before = CrossProduct2D(target - a, from - a);
+		if (before != 0.f && before * CrossProduct2D(target - a, to - a) <= 0.f &&
+		    CrossProduct2D(to - from, a - from) * CrossProduct2D(to - from, target - from) <= 0.f)
+			return true;
+	}
+	return false;
+}
+
 bool Step(CPed *p, State &s, float distance, Sight reason)
 {
 	const float range = CWeaponInfo::GetWeaponInfo(s.weapon)->m_fRange;
-	if (Fixed(p) || !p->IsPedInControl() || !p->bIsStanding || p->bDuckAndCover || p->bIsDucking ||
+	const float minD = reason == CLEAR_LINE ? 7.0f : 5.5f;
+	const float maxD = reason == CLEAR_LINE ? Min(22.f, range * 0.75f) : Min(26.f, range * 0.8f);
+	if (Fixed(p) || (p->m_nPedType == PEDTYPE_COP && ((CCopPed*)p)->IsSeekingElevatedView()) ||
+	    !p->IsPedInControl() || !p->bIsStanding || p->bDuckAndCover || p->bIsDucking ||
 	    p->bCrouchWhenShooting || p->m_nPedState == PED_ATTACK || p->m_nPedState == PED_FIGHT ||
 	    p->m_nPedState == PED_FOLLOW_PATH || p->m_pCurrentPhysSurface || s.vehicle >= 0 ||
-	    distance < 5.5f || distance > Min(26.f, range * 0.8f) || Now() < s.nextStep)
+	    distance < minD || distance > maxD || Now() < s.nextStep)
 		return false;
-	s.nextStep = Now() + 2800;
+	s.nextStep = Now() + (reason == CLEAR_LINE ? (7500u + (p->m_randomSeed & 3071u)) : 3000u);
 	if (reason == CLEAR_LINE && CGeneral::GetRandomNumberInRange(0, 100) >= profiles[Tier(p)].step)
 		return false;
 	CVector origin = p->GetPosition();
@@ -265,16 +294,17 @@ bool Step(CPed *p, State &s, float distance, Sight reason)
 		return false;
 	fwd.Normalise();
 	float sign = reason == ALLY ? s.preferredSide : (CGeneral::GetRandomTrueFalse() ? 1.f : -1.f);
-	float length = reason == ALLY ? CGeneral::GetRandomNumberInRange(1.4f, 2.f) :
-		CGeneral::GetRandomNumberInRange(1.8f, reason == SOLID ? 2.8f : 2.6f);
+	float length = reason == SOLID ? CGeneral::GetRandomNumberInRange(1.8f, 2.5f) :
+		CGeneral::GetRandomNumberInRange(1.4f, 2.0f);
 	const CVector up(0.f, 0.f, 0.45f);
 	for (int i = 0; i < 2; ++i, sign = -sign) {
 		CVector dest = origin + CVector(-fwd.y, fwd.x, 0.f) * (sign * length);
-		dest += fwd * (distance < 7.f ? -0.4f : distance > 18.f ? 0.4f : 0.f);
+		dest += fwd * (distance < 8.f ? -0.35f : distance > 16.f ? 0.5f : 0.f);
 		CVector mid = (origin + dest) * 0.5f;
 		float unused;
 		if (!Ground(dest, origin.z) || !Ground(mid, origin.z) || Abs(dest.z - mid.z) > 0.55f ||
 		    !CPedPlacement::IsPositionClearForPed(dest) ||
+		    CrowdsAlly(p, dest) ||
 		    !CWorld::GetIsLineOfSightClear(origin + up, dest + up, true, true, false, true, true, false) ||
 		    !CWorld::GetIsLineOfSightClear(origin - up, dest - up, true, true, false, true, true, false) ||
 		    Trace(p, dest + up, unused) != CLEAR_LINE)
@@ -284,7 +314,8 @@ bool Step(CPed *p, State &s, float distance, Sight reason)
 		if (!OurSeek(p, s))
 			return false;
 		s.wasRunning = p->bIsRunning;
-		s.forcedRunning = Tier(p) >= 2 || reason != CLEAR_LINE;
+		// Only sprint when clearing a solid obstacle or closing from long range; walk for minor adjustments.
+		s.forcedRunning = (reason == SOLID) || (reason == ALLY && distance > 18.f);
 		p->bIsRunning = s.forcedRunning;
 		s.stepping = true;
 		s.stepEnd = Now() + 1400;
@@ -379,13 +410,14 @@ bool CNpcCombatAI::UsesCover(CPed *p)
 	    p->m_nPedState == PED_ATTACK || p->m_nPedState == PED_FIGHT)
 		return false;
 	State *s = Find(p);
-	return !s || !s->stepping;
+	// Establish fire first instead of scattering for cover on the very first frame after dismounting.
+	return s && s->focused && !s->stepping;
 }
 
 bool CNpcCombatAI::IsStepping(CPed *p)
 {
 	State *s = Find(p);
-	return s && s->stepping && OurSeek(p, *s);
+	return s && s->stepping && (OurSeek(p, *s) || StaleSeek(p));
 }
 
 bool CNpcCombatAI::CanFire(CPed *p)
@@ -424,18 +456,18 @@ bool CNpcCombatAI::PrepareAttack(CPed *p, CWeaponInfo *info, float distance, boo
 		Stand(p, *s);
 		if (p->bDuckAndCover && p->bKindaStayInSamePlace && !p->bIsDucking && sight == SOLID) {
 			// Standing up still does not clear the line: this cover is useless, leave it.
-			p->LeaveTemporaryCover(3000);
+			p->LeaveTemporaryCover(6500);
 			s->coverPeeked = false;
 			s->coverPeekUntil = 0;
 			s->coverVehicle = -1;
 			if (!Step(p, *s, distance, sight))
 				p->bObstacleShowedUpDuringKillObjective = true;
-			p->m_attackTimer = Now() + 250;
+			p->m_attackTimer = Now() + 600;
 			s->pauseEnd = p->m_attackTimer;
 			return false;
 		}
 		const bool immobile = restricted || Fixed(p) || p->bDuckAndCover;
-		uint32 nextTry = Now() + (immobile ? 250 : CGeneral::GetRandomNumberInRange(250, sight == ALLY ? 400 : 450));
+		uint32 nextTry = Now() + (immobile ? 250 : CGeneral::GetRandomNumberInRange(300, sight == ALLY ? 450 : 600));
 		// Be ready the moment the cover duck ends.
 		if (p->bDuckAndCover && p->bKindaStayInSamePlace && p->bIsDucking && p->m_duckTimer > Now())
 			nextTry = Min(nextTry, p->m_duckTimer);

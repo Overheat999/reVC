@@ -569,11 +569,25 @@ CAutomobile::ProcessControl(void)
 		break;
 
 	case STATUS_ABANDONED:
-		if(m_vecMoveSpeed.MagnitudeSqr() < SQR(0.1f))
-			m_fBrakePedal = 0.2f;
-		else
-			m_fBrakePedal = 0.0f;
-		bIsHandbrakeOn = false;
+	{
+		bool occupantExiting = m_nGettingOutFlags != 0;
+		if(!occupantExiting){
+			if(pDriver && pDriver->m_objective == OBJECTIVE_LEAVE_CAR)
+				occupantExiting = true;
+			for(int i = 0; !occupantExiting && i < m_nNumMaxPassengers; i++)
+				if(pPassengers[i] && pPassengers[i]->m_objective == OBJECTIVE_LEAVE_CAR)
+					occupantExiting = true;
+		}
+		if(occupantExiting && m_vecMoveSpeed.MagnitudeSqr() < SQR(0.06f)){
+			m_fBrakePedal = 1.0f;
+			bIsHandbrakeOn = true;
+		}else{
+			if(m_vecMoveSpeed.MagnitudeSqr() < SQR(0.1f))
+				m_fBrakePedal = 0.2f;
+			else
+				m_fBrakePedal = 0.0f;
+			bIsHandbrakeOn = false;
+		}
 
 		m_fSteerAngle = 0.0f;
 		m_fGasPedal = 0.0f;
@@ -586,6 +600,7 @@ CAutomobile::ProcessControl(void)
 			bIsHandbrakeOn = true;
 		}
 		break;
+	}
 
 	case STATUS_WRECKED:
 		m_fBrakePedal = 0.05f;

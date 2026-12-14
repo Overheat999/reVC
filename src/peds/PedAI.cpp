@@ -1877,7 +1877,7 @@ CPed::ProcessObjective(void)
 						if (m_nPedState != PED_EXIT_CAR && m_nPedState != PED_DRAG_FROM_CAR && m_nPedState != PED_EXIT_TRAIN
 							&& (m_nPedType != PEDTYPE_COP
 								|| m_pMyVehicle->IsBoat()
-								|| m_pMyVehicle->m_vecMoveSpeed.MagnitudeSqr2D() < sq(0.005f))) {
+								|| m_pMyVehicle->m_vecMoveSpeed.MagnitudeSqr2D() < sq(0.025f))) {
 #ifdef GTA_TRAIN
 							if (m_pMyVehicle->IsTrain())
 								SetExitTrain(m_pMyVehicle);
@@ -4422,8 +4422,12 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 						break;
 				}
 			}
+			const uint32 exitNow = CTimer::GetTimeInMilliseconds();
+			const bool copStuckInCar = m_nPedType == PEDTYPE_COP && m_objective == OBJECTIVE_LEAVE_CAR &&
+				veh->IsLawEnforcementVehicle() && !veh->m_nGettingOutFlags &&
+				exitNow >= m_leaveCarTimer && exitNow - m_leaveCarTimer >= 1200;
 			if (trySideSeat) {
-				if (!pedOnSideSeat || !IsPlayer() && CharCreatedBy != MISSION_CHAR)
+				if (!pedOnSideSeat || (!IsPlayer() && CharCreatedBy != MISSION_CHAR && !copStuckInCar))
 					return;
 
 				switch (optedDoorNode) {
@@ -4446,13 +4450,14 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 			// ...
 			// CVector exitPos = GetPositionToOpenCarDoor(veh, optedDoorNode);
 			if (!veh->IsRoomForPedToLeaveCar(optedDoorNode, nil)) {
-				if (!IsPlayer() && CharCreatedBy != MISSION_CHAR)
+				if (!IsPlayer() && CharCreatedBy != MISSION_CHAR && !copStuckInCar)
 					return;
 
 				// needed for PositionPedOutOfCollision()
 				optedDoorNode = firstOptedDoor;
 				m_vehDoor = firstOptedDoor;
-				PositionPedOutOfCollision();
+				if (!PositionPedOutOfCollision())
+					return;
 				teleportNeeded = true;
 			}
 		}
@@ -5754,7 +5759,7 @@ CPed::DuckAndCover(void)
 			if (!bIsAimingGun)
 				SetAimFlag(m_pedInObjective);
 		} else {
-			LeaveTemporaryCover(coverValid ? CGeneral::GetRandomNumberInRange(20000, 30000) : 3000);
+			LeaveTemporaryCover(coverValid ? CGeneral::GetRandomNumberInRange(20000, 30000) : 6500);
 		}
 		return false;
 	}
@@ -5763,7 +5768,7 @@ CPed::DuckAndCover(void)
 	    CTimer::GetTimeInMilliseconds() > m_duckAndCoverTimer ||
 	    (m_vecSeekPos.x == 0.0f && m_vecSeekPos.y == 0.0f) ||   // zeroed by an enemy switch
 	    (m_pSeekTarget && m_pSeekTarget->IsVehicle() && !UsableCoverCar((CVehicle*)m_pSeekTarget)))) {
-		LeaveTemporaryCover(3000);
+		LeaveTemporaryCover(7000);
 		return false;
 	}
 
@@ -5777,14 +5782,31 @@ CPed::DuckAndCover(void)
 		int safeSlot = -1;
 		CVector duckPos;
 		if (player) {
+			const CVector myPos = GetPosition();
+			const CVector playerPos = player->GetPosition();
+			const CVector toPlayer = playerPos - myPos;
+			const float toPlayerDist = toPlayer.Magnitude2D();
+			const CVector up(0.0f, 0.0f, 0.45f);
+			float bestSafeDistSq = sq(8.0f);
 			for (int i = 0; i < ARRAY_SIZE(player->m_vecSafePos); ++i) {
 				const CVector &pos = player->m_vecSafePos[i];
-				if (!player->m_pPedAtSafePos[i] && pos.x != 0.0f && Abs(pos.z - GetPosition().z) < 0.8f &&
-				    (pos - player->GetPosition()).MagnitudeSqr2D() < sq(21.0f)) {
-					safeSlot = i;
-					duckPos = pos;
-					break;
-				}
+				if (player->m_pPedAtSafePos[i] || pos.x == 0.0f || Abs(pos.z - myPos.z) >= 0.8f)
+					continue;
+				const float dPlayerSq = (pos - playerPos).MagnitudeSqr2D();
+				if (dPlayerSq < sq(6.0f) || dPlayerSq >= sq(21.0f))
+					continue;
+				const float dSelfSq = (pos - myPos).MagnitudeSqr2D();
+				if (dSelfSq >= bestSafeDistSq)
+					continue;
+				// Reject points that require running across the player's front into the opposite flank.
+				if (toPlayerDist > 1.0f &&
+				    DotProduct2D(pos - myPos, toPlayer) > toPlayerDist * (toPlayerDist * 0.85f))
+					continue;
+				if (!CWorld::GetIsLineOfSightClear(myPos + up, pos + up, true, true, false, true, true, false))
+					continue;
+				bestSafeDistSq = dSelfSq;
+				safeSlot = i;
+				duckPos = pos;
 			}
 		}
 
@@ -5801,7 +5823,7 @@ CPed::DuckAndCover(void)
 			for (int i = 0; i < lastVehicle; ++i) {
 				CVehicle *veh = (CVehicle*)vehicles[i];
 				const float dist = (pos - veh->GetPosition()).MagnitudeSqr();
-				if (dist >= sq(15.0f) || !UsableCoverCar(veh))
+				if (dist >= sq(8.5f) || !UsableCoverCar(veh))
 					continue;
 				int at = numCandidates++;
 				while (at > 0 && candidateDist[at - 1] > dist) {
@@ -5844,6 +5866,9 @@ CPed::DuckAndCover(void)
 					// The cover car is meant to touch this point; test everything else.
 					CEntity *blocker = CWorld::TestSphereAgainstWorld(spot, 0.4f, veh, true, true, true, true, false, false);
 					if (blocker && blocker != this)
+						continue;
+					const CVector up(0.0f, 0.0f, 0.45f);
+					if (!CWorld::GetIsLineOfSightClear(pos + up, spot + up, true, false, false, true, true, false))
 						continue;
 					duckPos = spot;
 					foundVeh = veh;
@@ -5896,7 +5921,7 @@ CPed::DuckAndCover(void)
 		m_pLookTarget->RegisterReference((CEntity **) &m_pLookTarget);
 	}
 
-	m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds() + CGeneral::GetRandomNumberInRange(3000, 6000);
+	m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds() + CGeneral::GetRandomNumberInRange(5500, 9000);
 	CWeaponInfo *coverWep = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
 #ifdef TACTICAL_NPC_COMBAT
 	if (CNpcCombatAI::CrouchAnimReady(coverWep)) {

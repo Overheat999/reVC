@@ -36,7 +36,7 @@ namespace {
 struct PatrolApproach {
 	int32 ref;
 	uint32 lastUpdate, slowSince, stationarySince, nextProbe, retryAt, reverseUntil;
-	uint32 blockedDeploySince, handBackUntil;
+	uint32 blockedDeploySince, handBackUntil, pedWaitSince, exitWaitSince;
 	bool slowing, stopped, deploying, bayClear, reversing, braking;
 };
 
@@ -58,9 +58,14 @@ bool IsTrafficPatrol(CVehicle *v)
 
 bool PatrolRoadSafe(CVehicle *v, CVector pos)
 {
-	bool found;
-	float z = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, v->GetPosition().z + 0.8f, &found);
-	if (!found || Abs(z - (v->GetPosition().z - v->GetHeightAboveRoad())) > 0.85f)
+	CColPoint col;
+	CEntity *ent = nil;
+	const float topZ = v->GetPosition().z + 0.8f;
+	if (!CWorld::ProcessVerticalLine(CVector(pos.x, pos.y, topZ), topZ - 5.0f,
+	        col, ent, true, false, false, true, false, false, nil))
+		return false;
+	const float z = col.point.z;
+	if (Abs(z - (v->GetPosition().z - v->GetHeightAboveRoad())) > 0.95f)
 		return false;
 	float water;
 	return !CWaterLevel::GetWaterLevel(pos.x, pos.y, z + 0.5f, &water, false) || water < z;
@@ -81,16 +86,24 @@ bool HasExitSpace(CVehicle *v)
 	return true;
 }
 
-// One clear front door is enough; blocked seats wait or use the clear side via vanilla exit logic.
+// Each occupied row needs at least one clear door; blocked seats wait and exit via the clear side.
 bool AnyExitDoorClear(CVehicle *v)
 {
 	if (v->m_nGettingInFlags)
 		return false;
-	const uint32 doors[] = { CAR_DOOR_LF, CAR_DOOR_RF };
-	for (uint32 door : doors)
-		if (v->IsRoomForPedToLeaveCar(door, nil) && PatrolRoadSafe(v, CPed::GetPositionToOpenCarDoor(v, door)))
-			return true;
-	return false;
+	const bool frontOk =
+		(v->IsRoomForPedToLeaveCar(CAR_DOOR_LF, nil) && PatrolRoadSafe(v, CPed::GetPositionToOpenCarDoor(v, CAR_DOOR_LF))) ||
+		(v->IsRoomForPedToLeaveCar(CAR_DOOR_RF, nil) && PatrolRoadSafe(v, CPed::GetPositionToOpenCarDoor(v, CAR_DOOR_RF)));
+	if (!frontOk)
+		return false;
+	if (v->pPassengers[1] || v->pPassengers[2]) {
+		const bool rearOk =
+			(v->IsRoomForPedToLeaveCar(CAR_DOOR_LR, nil) && PatrolRoadSafe(v, CPed::GetPositionToOpenCarDoor(v, CAR_DOOR_LR))) ||
+			(v->IsRoomForPedToLeaveCar(CAR_DOOR_RR, nil) && PatrolRoadSafe(v, CPed::GetPositionToOpenCarDoor(v, CAR_DOOR_RR)));
+		if (!rearOk)
+			return false;
+	}
+	return true;
 }
 
 // Brake for dismounted police even if the ordinary traffic weaver wants to swerve.
@@ -164,26 +177,53 @@ bool CCarAI::ProcessPatrolApproach(CVehicle *v)
 {
 	if (!v->bIsLawEnforcer || CReplay::IsPlayingBack() || CCutsceneMgr::IsRunning())
 		return false;
-	// MISSION_NONE normally reissues a chase outside 10 m. Hold through the exit animation.
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	const int32 ref = CPools::GetVehicleRef(v);
+	PatrolApproach &s = patrols[ref >> 8];
+
+	// MISSION_NONE normally reissues a chase outside 10 m. Hold through the exit animation,
+	// but release back to chase if the crew fails to start exiting for 3.5 s.
 	if (v->AutoPilot.m_nCarMission == MISSION_NONE && IsTrafficPatrol(v) &&
 	    (v->pDriver->m_objective == OBJECTIVE_LEAVE_CAR || v->m_nGettingOutFlags)) {
+		if (s.ref != ref) {
+			s = PatrolApproach{};
+			s.ref = ref;
+		}
+		s.lastUpdate = now;
+		if (v->m_nGettingOutFlags || !s.exitWaitSince)
+			s.exitWaitSince = now;
+		if (!v->m_nGettingOutFlags && now >= s.exitWaitSince && now - s.exitWaitSince >= 3500) {
+			if (v->pDriver->m_objective == OBJECTIVE_LEAVE_CAR)
+				v->pDriver->RestorePreviousObjective();
+			for (int i = 0; i < v->m_nNumMaxPassengers; ++i)
+				if (v->pPassengers[i] && v->pPassengers[i]->m_objective == OBJECTIVE_LEAVE_CAR)
+					v->pPassengers[i]->RestorePreviousObjective();
+			v->m_nTimeBlocked = 0;
+			v->AutoPilot.m_nTempAction = TEMPACT_NONE;
+			v->AutoPilot.m_nCarMission = CCarCtrl::JoinCarWithRoadSystemGotoCoors(v, FindPlayerCoors(), true) ?
+				MISSION_BLOCKPLAYER_CLOSE : FindPoliceCarMissionForWantedLevel();
+			v->AutoPilot.m_nCruiseSpeed = FindPoliceCarSpeedForWantedLevel(v);
+			v->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
+			s.exitWaitSince = 0;
+			s.handBackUntil = now + 4000;
+			return false;
+		}
 		ParkPatrol(v);
 		return true;
 	}
 	if (!ControlsPatrol(v))
 		return false;
 
-	const uint32 now = CTimer::GetTimeInMilliseconds();
-	const int32 ref = CPools::GetVehicleRef(v);
-	PatrolApproach &s = patrols[ref >> 8];
 	if (s.ref != ref || now - s.lastUpdate > 500) {
 		s = PatrolApproach{};
 		s.ref = ref;
 	}
 	s.lastUpdate = now;
+	s.exitWaitSince = 0;
 
 	CVehicle *target = FindPlayerVehicle();
-	const float distance = (FindPlayerCoors() - v->GetPosition()).Magnitude2D();
+	const CVector playerPos = FindPlayerCoors();
+	const float distance = (playerPos - v->GetPosition()).Magnitude2D();
 	const float speed = v->GetMoveSpeed().Magnitude2D();
 	const float targetSpeed = target ? target->GetMoveSpeed().Magnitude2D() : 0.f;
 	if (!target || target->IsUpsideDown()) {
@@ -191,6 +231,8 @@ bool CCarAI::ProcessPatrolApproach(CVehicle *v)
 		s.slowing = false;
 	} else if (targetSpeed > 0.08f) {
 		s = PatrolApproach{};
+		s.ref = ref;
+		s.lastUpdate = now;
 	} else if (targetSpeed < 0.04f) {
 		if (!s.slowing) {
 			s.slowing = true;
@@ -202,22 +244,32 @@ bool CCarAI::ProcessPatrolApproach(CVehicle *v)
 		s.slowing = false;
 	}
 
-	const float reach = Clamp(4.f + speed * 28.f, 5.f, 23.f);
+	const float reach = Clamp(3.5f + speed * 22.f, 4.f, 16.f);
 	const bool pedestrian = distance < 75.f && PatrolPedAhead(v, reach);
+	if (pedestrian) {
+		if (!s.pedWaitSince)
+			s.pedWaitSince = now;
+	} else {
+		s.pedWaitSince = 0;
+	}
+	const bool pedBlockedLong = pedestrian && s.pedWaitSince && now >= s.pedWaitSince && now - s.pedWaitSince >= 1500;
+
 	if (distance > 60.f || (!s.deploying && !s.slowing)) {
 		s.stopped = s.reversing = s.braking = false;
-		if (!pedestrian)
+		// Brake for dismounted cops only while moving or briefly paused; never park forever past 60 m.
+		if (!pedestrian || (speed <= 0.02f && pedBlockedLong))
 			return false;
 		ParkPatrol(v);
 		return true;
 	}
 
-	// Hand-back window: return before resetting the vanilla blocked timer and temp action.
+	// Hand-back window: never let a standing pedestrian hijack a stopped car back onto the handbrake.
 	if (now < s.handBackUntil) {
-		if (!pedestrian)
-			return false;
-		ParkPatrol(v);
-		return true;
+		if (pedestrian && speed > 0.03f) {
+			ParkPatrol(v);
+			return true;
+		}
+		return false;
 	}
 
 	CAutoPilot &ap = v->AutoPilot;
@@ -233,23 +285,26 @@ bool CCarAI::ProcessPatrolApproach(CVehicle *v)
 	}
 	const bool stuck = s.stopped && now - s.stationarySince >= 1400;
 	const float stopDistance = 18.f + float(v->m_randomSeed & 7);
-	const bool near = distance <= 40.f;
+	// If queued behind dismounted officers at 40-52 m, dismount in depth instead of idling in traffic.
+	const bool near = distance <= 40.f || (s.deploying && distance <= 52.f && pedBlockedLong);
 	if (near && now >= s.nextProbe) {
 		s.bayClear = HasExitSpace(v);
 		s.nextProbe = now + 200;
 	}
-	// Keep braking once committed: the calculated stopping distance shrinks as
-	// speed falls and would otherwise alternate throttle and brake every frame.
-	if (!near || !s.bayClear || distance > stopDistance + 10.f)
+	// Commit to braking at the planned stop OR when the road passes abeam of the player within 38 m.
+	// Once committed inside the deploy zone, keep braking even if a pole briefly flickers bayClear.
+	const bool passing = DotProduct2D(v->GetForward(), playerPos - v->GetPosition()) <= 0.1f;
+	if (!near || distance > 52.f)
 		s.braking = false;
-	else if (distance <= stopDistance + Min(9.f, speed * 20.f))
+	else if ((s.bayClear && distance <= stopDistance + Min(9.f, speed * 20.f)) ||
+	         (s.deploying && distance <= 38.f && passing) ||
+	         (s.deploying && distance <= 52.f && pedBlockedLong))
 		s.braking = true;
-	// A wall before the intended stop is a reason to dismount early, not to ram it.
+
 	const CVector front = v->GetPosition() + v->GetForward() *
 		(v->GetColModel()->boundingBox.max.y + Clamp(1.f + speed * 16.f, 1.f, 8.f));
 	const bool wall = near && !CWorld::GetIsLineOfSightClear(v->GetPosition(), front,
 		true, false, false, true, true, false);
-	// Being stuck is a reason to dismount only inside the 40 m deploy zone; never latch outside it.
 	const bool stop = pedestrian || wall || distance <= 18.f || (near && stuck) || s.braking;
 	if (s.reversing && now < s.reverseUntil && PatrolCanBackUp(v)) {
 		v->m_fSteerAngle = 0.f;
@@ -259,21 +314,21 @@ bool CCarAI::ProcessPatrolApproach(CVehicle *v)
 		return true;
 	}
 	s.reversing = false;
-	if (!near && stuck && !pedestrian) {
+	if (!near && stuck) {
 		s.stopped = s.braking = false;
-		if (now >= s.retryAt && v->GetUp().z > 0.75f && PatrolCanBackUp(v)) {
+		if (!pedestrian && now >= s.retryAt && v->GetUp().z > 0.75f && PatrolCanBackUp(v)) {
 			s.retryAt = now + 3500;
 			s.reversing = true;
 			s.reverseUntil = now + 550;
 			return true;
 		}
 		s.stationarySince = 0;
-		s.handBackUntil = now + 4000;   // cannot back up either: let vanilla reverse/unstuck finish
+		s.handBackUntil = now + 4000;
 		return false;
 	}
 	if (stop) {
 		ParkPatrol(v);
-		const bool ready = s.deploying && near && speed < 0.005f && v->CanPedExitCar(false);
+		const bool ready = s.deploying && near && speed < 0.025f && v->CanPedExitCar(false);
 		bool deploy = false;
 		if (ready && s.bayClear && HasExitSpace(v)) {
 			deploy = true;
@@ -286,7 +341,7 @@ bool CCarAI::ProcessPatrolApproach(CVehicle *v)
 				s.blockedDeploySince = 0;
 				s.stopped = s.braking = false;
 				s.stationarySince = 0;
-				s.handBackUntil = now + 4000;   // both front doors blocked: let vanilla reposition
+				s.handBackUntil = now + 4000;
 				return false;
 			}
 		} else {
@@ -299,13 +354,15 @@ bool CCarAI::ProcessPatrolApproach(CVehicle *v)
 			v->m_bSirenOrAlarm = false;
 			TellOccupantsToLeaveCar(v);
 			s = PatrolApproach{};
-		} else if (stuck && now - s.stationarySince >= 6000) {
+			s.ref = ref;
+			s.lastUpdate = now;
+			s.exitWaitSince = now;
+		} else if (stuck && now - s.stationarySince >= 5000) {
 			s.stopped = s.braking = false;
 			s.stationarySince = 0;
-			s.handBackUntil = now + 4000;   // safety net: parked 6 s in the deploy zone without dismounting
+			s.handBackUntil = now + 4000;
 			return false;
 		} else if (stuck && !pedestrian && now >= s.retryAt && v->GetUp().z > 0.75f && PatrolCanBackUp(v)) {
-			// A short, checked retreat from a blocked door, not another run at the player.
 			s.retryAt = now + 3500;
 			s.reversing = true;
 			s.stopped = s.braking = false;
@@ -944,7 +1001,15 @@ void CCarAI::AddFiretruckOccupants(CVehicle* pVehicle)
 
 void CCarAI::TellOccupantsToLeaveCar(CVehicle* pVehicle)
 {
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+#ifdef TACTICAL_NPC_COMBAT
+	const bool trafficPatrol = IsTrafficPatrol(pVehicle);
+#else
+	const bool trafficPatrol = false;
+#endif
 	if (pVehicle->pDriver){
+		if (trafficPatrol)
+			pVehicle->pDriver->m_leaveCarTimer = now > 0 ? now - 1 : 0;
 		pVehicle->pDriver->SetObjective(OBJECTIVE_LEAVE_CAR, pVehicle);
 		switch (pVehicle->GetModelIndex()) {
 		case MI_FIRETRUCK:
@@ -960,16 +1025,13 @@ void CCarAI::TellOccupantsToLeaveCar(CVehicle* pVehicle)
 		}
 	}
 	uint32 timer = 100;
-#ifdef TACTICAL_NPC_COMBAT
-	// OBJECTIVE_LEAVE_CAR compares an absolute timestamp. Do not change script or boat timing.
-	if (IsTrafficPatrol(pVehicle))
-		timer += CTimer::GetTimeInMilliseconds();
-#endif
+	if (trafficPatrol)
+		timer = now + 50;
 	for (int i = 0; i < pVehicle->m_nNumMaxPassengers; i++){
 		if (pVehicle->pPassengers[i]) {
 			pVehicle->pPassengers[i]->m_leaveCarTimer = timer;
 			pVehicle->pPassengers[i]->SetObjective(OBJECTIVE_LEAVE_CAR, pVehicle);
-			timer += CGeneral::GetRandomNumberInRange(200, 400);
+			timer += trafficPatrol ? CGeneral::GetRandomNumberInRange(120, 220) : CGeneral::GetRandomNumberInRange(200, 400);
 		}
 	}
 }

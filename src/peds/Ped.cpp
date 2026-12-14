@@ -4695,8 +4695,26 @@ CPed::RequestDelayedWeapon()
 
 		if ((modelId1 == -1 || CStreaming::HasModelLoaded(modelId1))
 			&& (modelId2 == -1 || CStreaming::HasModelLoaded(modelId2))) {
-			GiveWeapon(m_delayedWeapon, m_delayedWeaponAmmo, 1);
+			const eWeaponType delivered = m_delayedWeapon;
+			const int slot = GiveWeapon(delivered, m_delayedWeaponAmmo, true);
 			m_delayedWeapon = WEAPONTYPE_UNIDENTIFIED;
+			if (slot < 0 || m_nPedType != PEDTYPE_COP || CharCreatedBy != RANDOM_CHAR || DyingOrDead() ||
+			    GetWeapon(slot).m_eWeaponType != delivered || !GetWeapon(slot).m_nAmmoTotal)
+				return;
+			const eCopType kind = ((CCopPed*)this)->m_nCopType;
+			const bool army = kind == COP_ARMY && delivered == WEAPONTYPE_M16A1;
+			if (!army && !(kind == COP_STREET && delivered == WEAPONTYPE_SHOTGUN))
+				return;
+			const eWeaponType original = army ? WEAPONTYPE_MP5 : WEAPONTYPE_COLT45;
+			const eWeaponType held = GetWeapon()->m_eWeaponType;
+			CWeapon &old = GetWeapon(GetWeaponSlot(original));
+			if (old.m_eWeaponType == original)
+				old.Shutdown();
+			if (held == WEAPONTYPE_UNARMED || held == original || held == delivered) {
+				SetCurrentWeapon(slot);
+				if (bInVehicle)
+					RemoveWeaponWhenEnteringVehicle();
+			}
 		}
 	}
 }

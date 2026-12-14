@@ -1160,6 +1160,7 @@ CCarCtrl::PossiblyRemoveVehicle(CVehicle* pVehicle)
 		    now >= pVehicle->m_nSetPieceExtendedRangeTime && pVehicle != FindPlayerVehicle() &&
 		    (pVehicle->GetStatus() == STATUS_PHYSICS || pVehicle->GetStatus() == STATUS_ABANDONED) &&
 		    pVehicle->GetMoveSpeed().MagnitudeSqr2D() < SQR(0.01f) &&
+		    now >= pVehicle->AutoPilot.m_nTimeToStartMission &&
 		    now - pVehicle->AutoPilot.m_nTimeToStartMission > 15000 && !pVehicle->GetIsOnScreen() &&
 		    (pVehicle->GetStatus() == STATUS_ABANDONED ||
 		     (!CTrafficLights::ShouldCarStopForLight(pVehicle, true) && !CTrafficLights::ShouldCarStopForBridge(pVehicle))))
