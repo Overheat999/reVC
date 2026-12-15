@@ -1093,6 +1093,9 @@ DebugMenuPopulate(void)
 	DebugMenuAddCmd("TPS Combat", "Save Settings to reVC.ini", SaveINISettings);
 #endif
 #endif
+#ifdef DEBUGMENU
+	CHeli::RegisterGunshipDebugMenu();
+#endif
 	if(1){
 		static const char *weathers[] = {
 			"Sunny", "Cloudy", "Rainy", "Foggy", "Extrasunny", "Stormy"

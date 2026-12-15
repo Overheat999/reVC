@@ -19,10 +19,10 @@ python utils/install_fixedwing_assets.py --release-dir "<你的 GTA Vice City �
 
 | 路径 | 内容 | 部署方式 |
 | :--- | :--- | :--- |
-| [`gta3_models/`](gta3_models) | 10 架固定翼的 `.dff` + `.txd`（fighter / f18 / su27 / mig29 / shamal / su25 / f5f / f15e / dodo / skimmer），共 20 项 | 注入 `gta3.img` |
+| [`gta3_models/`](gta3_models) | 10 架固定翼的 `.dff` + `.txd`（fighter / f18 / su27 / mig29 / shamal / su25 / f5f / f15e / dodo / skimmer）及 USS Nimitz 航母模型（`wnimitz*.dff` / `LODmitz*.dff` / `wnimitz.txd`） | 注入 `gta3.img` |
 | [`gta3_models/gta3.dir.ref`](gta3_models/gta3.dir.ref) | 原版 `gta3.dir` 参考索引 | **仅参考，禁止覆盖本地 `models/gta3.dir`** |
-| [`models/`](models) | `particle.txd`（`ocean_normal` 海面法线 + 各机型 `shad_*` 剪影）、`fonts_r.txd`、`frontend_*.txd`、`coll/vehicles.col` | 复制 |
-| [`data/`](data) | `aircraft.cfg`、`heli.cfg`、`handling.cfg`、`default.ide`、`carcols.dat`、`freeroam_miami.scm`、`paths/` | 复制（`paths/` 见下） |
+| [`models/`](models) | `particle.txd`（`ocean_normal` 海面法线 + 各机型 `shad_*` 剪影）、`fonts_r.txd`、`frontend_*.txd`、`coll/vehicles.col`、`coll/nimitz.col` | 复制 |
+| [`data/`](data) | `aircraft.cfg`、`heli.cfg`、`handling.cfg`、`default.ide`、`carcols.dat`、`freeroam_miami.scm`、`maps/nimitz/`（150 盏夜航灯 IDE + 动态 IPL）、`paths/` | 复制（并幂等写入 `data/gta_vc.dat`；`paths/` 见下） |
 | [`audio/`](audio) | 喷气 / 涡扇 / 机炮 / RWR / 干扰弹 / 121.5 Guard（13 条）+ 空战义警 `[VICE RADAR]`（16 条）通讯音效（`.wav`） | 复制 |
 | [`TEXT/`](TEXT) | GXT 语言表（中 / 英等），可用 [`utils/gxt/gxt_tool.py`](../utils/gxt/gxt_tool.py) 重建 | 复制 |
 | [`neo/`](neo) | Neo 渲染管线 tweaking table | 复制 |

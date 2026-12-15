@@ -47,6 +47,9 @@
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
+#ifdef USS_NIMITZ_CARRIER
+#include "NimitzMgr.h"
+#endif
 #ifdef JET_ENGINE_SFX
 #include "sampman.h"
 #endif
@@ -2299,6 +2302,11 @@ CFighterMissiles::IsValidAirTarget(CVehicle *pTarget, bool bAllowPlayer)
 		return true;
 	}
 
+#ifdef USS_NIMITZ_CARRIER
+	if(CNimitzMgr::IsManagedVehicle(pTarget))
+		return false;
+#endif
+
 	// 4. Airborne physical helicopters (MI_HUNTER, MI_POLMAV, MI_MAVERICK, etc.)
 	//    Do not filter on bOffscreen so out-of-frustum HUD arrows & in-flight missile lock hold.
 	if(pTarget->IsCar() && pTarget->IsRealHeli()){
@@ -2310,7 +2318,7 @@ CFighterMissiles::IsValidAirTarget(CVehicle *pTarget, bool bAllowPlayer)
 		if(pTarget->GetStatus() == STATUS_WRECKED || pTarget->m_fHealth <= 0.0f || pTarget->m_nBombTimer != 0)
 			return false;
 		CAutomobile *pAuto = (CAutomobile*)pTarget;
-		return (pAuto->m_nWheelsOnGround == 0) &&
+		return (pAuto->m_nWheelsOnGround == 0) && !pAuto->bIsInWater && !pAuto->bTouchingWater &&
 			(pAuto->pDriver != nil || pAuto->bEngineOn || pAuto->m_vecMoveSpeed.MagnitudeSqr() > SQR(0.02f));
 	}
 

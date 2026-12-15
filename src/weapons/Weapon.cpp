@@ -4006,6 +4006,49 @@ CWeapon::CheckForShootingVehicleOccupant(CEntity **victim, CColPoint *point, eWe
 			}
 		}
 	}
+	if (CPed *gunner = CHeli::GetGunshipGunner(veh)) {
+		CMatrix invVehMat;
+		Invert(veh->GetMatrix(), invVehMat);
+		const CVector localHit = invVehMat * origPoint.point;
+		// Restrict cabin gunner hits to shots entering through the doorless rear bay.
+		if (localHit.y >= -0.95f && localHit.y <= 0.90f &&
+		    localHit.z > -0.20f && DotProduct(origPoint.normal, veh->GetUp()) > -0.65f) {
+			CVector shotDir = target - source;
+			const float segLen = shotDir.Magnitude();
+			if (segLen > 0.001f) {
+				shotDir *= 1.0f / segLen;
+				const float hitDist = (origPoint.point - source).Magnitude();
+				// Extend 1.8 m past the fuselage hit so per-frame sniper steps reach the gunner.
+				const CVector gunnerEnd = source + shotDir * Max(segLen, hitDist + 1.8f);
+				CColLine gunnerLine(source, gunnerEnd);
+				CColPoint gunnerPoint;
+				float gunnerT = 1.0f;
+				bool gunnerHit = false;
+
+				CVector headPos(0.f, 0.f, 0.f);
+				gunner->TransformToNode(headPos, PED_HEAD);
+				headSphere.Set(0.22f, headPos + CVector(0.f, 0.f, 0.08f), 0, PEDPIECE_HEAD);
+				if (CCollision::ProcessLineSphere(gunnerLine, headSphere, gunnerPoint, gunnerT))
+					gunnerHit = true;
+
+				CVector midPos(0.f, 0.f, 0.f);
+				gunner->TransformToNode(midPos, PED_MID);
+				headSphere.Set(0.34f, midPos, 0, PEDPIECE_TORSO);
+				if (CCollision::ProcessLineSphere(gunnerLine, headSphere, gunnerPoint, gunnerT))
+					gunnerHit = true;
+
+				if (gunnerHit) {
+					const float gunnerDistSq = (gunnerPoint.point - source).MagnitudeSqr();
+					const float prevDistSq = found ? (point->point - source).MagnitudeSqr() : 1e30f;
+					if (gunnerDistSq < prevDistSq) {
+						*victim = gunner;
+						*point = gunnerPoint;
+						found = true;
+					}
+				}
+			}
+		}
+	}
 	if (veh->IsCar()) {
 		CVector distVec = target - source;
 		if (DotProduct(distVec, veh->GetForward()) < 0.0f && DotProduct(distVec, veh->GetUp()) <= 0.0f) {

@@ -1726,7 +1726,7 @@ CStreaming::StreamVehiclesAndPeds(void)
 	if(helisRequired){
 		RequestModel(MI_POLMAV, STREAMFLAGS_DONT_REMOVE);
 		RequestModel(MI_SWAT, STREAMFLAGS_DONT_REMOVE);
-		// 共享武器模型使用 flags=0 按需 LRU 保鲜，不锁 DONT_REMOVE、不调 SetModelIsDeletable，避免撤销其他 NPC 正在排队的请求
+		// Keep shared gunship rifle warm with flags=0 LRU request (do not lock DONT_REMOVE or cancel via SetModelIsDeletable).
 		RequestModel(gunshipWeaponModel, 0);
 	}else{
 		SetModelIsDeletable(MI_POLMAV);
