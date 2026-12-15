@@ -1023,11 +1023,22 @@ TraceWeaponShotLine(CPed *shooterPed, const CVector &start, const CVector &end, 
 			const float lenSq = dir.MagnitudeSqr();
 			if (lenSq > 0.0001f) {
 				dir *= 1.0f / Sqrt(lenSq);
-				const float rem = (end - point.point).Magnitude();
-				const CVector resume = point.point + dir * Min(0.15f, rem * 0.5f);
-				victim = nil;
-				hit = CWeapon::ProcessLineOfSight(resume, end, point, victim, wepType, shooter,
-					true, true, true, true, true, false, false);
+				for (int step = 0; step < 3 && hit && victim == shooterPed; ++step) {
+					const float rem = (end - point.point).Magnitude();
+					if (rem <= 0.05f) {
+						hit = false;
+						victim = nil;
+						break;
+					}
+					const CVector resume = point.point + dir * Min(0.40f, rem * 0.5f);
+					victim = nil;
+					hit = CWeapon::ProcessLineOfSight(resume, end, point, victim, wepType, shooter,
+						true, true, true, true, true, false, false);
+				}
+				if (hit && victim == shooterPed) {
+					hit = false;
+					victim = nil;
+				}
 			}
 		}
 		CWorld::pIgnoreEntity = prevIgnore;
@@ -4010,9 +4021,10 @@ CWeapon::CheckForShootingVehicleOccupant(CEntity **victim, CColPoint *point, eWe
 		CMatrix invVehMat;
 		Invert(veh->GetMatrix(), invVehMat);
 		const CVector localHit = invVehMat * origPoint.point;
-		// Restrict cabin gunner hits to shots entering through the doorless rear bay.
+		// Restrict cabin gunner hits to shots entering through the doorless rear bay (exclude belly & metal roof).
 		if (localHit.y >= -0.95f && localHit.y <= 0.90f &&
-		    localHit.z > -0.20f && DotProduct(origPoint.normal, veh->GetUp()) > -0.65f) {
+		    localHit.z > -0.20f && localHit.z <= 1.05f &&
+		    Abs(DotProduct(origPoint.normal, veh->GetUp())) < 0.65f) {
 			CVector shotDir = target - source;
 			const float segLen = shotDir.Magnitude();
 			if (segLen > 0.001f) {

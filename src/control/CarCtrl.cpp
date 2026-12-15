@@ -15,6 +15,7 @@
 #include "Game.h"
 #include "Garages.h"
 #include "General.h"
+#include "Heli.h"
 #include "IniFile.h"
 #include "ModelIndices.h"
 #include "PathFind.h"
@@ -2845,7 +2846,13 @@ void CCarCtrl::SteerAIHeliTowardsTargetCoors(CAutomobile* pHeli)
 		else
 			speed *= 0.2f;
 	}
-	vecToTarget.Normalise();
+	const bool managed = CHeli::UsesPolMavStep(pHeli);
+	if (managed && distanceToTarget <= 0.01f) {
+		vecToTarget = CVector2D(0.0f, 0.0f);
+		speed = 0.0f;
+	} else {
+		vecToTarget.Normalise();
+	}
 	CVector2D vecAdvanceThisFrame(vecToTarget * speed);
 	float resistance = Pow(0.997f, CTimer::GetTimeStep());
 	pHeli->m_vecMoveSpeed.x *= resistance;
@@ -2854,13 +2861,14 @@ void CCarCtrl::SteerAIHeliTowardsTargetCoors(CAutomobile* pHeli)
 	float vecSpeedChangeLength = vecSpeedDirection.Magnitude();
 	vecSpeedDirection.Normalise();
 	float changeMultiplier = 0.002f * CTimer::GetTimeStep();
-	if (distanceToTarget < 5.0f)
+	if (distanceToTarget < 5.0f && !(managed && speed == 0.0f))
 		changeMultiplier /= 5.0f;
 	if (vecSpeedChangeLength < changeMultiplier)
 		pHeli->SetMoveSpeed(vecAdvanceThisFrame.x, vecAdvanceThisFrame.y, pHeli->GetMoveSpeed().z);
 	else
 		pHeli->AddToMoveSpeed(vecSpeedDirection * changeMultiplier);
-	pHeli->GetMatrix().Translate(CTimer::GetTimeStep() * pHeli->GetMoveSpeed().x, CTimer::GetTimeStep() * pHeli->GetMoveSpeed().y, 0.0f);
+	if (!managed)
+		pHeli->GetMatrix().Translate(CTimer::GetTimeStep() * pHeli->GetMoveSpeed().x, CTimer::GetTimeStep() * pHeli->GetMoveSpeed().y, 0.0f);
 	float ZTarget = pHeli->AutoPilot.m_vecDestinationCoors.z;
 	if (CTimer::GetTimeInMilliseconds() & 0x800) // switch every ~2 seconds
 		ZTarget += 2.0f;
@@ -2875,7 +2883,8 @@ void CCarCtrl::SteerAIHeliTowardsTargetCoors(CAutomobile* pHeli)
 		else
 			pHeli->AddToMoveSpeed(0.0f, 0.0f, 1.5f * ZSpeedChangeMax);
 	}
-	pHeli->GetMatrix().Translate(0.0f, 0.0f, CTimer::GetTimeStep() * pHeli->GetMoveSpeed().z);
+	if (!managed)
+		pHeli->GetMatrix().Translate(0.0f, 0.0f, CTimer::GetTimeStep() * pHeli->GetMoveSpeed().z);
 	pHeli->m_vecTurnSpeed.z *= Pow(0.99f, CTimer::GetTimeStep());
 	float ZTurnSpeedTarget;
 	if (distanceToTarget < 8.0f && pHeli->m_fHeliOrientation < 0.0f)

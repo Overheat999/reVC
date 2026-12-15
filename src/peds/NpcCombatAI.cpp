@@ -152,7 +152,7 @@ State *Acquire(CPed *p)
 
 bool Friendly(CPed *p, CPed *other)
 {
-	if (other == p->m_pedInObjective || other->DyingOrDead() ||
+	if (other == p || other == p->m_pedInObjective || other->DyingOrDead() ||
 	    (other->m_pedInObjective == p && (other->m_objective == OBJECTIVE_KILL_CHAR_ON_FOOT ||
 	     other->m_objective == OBJECTIVE_KILL_CHAR_ANY_MEANS)))
 		return false;
@@ -179,11 +179,25 @@ Sight RayTrace(CPed *p, CPed *target, CVehicle *vehicle, const CVector &start, c
 		const float lenSq = dir.MagnitudeSqr();
 		if (lenSq > 0.0001f) {
 			dir *= 1.f / Sqrt(lenSq);
-			const float rem = (end - point.point).Magnitude();
-			const CVector resume = point.point + dir * Min(0.1f, rem * 0.5f);
 			CWorld::pIgnoreEntity = cover;
-			hit = nil;
-			blocked = CWorld::ProcessLineOfSight(resume, end, point, hit, true, true, true, true, true, true, false, true);
+			for (int step = 0; step < 3; ++step) {
+				const float rem = (end - point.point).Magnitude();
+				if (rem <= 0.05f) {
+					blocked = false;
+					hit = nil;
+					break;
+				}
+				const float advance = (step == 0) ? Min(0.1f, rem * 0.5f) : Min(0.40f, rem * 0.5f);
+				const CVector resume = point.point + dir * advance;
+				hit = nil;
+				blocked = CWorld::ProcessLineOfSight(resume, end, point, hit, true, true, true, true, true, true, false, true);
+				if (!blocked || hit != p)
+					break;
+			}
+			if (blocked && hit == p) {
+				blocked = false;
+				hit = nil;
+			}
 		}
 	}
 	CWorld::pIgnoreEntity = previous;

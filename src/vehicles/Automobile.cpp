@@ -2020,7 +2020,8 @@ CAutomobile::ProcessControl(void)
 		if(CWorld::TestSphereAgainstWorld(GetPosition(), 10.0f, this, true, false, false, false, false, false) ||
 		   GetPosition().z < 6.0f)
 			if(!bRenderScorched){	// we already know this is true...
-				CExplosion::AddExplosion(this, nil, EXPLOSION_CAR, GetPosition(), 0);
+				if(!CHeli::IsManagedGunship(this))
+					CExplosion::AddExplosion(this, nil, EXPLOSION_CAR, GetPosition(), 0);
 				bRenderScorched = true;
 			}
 	}

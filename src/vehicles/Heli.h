@@ -108,6 +108,8 @@ public:
 	enum GunshipWreck { WRECK_UNMANAGED, WRECK_PLAYER, WRECK_OTHER, WRECK_REPEAT };
 	static void ShutdownGunship(void);
 	static CVehicle *GetGunshipVehicle(void);
+	static bool IsManagedGunship(const CVehicle *veh);
+	static bool UsesPolMavStep(const CAutomobile *heli);
 	static CPed *GetGunshipGunner(const CVehicle *veh);
 	static bool IsGunshipGunner(const CPed *ped);
 	static bool ClaimGunshipCrewDeath(const CPed *ped, CEntity *killer);

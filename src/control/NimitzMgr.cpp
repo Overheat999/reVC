@@ -13,6 +13,7 @@
 #include "Font.h"
 #include "Frontend.h"
 #include "Hud.h"
+#include "Messages.h"
 #include "ModelIndices.h"
 #include "ModelInfo.h"
 #include "Object.h"
@@ -172,6 +173,7 @@ static int32             s_nReservedHeliModel  = NIMITZ_RESERVED_HELI_MODEL;
 static int16             s_nReservedHeliColor1 = -1;
 static int16             s_nReservedHeliColor2 = -1;
 static int32             s_nLastPromptCode   = 0;
+static wchar             s_lastPromptWbuf[HELP_MSG_LENGTH] = {};
 
 static ElevatorState     s_aElevators[NUM_ELEVATORS];
 static JbdState          s_aJbds[NUM_JBDS];
@@ -191,6 +193,20 @@ LocalToWorld(float lx, float ly, float lz)
 		kCarrierOrigin.x + lx * c - ly * s,
 		kCarrierOrigin.y + lx * s + ly * c,
 		kCarrierOrigin.z + lz);
+}
+
+static CVector
+WorldToLocal(const CVector &w)
+{
+	const float rad = DEGTORAD(kCarrierYawDeg);
+	const float c = Cos(rad);
+	const float s = Sin(rad);
+	const float dx = w.x - kCarrierOrigin.x;
+	const float dy = w.y - kCarrierOrigin.y;
+	return CVector(
+		dx * c + dy * s,
+		-dx * s + dy * c,
+		w.z - kCarrierOrigin.z);
 }
 
 static void
@@ -370,10 +386,14 @@ LiftEntitiesOnElevator(int32 idx, float prevTopZ, float dz)
 	if(Abs(dz) < 1e-5f)
 		return;
 
+	CObject *elevObj = ResolveElevatorObject(s_aElevators[idx]);
+	if(!elevObj)
+		return;
+
 	float minX, maxX, minY, maxY;
 	GetElevatorWorldAABB(idx, minX, maxX, minY, maxY);
 
-	// 1. Vehicles riding the elevator platform (including F-18 / F-5 / Helicopters)
+	// 1. Vehicles riding the elevator platform (do NOT rely on CAutomobile::m_aGroundPhysical, which ProcessControl clears each frame)
 	CVehiclePool *vpool = CPools::GetVehiclePool();
 	const int32 vcnt = vpool->GetSize();
 	for(int32 i = 0; i < vcnt; i++){
@@ -384,7 +404,9 @@ LiftEntitiesOnElevator(int32 idx, float prevTopZ, float dz)
 		if(pos.x < minX || pos.x > maxX || pos.y < minY || pos.y > maxY)
 			continue;
 		const float baseZ = pos.z - v->GetDistanceFromCentreOfMassToBaseOfModel();
-		if(baseZ < prevTopZ - 0.85f || baseZ > prevTopZ + 1.35f)
+		if(baseZ < prevTopZ - 0.45f || baseZ > prevTopZ + 0.55f)
+			continue;
+		if(v->IsCar() && ((CAutomobile*)v)->m_nWheelsOnGround == 0 && Abs(v->m_vecMoveSpeed.z) > 0.03f)
 			continue;
 
 		CVector newPos = pos;
@@ -401,18 +423,22 @@ LiftEntitiesOnElevator(int32 idx, float prevTopZ, float dz)
 		v->RemoveAndAdd();
 	}
 
-	// 2. On-foot peds (including Tommy) standing on the elevator platform
+	// 2. On-foot peds (including Tommy) supported by the elevator platform
 	CPedPool *ppool = CPools::GetPedPool();
 	const int32 pcnt = ppool->GetSize();
 	for(int32 i = 0; i < pcnt; i++){
 		CPed *p = ppool->GetSlot(i);
-		if(!p || p->bInVehicle)
+		if(!p || p->bInVehicle || p->m_attachedTo)
 			continue;
 		const CVector &pos = p->GetPosition();
 		if(pos.x < minX || pos.x > maxX || pos.y < minY || pos.y > maxY)
 			continue;
 		const float feetZ = pos.z - 1.0f;
-		if(feetZ < prevTopZ - 0.85f || feetZ > prevTopZ + 1.35f)
+		const bool bSupportedByElev = (p->m_pCurrentPhysSurface == elevObj || p->m_pCurSurface == elevObj);
+		const bool bCloseStanding = p->bIsStanding && feetZ >= prevTopZ - 0.35f && feetZ <= prevTopZ + 0.35f;
+		if(!bSupportedByElev && !bCloseStanding)
+			continue;
+		if(feetZ < prevTopZ - 0.85f || feetZ > prevTopZ + 0.85f)
 			continue;
 
 		CVector newPos = pos;
@@ -521,16 +547,28 @@ EnsureDynamicPartsSpawned(void)
 // 6. Display Aircraft Spawning, Ownership Handoff, and Safe Despawn
 // ============================================================================
 static bool
-IsPlayerOccupyingVehicle(const CVehicle *pVeh)
+IsPlayerBoardedVehicle(const CVehicle *pVeh)
 {
 	if(!pVeh)
 		return false;
-	if(FindPlayerVehicle() == pVeh)
+	if(FindPlayerVehicle() == pVeh || pVeh->GetStatus() == STATUS_PLAYER || pVeh->bHasBeenOwnedByPlayer)
+		return true;
+	if(pVeh->pDriver && pVeh->pDriver->IsPlayer())
+		return true;
+	for(int32 i = 0; i < pVeh->m_nNumMaxPassengers; i++)
+		if(pVeh->pPassengers[i] && pVeh->pPassengers[i]->IsPlayer())
+			return true;
+	return false;
+}
+
+static bool
+IsPlayerApproachingOrInVehicle(const CVehicle *pVeh)
+{
+	if(IsPlayerBoardedVehicle(pVeh))
 		return true;
 	CPlayerPed *pPlayer = FindPlayerPed();
-	if(pPlayer && pPlayer->m_pMyVehicle == pVeh)
-		return true;
-	return false;
+	return pPlayer &&
+		(pPlayer->m_pMyVehicle == pVeh || pPlayer->m_carInObjective == pVeh || pPlayer->m_pSeekTarget == pVeh);
 }
 
 static void
@@ -563,12 +601,13 @@ DestroyAircraftSlot(int32 idx)
 
 	if(!pVeh)
 		return;
-	if(IsPlayerOccupyingVehicle(pVeh)){
-		// Never delete a vehicle the player is in; cleanly transfer ownership instead
+	if(IsPlayerApproachingOrInVehicle(pVeh)){
+		// Never delete a vehicle the player is entering or inside; cleanly transfer ownership instead
 		if(pVeh->VehicleCreatedBy == PERMANENT_VEHICLE){
 			CCarCtrl::UpdateCarCount(pVeh, true);
 			pVeh->VehicleCreatedBy = RANDOM_VEHICLE;
 			CCarCtrl::UpdateCarCount(pVeh, false);
+			pVeh->bExtendedRange = false;
 		}
 		return;
 	}
@@ -603,18 +642,19 @@ UpdateAircraftSlots(uint32 nowMs, const CVector &playerPos)
 
 		// Existing managed display vehicle checks
 		if(pVeh){
-			// If reserved heli model was changed or disabled at runtime and player hasn't taken it, despawn old one
-			if(targetModel != slot.spawnedModelId){
-				DestroyAircraftSlot(i);
-				continue;
-			}
-			// Hand off to world as soon as player boards, moves it away, or wrecks it
+			// Hand off to world only once player actually boards, moves it away, or wrecks it (not during cancellable walk-up)
 			const CVector spotWorld = LocalToWorld(def.locX, def.locY, def.locFloorZ);
-			const bool bPlayerTook = IsPlayerOccupyingVehicle(pVeh) || pVeh->GetStatus() == STATUS_PLAYER || pVeh->bHasBeenOwnedByPlayer;
+			const bool bPlayerTook = IsPlayerBoardedVehicle(pVeh);
 			const bool bWrecked    = (pVeh->GetStatus() == STATUS_WRECKED || pVeh->m_fHealth <= 0.0f);
 			const bool bMovedAway  = (pVeh->GetPosition() - spotWorld).MagnitudeSqr2D() > kSlotDriftDistSq;
 			if(bPlayerTook || bWrecked || bMovedAway){
 				ReleaseAircraftSlotToWorld(i, nowMs);
+				continue;
+			}
+			// If reserved heli model was changed or disabled at runtime, wait until player is not walking up to enter it
+			if(targetModel != slot.spawnedModelId){
+				if(!IsPlayerApproachingOrInVehicle(pVeh))
+					DestroyAircraftSlot(i);
 				continue;
 			}
 			continue;
@@ -632,16 +672,16 @@ UpdateAircraftSlots(uint32 nowMs, const CVector &playerPos)
 		   !CModelInfo::GetModelInfo(targetModel) || !CModelInfo::IsCarModel(targetModel))
 			continue;
 
-		// Respect respawn cooldown & player standoff
+		// Respect respawn cooldown
 		if(slot.respawnReadyMs != 0 && !IsTimeReached(nowMs, slot.respawnReadyMs))
 			continue;
 
+		// Never spawn directly on top of the player on any path (initial spawn, reset, or post-cooldown respawn)
 		CVector spotWorld = LocalToWorld(def.locX, def.locY, def.locFloorZ);
-		if(slot.respawnReadyMs != 0){
-			const CVector dp = playerPos - spotWorld;
-			if(Abs(dp.z) < 6.0f && dp.MagnitudeSqr2D() < kRespawnPlayerSafeSq)
-				continue;
-		}
+		const CVector dp = playerPos - spotWorld;
+		const float playerStandoffSq = (slot.respawnReadyMs != 0) ? kRespawnPlayerSafeSq : SQR(kSpotClearRadius);
+		if(Abs(dp.z) < 6.0f && dp.MagnitudeSqr2D() < playerStandoffSq)
+			continue;
 
 		// Check pool headroom (leave safe margin for traffic/AirUnitMgr)
 		if(CPools::GetVehiclePool()->GetNoOfFreeSpaces() < 14)
@@ -712,12 +752,16 @@ ShowCarrierPrompt(int32 code, const char *asciiMsg)
 		return;
 	s_nLastPromptCode = code;
 	if(!asciiMsg){
-		CHud::SetHelpMessage(nil, true);
+		const bool bOwnPromptActive = s_lastPromptWbuf[0] != 0 &&
+			(CMessages::WideStringCompare(CHud::m_HelpMessage, s_lastPromptWbuf, HELP_MSG_LENGTH) ||
+			 CMessages::WideStringCompare(CHud::m_HelpMessageToPrint, s_lastPromptWbuf, HELP_MSG_LENGTH));
+		s_lastPromptWbuf[0] = 0;
+		if(bOwnPromptActive)
+			CHud::SetHelpMessage(nil, true);
 		return;
 	}
-	static wchar wbuf[128];
-	AsciiToUnicode(asciiMsg, wbuf);
-	CHud::SetHelpMessage(wbuf, true);
+	AsciiToUnicode(asciiMsg, s_lastPromptWbuf);
+	CHud::SetHelpMessage(s_lastPromptWbuf, true);
 }
 
 static void
@@ -730,20 +774,27 @@ ProcessControlsAndMarkers(const CVector &playerPos)
 	if(!pad || pad->ArePlayerControlsDisabled())
 		return;
 
-	// Draw subtle control station markers on Deck & Hangar (Blue = Elevators, Orange = JBD)
+	const CVector localPos = WorldToLocal(playerPos);
+	const bool bOnFlightDeckLayer = (localPos.z >= 18.0f);
+	CVector jbdCtrlPos = LocalToWorld(kJbdCtrlLocal.x, kJbdCtrlLocal.y, kJbdCtrlLocal.z);
+
+	// Draw single-ring markers only for the player's current deck layer (4-5 / 32 slots instead of 27 / 32)
 	for(int32 i = 0; i < NUM_ELEVATORS; i++){
 		const ElevatorDef &d = kElevatorDefs[i];
-		CVector deckPos = LocalToWorld(d.ctrlDeckLocX, d.ctrlDeckLocY, d.ctrlDeckLocZ);
-		C3dMarkers::PlaceMarkerSet(kMarkerIdBase + (uint32)(i * 2), MARKERTYPE_CYLINDER, deckPos, 1.35f,
-		                           40, 170, 255, 160, 1024, 0.15f, 0);
-
-		CVector hangarPos = LocalToWorld(d.ctrlHangarLocX, d.ctrlHangarLocY, d.ctrlHangarLocZ);
-		C3dMarkers::PlaceMarkerSet(kMarkerIdBase + (uint32)(i * 2 + 1), MARKERTYPE_CYLINDER, hangarPos, 1.35f,
-		                           40, 170, 255, 160, 1024, 0.15f, 0);
+		if(bOnFlightDeckLayer){
+			CVector deckPos = LocalToWorld(d.ctrlDeckLocX, d.ctrlDeckLocY, d.ctrlDeckLocZ);
+			C3dMarkers::PlaceMarker(kMarkerIdBase + (uint32)(i * 2), MARKERTYPE_CYLINDER, deckPos, 1.35f,
+			                        40, 170, 255, 175, 1024, 0.15f, 1);
+		}else{
+			CVector hangarPos = LocalToWorld(d.ctrlHangarLocX, d.ctrlHangarLocY, d.ctrlHangarLocZ);
+			C3dMarkers::PlaceMarker(kMarkerIdBase + (uint32)(i * 2 + 1), MARKERTYPE_CYLINDER, hangarPos, 1.35f,
+			                        40, 170, 255, 175, 1024, 0.15f, 1);
+		}
 	}
-	CVector jbdCtrlPos = LocalToWorld(kJbdCtrlLocal.x, kJbdCtrlLocal.y, kJbdCtrlLocal.z);
-	C3dMarkers::PlaceMarkerSet(kMarkerIdBase + 8u, MARKERTYPE_CYLINDER, jbdCtrlPos, 1.35f,
-	                           255, 160, 40, 170, 1024, 0.15f, 0);
+	if(bOnFlightDeckLayer){
+		C3dMarkers::PlaceMarker(kMarkerIdBase + 8u, MARKERTYPE_CYLINDER, jbdCtrlPos, 1.35f,
+		                        255, 160, 40, 185, 1024, 0.15f, 1);
+	}
 
 	// Detect if player (on foot or inside an aircraft) is on an elevator or at a console
 	int32 activeElev = -1;
@@ -792,6 +843,16 @@ ProcessControlsAndMarkers(const CVector &playerPos)
 		ShowCarrierPrompt(0, nil);
 	}
 
+	const bool bInCarrierBounds =
+		localPos.x >= -65.0f && localPos.x <= 65.0f &&
+		localPos.y >= -220.0f && localPos.y <= 225.0f &&
+		localPos.z >= 9.0f && localPos.z <= 36.0f;
+	CVehicle *pPlayerVeh = FindPlayerVehicle();
+	const bool bSlowOrOnDeck = !pPlayerVeh ||
+		(pPlayerVeh->IsCar() && ((CAutomobile*)pPlayerVeh)->m_nWheelsOnGround > 0) ||
+		pPlayerVeh->m_vecMoveSpeed.MagnitudeSqr() < SQR(0.35f);
+	const bool bCanUseJbdHotkey = atJbdConsole || (bInCarrierBounds && bSlowOrOnDeck);
+
 	const bool bPressG = pad->GetCharJustDown('G') || pad->GetCharJustDown('g');
 	const bool bPressJ = pad->GetCharJustDown('J') || pad->GetCharJustDown('j');
 
@@ -802,7 +863,7 @@ ProcessControlsAndMarkers(const CVector &playerPos)
 		DMAudio.PlayFrontEndSound(SOUND_FRONTEND_ENTER_OR_ADJUST, 0);
 	}
 
-	if(bPressJ || (bPressG && atJbdConsole)){
+	if((bPressJ && bCanUseJbdHotkey) || (bPressG && atJbdConsole)){
 		const float midP = 0.5f * (kJbdUpPitchDeg + kJbdDownPitchDeg);
 		const float nextPitch = (s_aJbds[0].targetPitchDeg > midP) ? kJbdDownPitchDeg : kJbdUpPitchDeg;
 		for(int32 i = 0; i < NUM_JBDS; i++)
@@ -871,6 +932,7 @@ CNimitzMgr::Init(void)
 	s_nJbdModelN       = -1;
 	s_nJbdModelS       = -1;
 	s_nLastPromptCode  = 0;
+	s_lastPromptWbuf[0] = 0;
 
 	for(int32 i = 0; i < NUM_ELEVATORS; i++){
 		s_aElevators[i].modelId      = -1;
@@ -942,6 +1004,7 @@ CNimitzMgr::Shutdown(void)
 	s_bAssetPresent   = false;
 	s_bStaticPurged   = false;
 	s_nLastPromptCode = 0;
+	s_lastPromptWbuf[0] = 0;
 	s_bInitialised    = false;
 }
 
@@ -1026,7 +1089,14 @@ CNimitzMgr::SetReservedHeliModel(int32 modelId, int16 color1, int16 color2)
 	s_nReservedHeliColor1 = color1;
 	s_nReservedHeliColor2 = color2;
 	if(s_bInitialised){
-		s_aAircraft[kReservedHeliSlotIdx].respawnReadyMs = 0;
+		AircraftSlotState &slot = s_aAircraft[kReservedHeliSlotIdx];
+		slot.respawnReadyMs = 0;
+		if(CVehicle *pVeh = ResolveAircraftSlot(slot)){
+			if(slot.spawnedModelId == modelId && !IsPlayerApproachingOrInVehicle(pVeh)){
+				if(color1 >= 0) pVeh->m_currentColour1 = (uint8)color1;
+				if(color2 >= 0) pVeh->m_currentColour2 = (uint8)color2;
+			}
+		}
 	}
 }
 
@@ -1114,6 +1184,7 @@ CNimitzMgr::RestoreAfterReplay(void)
 	}
 
 	s_nLastPromptCode = 0;
+	s_lastPromptWbuf[0] = 0;
 }
 #endif
 

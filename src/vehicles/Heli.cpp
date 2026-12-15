@@ -784,6 +784,7 @@ const float   kOrbitHeight = 21.0f;                    // Orbit altitude delta (
 const uint32  kGunshipInteriorLeaveMs = 3000u;         // Leave only after 3 s inside a true standalone interior
 const uint32  kGunshipFlankSearchMs = 8000u;           // Speed up orbit flanking for 8 s on LOS loss, then loiter overhead
 const uint32  kGunshipBlindHoldFireMs = 3500u;         // Hold fire after 3.5 s continuous blind occlusion; resume immediately on peek
+const uint32  kGunshipFlyAwayMaxMs = 20000u;           // Force despawn after 20 s if blocked under bridge/overhang during retreat
 
 enum eGunshipState {
 	GUNSHIP_INACTIVE = 0,
@@ -795,6 +796,12 @@ enum eGunshipState {
 	GUNSHIP_WRECK_CLEANUP,
 };
 
+struct PolMavTurn {
+	int8 side = 0;                 // -1 left, +1 right, 0 none
+	CVector2D wallNormal = CVector2D(0.0f, 0.0f);
+	uint32 lastBlockedMs = 0;
+};
+
 struct PolMavGunship {
 	eGunshipState state = GUNSHIP_INACTIVE;
 	int32 heliRef = -1;
@@ -804,6 +811,8 @@ struct PolMavGunship {
 	float orbitAngle = 0.0f;
 	float orbitDir = -1.0f;        // -1 CW when kGunnerSide==3 so nose flies forward while right door faces target
 	float flankDir = -1.0f;        // Chosen flanking orbit direction during LOS search
+	uint32 orbitFlipCooldownUntil = 0; // Cooldown before reversing a building-blocked orbit arc
+	PolMavTurn turn;               // Remember current building detour side across frames
 	uint32 farSince = 0;
 	uint32 interiorSince = 0;      // Timestamp when player entered a standalone interior
 	uint32 lastLosCheckTime = 0;   // Last building/object LOS check timestamp
@@ -958,6 +967,26 @@ float SampleRoofZ(float x, float y)
 	return found ? z : -1000.0f;
 }
 
+float SampleGroundBelowZ(float x, float y, float startZ)
+{
+	CColPoint cp;
+	CEntity *ent = nil;
+	if (CWorld::ProcessVerticalLine(CVector(x, y, startZ), -1000.0f, cp, ent,
+	        true, false, false, false, false, false, nil))
+		return cp.point.z;
+	return -1000.0f;
+}
+
+float SampleCeilingAboveZ(float x, float y, float startZ, float maxDist)
+{
+	CColPoint cp;
+	CEntity *ent = nil;
+	if (CWorld::ProcessVerticalLine(CVector(x, y, startZ), startZ + maxDist, cp, ent,
+	        true, false, false, false, false, false, nil))
+		return cp.point.z;
+	return 1e9f;
+}
+
 bool IsAnyTreeEntity(CEntity *e)
 {
 	if (!e)
@@ -1053,12 +1082,22 @@ void SteerAroundBuildings(CAutomobile *heli, const CVector &playerPos, CVector &
 	const bool clearL = CWorld::GetIsLineOfSightClear(heliPos, candL, true, false, false, false, false, false);
 	const bool clearR = CWorld::GetIsLineOfSightClear(heliPos, candR, true, false, false, false, false, false);
 	if (clearL || clearR) {
+		const uint32 nowMs = CTimer::GetTimeInMilliseconds();
 		const CVector2D preferDir = (goalDist2D > 1.0f) ? (toGoal2D * (1.0f / goalDist2D)) : probeDir;
-		const bool pickL = (clearL && clearR) ? (DotProduct2D(tanL, preferDir) >= DotProduct2D(tanR, preferDir)) : clearL;
+		const bool keep = g_gunship.turn.side != 0 &&
+		                  (uint32)(nowMs - g_gunship.turn.lastBlockedMs) <= 250u &&
+		                  DotProduct2D(g_gunship.turn.wallNormal, n2D) >= 0.85f &&
+		                  (g_gunship.turn.side < 0 ? clearL : clearR);
+		const bool pickL = keep ? (g_gunship.turn.side < 0)
+		                        : (clearL && (!clearR || DotProduct2D(tanL, preferDir) >= DotProduct2D(tanR, preferDir)));
+		g_gunship.turn.side = pickL ? -1 : 1;
+		g_gunship.turn.wallNormal = n2D;
+		g_gunship.turn.lastBlockedMs = nowMs;
 		const CVector &chosen = pickL ? candL : candR;
 		goal.x = chosen.x;
 		goal.y = chosen.y;
 	} else {
+		g_gunship.turn = PolMavTurn{};
 		goal.x = heliPos.x + n2D.x * 14.0f;
 		goal.y = heliPos.y + n2D.y * 14.0f;
 		goal.z = Max(goal.z, heliPos.z + 8.0f);
@@ -1078,9 +1117,11 @@ void AvoidNearbyTrees(CAutomobile *heli, const CVector &playerPos, CVector &goal
 	const CVector scanCenter(heliPos.x + fwd.x * 10.0f, heliPos.y + fwd.y * 10.0f, heliPos.z);
 	CEntity *ents[128];
 	int16 numEnts = 0;
-	CWorld::FindObjectsInRange(scanCenter, 22.0f, true, &numEnts, 128, ents,
+	CWorld::FindObjectsInRange(scanCenter, 16.0f, true, &numEnts, 128, ents,
 		true, false, false, true, true);
 
+	CVector2D repelSum(0.0f, 0.0f);
+	bool nearTree = false;
 	for (int16 i = 0; i < numEnts; ++i) {
 		CEntity *e = ents[i];
 		if (!IsAnyTreeEntity(e))
@@ -1099,23 +1140,31 @@ void AvoidNearbyTrees(CAutomobile *heli, const CVector &playerPos, CVector &goal
 		const float along = DotProduct2D(rel, fwd);
 		const float lateral = Abs(CrossProduct2D(rel, fwd));
 		if (along >= -2.0f && along <= 24.0f && lateral <= 5.5f && heliPos.z < treeTopZ + 4.0f)
-			goal.z = Max(goal.z, Min(treeTopZ + 2.5f, playerPos.z + 28.0f));
+			goal.z = Max(goal.z, Min(treeTopZ + 2.5f, Max(playerPos.z + 28.0f, heliPos.z + 8.0f)));
 
 		if (rel.MagnitudeSqr() < (5.5f * 5.5f) && heliPos.z < treeTopZ + 1.5f && heliPos.z > treeMinZ - 1.0f) {
 			CVector2D outDir(-rel.x, -rel.y);
 			if (outDir.MagnitudeSqr() < 0.01f)
 				outDir = CVector2D(-fwd.y, fwd.x);
 			outDir.Normalise();
-			const float vn = DotProduct2D(CVector2D(heli->m_vecMoveSpeed.x, heli->m_vecMoveSpeed.y), outDir);
-			if (vn < 0.0f) {
-				heli->m_vecMoveSpeed.x -= outDir.x * vn;
-				heli->m_vecMoveSpeed.y -= outDir.y * vn;
-			}
-			heli->m_vecMoveSpeed.x += outDir.x * 0.015f * CTimer::GetTimeStep();
-			heli->m_vecMoveSpeed.y += outDir.y * 0.015f * CTimer::GetTimeStep();
-			if (heli->m_vecMoveSpeed.z < 0.16f)
-				heli->m_vecMoveSpeed.z += 0.01f * CTimer::GetTimeStep();
+			repelSum.x += outDir.x;
+			repelSum.y += outDir.y;
+			nearTree = true;
 		}
+	}
+
+	if (nearTree) {
+		CVector2D outDir = (repelSum.MagnitudeSqr() > 0.01f) ? repelSum : CVector2D(-fwd.y, fwd.x);
+		outDir.Normalise();
+		const float vn = DotProduct2D(CVector2D(heli->m_vecMoveSpeed.x, heli->m_vecMoveSpeed.y), outDir);
+		if (vn < 0.0f) {
+			heli->m_vecMoveSpeed.x -= outDir.x * vn;
+			heli->m_vecMoveSpeed.y -= outDir.y * vn;
+		}
+		heli->m_vecMoveSpeed.x += outDir.x * 0.015f * CTimer::GetTimeStep();
+		heli->m_vecMoveSpeed.y += outDir.y * 0.015f * CTimer::GetTimeStep();
+		if (heli->m_vecMoveSpeed.z < 0.16f)
+			heli->m_vecMoveSpeed.z += 0.01f * CTimer::GetTimeStep();
 	}
 }
 
@@ -1130,6 +1179,42 @@ void FinishWreckGunner(CAutomobile *heli)
 		g->CharCreatedBy = RANDOM_CHAR;
 	}
 	g_gunship.gunnerRef = -1;
+}
+
+bool IsOwnedGunshipCrewPed(const CPed *p)
+{
+	return p && !p->IsPlayer() && p->m_nPedType == PEDTYPE_COP &&
+	       p->GetModelIndex() == MI_SWAT && p->CharCreatedBy == MISSION_CHAR;
+}
+
+void ReleaseUnseatedCrewPed(CPed *p, bool immediateRemove)
+{
+	if (!IsOwnedGunshipCrewPed(p))
+		return;
+	if (!p->bInVehicle && !p->m_attachedTo && !p->DyingOrDead()) {
+		p->ClearDuck(true);
+		p->bCrouchWhenShooting = false;
+		p->bStopAndShoot = false;
+		p->bKindaStayInSamePlace = false;
+	}
+	p->CharCreatedBy = RANDOM_CHAR;
+	if (immediateRemove) {
+		if (p->m_attachedTo)
+			p->DettachPedFromEntity();
+		if (p->bInVehicle && p->m_pMyVehicle) {
+			CVehicle *otherVeh = p->m_pMyVehicle;
+			if (otherVeh->pDriver == p)
+				otherVeh->RemoveDriver();
+			else
+				otherVeh->RemovePassenger(p);
+			otherVeh->CleanUpOldReference(reinterpret_cast<CEntity **>(&p->m_pMyVehicle));
+			p->m_pMyVehicle = nil;
+			p->bInVehicle = false;
+		}
+		CPopulation::RemovePed(p);
+	} else if (!p->DyingOrDead() && !p->bInVehicle && !p->m_attachedTo) {
+		p->FlagToDestroyWhenNextProcessed();
+	}
 }
 
 void ReleaseGunshipToPlayer(CAutomobile *heli)
@@ -1149,12 +1234,25 @@ void ReleaseGunshipToPlayer(CAutomobile *heli)
 					g->bIsStanding = false;
 				}
 				g->CharCreatedBy = RANDOM_CHAR;
+			} else if (IsOwnedGunshipCrewPed(g)) {
+				g->ClearDuck(true);
+				g->bCrouchWhenShooting = false;
+				g->bStopAndShoot = false;
+				g->bKindaStayInSamePlace = false;
+				g->CharCreatedBy = RANDOM_CHAR;
 			}
 		}
 	}
-	for (int i = 0; i < 2; ++i)
-		if (CPed *p = SeatedCrew(heli, i))
+	for (int i = 0; i < 2; ++i) {
+		if (CPed *p = SeatedCrew(heli, i)) {
 			p->CharCreatedBy = RANDOM_CHAR;
+		} else {
+			const int32 ref = i == 0 ? g_gunship.pilotRef : g_gunship.copilotRef;
+			if (CPed *unseated = ref >= 0 ? CPools::GetPed(ref) : nil)
+				if (IsOwnedGunshipCrewPed(unseated))
+					unseated->CharCreatedBy = RANDOM_CHAR;
+		}
+	}
 	if (heli) {
 		heli->ClearHeliOrientation();
 		heli->bHeliMinimumTilt = false;
@@ -1184,47 +1282,44 @@ void DestroyGunship(bool deleteVehicle, bool immediateRemovePeds = false)
 	CPed *g = g_gunship.gunnerRef >= 0 ? CPools::GetPed(g_gunship.gunnerRef) : nil;
 	if (heli && g && !g->IsPlayer() && !g->bInVehicle && g->m_attachedTo == heli) {
 		g->DettachPedFromEntity();
-		if (immediateRemovePeds)
-			CPopulation::RemovePed(g);
-		else if (g->DyingOrDead())
-			g->CharCreatedBy = RANDOM_CHAR;
-		else
-			g->FlagToDestroyWhenNextProcessed();
-	} else if (!heli && g && !g->IsPlayer() && !g->bInVehicle && !g->m_attachedTo && g->CharCreatedBy == MISSION_CHAR) {
-		g->ClearDuck(true);
-		g->bCrouchWhenShooting = false;
-		g->ClearObjective();
-		g->bStopAndShoot = false;
-		g->bKindaStayInSamePlace = false;
 		g->CharCreatedBy = RANDOM_CHAR;
 		if (immediateRemovePeds)
 			CPopulation::RemovePed(g);
 		else if (!g->DyingOrDead())
 			g->FlagToDestroyWhenNextProcessed();
+	} else if (g && IsOwnedGunshipCrewPed(g) && (!g->m_attachedTo || g->m_attachedTo == heli)) {
+		if (g->m_attachedTo)
+			g->DettachPedFromEntity();
+		ReleaseUnseatedCrewPed(g, immediateRemovePeds);
 	}
-	if (heli) {
-		for (int i = 0; i < 2; ++i) {
-			const int32 ref = i == 0 ? g_gunship.pilotRef : g_gunship.copilotRef;
-			CPed *p = ref >= 0 ? CPools::GetPed(ref) : nil;
-			if (!p)
-				continue;
-			const bool seated = (SeatedCrew(heli, i) == p);
+	for (int i = 0; i < 2; ++i) {
+		const int32 ref = i == 0 ? g_gunship.pilotRef : g_gunship.copilotRef;
+		CPed *p = ref >= 0 ? CPools::GetPed(ref) : nil;
+		if (!p || p->IsPlayer())
+			continue;
+		const bool seated = heli && (SeatedCrew(heli, i) == p);
+		if (heli) {
 			CPed **seat = i == 0 ? &heli->pDriver : &heli->pPassengers[0];
-			p->CleanUpOldReference(reinterpret_cast<CEntity **>(seat));
-			if (seated) {
-				if (immediateRemovePeds) {
-					if (i == 0)
-						heli->RemoveDriver();
-					else
-						heli->RemovePassenger(p);
-					heli->CleanUpOldReference(reinterpret_cast<CEntity **>(&p->m_pMyVehicle));
-					p->m_pMyVehicle = nil;
-					p->bInVehicle = false;
-					CPopulation::RemovePed(p);
-				} else {
-					p->FlagToDestroyWhenNextProcessed();
-				}
+			if (*seat == p)
+				p->CleanUpOldReference(reinterpret_cast<CEntity **>(seat));
+		}
+		if (seated) {
+			p->CharCreatedBy = RANDOM_CHAR;
+			if (immediateRemovePeds) {
+				if (i == 0)
+					heli->RemoveDriver();
+				else
+					heli->RemovePassenger(p);
+				heli->CleanUpOldReference(reinterpret_cast<CEntity **>(&p->m_pMyVehicle));
+				p->m_pMyVehicle = nil;
+				p->bInVehicle = false;
+				CPopulation::RemovePed(p);
+			} else {
+				p->FlagToDestroyWhenNextProcessed();
 			}
+		} else {
+			// Crew exited via OBJECTIVE_LEAVE_CAR_AND_DIE or helicopter vanished first: reclaim MISSION_CHAR slot.
+			ReleaseUnseatedCrewPed(p, immediateRemovePeds);
 		}
 	}
 	if (deleteVehicle && heli && !IsPlayerInVehicle(heli)) {
@@ -1406,35 +1501,89 @@ bool SpawnPolMavGunship()
 	return true;
 }
 
-void PickClearOrbitGoal(const CVector &playerPos, float radius, float &angle, float dir, CVector &outGoal)
+void PickClearOrbitGoal(CAutomobile *heli, const CVector &playerPos, float &angle, float &dir, uint32 now, CVector &outGoal)
 {
+	const CVector heliPos = heli->GetPosition();
+	const float curAng = CGeneral::GetATanOfXY(heliPos.x - playerPos.x, heliPos.y - playerPos.y);
 	const float preferredRoofMax = playerPos.z + 24.0f;
-	static const float kAngleOffsets[] = { 0.0f, 0.45f, 0.90f, 1.35f, -0.45f, -0.90f, 1.80f };
-	float bestAngle = angle;
-	float bestRoof = 1e9f;
-	CVector bestGoal(playerPos.x + Cos(angle) * radius, playerPos.y + Sin(angle) * radius, playerPos.z);
+	static const float kRadii[] = { 40.0f, 30.0f, 50.0f, 24.0f };
 
-	for (float off : kAngleOffsets) {
-		float candAng = angle + off * dir;
-		while (candAng >= TWOPI) candAng -= TWOPI;
-		while (candAng < 0.0f)   candAng += TWOPI;
+	auto normalizeAng = [](float a) -> float {
+		while (a >= TWOPI) a -= TWOPI;
+		while (a < 0.0f)   a += TWOPI;
+		return a;
+	};
+
+	auto tryOrbitArc = [&](float candAng, float radius, CVector &outCand) -> bool {
 		const float cx = playerPos.x + Cos(candAng) * radius;
 		const float cy = playerPos.y + Sin(candAng) * radius;
 		const float roof = SampleRoofZ(cx, cy);
-		if (roof <= preferredRoofMax) {
-			angle = candAng;
-			outGoal.x = cx;
-			outGoal.y = cy;
+		if (roof > preferredRoofMax)
+			return false;
+		const float baseCandZ = playerPos.z + kOrbitHeight;
+		const float candZ = (roof > -500.0f) ? Max(baseCandZ, roof + 10.0f) : baseCandZ;
+		const CVector cand(cx, cy, candZ);
+		CEntity *prevIgnore = CWorld::pIgnoreEntity;
+		CWorld::pIgnoreEntity = heli;
+		const bool clear = CWorld::GetIsLineOfSightClear(heliPos, CVector(cx, cy, heliPos.z),
+			                   true, false, false, false, false, false) &&
+			               CWorld::GetIsLineOfSightClear(heliPos, cand,
+			                   true, false, false, false, false, false);
+		CWorld::pIgnoreEntity = prevIgnore;
+		if (!clear)
+			return false;
+		outCand = cand;
+		return true;
+	};
+
+	// 1) Pure-pursuit lead anchored to heli's true polar angle: breathe radius around nearby buildings
+	const float fwdAng = normalizeAng(curAng + dir * 0.42f);
+	for (float r : kRadii) {
+		CVector cand;
+		if (tryOrbitArc(fwdAng, r, cand)) {
+			angle = fwdAng;
+			outGoal.x = cand.x;
+			outGoal.y = cand.y;
 			return;
 		}
+	}
+
+	// 2) Entire forward arc blocked by skyscraper: smoothly sweep back across open sky (pendulum pass)
+	const bool flipReady = (g_gunship.orbitFlipCooldownUntil == 0) ||
+	                       ((int32)(now - g_gunship.orbitFlipCooldownUntil) >= 0);
+	if (flipReady) {
+		const float revAng = normalizeAng(curAng - dir * 0.42f);
+		for (float r : kRadii) {
+			CVector cand;
+			if (tryOrbitArc(revAng, r, cand)) {
+				dir = -dir;
+				g_gunship.orbitFlipCooldownUntil = now + 3000u;
+				angle = revAng;
+				outGoal.x = cand.x;
+				outGoal.y = cand.y;
+				return;
+			}
+		}
+	}
+
+	// 3) Tight canyon fallback: pick lowest-roof nearby arc point (never stall at zero speed)
+	static const float kFallbackOffsets[] = { 0.24f, 0.42f, -0.24f, -0.42f };
+	float bestAng = fwdAng;
+	float bestRoof = 1e9f;
+	CVector bestGoal(playerPos.x + Cos(fwdAng) * 30.0f, playerPos.y + Sin(fwdAng) * 30.0f, playerPos.z);
+	for (float off : kFallbackOffsets) {
+		const float candAng = normalizeAng(curAng + off * dir);
+		const float cx = playerPos.x + Cos(candAng) * 30.0f;
+		const float cy = playerPos.y + Sin(candAng) * 30.0f;
+		const float roof = SampleRoofZ(cx, cy);
 		if (roof < bestRoof) {
 			bestRoof = roof;
-			bestAngle = candAng;
+			bestAng = candAng;
 			bestGoal.x = cx;
 			bestGoal.y = cy;
 		}
 	}
-	angle = bestAngle;
+	angle = bestAng;
 	outGoal.x = bestGoal.x;
 	outGoal.y = bestGoal.y;
 }
@@ -1503,11 +1652,18 @@ void UpdatePolMavGunship(int numHelisRequired)
 	CPed *gunner = g_gunship.gunnerRef >= 0 ? CPools::GetPed(g_gunship.gunnerRef) : nil;
 
 	if (g_gunship.gunnerRef >= 0 && (!gunner || gunner->DyingOrDead() || gunner->m_attachedTo != heli)) {
-		if (gunner && !gunner->IsPlayer() && !gunner->bInVehicle && gunner->DyingOrDead() &&
+		if (gunner && !gunner->IsPlayer() && !gunner->bInVehicle &&
 		    (!gunner->m_attachedTo || gunner->m_attachedTo == heli)) {
 			if (gunner->m_attachedTo == heli)
 				gunner->DettachPedFromEntity();
-			gunner->CharCreatedBy = RANDOM_CHAR;
+			if (!gunner->DyingOrDead()) {
+				gunner->ClearDuck(true);
+				gunner->bCrouchWhenShooting = false;
+				gunner->bStopAndShoot = false;
+				gunner->bKindaStayInSamePlace = false;
+			}
+			if (IsOwnedGunshipCrewPed(gunner))
+				gunner->CharCreatedBy = RANDOM_CHAR;
 		}
 		g_gunship.gunnerRef = -1;
 		g_gunship.gunnerLost = true; // Gunner lost: pull up and fly away, respawn full crew after 22 s
@@ -1593,10 +1749,13 @@ void UpdatePolMavGunship(int numHelisRequired)
 	const bool inInteriorTooLong = g_gunship.interiorSince != 0 && (now - g_gunship.interiorSince >= kGunshipInteriorLeaveMs);
 	const bool hardLeave = (numHelisRequired <= 0) || playerInAir || inInteriorTooLong || g_gunship.gunnerLost;
 	if (hardLeave) {
+		if (g_gunship.state != GUNSHIP_FLY_AWAY)
+			g_gunship.stateTimer = now + kGunshipFlyAwayMaxMs;
 		g_gunship.state = GUNSHIP_FLY_AWAY;
 	} else if (g_gunship.state == GUNSHIP_FLY_AWAY) {
 		// Cancel non-gunner-loss fly-away and re-engage if player steps back out or regains wanted level
 		g_gunship.state = (dist2D < 52.0f) ? GUNSHIP_ORBIT : GUNSHIP_CHASE;
+		g_gunship.stateTimer = 0;
 		g_gunship.orbitAngle = CGeneral::GetATanOfXY(heliPos.x - playerPos.x, heliPos.y - playerPos.y);
 		g_gunship.losBlockedSince = 0;
 		g_gunship.hasShotWindow = true;
@@ -1604,13 +1763,22 @@ void UpdatePolMavGunship(int numHelisRequired)
 
 	if (g_gunship.state == GUNSHIP_FLY_AWAY) {
 		g_gunship.searchLightIntensity = 0.0f;
+		if (g_gunship.stateTimer == 0)
+			g_gunship.stateTimer = now + kGunshipFlyAwayMaxMs;
 		if (gunner && gunner->m_objective != OBJECTIVE_NONE) {
 			gunner->ClearObjective();
 			gunner->SetIdle();
 		}
 		heli->ClearHeliOrientation();
-		heli->TellHeliToGoToCoors(heliPos.x, heliPos.y, 175.0f, 55);
-		if (heliPos.z > 145.0f || dist2D > 240.0f) {
+		CVector2D awayDir(heliPos.x - playerPos.x, heliPos.y - playerPos.y);
+		if (awayDir.MagnitudeSqr() > 1.0f)
+			awayDir.Normalise();
+		else
+			awayDir = CVector2D(heli->GetForward().x, heli->GetForward().y);
+		const float flyCeilZ = SampleCeilingAboveZ(heliPos.x, heliPos.y, heliPos.z, 35.0f);
+		const float flyGoalZ = (flyCeilZ < 1e8f) ? Min(heliPos.z, flyCeilZ - 3.5f) : 175.0f;
+		heli->TellHeliToGoToCoors(heliPos.x + awayDir.x * 40.0f, heliPos.y + awayDir.y * 40.0f, flyGoalZ, 55);
+		if (heliPos.z > 145.0f || dist2D > 240.0f || (int32)(now - g_gunship.stateTimer) >= 0) {
 			const bool wasGunnerLost = g_gunship.gunnerLost;
 			DestroyGunship(true);
 			CHeli::TestForNewRandomHelisTimer = now + (wasGunnerLost ? 22000u : 15000u);
@@ -1632,7 +1800,7 @@ void UpdatePolMavGunship(int numHelisRequired)
 	}
 
 	// Sample building/object LOS every 350 ms to drive flank-search -> overhead-loiter cover tactics
-	if (now >= g_gunship.lastLosCheckTime + 350u || g_gunship.lastLosCheckTime == 0) {
+	if (g_gunship.lastLosCheckTime == 0 || now - g_gunship.lastLosCheckTime >= 350u) {
 		g_gunship.lastLosCheckTime = now;
 		const CVector fromPos = gunner ? (gunner->GetPosition() + CVector(0.0f, 0.0f, 0.25f)) : heliPos;
 		const CVector toPos = playerPos + CVector(0.0f, 0.0f, 0.55f);
@@ -1645,7 +1813,9 @@ void UpdatePolMavGunship(int numHelisRequired)
 		} else {
 			if (!g_gunship.losBlockedSince)
 				g_gunship.losBlockedSince = now;
-			if (now - g_gunship.losBlockedSince < kGunshipFlankSearchMs)
+			const bool flipReady = (g_gunship.orbitFlipCooldownUntil == 0) ||
+			                       ((int32)(now - g_gunship.orbitFlipCooldownUntil) >= 0);
+			if (now - g_gunship.losBlockedSince < kGunshipFlankSearchMs && flipReady)
 				g_gunship.flankDir = FindOrbitLosDirection(playerPos, kOrbitRadius, kOrbitHeight,
 					g_gunship.orbitAngle, g_gunship.orbitDir);
 		}
@@ -1671,11 +1841,15 @@ void UpdatePolMavGunship(int numHelisRequired)
 	} else if (g_gunship.state == GUNSHIP_ESCORT_CAR) {
 		g_gunship.state = (dist2D < 58.0f) ? GUNSHIP_ORBIT : GUNSHIP_CHASE;
 		g_gunship.orbitAngle = CGeneral::GetATanOfXY(heliPos.x - playerPos.x, heliPos.y - playerPos.y);
+		g_gunship.orbitDir = (kGunnerSide == 3) ? -1.0f : 1.0f;
+		g_gunship.orbitFlipCooldownUntil = 0;
 	}
 
 	if (g_gunship.state == GUNSHIP_CHASE && dist2D < 52.0f) {
 		g_gunship.state = GUNSHIP_ORBIT;
 		g_gunship.orbitAngle = CGeneral::GetATanOfXY(heliPos.x - playerPos.x, heliPos.y - playerPos.y);
+		g_gunship.orbitDir = (kGunnerSide == 3) ? -1.0f : 1.0f;
+		g_gunship.orbitFlipCooldownUntil = 0;
 	} else if (g_gunship.state == GUNSHIP_ORBIT && dist2D > 75.0f) {
 		g_gunship.state = GUNSHIP_CHASE;
 	}
@@ -1709,31 +1883,66 @@ void UpdatePolMavGunship(int numHelisRequired)
 	} else if (g_gunship.state == GUNSHIP_ORBIT) {
 		const bool searchingAngle = !g_gunship.hasShotWindow && blockedMs < kGunshipFlankSearchMs;
 		const bool loiteringOverhead = !g_gunship.hasShotWindow && blockedMs >= kGunshipFlankSearchMs;
-		const float activeDir = searchingAngle ? g_gunship.flankDir : g_gunship.orbitDir;
-		const float angularRate = searchingAngle ? 0.42f : (loiteringOverhead ? 0.18f : 0.20f);
-		g_gunship.orbitAngle += activeDir * angularRate * CTimer::GetTimeStepInSeconds();
-		if (g_gunship.orbitAngle >= TWOPI) g_gunship.orbitAngle -= TWOPI;
-		if (g_gunship.orbitAngle < 0.0f)   g_gunship.orbitAngle += TWOPI;
-		PickClearOrbitGoal(playerPos, kOrbitRadius, g_gunship.orbitAngle, activeDir, goal);
+		float &activeDir = searchingAngle ? g_gunship.flankDir : g_gunship.orbitDir;
+		PickClearOrbitGoal(heli, playerPos, g_gunship.orbitAngle, activeDir, now, goal);
 		desiredZ = playerPos.z + kOrbitHeight;
-		wantSpeed = searchingAngle ? 0.36f : (loiteringOverhead ? 0.24f : 0.26f);
+		wantSpeed = searchingAngle ? 0.44f : (loiteringOverhead ? 0.30f : 0.34f);
 	} else { // GUNSHIP_CHASE
 		desiredZ = playerPos.z + 24.0f;
-		wantSpeed = 0.55f;
+		wantSpeed = 0.65f;
 		faceBroadside = false;
 	}
 
-	// 3-point roof height probe: clamp desired altitude first, then enforce floorZ + 10 m clearance
-	const CVector aheadPos = heliPos + heli->GetMoveSpeed() * 40.0f;
-	float floorZ = SampleRoofZ(heliPos.x, heliPos.y);
-	floorZ = Max(floorZ, SampleRoofZ(aheadPos.x, aheadPos.y));
-	floorZ = Max(floorZ, SampleRoofZ(goal.x, goal.y));
+	// Probe below heli/ahead (never catch overhead bridges) and goal roof using locals to avoid Max() double-eval
+	const CVector aheadPos = heliPos + heli->GetMoveSpeed() * 32.0f;
+	const float underHeliZ = SampleGroundBelowZ(heliPos.x, heliPos.y, heliPos.z);
+	const float underAheadZ = SampleGroundBelowZ(aheadPos.x, aheadPos.y, heliPos.z + 4.0f);
+	const float initGoalZ = SampleRoofZ(goal.x, goal.y);
+	float floorZ = Max(underHeliZ, underAheadZ);
+	floorZ = Max(floorZ, initGoalZ);
 	const float baseZ = Clamp(desiredZ, playerPos.z + 12.0f, playerPos.z + 34.0f);
 	goal.z = (floorZ > -500.0f) ? Max(baseZ, floorZ + 10.0f) : baseZ;
+
+	const float origGoalX = goal.x;
+	const float origGoalY = goal.y;
 	SteerAroundBuildings(heli, playerPos, goal);
 	AvoidNearbyTrees(heli, playerPos, goal);
+	const bool deflectedByWall = Abs(goal.x - origGoalX) > 0.5f || Abs(goal.y - origGoalY) > 0.5f;
 
-	if (faceBroadside && dist2D > 1.0f) {
+	// A06: If detour/backoff changed target XY, re-sample final endpoint roof so low platforms are never clipped
+	if (deflectedByWall) {
+		const float finalGoalRoofZ = SampleRoofZ(goal.x, goal.y);
+		if (finalGoalRoofZ > -500.0f) {
+			const float minGoalZ = finalGoalRoofZ + 10.0f;
+			goal.z = Max(goal.z, minGoalZ);
+		}
+	}
+
+	// A05: Respect overhead bridges/overhangs so goal & vertical velocity never slam upward into a ceiling
+	const float overheadCeilZ = SampleCeilingAboveZ(heliPos.x, heliPos.y, heliPos.z, 12.0f);
+	if (overheadCeilZ < 1e8f) {
+		const float ceilCapZ = overheadCeilZ - 3.5f;
+		goal.z = Min(goal.z, ceilCapZ);
+		if (heliPos.z >= ceilCapZ && heli->m_vecMoveSpeed.z > 0.0f)
+			heli->m_vecMoveSpeed.z = 0.0f;
+	}
+
+	// Release broadside lock whenever detouring or nose points within 15 m of a building so nose turns cleanly away
+	bool noseNearWall = deflectedByWall;
+	if (!noseNearWall && faceBroadside) {
+		CVector noseFwd = heli->GetForward();
+		noseFwd.z = 0.0f;
+		if (noseFwd.MagnitudeSqr() > 0.01f) {
+			noseFwd.Normalise();
+			CEntity *prevIgnore = CWorld::pIgnoreEntity;
+			CWorld::pIgnoreEntity = heli;
+			noseNearWall = !CWorld::GetIsLineOfSightClear(heliPos, heliPos + noseFwd * 15.0f,
+				true, false, false, false, false, false);
+			CWorld::pIgnoreEntity = prevIgnore;
+		}
+	}
+
+	if (faceBroadside && !noseNearWall && dist2D > 1.0f) {
 		const float theta = CGeneral::GetATanOfXY(playerPos.x - heliPos.x, playerPos.y - heliPos.y);
 		float orient = theta + ((kGunnerSide == 3) ? (1.5f * PI) : (0.5f * PI));
 		while (orient >= TWOPI) orient -= TWOPI;
@@ -1779,7 +1988,7 @@ void PreRenderPolMavGunshipLights()
 		toCam.Normalise();
 		const float intensity = g_gunship.searchLightIntensity * sq(CTimeCycle::GetSpriteBrightness());
 		const bool facingCam = DotProduct(toCam, TheCamera.GetForward()) < -0.8f;
-		const uint8 b = (uint8)((facingCam ? 255.0f : 200.0f) * intensity);
+		const uint8 b = (uint8)Min(255.0f, (facingCam ? 255.0f : 200.0f) * intensity);
 		CCoronas::RegisterCorona((uintptr)heli + 0x400, b, b, b, 255,
 			front, facingCam ? 9.0f : 7.0f, 80.0f, CCoronas::TYPE_STAR,
 			CCoronas::FLARE_HEADLIGHTS, CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
@@ -2175,6 +2384,27 @@ CHeli::GetGunshipVehicle(void)
 	return (heli && heli->bIsVisible && heli->m_rwObject) ? heli : nil;
 }
 
+bool
+CHeli::IsManagedGunship(const CVehicle *veh)
+{
+	if (!veh || g_gunship.state == GUNSHIP_INACTIVE || g_gunship.releaseToPlayer)
+		return false;
+	CAutomobile *heli = ManagedGunship();
+	return heli && veh == heli && !IsPlayerInVehicle(heli);
+}
+
+bool
+CHeli::UsesPolMavStep(const CAutomobile *heli)
+{
+	if (!heli || CReplay::IsPlayingBack() || g_gunship.releaseToPlayer ||
+	    heli != ManagedGunship() || heli->GetStatus() != STATUS_PHYSICS ||
+	    heli->AutoPilot.m_nCarMission != MISSION_HELI_FLYTOCOORS ||
+	    IsPlayerInVehicle(const_cast<CAutomobile *>(heli)))
+		return false;
+	return g_gunship.state == GUNSHIP_CHASE || g_gunship.state == GUNSHIP_ORBIT ||
+	       g_gunship.state == GUNSHIP_ESCORT_CAR || g_gunship.state == GUNSHIP_FLY_AWAY;
+}
+
 CPed *
 CHeli::GetGunshipGunner(const CVehicle *veh)
 {
@@ -2272,6 +2502,7 @@ void
 CHeli::RestoreGunshipsAfterReplay(void)
 {
 	g_gunship = g_gunshipReplay;
+	g_gunship.turn = PolMavTurn{};
 	g_gunshipReplay = PolMavGunship{};
 	if (g_gunship.state == GUNSHIP_INACTIVE)
 		return;

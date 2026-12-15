@@ -58,6 +58,7 @@
 #include "TpsCombat.h"
 #endif
 
+#include <cerrno>
 #include <cmath>
 #include "crossplatform.h"
 
@@ -608,15 +609,33 @@ bool LoadINISettings()
 	ReadIniIfExists("General", "NoMovies", &gbNoMovies);
 #endif
 #ifdef MODERN_TPS_COMBAT
-	auto sanitizeTpsFloat = [](float &val, float fallback, float lo, float hi) {
-		val = std::isfinite(val) ? Clamp(val, lo, hi) : fallback;
+	auto readTpsFloat = [](const char *key, float &dst, float fallback, float lo, float hi) {
+		dst = fallback;
+		mINI::INIMap<std::string> section = cfg.get("TpsCombat");
+		if (!section.has(key))
+			return;
+		const std::string raw = section.get(key);
+		const char *p = raw.c_str();
+		while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+			++p;
+		if (*p == '\0') {
+			debug("reVC.ini [TpsCombat] %s is empty; keeping default %.2f\n", key, fallback);
+			return;
+		}
+		char *endPtr = nil;
+		errno = 0;
+		const float parsed = strtof(p, &endPtr);
+		while (endPtr && (*endPtr == ' ' || *endPtr == '\t' || *endPtr == '\r' || *endPtr == '\n'))
+			++endPtr;
+		if (endPtr == p || (endPtr && *endPtr != '\0') || errno == ERANGE || !std::isfinite(parsed)) {
+			debug("reVC.ini [TpsCombat] %s='%s' is invalid; keeping default %.2f\n", key, raw.c_str(), fallback);
+			return;
+		}
+		dst = Clamp(parsed, lo, hi);
 	};
-	ReadIniIfExists("TpsCombat", "AdsSensMult", &gTpsPrefs.adsSensMult);
-	ReadIniIfExists("TpsCombat", "VerticalSensRatio", &gTpsPrefs.verticalSensRatio);
-	ReadIniIfExists("TpsCombat", "AimSmoothTimeMs", &gTpsPrefs.aimSmoothTimeMs);
-	sanitizeTpsFloat(gTpsPrefs.adsSensMult, 0.80f, 0.25f, 1.50f);
-	sanitizeTpsFloat(gTpsPrefs.verticalSensRatio, 1.00f, 0.40f, 1.50f);
-	sanitizeTpsFloat(gTpsPrefs.aimSmoothTimeMs, 0.0f, 0.0f, 40.0f);
+	readTpsFloat("AdsSensMult", gTpsPrefs.adsSensMult, 0.80f, 0.25f, 1.50f);
+	readTpsFloat("VerticalSensRatio", gTpsPrefs.verticalSensRatio, 1.00f, 0.40f, 1.50f);
+	readTpsFloat("AimSmoothTimeMs", gTpsPrefs.aimSmoothTimeMs, 0.0f, 0.0f, 40.0f);
 #endif
 
 #ifdef CUSTOM_FRONTEND_OPTIONS
