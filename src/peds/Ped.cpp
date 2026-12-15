@@ -42,6 +42,7 @@
 #include "Clock.h"
 #include "Wanted.h"
 #include "SaveBuf.h"
+#include "Heli.h"
 
 CPed *gapTempPedList[50];
 uint16 gnNumTempPedList;
@@ -7291,6 +7292,8 @@ CPed::SetDie(AnimationId animId, float delta, float speed)
 
 	ReleaseLawEnforcerDriverSlot(this);
 	SetPedState(PED_DIE);
+	if (m_attachedTo && CHeli::IsGunshipGunner(this))
+		DettachPedFromEntity();
 	if (m_nPedType == PEDTYPE_COP)
 		((CCopPed*)this)->ReleasePursuitSlot();
 	if (animId == ANIM_STD_NUM) {
@@ -9739,6 +9742,9 @@ void
 CPed::DettachPedFromEntity(void)
 {
 	CEntity* pVehicleAttachedTo = m_attachedTo;
+	if (!pVehicleAttachedTo)
+		return;
+	pVehicleAttachedTo->CleanUpOldReference(&m_attachedTo);
 	m_attachedTo = nil;
 	if (m_nPedState == PED_DIE) {
 		m_pCollidingEntity = pVehicleAttachedTo;

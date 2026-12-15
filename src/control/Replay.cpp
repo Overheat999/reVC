@@ -3,6 +3,9 @@
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
+#ifdef USS_NIMITZ_CARRIER
+#include "NimitzMgr.h"
+#endif
 #ifdef AIR_VIGILANTE_MISSION
 #include "AirVigilanteMgr.h"
 #endif
@@ -1359,9 +1362,13 @@ void CReplay::StoreStuffInMem(void)
 #ifdef AIR_UNIT_MANAGER
 	CAirUnitMgr::SaveForReplay();
 #endif
+#ifdef USS_NIMITZ_CARRIER
+	CNimitzMgr::SaveForReplay();
+#endif
 #ifdef TACTICAL_NPC_COMBAT
 	CNpcCombatAI::SaveForReplay();
 #endif
+	CHeli::SaveGunshipsForReplay();
 	CPools::GetVehiclePool()->Store(pBuf0, pBuf1);
 	CPools::GetPedPool()->Store(pBuf2, pBuf3);
 	CPools::GetObjectPool()->Store(pBuf4, pBuf5);
@@ -1660,8 +1667,12 @@ void CReplay::RestoreStuffFromMem(void)
 	CNpcCombatAI::RestoreAfterReplay();
 	CCarAI::ResetPatrols();
 #endif
+	CHeli::RestoreGunshipsAfterReplay();
 #ifdef AIR_UNIT_MANAGER
 	CAirUnitMgr::RestoreAfterReplay();
+#endif
+#ifdef USS_NIMITZ_CARRIER
+	CNimitzMgr::RestoreAfterReplay();
 #endif
 #ifdef AIR_VIGILANTE_MISSION
 	CAirVigilanteMgr::RestoreAfterReplay();

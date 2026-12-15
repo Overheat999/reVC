@@ -54,7 +54,11 @@
 #include "CutsceneMgr.h"
 #include "Pickups.h"
 #include "Pools.h"
+#ifdef MODERN_TPS_COMBAT
+#include "TpsCombat.h"
+#endif
 
+#include <cmath>
 #include "crossplatform.h"
 
 #ifndef _WIN32
@@ -603,6 +607,17 @@ bool LoadINISettings()
 #ifdef NO_MOVIES
 	ReadIniIfExists("General", "NoMovies", &gbNoMovies);
 #endif
+#ifdef MODERN_TPS_COMBAT
+	auto sanitizeTpsFloat = [](float &val, float fallback, float lo, float hi) {
+		val = std::isfinite(val) ? Clamp(val, lo, hi) : fallback;
+	};
+	ReadIniIfExists("TpsCombat", "AdsSensMult", &gTpsPrefs.adsSensMult);
+	ReadIniIfExists("TpsCombat", "VerticalSensRatio", &gTpsPrefs.verticalSensRatio);
+	ReadIniIfExists("TpsCombat", "AimSmoothTimeMs", &gTpsPrefs.aimSmoothTimeMs);
+	sanitizeTpsFloat(gTpsPrefs.adsSensMult, 0.80f, 0.25f, 1.50f);
+	sanitizeTpsFloat(gTpsPrefs.verticalSensRatio, 1.00f, 0.40f, 1.50f);
+	sanitizeTpsFloat(gTpsPrefs.aimSmoothTimeMs, 0.0f, 0.0f, 40.0f);
+#endif
 
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	bool migrate = cfg.get("FrontendOptions").size() != 0;
@@ -715,6 +730,11 @@ void SaveINISettings()
 #endif
 #ifdef NO_MOVIES
 	StoreIni("General", "NoMovies", gbNoMovies);
+#endif
+#ifdef MODERN_TPS_COMBAT
+	StoreIni("TpsCombat", "AdsSensMult", gTpsPrefs.adsSensMult);
+	StoreIni("TpsCombat", "VerticalSensRatio", gTpsPrefs.verticalSensRatio);
+	StoreIni("TpsCombat", "AimSmoothTimeMs", gTpsPrefs.aimSmoothTimeMs);
 #endif
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	for (int i = 0; i < MENUPAGES; i++) {
@@ -1061,6 +1081,17 @@ DebugMenuPopulate(void)
 {
 #if defined(MODERN_TPS_COMBAT) && defined(DEBUGMENU)
 	CPedIK::RegisterWeaponSupportDebugMenu();
+	DebugMenuAddVar("TPS Combat", "ADS Sensitivity Mult", &gTpsPrefs.adsSensMult, nil, 0.05f, 0.25f, 1.50f);
+	DebugMenuAddVar("TPS Combat", "Vertical / Horizontal Ratio", &gTpsPrefs.verticalSensRatio, nil, 0.05f, 0.40f, 1.50f);
+	DebugMenuAddVar("TPS Combat", "ADS Smooth Time (ms)", &gTpsPrefs.aimSmoothTimeMs, nil, 1.0f, 0.0f, 40.0f);
+	DebugMenuAddCmd("TPS Combat", "Reset Aim Defaults", []() {
+		gTpsPrefs.adsSensMult = 0.80f;
+		gTpsPrefs.verticalSensRatio = 1.00f;
+		gTpsPrefs.aimSmoothTimeMs = 0.0f;
+	});
+#ifdef LOAD_INI_SETTINGS
+	DebugMenuAddCmd("TPS Combat", "Save Settings to reVC.ini", SaveINISettings);
+#endif
 #endif
 	if(1){
 		static const char *weathers[] = {

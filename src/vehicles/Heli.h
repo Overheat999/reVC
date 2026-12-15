@@ -4,6 +4,8 @@
 #include "Vehicle.h"
 
 class CObject;
+class CAutomobile;
+class CPed;
 
 enum eHeliNodes
 {
@@ -103,6 +105,16 @@ public:
 	static bool HasCatalinaBeenShotDown(void);
 
 	static void ActivateHeli(bool activate);
+	enum GunshipWreck { WRECK_UNMANAGED, WRECK_PLAYER, WRECK_OTHER, WRECK_REPEAT };
+	static void ShutdownGunship(void);
+	static CVehicle *GetGunshipVehicle(void);
+	static bool IsGunshipGunner(const CPed *ped);
+	static bool ClaimGunshipCrewDeath(const CPed *ped, CEntity *killer);
+	static void NoteGunshipHullDamage(CVehicle *vehicle, float before, CEntity *source);
+	static GunshipWreck OnGunshipBlowUp(CAutomobile *heli, CEntity *culprit);
+	static bool AccountGunshipWreckPed(CVehicle *vehicle, CPed *ped);
+	static void SaveGunshipsForReplay(void);
+	static void RestoreGunshipsAfterReplay(void);
 };
 
 #endif // __GTA_HELI_H__

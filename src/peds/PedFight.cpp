@@ -28,6 +28,7 @@
 #include "Bike.h"
 #include "Glass.h"
 #include "SpecialFX.h"
+#include "Heli.h"
 
 uint16 nPlayerInComboMove;
 RpClump* flyingClumpTemp;
@@ -3357,6 +3358,8 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 		return false;
 	}
 
+	const bool accountFatalHit = CHeli::ClaimGunshipCrewDeath(this, damagedBy);
+
 	if (bInVehicle) {
 		if (method != WEAPONTYPE_DROWNING) {
 			if (m_pMyVehicle) {
@@ -3406,9 +3409,10 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 					driverOfVeh->ReactToAttack(damagedBy);
 
 				if (damagedBy == FindPlayerPed() || damagedBy && damagedBy == FindPlayerVehicle()) {
-					CDarkel::RegisterKillByPlayer(this, method, headShot);
+					if (accountFatalHit)
+						CDarkel::RegisterKillByPlayer(this, method, headShot);
 					m_threatEntity = FindPlayerPed();
-				} else {
+				} else if (accountFatalHit) {
 					CDarkel::RegisterKillNotByPlayer(this, method);
 				}
 				if (bDone) {

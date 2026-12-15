@@ -22,6 +22,7 @@ struct CTpsWeaponTuning {
 
 struct CTpsCombatState {
 	float aimBlend, recoilPitch, recoilYaw, killFov, shoulder, hold, bloom;
+	float smoothRemainBeta, smoothRemainAlpha;
 	bool ownsAimPose;
 	bool ownsAimFlags;
 	float aimFlagsHeading;
@@ -31,6 +32,9 @@ struct CTpsCombatPrefs {
 	bool fovPulse = true;
 	bool killShake = true;
 	bool hitSound = false; // Temporarily mute the reused frontend samples.
+	float adsSensMult = 0.80f;
+	float verticalSensRatio = 1.00f;
+	float aimSmoothTimeMs = 0.0f;
 };
 
 extern CTpsCombatState gTpsCombat;

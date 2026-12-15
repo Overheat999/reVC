@@ -113,6 +113,7 @@ void
 ResetTpsCamera()
 {
 	gTpsCombat.aimBlend = gTpsCombat.recoilPitch = gTpsCombat.recoilYaw = gTpsCombat.killFov = gTpsCombat.shoulder = 0.0f;
+	gTpsCombat.smoothRemainBeta = gTpsCombat.smoothRemainAlpha = 0.0f;
 	TheCamera.m_f3rdPersonCHairMultX = .53f;
 	TheCamera.m_f3rdPersonCHairMultY = .40f;
 }

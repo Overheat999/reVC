@@ -16,6 +16,9 @@
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
+#ifdef USS_NIMITZ_CARRIER
+#include "NimitzMgr.h"
+#endif
 #if defined(AIR_VIGILANTE_MISSION) || defined(FORK_VERSIONED_SAVES)
 #include "AirVigilanteMgr.h"
 #endif
@@ -578,6 +581,9 @@ bool CGame::Initialise(const char* datFile)
 #ifdef AIR_UNIT_MANAGER
 	CAirUnitMgr::Init();
 #endif
+#ifdef USS_NIMITZ_CARRIER
+	CNimitzMgr::Init();
+#endif
 	CCredits::Init();
 	CRecordDataForChase::Init();
 	CReplay::Init();
@@ -627,6 +633,10 @@ bool CGame::ShutDown(void)
 #ifdef AIR_UNIT_MANAGER
 	CAirUnitMgr::Shutdown();
 #endif
+#ifdef USS_NIMITZ_CARRIER
+	CNimitzMgr::Shutdown();
+#endif
+	CHeli::ShutdownGunship();
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	CVehicle::ResetAceCombatState();
 #elif defined(COMBAT_HELI_OVERHAUL)
@@ -777,6 +787,9 @@ void CGame::ReInitGameObjectVariables(void)
 #ifdef AIR_UNIT_MANAGER
 		CAirUnitMgr::Init();
 #endif
+#ifdef USS_NIMITZ_CARRIER
+		CNimitzMgr::Init();
+#endif
 #ifdef AIRPORT_SAFEHOUSE
 		CPickups::EnsureAirportSafehouse();
 #endif
@@ -810,6 +823,10 @@ void CGame::ShutDownForRestart(void)
 #ifdef AIR_UNIT_MANAGER
 	CAirUnitMgr::Shutdown();
 #endif
+#ifdef USS_NIMITZ_CARRIER
+	CNimitzMgr::Shutdown();
+#endif
+	CHeli::ShutdownGunship();
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	CVehicle::ResetAceCombatState();
 #elif defined(COMBAT_HELI_OVERHAUL)
@@ -875,6 +892,9 @@ void CGame::InitialiseWhenRestarting(void)
 			CPlane::InitPlanes();
 #ifdef AIR_UNIT_MANAGER
 			CAirUnitMgr::Init();
+#endif
+#ifdef USS_NIMITZ_CARRIER
+			CNimitzMgr::Init();
 #endif
 #ifdef AIRPORT_SAFEHOUSE
 			CPickups::EnsureAirportSafehouse();
@@ -964,6 +984,9 @@ void CGame::Process(void)
 		CPlane::UpdatePlanes();
 #ifdef AIR_UNIT_MANAGER
 		CAirUnitMgr::Update();
+#endif
+#ifdef USS_NIMITZ_CARRIER
+		CNimitzMgr::Update();
 #endif
 #ifdef AIR_VIGILANTE_MISSION
 		CAirVigilanteMgr::Update();

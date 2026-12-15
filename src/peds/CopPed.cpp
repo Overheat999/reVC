@@ -19,6 +19,7 @@
 #include "PedPlacement.h"
 #include "Ropes.h"
 #include "Stinger.h"
+#include "Heli.h"
 #ifdef TACTICAL_NPC_COMBAT
 #include "NpcCombatAI.h"
 #include "Replay.h"
@@ -678,6 +679,9 @@ CCopPed::ScanForCrimes(void)
 void
 CCopPed::CopAI(void)
 {
+	if (m_attachedTo && CHeli::IsGunshipGunner(this))
+		return;
+
 	CWanted *wanted = FindPlayerPed()->m_pWanted;
 	int wantedLevel = wanted->GetWantedLevel();
 	CPhysical *playerOrHisVeh = FindPlayerVehicle() ? (CPhysical*)FindPlayerVehicle() : (CPhysical*)FindPlayerPed();

@@ -9,6 +9,7 @@
 #include "Replay.h"
 #include "Vehicle.h"
 #include "World.h"
+#include "Heli.h"
 
 namespace {
 struct Profile {
@@ -234,8 +235,8 @@ Sight Evaluate(CPed *p, State &s)
 		s.cachedDucking = ducking;
 		s.cachedTargetDucking = targetDucking;
 		s.checked = Now();
-		CEntity *cover = nil;
-		if (!ducking && p->bDuckAndCover && p->bKindaStayInSamePlace && s.coverVehicle >= 0)
+		CEntity *cover = (p->m_attachedTo && CHeli::IsGunshipGunner(p)) ? p->m_attachedTo : nil;
+		if (!cover && !ducking && p->bDuckAndCover && p->bKindaStayInSamePlace && s.coverVehicle >= 0)
 			cover = CPools::GetVehicle(s.coverVehicle);
 		s.sight = Trace(p, p->GetPosition() + p->GetForward() * 0.35f +
 			p->GetUp() * (ducking ? 0.15f : 0.45f), s.rimOffset, s.hitDistSq, cover);
@@ -388,8 +389,9 @@ bool CNpcCombatAI::CanFire(CPed *p)
 	if (!s || !Matches(p, *s)) {
 		// No slot (pool full or just switched): vanilla walls are allowed, friendly fire is not.
 		float unusedRim, unusedDistSq;
+		CEntity *attachCover = (p->m_attachedTo && CHeli::IsGunshipGunner(p)) ? p->m_attachedTo : nil;
 		return Trace(p, p->GetPosition() + p->GetForward() * 0.35f +
-			p->GetUp() * (p->bIsDucking ? 0.15f : 0.45f), unusedRim, unusedDistSq) != ALLY;
+			p->GetUp() * (p->bIsDucking ? 0.15f : 0.45f), unusedRim, unusedDistSq, attachCover) != ALLY;
 	}
 	if (Now() - s->checked >= 100)   // firing uses a fresher result than movement decisions
 		s->cached = false;

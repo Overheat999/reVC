@@ -1287,6 +1287,13 @@ CRenderer::ScanWorld(void)
 		scanExtendedEntity(pAirVeh);
 	}
 #endif
+#if defined(EXTENDED_AIRSPACE) || defined(AIR_UNIT_MANAGER)
+	if (CVehicle *pGunship = CHeli::GetGunshipVehicle()) {
+		if (pGunship->m_scanCode != CWorld::GetCurrentScanCode() &&
+		    (pGunship->GetPosition() - ms_vecCameraPosition).MagnitudeSqr() <= SQR(320.0f))
+			scanExtendedEntity(pGunship);
+	}
+#endif
 }
 
 void

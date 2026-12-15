@@ -1,0 +1,14 @@
+# USS Nimitz (CVN-68) Native Vice City IPL - Site 2 (NW Ocean) - Dynamic C++ Edition
+# Origin: (-1780.0, 1050.0, 4.0), Yaw: 180.0 deg (Bow North +Y, Island East +X)
+# Elevators (wnimitze1..4) and Jet Blast Deflectors (wnimitzn/s) are spawned & animated by CNimitzMgr.
+inst
+6000, wnimitz1, 0, -1780.0000, 1050.0000, 4.0000, 1, 1, 1, 0.000000, 0.000000, 1.000000, 0.000000
+6001, wnimitz2, 0, -1780.0000, 1050.0000, 4.0000, 1, 1, 1, 0.000000, 0.000000, 1.000000, 0.000000
+6002, wnimitz3, 0, -1780.0000, 1050.0000, 4.0000, 1, 1, 1, 0.000000, 0.000000, 1.000000, 0.000000
+6003, LODmitz1, 0, -1780.0000, 1050.0000, 4.0000, 1, 1, 1, 0.000000, 0.000000, 1.000000, 0.000000
+6004, LODmitz3, 0, -1780.0000, 1050.0000, 4.0000, 1, 1, 1, 0.000000, 0.000000, 1.000000, 0.000000
+end
+cull
+end
+pick
+end

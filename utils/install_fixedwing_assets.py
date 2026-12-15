@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -61,6 +62,72 @@ def collect_gamefiles_runtime_copies(gamefiles_dir):
     return copies
 
 
+def sync_nimitz_dat_entries(release_dir, gamefiles_dir, dry_run=False, verify_only=False):
+    """Idempotently register USS Nimitz IDE/COLFILE/IPL in Release/data/gta_vc.dat when present in gamefiles/."""
+    nimitz_ide = os.path.join(gamefiles_dir, 'data', 'maps', 'nimitz', 'nimitz.ide')
+    if not os.path.isfile(nimitz_ide):
+        return 'skipped'
+
+    dat_path = os.path.join(release_dir, 'data', 'gta_vc.dat')
+    if not os.path.isfile(dat_path):
+        raise FileNotFoundError(f'Missing target gta_vc.dat: {dat_path}')
+
+    marker_ide = 'IDE DATA\\MAPS\\NIMITZ\\NIMITZ.IDE'
+    marker_col = 'COLFILE 0 MODELS\\COLL\\NIMITZ.COL'
+    marker_ipl = 'IPL DATA\\MAPS\\NIMITZ\\NIMITZ.IPL'
+    markers = (marker_ide, marker_col, marker_ipl)
+
+    with open(dat_path, 'r', encoding='latin1') as f:
+        lines = f.read().splitlines()
+
+    pos = {}
+    for idx, line in enumerate(lines):
+        up = line.strip().upper()
+        if up in markers and up not in pos:
+            pos[up] = idx
+
+    in_order = (
+        len(pos) == len(markers)
+        and pos[marker_ide] < pos[marker_col] < pos[marker_ipl]
+    )
+    if in_order:
+        return 'unchanged'
+    if verify_only:
+        raise AssertionError(f'{dat_path} is missing or has misordered USS Nimitz registrations')
+    if dry_run:
+        return 'would-update'
+
+    bak_path = dat_path + '.nimitz_bak'
+    if not os.path.exists(bak_path):
+        shutil.copy2(dat_path, bak_path)
+
+    norm_targets = set(markers)
+    filtered = [l for l in lines if l.strip().upper() not in norm_targets]
+
+    last_ide = last_col = last_ipl = -1
+    for i, line in enumerate(filtered):
+        up = line.strip().upper()
+        if up.startswith('IDE '):
+            last_ide = i
+        elif up.startswith('COLFILE '):
+            last_col = i
+        elif up.startswith('IPL '):
+            last_ipl = i
+
+    if last_ide < 0 or last_col < 0 or last_ipl < 0:
+        raise RuntimeError(f'Unexpected gta_vc.dat layout in {dat_path}')
+
+    filtered.insert(last_ipl + 1, marker_ipl)
+    filtered.insert(last_col + 1, marker_col)
+    filtered.insert(last_ide + 1, marker_ide)
+
+    tmp_path = dat_path + '.tmp'
+    with open(tmp_path, 'w', encoding='latin1', newline='\r\n') as f:
+        f.write('\n'.join(filtered) + '\n')
+    os.replace(tmp_path, dat_path)
+    return 'updated'
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='Install fixed-wing DFF/TXD models into gta3.img and sync gamefiles/ runtime assets into Release/.'
@@ -79,7 +146,10 @@ def main():
     addons = collect_gta3_addons(addons_dir)
     if args.verify_only:
         verify_img_entries(img_path, dir_path, addons)
-        print(f'Verified {len(addons)} fixed-wing DFF/TXD entries in {img_path} match {addons_dir} (1:1 SHA-256).')
+        print(f'Verified {len(addons)} DFF/TXD entries in {img_path} match {addons_dir} (1:1 SHA-256).')
+        if not args.models_only:
+            dat_status = sync_nimitz_dat_entries(args.release_dir, args.gamefiles_dir, verify_only=True)
+            print(f'Verified gta_vc.dat Nimitz entries: {dat_status}')
         return
 
     stats = install_img_entries(img_path, dir_path, addons, dry_run=args.dry_run)
@@ -100,6 +170,9 @@ def main():
             else:
                 copied += 1
                 print(f'  [{status.upper():10s}] {rel}')
+        dat_status = sync_nimitz_dat_entries(args.release_dir, args.gamefiles_dir, dry_run=args.dry_run)
+        if dat_status != 'skipped':
+            print(f'  [{dat_status.upper():10s}] data\\gta_vc.dat (Nimitz registration)')
         print(f'Runtime files sync: updated/would-copy={copied}, unchanged={unchanged}')
 
 

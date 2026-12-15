@@ -2491,10 +2491,10 @@ float CCarCtrl::FindSpeedMultiplier(float angleChange, float minAngle, float max
 
 void CCarCtrl::SteerAICarWithPhysics(CVehicle* pVehicle)
 {
-	float swerve;
-	float accel;
-	float brake;
-	bool handbrake;
+	float swerve = 0.0f;
+	float accel = 0.0f;
+	float brake = 0.0f;
+	bool handbrake = false;
 	switch (pVehicle->AutoPilot.m_nTempAction){
 	case TEMPACT_WAIT:
 		swerve = 0.0f;

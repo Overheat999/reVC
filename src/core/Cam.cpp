@@ -1419,6 +1419,10 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 
 	float AlphaOffset, BetaOffset;
 	if(CPad::GetPad(0)->IsPlayerControlsDisabledBy(PLAYERCONTROL_PLAYERINFO)){
+#ifdef MODERN_TPS_COMBAT
+		if (tps)
+			gTpsCombat.smoothRemainBeta = gTpsCombat.smoothRemainAlpha = 0.0f;
+#endif
 		CVector ToCam = Source - TargetCoors;
 		ToCam.Normalise();
 		if(ToCam.z < -0.9f)
@@ -1436,13 +1440,12 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 		if((MouseX != 0.0f || MouseY != 0.0f) && !CPad::GetPad(0)->ArePlayerControlsDisabled()){
 			UseMouse = true;
 			LookLeftRight = -2.5f*MouseX;
-			LookUpDown = 4.0f*MouseY;
+			LookUpDown = 2.5f*MouseY;
 #ifdef MODERN_TPS_COMBAT
-			// Ease sensitivity with the shoulder transition without buffering mouse deltas.
 			if (tps) {
-				const float sensitivity = 1.0f - 0.15f * gTpsCombat.aimBlend;
+				const float sensitivity = 1.0f + (gTpsPrefs.adsSensMult - 1.0f) * gTpsCombat.aimBlend;
 				LookLeftRight *= sensitivity;
-				LookUpDown *= sensitivity;
+				LookUpDown *= sensitivity * gTpsPrefs.verticalSensRatio;
 			}
 #endif
 		}else{
@@ -1456,6 +1459,35 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 			BetaOffset = LookLeftRight * fStickSens * (1.0f/14.0f) * FOV/80.0f * CTimer::GetTimeStep();
 			AlphaOffset = LookUpDown * fStickSens * (0.6f/14.0f) * FOV/80.0f * CTimer::GetTimeStep();
 		}
+#ifdef MODERN_TPS_COMBAT
+		if (tps) {
+			const bool stickActive = !UseMouse && (LookLeftRight != 0.0f || LookUpDown != 0.0f);
+			const bool camOverridden = CPad::GetPad(0)->ArePlayerControlsDisabled() ||
+				(TheCamera.GetFading() && TheCamera.GetFadingDirection() == FADE_IN && nFadeControlThreshhold < CDraw::FadeValue) ||
+				CDraw::FadeValue > 200 || TheCamera.m_bUseTransitionBeta ||
+				TheCamera.m_bCamDirectlyBehind || TheCamera.m_bCamDirectlyInFront || OnTrain;
+			const float tau = (gTpsPrefs.aimSmoothTimeMs * 0.001f) * gTpsCombat.aimBlend;
+			if (stickActive || camOverridden) {
+				gTpsCombat.smoothRemainBeta = 0.0f;
+				gTpsCombat.smoothRemainAlpha = 0.0f;
+			} else if (tau > 0.0005f && dt > 0.0f) {
+				gTpsCombat.smoothRemainBeta += BetaOffset;
+				gTpsCombat.smoothRemainAlpha += AlphaOffset;
+				const float k = 1.0f - expf(-dt / tau);
+				BetaOffset = gTpsCombat.smoothRemainBeta * k;
+				AlphaOffset = gTpsCombat.smoothRemainAlpha * k;
+				gTpsCombat.smoothRemainBeta -= BetaOffset;
+				gTpsCombat.smoothRemainAlpha -= AlphaOffset;
+				if (Abs(gTpsCombat.smoothRemainBeta) < 1e-6f) gTpsCombat.smoothRemainBeta = 0.0f;
+				if (Abs(gTpsCombat.smoothRemainAlpha) < 1e-6f) gTpsCombat.smoothRemainAlpha = 0.0f;
+			} else {
+				BetaOffset += gTpsCombat.smoothRemainBeta;
+				AlphaOffset += gTpsCombat.smoothRemainAlpha;
+				gTpsCombat.smoothRemainBeta = 0.0f;
+				gTpsCombat.smoothRemainAlpha = 0.0f;
+			}
+		}
+#endif
 	}
 
 	if(TheCamera.GetFading() && TheCamera.GetFadingDirection() == FADE_IN && nFadeControlThreshhold < CDraw::FadeValue ||
@@ -1626,7 +1658,7 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 		if(tps) {
 			const float delta = CGeneral::LimitRadianAngle(Heading - player->m_fRotationCur);
 			if(Abs(delta) >= DEGTORAD(5.0f))
-				Heading = CGeneral::LimitRadianAngle(player->m_fRotationCur + delta * Min(1.0f, 22.0f * dt));
+				Heading = CGeneral::LimitRadianAngle(player->m_fRotationCur + delta * (1.0f - expf(-22.0f * dt)));
 		}
 #endif
 		CPed *headingTarget = static_cast<CPed *>(TheCamera.pTargetEntity);
@@ -2615,7 +2647,7 @@ CCam::Process_Rocket(const CVector &CameraTarget, float, float, float)
 	if(MouseX != 0.0f || MouseY != 0.0f){
 		UseMouse = true;
 		LookLeftRight = -3.0f*MouseX;
-		LookUpDown = 4.0f*MouseY;
+		LookUpDown = 3.0f*MouseY;
 	}else
 #endif
 	{
@@ -2723,7 +2755,7 @@ CCam::Process_M16_1stPerson(const CVector &CameraTarget, float, float, float)
 	if(MouseX != 0.0f || MouseY != 0.0f){
 		UseMouse = true;
 		LookLeftRight = -3.0f*MouseX;
-		LookUpDown = 4.0f*MouseY;
+		LookUpDown = 3.0f*MouseY;
 	}else
 #endif
 	{
@@ -3145,7 +3177,7 @@ CCam::Process_1rstPersonPedOnPC(const CVector&, float TargetOrientation, float, 
 		if(MouseX != 0.0f || MouseY != 0.0f){
 			UseMouse = true;
 			LookLeftRight = -3.0f*MouseX;
-			LookUpDown = 4.0f*MouseY;
+			LookUpDown = 3.0f*MouseY;
 		}else
 #endif
 		{
@@ -3290,7 +3322,7 @@ CCam::Process_Sniper(const CVector &CameraTarget, float TargetOrientation, float
 	if(MouseX != 0.0f || MouseY != 0.0f){
 		UseMouse = true;
 		LookLeftRight = -3.0f*MouseX;
-		LookUpDown = 4.0f*MouseY;
+		LookUpDown = 3.0f*MouseY;
 	}else
 #endif
 	{

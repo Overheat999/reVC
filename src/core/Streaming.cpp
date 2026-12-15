@@ -37,6 +37,9 @@
 #include "Font.h"
 #include "Frontend.h"
 #include "VarConsole.h"
+#include "HandlingMgr.h"
+#include "Heli.h"
+#include "WeaponInfo.h"
 
 bool CStreaming::ms_disableStreaming;
 bool CStreaming::ms_bLoadingBigModel;
@@ -1675,16 +1678,28 @@ CStreaming::StreamVehiclesAndPeds(void)
 		)
 		return;
 
-	if(FindPlayerPed()->m_pWanted->AreSwatRequired()){
+	CWanted *wanted = FindPlayerPed()->m_pWanted;
+	CVehicle *playerVeh = FindPlayerVehicle();
+	const bool playerInAir = playerVeh &&
+		(playerVeh->IsHeli() || playerVeh->IsPlane() ||
+		 playerVeh->IsRealHeli() || playerVeh->IsRealPlane() ||
+		 playerVeh->IsJetAircraft() ||
+		 playerVeh->GetModelIndex() == MI_SKIMMER ||
+		 playerVeh->GetModelIndex() == MI_DODO ||
+		 (playerVeh->pHandling && playerVeh->pHandling->nIdentifier == HANDLING_SEAPLANE));
+	const bool helisRequired = !playerInAir && wanted->NumOfHelisRequired() > 0;
+	const int32 gunshipWeaponModel = CWeaponInfo::IsExtendedModelAvailable(MI_M16A1) ? MI_M16A1 : MI_RUGER;
+
+	if(wanted->AreSwatRequired()){
 		RequestModel(MI_ENFORCER, STREAMFLAGS_DONT_REMOVE);
 		RequestModel(MI_SWAT, STREAMFLAGS_DONT_REMOVE);
 	}else{
 		SetModelIsDeletable(MI_ENFORCER);
-		if(!HasModelLoaded(MI_ENFORCER))
+		if(!HasModelLoaded(MI_ENFORCER) && !helisRequired)
 			SetModelIsDeletable(MI_SWAT);
 	}
 
-	if(FindPlayerPed()->m_pWanted->AreFbiRequired()){
+	if(wanted->AreFbiRequired()){
 		RequestModel(MI_FBIRANCH, STREAMFLAGS_DONT_REMOVE);
 		RequestModel(MI_FBI, STREAMFLAGS_DONT_REMOVE);
 	}else{
@@ -1693,7 +1708,6 @@ CStreaming::StreamVehiclesAndPeds(void)
 			SetModelIsDeletable(MI_FBI);
 	}
 
-	CWanted *wanted = FindPlayerPed()->m_pWanted;
 	if(wanted->AreArmyRequired()){
 		const bool patrol = wanted->UseSixStarPatrols();
 		RequestModel(patrol ? MI_PATRIOT : MI_RHINO, STREAMFLAGS_DONT_REMOVE);
@@ -1709,9 +1723,17 @@ CStreaming::StreamVehiclesAndPeds(void)
 			SetModelIsDeletable(MI_ARMY);
 	}
 
-	if(FindPlayerPed()->m_pWanted->NumOfHelisRequired() > 0)
-		RequestModel(MI_CHOPPER, STREAMFLAGS_DONT_REMOVE);
-	else
+	if(helisRequired){
+		RequestModel(MI_POLMAV, STREAMFLAGS_DONT_REMOVE);
+		RequestModel(MI_SWAT, STREAMFLAGS_DONT_REMOVE);
+		// 共享武器模型使用 flags=0 按需 LRU 保鲜，不锁 DONT_REMOVE、不调 SetModelIsDeletable，避免撤销其他 NPC 正在排队的请求
+		RequestModel(gunshipWeaponModel, 0);
+	}else{
+		SetModelIsDeletable(MI_POLMAV);
+		if(!wanted->AreSwatRequired() && !HasModelLoaded(MI_ENFORCER))
+			SetModelIsDeletable(MI_SWAT);
+	}
+	if(!CHeli::ScriptHeliOn)
 		SetModelIsDeletable(MI_CHOPPER);
 
 	if (FindPlayerPed()->m_pWanted->AreMiamiViceRequired()) {

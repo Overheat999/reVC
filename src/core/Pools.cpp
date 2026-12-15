@@ -8,6 +8,9 @@
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
+#ifdef USS_NIMITZ_CARRIER
+#include "NimitzMgr.h"
+#endif
 #ifdef MISSION_REPLAY
 #include "GenericGameStorage.h"
 #endif
@@ -261,6 +264,10 @@ INITSAVEBUF
 		if (CAirUnitMgr::IsManagedVehicle(pVehicle))
 			continue;
 #endif
+#ifdef USS_NIMITZ_CARRIER
+		if (CNimitzMgr::IsManagedVehicle(pVehicle))
+			continue;
+#endif
 		bool bHasPassenger = false;
 		for (int j = 0; j < ARRAY_SIZE(pVehicle->pPassengers); j++) {
 			if (pVehicle->pPassengers[j])
@@ -302,6 +309,10 @@ INITSAVEBUF
 			continue;
 #ifdef AIR_UNIT_MANAGER
 		if (CAirUnitMgr::IsManagedVehicle(pVehicle))
+			continue;
+#endif
+#ifdef USS_NIMITZ_CARRIER
+		if (CNimitzMgr::IsManagedVehicle(pVehicle))
 			continue;
 #endif
 		bool bHasPassenger = false;

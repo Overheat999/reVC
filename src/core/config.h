@@ -36,7 +36,7 @@ enum Config {
 	WEAPONMODELSIZE = 48,
 	PEDMODELSIZE = 130,
 	VEHICLEMODELSIZE = 140,
-	TWODFXSIZE = 1210,
+	TWODFXSIZE = 1600,
 #if defined ANDROID
 	MAXVEHICLESLOADED = 70,
 #elif defined EXTENDED_RENDER_DISTANCE
@@ -558,6 +558,7 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 // Peds
 #define CANCELLABLE_CAR_ENTER
 #define TACTICAL_NPC_COMBAT
+#define USS_NIMITZ_CARRIER
 
 // Camera
 #define IMPROVED_CAMERA		// Better Debug cam, and maybe more in the future

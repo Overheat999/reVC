@@ -59,6 +59,7 @@
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
+#include "Heli.h"
 
 bool bAllCarCheat;
 
@@ -4944,6 +4945,7 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 					pDriver->Say(SOUND_PED_CRASH_VEHICLE);
 			}
 
+			const float beforeImpact = m_fHealth;
 			int oldHealth = m_fHealth;
 			if(this == FindPlayerVehicle())
 				m_fHealth -= bTakeLessDamage ? damage/6.0f : damage/2.0f;
@@ -4955,6 +4957,7 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 				m_fHealth -= damage/4.0f;
 			if(m_fHealth <= 0.0f && oldHealth > 0)
 				m_fHealth = 1.0f;
+			CHeli::NoteGunshipHullDamage(this, beforeImpact, m_pDamageEntity);
 		}
 
 		// play sound if a light broke
@@ -5474,7 +5477,11 @@ CAutomobile::BlowUpCar(CEntity *culprit)
 	if(!bCanBeDamaged)
 		return;
 
-	if(culprit == FindPlayerPed() || culprit == FindPlayerVehicle()){
+	const CHeli::GunshipWreck credit = CHeli::OnGunshipBlowUp(this, culprit);
+	if (credit == CHeli::WRECK_REPEAT)
+		return;
+	if (credit == CHeli::WRECK_PLAYER ||
+	    (credit == CHeli::WRECK_UNMANAGED && (culprit == FindPlayerPed() || culprit == FindPlayerVehicle()))) {
 		CWorld::Players[CWorld::PlayerInFocus].m_nHavocLevel += 20;
 		CWorld::Players[CWorld::PlayerInFocus].m_fMediaAttention += 10.0f;
 		CStats::PropertyDestroyed += CGeneral::GetRandomNumber()%6000 + 4000;
@@ -5560,7 +5567,8 @@ CAutomobile::BlowUpCar(CEntity *culprit)
 	ChangeLawEnforcerState(false);
 
 	gFireManager.StartFire(this, culprit, 0.8f, true);
-	CDarkel::RegisterCarBlownUpByPlayer(this);
+	if (credit == CHeli::WRECK_UNMANAGED || credit == CHeli::WRECK_PLAYER)
+		CDarkel::RegisterCarBlownUpByPlayer(this);
 	if(GetModelIndex() == MI_RCBANDIT)
 		CExplosion::AddExplosion(this, culprit, EXPLOSION_CAR_QUICK, GetPosition(), 0);
 	else

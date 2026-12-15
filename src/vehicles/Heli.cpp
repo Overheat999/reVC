@@ -28,10 +28,16 @@
 #include "Object.h"
 #include "HandlingMgr.h"
 #include "Ropes.h"
+#include "AnimManager.h"
+#include "Automobile.h"
+#include "CarCtrl.h"
+#include "CutsceneMgr.h"
+#include "Fire.h"
+#include "Game.h"
+#include "WeaponInfo.h"
+#include "Zones.h"
 #include "Heli.h"
-#ifdef FIX_BUGS
 #include "Replay.h"
-#endif
 
 enum
 {
@@ -762,6 +768,718 @@ CHeli::SendDownSwat(void)
 }
 
 
+namespace {
+// ─── 模型换装与手感调参常量（换 SA 黑鹰/海鹰时主要改前 3 项）───
+const CVector kGunnerOffset(1.05f, 0.35f, -0.35f); // 右侧敞开门/滑橇外沿
+const uint16  kGunnerSide = 3;                     // 3=机身右侧(+right)，1=机身左侧(-right)
+const float   kGunnerArcRad = DEGTORAD(75.0f);     // 舱门射界 ±75°
+const float   kGunnerHealth = 100.0f;
+const float   kGunnerArmour = 150.0f;              // 总等效 250 HP（抗步枪扫射，仍可狙杀甩尸）
+const float   kOrbitRadius = 40.0f;                // 高空侧舷压制水平半径
+const float   kOrbitHeight = 21.0f;                // 高空侧舷压制高度差（俯角 ~27.7°）
+
+enum eGunshipState {
+	GUNSHIP_INACTIVE = 0,
+	GUNSHIP_CHASE,
+	GUNSHIP_ORBIT,
+	GUNSHIP_ESCORT_CAR,
+	GUNSHIP_FLY_AWAY,
+	GUNSHIP_CRASHING,
+	GUNSHIP_WRECK_CLEANUP,
+};
+
+struct PolMavGunship {
+	eGunshipState state = GUNSHIP_INACTIVE;
+	int32 heliRef = -1;
+	int32 pilotRef = -1;
+	int32 copilotRef = -1;
+	int32 gunnerRef = -1;
+	float orbitAngle = 0.0f;
+	float orbitDir = -1.0f;        // kGunnerSide==3 时 -1 顺时针（机头朝前顺飞、右侧门面向圆心玩家）
+	uint32 farSince = 0;
+	uint32 stateTimer = 0;
+	uint32 shoutTimer = 0;
+	bool crewDeathClaimed[2] = {}; // 与 pilotRef / copilotRef 同步生成、回放、重置
+	bool gunnerLost = false;       // 舱门枪手阵亡/脱离，触发立刻拉升撤离（22 s 冷却）
+	bool crashByPlayer = false;
+	bool wreckSettled = false;
+	bool releaseToPlayer = false;
+	float searchLightX = 0.0f;
+	float searchLightY = 0.0f;
+	float searchLightIntensity = 0.0f;
+};
+
+PolMavGunship g_gunship;
+PolMavGunship g_gunshipReplay;
+
+bool IsPlayerAttacker(CEntity *ent)
+{
+	if (!ent)
+		return false;
+	CEntity *playerEnt = FindPlayerPed();
+	CEntity *playerVehEnt = FindPlayerVehicle();
+	return ent == playerEnt || (playerVehEnt && ent == playerVehEnt);
+}
+
+bool IsPlayerInAircraft()
+{
+	CVehicle *veh = FindPlayerVehicle();
+	if (!veh)
+		return false;
+	return veh->IsHeli() || veh->IsPlane() || veh->IsRealHeli() || veh->IsRealPlane() ||
+	       veh->IsJetAircraft() || veh->GetModelIndex() == MI_SKIMMER ||
+	       veh->GetModelIndex() == MI_DODO ||
+	       (veh->pHandling && veh->pHandling->nIdentifier == HANDLING_SEAPLANE);
+}
+
+bool IsPlayerInVehicle(CVehicle *veh)
+{
+	if (!veh)
+		return false;
+	if (veh == FindPlayerVehicle() || veh->GetStatus() == STATUS_PLAYER)
+		return true;
+	if (veh->pDriver && veh->pDriver->IsPlayer())
+		return true;
+	for (int i = 0; i < veh->m_nNumMaxPassengers; ++i)
+		if (veh->pPassengers[i] && veh->pPassengers[i]->IsPlayer())
+			return true;
+	return false;
+}
+
+bool IsCrewPedDown(CPed *ped)
+{
+	return !ped || ped->DyingOrDead() || ped->m_objective == OBJECTIVE_LEAVE_CAR_AND_DIE;
+}
+
+CAutomobile *ManagedGunship()
+{
+	CVehicle *v = g_gunship.heliRef >= 0 ? CPools::GetVehicle(g_gunship.heliRef) : nil;
+	return v && v->IsCar() && v->GetModelIndex() == MI_POLMAV ? static_cast<CAutomobile *>(v) : nil;
+}
+
+CPed *SeatedCrew(CAutomobile *heli, int index)
+{
+	const int32 ref = index == 0 ? g_gunship.pilotRef : g_gunship.copilotRef;
+	CPed *p = ref >= 0 ? CPools::GetPed(ref) : nil;
+	return heli && p && !p->IsPlayer() && p->bInVehicle && p->m_pMyVehicle == heli &&
+	       (index == 0 ? heli->pDriver : heli->pPassengers[0]) == p ? p : nil;
+}
+
+void BeginGunshipCrash(bool byPlayer)
+{
+	if (g_gunship.state == GUNSHIP_INACTIVE || g_gunship.state == GUNSHIP_CRASHING ||
+	    g_gunship.state == GUNSHIP_WRECK_CLEANUP)
+		return;
+	g_gunship.state = GUNSHIP_CRASHING;
+	g_gunship.stateTimer = CTimer::GetTimeInMilliseconds() + 4500u;
+	g_gunship.crashByPlayer = byPlayer;
+	g_gunship.searchLightIntensity = 0.0f;
+}
+
+eWeaponType GetGunshipWeapon(int32 &outModelId)
+{
+	if (CWeaponInfo::IsExtendedModelAvailable(MI_M16A1)) {
+		outModelId = MI_M16A1;
+		return WEAPONTYPE_M16A1;
+	}
+	outModelId = MI_RUGER;
+	return WEAPONTYPE_RUGER;
+}
+
+uint8 ComputeCompensatedHeliSpeed(float wantSpeed, float distToGoal)
+{
+	// 反向抵消 CCarCtrl::SteerAIHeliTowardsTargetCoors 的距离减速档位
+	float factor = 1.0f;
+	if (distToGoal <= 10.0f)      factor = 0.2f;
+	else if (distToGoal <= 75.0f) factor = 0.4f;
+	else if (distToGoal <= 100.0f) factor = 0.7f;
+	const int raw = (int)(wantSpeed * 100.0f / factor);
+	return (uint8)Clamp(raw, 28, 210);
+}
+
+float SampleRoofZ(float x, float y)
+{
+	bool found = false;
+	const float z = CWorld::FindGroundZFor3DCoord(x, y, 500.0f, &found);
+	return found ? z : -1000.0f;
+}
+
+void FinishWreckGunner(CAutomobile *heli)
+{
+	CPed *g = g_gunship.gunnerRef >= 0 ? CPools::GetPed(g_gunship.gunnerRef) : nil;
+	if (g && !g->IsPlayer() && heli && g->m_attachedTo == heli) {
+		if (!g->DyingOrDead())
+			g->SetDie();
+		if (g->m_attachedTo == heli)
+			g->DettachPedFromEntity();
+		g->CharCreatedBy = RANDOM_CHAR;
+	}
+	g_gunship.gunnerRef = -1;
+}
+
+void ReleaseGunshipToPlayer(CAutomobile *heli)
+{
+	// 玩家已接管或乘坐该机（驾驶员/乘客/过场脚本放入）：完整撤销本模块全部控制状态并交还控制权
+	if (g_gunship.gunnerRef >= 0) {
+		if (CPed *g = CPools::GetPed(g_gunship.gunnerRef)) {
+			if (!g->IsPlayer() && g->m_attachedTo == heli) {
+				g->DettachPedFromEntity();
+				g->ClearObjective();
+				g->bStopAndShoot = false;
+				g->bKindaStayInSamePlace = false;
+				if (!g->DyingOrDead()) {
+					g->SetIdle();
+					g->bIsStanding = false;
+				}
+				g->CharCreatedBy = RANDOM_CHAR;
+			}
+		}
+	}
+	for (int i = 0; i < 2; ++i)
+		if (CPed *p = SeatedCrew(heli, i))
+			p->CharCreatedBy = RANDOM_CHAR;
+	if (heli) {
+		heli->ClearHeliOrientation();
+		heli->bHeliMinimumTilt = false;
+		if (heli->AutoPilot.m_nCarMission == MISSION_HELI_FLYTOCOORS ||
+		    heli->AutoPilot.m_nCarMission == MISSION_HELI_LAND) {
+			heli->AutoPilot.m_nCarMission = MISSION_NONE;
+			heli->AutoPilot.m_nCruiseSpeed = 0;
+		}
+		if (heli->VehicleCreatedBy == PERMANENT_VEHICLE) {
+			CCarCtrl::UpdateCarCount(heli, true);
+			heli->VehicleCreatedBy = RANDOM_VEHICLE;
+			CCarCtrl::UpdateCarCount(heli, false);
+		}
+		heli->bIsLocked = false;
+		heli->m_nDoorLock = CARLOCK_UNLOCKED;
+	}
+	g_gunship = PolMavGunship{};
+}
+
+void DestroyGunship(bool deleteVehicle, bool immediateRemovePeds = false)
+{
+	CAutomobile *heli = ManagedGunship();
+	if (heli && (g_gunship.releaseToPlayer || IsPlayerInVehicle(heli))) {
+		ReleaseGunshipToPlayer(heli);
+		return;
+	}
+	CPed *g = g_gunship.gunnerRef >= 0 ? CPools::GetPed(g_gunship.gunnerRef) : nil;
+	if (heli && g && !g->IsPlayer() && !g->bInVehicle && g->m_attachedTo == heli) {
+		g->DettachPedFromEntity();
+		if (immediateRemovePeds)
+			CPopulation::RemovePed(g);
+		else if (g->DyingOrDead())
+			g->CharCreatedBy = RANDOM_CHAR;
+		else
+			g->FlagToDestroyWhenNextProcessed();
+	} else if (!heli && g && !g->IsPlayer() && !g->bInVehicle && !g->m_attachedTo && g->CharCreatedBy == MISSION_CHAR) {
+		g->ClearObjective();
+		g->bStopAndShoot = false;
+		g->bKindaStayInSamePlace = false;
+		g->CharCreatedBy = RANDOM_CHAR;
+		if (immediateRemovePeds)
+			CPopulation::RemovePed(g);
+		else if (!g->DyingOrDead())
+			g->FlagToDestroyWhenNextProcessed();
+	}
+	if (heli) {
+		for (int i = 0; i < 2; ++i) {
+			const int32 ref = i == 0 ? g_gunship.pilotRef : g_gunship.copilotRef;
+			CPed *p = ref >= 0 ? CPools::GetPed(ref) : nil;
+			if (!p)
+				continue;
+			const bool seated = (SeatedCrew(heli, i) == p);
+			CPed **seat = i == 0 ? &heli->pDriver : &heli->pPassengers[0];
+			p->CleanUpOldReference(reinterpret_cast<CEntity **>(seat));
+			if (seated) {
+				if (immediateRemovePeds) {
+					if (i == 0)
+						heli->RemoveDriver();
+					else
+						heli->RemovePassenger(p);
+					heli->CleanUpOldReference(reinterpret_cast<CEntity **>(&p->m_pMyVehicle));
+					p->m_pMyVehicle = nil;
+					p->bInVehicle = false;
+					CPopulation::RemovePed(p);
+				} else {
+					p->FlagToDestroyWhenNextProcessed();
+				}
+			}
+		}
+	}
+	if (deleteVehicle && heli && !IsPlayerInVehicle(heli)) {
+		CWorld::Remove(heli);
+		delete heli;
+	}
+	g_gunship = PolMavGunship{};
+}
+
+void RollbackGunshipSpawn(CAutomobile *heli, CCopPed *pilot, CCopPed *copilot, CCopPed *gunner)
+{
+	if (gunner) {
+		if (gunner->m_attachedTo == heli)
+			gunner->DettachPedFromEntity();
+		CPopulation::RemovePed(gunner);
+	}
+	if (copilot) {
+		if (heli && heli->pPassengers[0] == copilot) {
+			copilot->CleanUpOldReference(reinterpret_cast<CEntity **>(&heli->pPassengers[0]));
+			heli->RemovePassenger(copilot);
+		}
+		if (heli && copilot->m_pMyVehicle == heli)
+			heli->CleanUpOldReference(reinterpret_cast<CEntity **>(&copilot->m_pMyVehicle));
+		copilot->m_pMyVehicle = nil;
+		copilot->bInVehicle = false;
+		CPopulation::RemovePed(copilot);
+	}
+	if (pilot) {
+		if (heli && heli->pDriver == pilot) {
+			pilot->CleanUpOldReference(reinterpret_cast<CEntity **>(&heli->pDriver));
+			heli->RemoveDriver();
+		}
+		if (heli && pilot->m_pMyVehicle == heli)
+			heli->CleanUpOldReference(reinterpret_cast<CEntity **>(&pilot->m_pMyVehicle));
+		pilot->m_pMyVehicle = nil;
+		pilot->bInVehicle = false;
+		CPopulation::RemovePed(pilot);
+	}
+	if (heli) {
+		CWorld::Remove(heli);
+		delete heli;
+	}
+}
+
+CCopPed *SpawnSwatCrewPed(CAutomobile *heli, int seat, eWeaponType gunnerWep)
+{
+	// seat: -1 主驾，0 副驾，-2 舱门枪手；不递增 ms_nTotalMissionPeds 避免压低路人上限
+	CCopPed *ped = new CCopPed(COP_SWAT);
+	if (!ped)
+		return nil;
+	ped->CharCreatedBy = MISSION_CHAR;
+	ped->bRespondsToThreats = false;
+	ped->bAllowMedicsToReviveMe = false;
+	ped->bIsPlayerFriend = false;
+	ped->m_delayedWeapon = WEAPONTYPE_UNIDENTIFIED;
+	ped->SetPosition(heli->GetPosition());
+	ped->SetOrientation(0.0f, 0.0f, 0.0f);
+	ped->m_nZoneLevel = CTheZones::GetLevelFromPosition(&ped->GetPosition());
+	CWorld::Add(ped);
+
+	if (seat == -1) {
+		heli->SetDriver(ped);
+		ped->m_pMyVehicle = heli;
+		ped->m_pMyVehicle->RegisterReference((CEntity **)&ped->m_pMyVehicle);
+		ped->bInVehicle = true;
+		ped->SetPedState(PED_DRIVING);
+		ped->bUsesCollision = false;
+		ped->AddInCarAnims(heli, true);
+	} else if (seat >= 0) {
+		if (!heli->AddPassenger(ped, (uint8)seat) || heli->pPassengers[seat] != ped) {
+			CPopulation::RemovePed(ped);
+			return nil;
+		}
+		ped->RegisterReference((CEntity **)&heli->pPassengers[seat]);
+		ped->m_pMyVehicle = heli;
+		ped->m_pMyVehicle->RegisterReference((CEntity **)&ped->m_pMyVehicle);
+		ped->bInVehicle = true;
+		ped->SetPedState(PED_DRIVING);
+		ped->bUsesCollision = false;
+		ped->AddInCarAnims(heli, false);
+	} else {
+		ped->m_fHealth = kGunnerHealth;
+		ped->m_fArmour = kGunnerArmour;
+		ped->bStopAndShoot = true;
+		ped->bKindaStayInSamePlace = true;
+		ped->m_wepAccuracy = 72;
+		ped->AttachPedToEntity(heli, kGunnerOffset, kGunnerSide, kGunnerArcRad, gunnerWep);
+		if (ped->m_attachedTo != heli) {
+			CPopulation::RemovePed(ped);
+			return nil;
+		}
+		ped->SetObjective(OBJECTIVE_KILL_CHAR_ON_FOOT, FindPlayerPed());
+	}
+	return ped;
+}
+
+bool SpawnPolMavGunship()
+{
+	int32 wepModel = MI_RUGER;
+	const eWeaponType gunnerWep = GetGunshipWeapon(wepModel);
+	if (!CStreaming::HasModelLoaded(MI_POLMAV) || !CStreaming::HasModelLoaded(MI_SWAT) || !CStreaming::HasModelLoaded(wepModel))
+		return false;
+	if (CPools::GetVehiclePool()->GetNoOfFreeSpaces() < 2 || CPools::GetPedPool()->GetNoOfFreeSpaces() < 5)
+		return false;
+
+	// 预请求步枪动画块，避免首发射击等待流式加载
+	const int32 rifleAnim = CAnimManager::GetAnimationBlockIndex("rifle");
+	if (rifleAnim >= 0)
+		CStreaming::RequestAnim(rifleAnim, STREAMFLAGS_DONT_REMOVE);
+
+	const CVector playerPos = FindPlayerCoors();
+	CVector spawnPos = playerPos;
+	const CVector2D playerVel(FindPlayerSpeed().x, FindPlayerSpeed().y);
+	if (FindPlayerVehicle() && playerVel.MagnitudeSqr() > sq(0.12f)) {
+		// 玩家高速开车：刷在前方偏侧拦截航线上
+		CVector2D fwd = playerVel;
+		fwd.Normalise();
+		const CVector2D side(-fwd.y, fwd.x);
+		const float sideSign = (CGeneral::GetRandomNumber() & 1) ? 1.0f : -1.0f;
+		spawnPos.x += fwd.x * 145.0f + side.x * 55.0f * sideSign;
+		spawnPos.y += fwd.y * 145.0f + side.y * 55.0f * sideSign;
+	} else {
+		const float angle = (float)(CGeneral::GetRandomNumber() & 0xFF) / 256.0f * TWOPI;
+		spawnPos.x += 175.0f * Sin(angle);
+		spawnPos.y += 175.0f * Cos(angle);
+	}
+	if (spawnPos.x < -2400.0f || spawnPos.x > 1600.0f || spawnPos.y < -2000.0f || spawnPos.y > 2000.0f) {
+		spawnPos = playerPos;
+		spawnPos.x += (playerPos.x > 0.0f ? -140.0f : 140.0f);
+		spawnPos.y += (playerPos.y > 0.0f ? -140.0f : 140.0f);
+	}
+	const float groundZ = SampleRoofZ(spawnPos.x, spawnPos.y);
+	spawnPos.z = Max(spawnPos.z, groundZ) + 42.0f;
+
+	CAutomobile *heli = new CAutomobile(MI_POLMAV, PERMANENT_VEHICLE);
+	if (!heli)
+		return false;
+	heli->SetPosition(spawnPos);
+	heli->SetStatus(STATUS_PHYSICS);
+	heli->bEngineOn = true;
+	heli->bIsLocked = true;
+	heli->m_nDoorLock = CARLOCK_LOCKOUT_PLAYER_ONLY; // 真正锁门，防止玩家强登
+	heli->bHeliMinimumTilt = true;
+	heli->m_aWheelSpeed[1] = 0.22f; // 满转速生成，立即具备升力与旋翼模糊盘
+	heli->m_fHealth = 1200.0f;
+	heli->m_nZoneLevel = CTheZones::GetLevelFromPosition(&spawnPos);
+	CWorld::Add(heli);
+
+	// 敞开右侧门（原版 polmav 为 RF，后续换四门 SA 黑鹰/海鹰连带开启 RR）
+	heli->OpenDoor(CAR_DOOR_RF, DOOR_FRONT_RIGHT, 1.0f);
+	heli->OpenDoor(CAR_DOOR_RR, DOOR_REAR_RIGHT, 1.0f);
+
+	CCopPed *pilot = SpawnSwatCrewPed(heli, -1, gunnerWep);
+	CCopPed *copilot = pilot ? SpawnSwatCrewPed(heli, 0, gunnerWep) : nil;
+	CCopPed *gunner = copilot ? SpawnSwatCrewPed(heli, -2, gunnerWep) : nil;
+	if (!pilot || !copilot || !gunner) {
+		RollbackGunshipSpawn(heli, pilot, copilot, gunner);
+		return false;
+	}
+
+	g_gunship = PolMavGunship{};
+	g_gunship.state = GUNSHIP_CHASE;
+	g_gunship.heliRef = CPools::GetVehicleRef(heli);
+	g_gunship.pilotRef = CPools::GetPedRef(pilot);
+	g_gunship.copilotRef = CPools::GetPedRef(copilot);
+	g_gunship.gunnerRef = CPools::GetPedRef(gunner);
+	g_gunship.orbitAngle = CGeneral::GetATanOfXY(spawnPos.x - playerPos.x, spawnPos.y - playerPos.y);
+	g_gunship.orbitDir = (kGunnerSide == 3) ? -1.0f : 1.0f;
+	g_gunship.searchLightX = playerPos.x;
+	g_gunship.searchLightY = playerPos.y;
+
+	heli->TellHeliToGoToCoors(playerPos.x, playerPos.y, spawnPos.z, 65);
+	return true;
+}
+
+void PickClearOrbitGoal(const CVector &playerPos, float radius, float &angle, float dir, CVector &outGoal)
+{
+	const float preferredRoofMax = playerPos.z + 24.0f;
+	static const float kAngleOffsets[] = { 0.0f, 0.45f, 0.90f, 1.35f, -0.45f, -0.90f, 1.80f };
+	float bestAngle = angle;
+	float bestRoof = 1e9f;
+	CVector bestGoal(playerPos.x + Cos(angle) * radius, playerPos.y + Sin(angle) * radius, playerPos.z);
+
+	for (float off : kAngleOffsets) {
+		float candAng = angle + off * dir;
+		while (candAng >= TWOPI) candAng -= TWOPI;
+		while (candAng < 0.0f)   candAng += TWOPI;
+		const float cx = playerPos.x + Cos(candAng) * radius;
+		const float cy = playerPos.y + Sin(candAng) * radius;
+		const float roof = SampleRoofZ(cx, cy);
+		if (roof <= preferredRoofMax) {
+			angle = candAng;
+			outGoal.x = cx;
+			outGoal.y = cy;
+			return;
+		}
+		if (roof < bestRoof) {
+			bestRoof = roof;
+			bestAngle = candAng;
+			bestGoal.x = cx;
+			bestGoal.y = cy;
+		}
+	}
+	angle = bestAngle;
+	outGoal.x = bestGoal.x;
+	outGoal.y = bestGoal.y;
+}
+
+void UpdatePolMavGunship(int numHelisRequired)
+{
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	if (CReplay::IsPlayingBack())
+		return;
+
+	CAutomobile *heli = ManagedGunship();
+
+	// 最高优先级保护（排在过场判断之前）：无论驾驶员、乘客还是过场脚本放入，玩家一入机立即完整脱管
+	if (heli && (g_gunship.releaseToPlayer || IsPlayerInVehicle(heli))) {
+		ReleaseGunshipToPlayer(heli);
+		return;
+	}
+
+	const bool playerInAir = IsPlayerInAircraft();
+	if (playerInAir)
+		numHelisRequired = 0;
+
+	if (g_gunship.state == GUNSHIP_INACTIVE) {
+		if (!CCutsceneMgr::IsRunning() && numHelisRequired > 0 && now > CHeli::TestForNewRandomHelisTimer) {
+			if (SpawnPolMavGunship())
+				CHeli::TestForNewRandomHelisTimer = now + 15000u;
+		}
+		return;
+	}
+
+	if (!heli) {
+		DestroyGunship(false);
+		CHeli::TestForNewRandomHelisTimer = now + 25000u;
+		return;
+	}
+
+	CPed *pilot = SeatedCrew(heli, 0);
+	CPed *copilot = SeatedCrew(heli, 1);
+	CPed *gunner = g_gunship.gunnerRef >= 0 ? CPools::GetPed(g_gunship.gunnerRef) : nil;
+
+	if (g_gunship.gunnerRef >= 0 && (!gunner || gunner->DyingOrDead() || gunner->m_attachedTo != heli)) {
+		if (gunner && !gunner->IsPlayer() && !gunner->bInVehicle && gunner->DyingOrDead() &&
+		    (!gunner->m_attachedTo || gunner->m_attachedTo == heli)) {
+			if (gunner->m_attachedTo == heli)
+				gunner->DettachPedFromEntity();
+			gunner->CharCreatedBy = RANDOM_CHAR;
+		}
+		g_gunship.gunnerRef = -1;
+		g_gunship.gunnerLost = true; // 枪手阵亡/脱离：失去火力后直接拉升撤离，22 s 后补刷满员新机
+		gunner = nil;
+	}
+
+	const CVector playerPos = FindPlayerCoors();
+	const CVector heliPos = heli->GetPosition();
+	const float dist2D = (playerPos - heliPos).Magnitude2D();
+	const CVector2D playerVel2D(FindPlayerSpeed().x, FindPlayerSpeed().y);
+	const float playerSpeed2D = playerVel2D.Magnitude();
+	const bool playerDriving = (FindPlayerVehicle() != nil) && !playerInAir && (playerSpeed2D > 0.08f);
+
+	if (g_gunship.state == GUNSHIP_WRECK_CLEANUP) {
+		FinishWreckGunner(heli);
+		if (now >= g_gunship.stateTimer || dist2D > 130.0f)
+			DestroyGunship(true);
+		return;
+	}
+
+	const bool crewDown = IsCrewPedDown(pilot) && IsCrewPedDown(copilot);
+	const bool damagedOut = heli->m_fHealth <= 250.0f || heli->GetStatus() == STATUS_WRECKED ||
+	                        heli->bRenderScorched || heli->m_pCarFire != nil || heli->bHeliDestroyed ||
+	                        heli->m_nBombTimer != 0;
+
+	if (g_gunship.state != GUNSHIP_CRASHING && (damagedOut || crewDown)) {
+		bool byPlayer = false;
+		if (heli->m_nBombTimer != 0)
+			byPlayer = IsPlayerAttacker(heli->m_pBlowUpEntity);
+		else if (heli->m_pCarFire && heli->m_pCarFire->m_bIsOngoing &&
+		         !heli->m_pCarFire->m_bIsScriptFire && heli->m_pCarFire->m_pEntity == heli)
+			byPlayer = IsPlayerAttacker(heli->m_pCarFire->m_pSource);
+		BeginGunshipCrash(byPlayer); // 无事件来源的状态变化按非玩家处理；不读取历史伤害
+	}
+
+	if (g_gunship.state == GUNSHIP_CRASHING) {
+		FinishWreckGunner(heli);
+		heli->AutoPilot.m_nCarMission = MISSION_HELI_LAND;
+		heli->bHeliDestroyed = true;
+		heli->m_fHealth = Min(heli->m_fHealth, 240.0f);
+		if (heli->bRenderScorched || heli->GetStatus() == STATUS_WRECKED || now >= g_gunship.stateTimer) {
+			if (heli->GetStatus() != STATUS_WRECKED) {
+				// 只有管理器发起的坠爆使用已锁定的致毁事件；原生 nil 永不冒认
+				heli->BlowUpCar(g_gunship.crashByPlayer ? (CEntity *)FindPlayerPed() : nil);
+			} else {
+				// 外部只设置了残骸状态、没有爆炸事件：仅回收，不凭空发奖
+				g_gunship.state = GUNSHIP_WRECK_CLEANUP;
+				g_gunship.stateTimer = now + 10000u;
+				CHeli::TestForNewRandomHelisTimer = now + 50000u;
+			}
+		}
+		return;
+	}
+
+	if (CCutsceneMgr::IsRunning()) {
+		if (gunner && gunner->m_objective != OBJECTIVE_NONE) {
+			gunner->ClearObjective();
+			gunner->SetIdle();
+		}
+		return;
+	}
+
+	const bool leaveRequested = numHelisRequired <= 0 || playerPos.z < -2.0f || g_gunship.gunnerLost;
+	if (leaveRequested)
+		g_gunship.state = GUNSHIP_FLY_AWAY;
+
+	if (g_gunship.state == GUNSHIP_FLY_AWAY) {
+		g_gunship.searchLightIntensity = 0.0f;
+		if (gunner && gunner->m_objective != OBJECTIVE_NONE) {
+			gunner->ClearObjective();
+			gunner->SetIdle();
+		}
+		heli->ClearHeliOrientation();
+		heli->TellHeliToGoToCoors(heliPos.x, heliPos.y, 175.0f, 55);
+		if (heliPos.z > 145.0f || dist2D > 240.0f) {
+			const bool wasGunnerLost = g_gunship.gunnerLost;
+			DestroyGunship(true);
+			CHeli::TestForNewRandomHelisTimer = now + (wasGunnerLost ? 22000u : 15000u);
+		}
+		return;
+	}
+
+	// 玩家高速驾车甩开 > 220 m 达 4 秒 -> 回收后快速前向重刷拦截（排在常规退场之后，避免抢占 22 s / 15 s 冷却）
+	if (playerDriving && dist2D > 220.0f) {
+		if (!g_gunship.farSince)
+			g_gunship.farSince = now;
+		else if (now - g_gunship.farSince > 4000u) {
+			DestroyGunship(true);
+			CHeli::TestForNewRandomHelisTimer = now + 8000u;
+			return;
+		}
+	} else {
+		g_gunship.farSince = 0;
+	}
+
+	if (gunner) {
+		if (FindPlayerPed()->DyingOrDead() || FindPlayerPed()->m_nPedState == PED_ARRESTED ||
+		    FindPlayerPed()->m_pWanted->IsIgnored()) {
+			if (gunner->m_objective != OBJECTIVE_NONE) {
+				gunner->ClearObjective();
+				gunner->SetIdle();
+			}
+		} else if (gunner->m_objective != OBJECTIVE_KILL_CHAR_ON_FOOT || gunner->m_pedInObjective != FindPlayerPed()) {
+			gunner->SetObjective(OBJECTIVE_KILL_CHAR_ON_FOOT, FindPlayerPed());
+		}
+	}
+
+	// ─── 行为状态切换（追击 / 开车平行伴飞 / 高空远距盘旋）───
+	if (playerDriving) {
+		g_gunship.state = GUNSHIP_ESCORT_CAR;
+	} else if (g_gunship.state == GUNSHIP_ESCORT_CAR) {
+		g_gunship.state = (dist2D < 58.0f) ? GUNSHIP_ORBIT : GUNSHIP_CHASE;
+		g_gunship.orbitAngle = CGeneral::GetATanOfXY(heliPos.x - playerPos.x, heliPos.y - playerPos.y);
+	}
+
+	if (g_gunship.state == GUNSHIP_CHASE && dist2D < 52.0f) {
+		g_gunship.state = GUNSHIP_ORBIT;
+		g_gunship.orbitAngle = CGeneral::GetATanOfXY(heliPos.x - playerPos.x, heliPos.y - playerPos.y);
+	} else if (g_gunship.state == GUNSHIP_ORBIT && dist2D > 75.0f) {
+		g_gunship.state = GUNSHIP_CHASE;
+	}
+
+	// ─── 目标点、避楼选点、高度与速度计算 ───
+	CVector goal = playerPos;
+	float desiredZ = playerPos.z + kOrbitHeight;
+	float wantSpeed = 0.42f;
+	bool faceBroadside = (dist2D < 68.0f);
+
+	if (g_gunship.state == GUNSHIP_ESCORT_CAR) {
+		CVector2D fwd = playerVel2D;
+		fwd.Normalise();
+		const CVector2D side = (kGunnerSide == 3) ? CVector2D(-fwd.y, fwd.x) : CVector2D(fwd.y, -fwd.x);
+		const float leadDist = Clamp(playerSpeed2D * 70.0f, 22.0f, 58.0f);
+		float sideDist = 30.0f;
+		goal.x = playerPos.x + fwd.x * leadDist + side.x * sideDist;
+		goal.y = playerPos.y + fwd.y * leadDist + side.y * sideDist;
+		if (SampleRoofZ(goal.x, goal.y) > playerPos.z + 24.0f) {
+			sideDist = 18.0f;
+			goal.x = playerPos.x + fwd.x * leadDist + side.x * sideDist;
+			goal.y = playerPos.y + fwd.y * leadDist + side.y * sideDist;
+		}
+		desiredZ = playerPos.z + 19.0f;
+		wantSpeed = playerSpeed2D + Clamp((goal - heliPos).Magnitude2D() * 0.005f, 0.10f, 0.38f);
+		faceBroadside = (dist2D < 78.0f);
+	} else if (g_gunship.state == GUNSHIP_ORBIT) {
+		g_gunship.orbitAngle += g_gunship.orbitDir * 0.20f * CTimer::GetTimeStepInSeconds();
+		if (g_gunship.orbitAngle >= TWOPI) g_gunship.orbitAngle -= TWOPI;
+		if (g_gunship.orbitAngle < 0.0f)   g_gunship.orbitAngle += TWOPI;
+		PickClearOrbitGoal(playerPos, kOrbitRadius, g_gunship.orbitAngle, g_gunship.orbitDir, goal);
+		desiredZ = playerPos.z + kOrbitHeight;
+		wantSpeed = 0.26f;
+	} else { // GUNSHIP_CHASE
+		desiredZ = playerPos.z + 24.0f;
+		wantSpeed = 0.55f;
+		faceBroadside = false;
+	}
+
+	// 三点屋顶采样防穿楼：先限制相对期望高度，再硬保 floorZ + 10 m 安全净空（绝不压回建筑内）
+	const CVector aheadPos = heliPos + heli->GetMoveSpeed() * 22.0f;
+	float floorZ = SampleRoofZ(heliPos.x, heliPos.y);
+	floorZ = Max(floorZ, SampleRoofZ(aheadPos.x, aheadPos.y));
+	floorZ = Max(floorZ, SampleRoofZ(goal.x, goal.y));
+	const float baseZ = Clamp(desiredZ, playerPos.z + 12.0f, playerPos.z + 34.0f);
+	goal.z = (floorZ > -500.0f) ? Max(baseZ, floorZ + 10.0f) : baseZ;
+
+	if (faceBroadside && dist2D > 1.0f) {
+		const float theta = CGeneral::GetATanOfXY(playerPos.x - heliPos.x, playerPos.y - heliPos.y);
+		float orient = theta + ((kGunnerSide == 3) ? (1.5f * PI) : (0.5f * PI));
+		while (orient >= TWOPI) orient -= TWOPI;
+		heli->SetHeliOrientation(orient);
+	} else {
+		heli->ClearHeliOrientation();
+	}
+
+	const float distToGoal = (goal - heliPos).Magnitude2D();
+	const uint8 cruiseSpeed = ComputeCompensatedHeliSpeed(wantSpeed, distToGoal);
+	heli->TellHeliToGoToCoors(goal.x, goal.y, goal.z, cruiseSpeed);
+
+	// 探照灯与喊话
+	const float lerp = Min(1.0f, 3.0f * CTimer::GetTimeStepInSeconds());
+	g_gunship.searchLightX += (playerPos.x - g_gunship.searchLightX) * lerp;
+	g_gunship.searchLightY += (playerPos.y - g_gunship.searchLightY) * lerp;
+	g_gunship.searchLightIntensity = (dist2D < 65.0f) ? 1.0f : Max(0.0f, 1.0f - (dist2D - 65.0f) / 25.0f);
+
+	if (g_gunship.searchLightIntensity > 0.85f && now > g_gunship.shoutTimer) {
+		DMAudio.PlayOneShot(heli->m_audioEntityId, SOUND_PED_HELI_PLAYER_FOUND, 0.0f);
+		g_gunship.shoutTimer = now + 5000u + (CGeneral::GetRandomNumber() & 0xFFF);
+	}
+}
+
+void PreRenderPolMavGunshipLights()
+{
+	if (g_gunship.state != GUNSHIP_CHASE && g_gunship.state != GUNSHIP_ORBIT &&
+	    g_gunship.state != GUNSHIP_ESCORT_CAR)
+		return;
+	CAutomobile *heli = ManagedGunship();
+	if (!heli)
+		return;
+
+	if (g_gunship.searchLightIntensity > 0.0f) {
+		CVector shadowPos(g_gunship.searchLightX, g_gunship.searchLightY, heli->GetPosition().z);
+		const uint8 c = (uint8)(80.0f * g_gunship.searchLightIntensity);
+		CShadows::StoreShadowToBeRendered(SHADOWTYPE_ADDITIVE, gpShadowExplosionTex, &shadowPos,
+			6.0f, 0.0f, 0.0f, -6.0f, c, c, c, c, 65.0f, true, 1.0f, nil, false);
+
+		const CVector front = heli->GetMatrix() * CVector(0.0f, 3.6f, -0.6f);
+		CVector toCam = TheCamera.GetPosition() - front;
+		toCam.Normalise();
+		const float intensity = g_gunship.searchLightIntensity * sq(CTimeCycle::GetSpriteBrightness());
+		const bool facingCam = DotProduct(toCam, TheCamera.GetForward()) < -0.8f;
+		const uint8 b = (uint8)((facingCam ? 255.0f : 200.0f) * intensity);
+		CCoronas::RegisterCorona((uintptr)heli + 0x400, b, b, b, 255,
+			front, facingCam ? 9.0f : 7.0f, 80.0f, CCoronas::TYPE_STAR,
+			CCoronas::FLARE_HEADLIGHTS, CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
+	}
+
+	const CVector back = heli->GetMatrix() * CVector(0.0f, -7.2f, 1.2f);
+	const uint8 red = (CTimer::GetTimeInMilliseconds() & 0x100) ? 255 : 0;
+	CCoronas::RegisterCorona((uintptr)heli + 0x402, red, 0, 0, 255,
+		back, 1.0f, 80.0f, CCoronas::TYPE_STAR,
+		CCoronas::FLARE_NONE, CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
+}
+} // namespace
+
 void
 CHeli::InitHelis(void)
 {
@@ -775,6 +1493,8 @@ CHeli::InitHelis(void)
 		pHelis[i] = nil;
 
 	((CVehicleModelInfo*)CModelInfo::GetModelInfo(MI_CHOPPER))->SetColModel(&CTempColModels::ms_colModelPed1);
+	g_gunship = PolMavGunship{};
+	g_gunshipReplay = PolMavGunship{};
 }
 
 CHeli*
@@ -839,21 +1559,7 @@ CHeli::UpdateHelis(void)
 		FindPlayerPed()->m_pWanted->NumOfHelisRequired();
 	if(CCullZones::PlayerNoRain() || CGame::IsInInterior())
 		numHelisRequired = 0;
-	if(CStreaming::HasModelLoaded(MI_CHOPPER) && CTimer::GetTimeInMilliseconds() > TestForNewRandomHelisTimer){
-		// Spawn a police heli
-		TestForNewRandomHelisTimer = CTimer::GetTimeInMilliseconds() + 15000;
-		if(NumRandomHelis < numHelisRequired){
-			NumRandomHelis++;
-			CHeli *heli = GenerateHeli(false);
-			heli->m_heliType = HELI_TYPE_RANDOM;
-			if(pHelis[HELI_RANDOM0] == nil)
-				pHelis[HELI_RANDOM0] = heli;
-			else if(pHelis[HELI_RANDOM1] == nil)
-				pHelis[HELI_RANDOM1] = heli;
-			else
-				assert(0 && "too many helis");
-		}
-	}
+	UpdatePolMavGunship(numHelisRequired);
 
 	// Handle script heli
 	if(ScriptHeliOn){
@@ -975,6 +1681,7 @@ CHeli::SpecialHeliPreRender(void)
 	for(i = 0; i < NUM_HELIS; i++)
 		if(pHelis[i])
 			pHelis[i]->PreRenderAlways();
+	PreRenderPolMavGunshipLights();
 }
 
 static void
@@ -1138,3 +1845,133 @@ void CHeli::MakeCatalinaHeliFlyAway(void) { pHelis[HELI_CATALINA]->m_pathState =
 bool CHeli::HasCatalinaBeenShotDown(void) { return CatalinaHasBeenShotDown; }
 
 void CHeli::ActivateHeli(bool activate) { ScriptHeliOn = activate; }
+
+void
+CHeli::ShutdownGunship(void)
+{
+	DestroyGunship(true, true);
+	g_gunshipReplay = PolMavGunship{};
+}
+
+CVehicle *
+CHeli::GetGunshipVehicle(void)
+{
+	if (g_gunship.state == GUNSHIP_INACTIVE)
+		return nil;
+	CAutomobile *heli = ManagedGunship();
+	return (heli && heli->bIsVisible && heli->m_rwObject) ? heli : nil;
+}
+
+bool
+CHeli::IsGunshipGunner(const CPed *ped)
+{
+	return ped && ped->m_attachedTo && !g_gunship.releaseToPlayer && g_gunship.gunnerRef >= 0 &&
+	       CPools::GetPed(g_gunship.gunnerRef) == ped && ped->m_attachedTo == ManagedGunship();
+}
+
+bool
+CHeli::ClaimGunshipCrewDeath(const CPed *ped, CEntity *killer)
+{
+	CAutomobile *heli = ManagedGunship();
+	if (!ped || !heli || g_gunship.releaseToPlayer || IsPlayerInVehicle(heli))
+		return true;
+	for (int i = 0; i < 2; ++i) {
+		if (SeatedCrew(heli, i) != ped)
+			continue;
+		if (g_gunship.crewDeathClaimed[i])
+			return false;
+		g_gunship.crewDeathClaimed[i] = true;
+		if (g_gunship.crewDeathClaimed[1 - i] || IsCrewPedDown(SeatedCrew(heli, 1 - i)))
+			BeginGunshipCrash(IsPlayerAttacker(killer));
+		break;
+	}
+	return true;
+}
+
+void
+CHeli::NoteGunshipHullDamage(CVehicle *vehicle, float before, CEntity *source)
+{
+	if (!vehicle || before <= 250.f || vehicle->m_fHealth > 250.f ||
+	    vehicle != ManagedGunship() || g_gunship.releaseToPlayer || IsPlayerInVehicle(vehicle))
+		return;
+	BeginGunshipCrash(IsPlayerAttacker(source));
+}
+
+CHeli::GunshipWreck
+CHeli::OnGunshipBlowUp(CAutomobile *heli, CEntity *culprit)
+{
+	if (!heli || heli != ManagedGunship())
+		return WRECK_UNMANAGED;
+	if (g_gunship.releaseToPlayer || IsPlayerInVehicle(heli)) {
+		g_gunship.releaseToPlayer = true;
+		return WRECK_UNMANAGED;
+	}
+	if (g_gunship.wreckSettled)
+		return WRECK_REPEAT;
+	g_gunship.wreckSettled = true;
+	g_gunship.crashByPlayer = IsPlayerAttacker(culprit); // 原生 nil 一律非玩家；不猜上一击
+	g_gunship.searchLightIntensity = 0.0f;
+	g_gunship.state = GUNSHIP_WRECK_CLEANUP;
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	g_gunship.stateTimer = now + 10000u;
+	TestForNewRandomHelisTimer = now + 50000u;
+	if (!g_gunship.crashByPlayer)
+		return WRECK_OTHER;
+	CWorld::Players[CWorld::PlayerInFocus].m_nMoney += 250;
+	FindPlayerPed()->m_pWanted->RegisterCrime_Immediately(CRIME_SHOOT_HELI, FindPlayerCoors(), 19843, false);
+	return WRECK_PLAYER;
+}
+
+bool
+CHeli::AccountGunshipWreckPed(CVehicle *vehicle, CPed *ped)
+{
+	if (!vehicle || vehicle != ManagedGunship() || !g_gunship.wreckSettled || g_gunship.releaseToPlayer)
+		return false; // 调用方执行原来的登记
+	if (IsCrewPedDown(ped) || !ClaimGunshipCrewDeath(ped, g_gunship.crashByPlayer ? FindPlayerPed() : nil))
+		return true; // 已认领或已进入死亡/待死状态；调用方仍执行原生死亡处理
+	if (g_gunship.crashByPlayer)
+		CDarkel::RegisterKillByPlayer(ped, WEAPONTYPE_EXPLOSION);
+	else
+		CDarkel::RegisterKillNotByPlayer(ped, WEAPONTYPE_EXPLOSION);
+	return true;
+}
+
+void
+CHeli::SaveGunshipsForReplay(void)
+{
+	g_gunshipReplay = g_gunship;
+	g_gunship = PolMavGunship{};
+}
+
+void
+CHeli::RestoreGunshipsAfterReplay(void)
+{
+	g_gunship = g_gunshipReplay;
+	g_gunshipReplay = PolMavGunship{};
+	if (g_gunship.state == GUNSHIP_INACTIVE)
+		return;
+
+	CAutomobile *heli = ManagedGunship();
+	if (!heli) {
+		DestroyGunship(false);
+		TestForNewRandomHelisTimer = CTimer::GetTimeInMilliseconds() + 25000u;
+		return;
+	}
+	if (g_gunship.releaseToPlayer || IsPlayerInVehicle(heli)) {
+		ReleaseGunshipToPlayer(heli);
+		return;
+	}
+	if (g_gunship.pilotRef >= 0 && !CPools::GetPed(g_gunship.pilotRef))
+		g_gunship.pilotRef = -1;
+	if (g_gunship.copilotRef >= 0 && !CPools::GetPed(g_gunship.copilotRef))
+		g_gunship.copilotRef = -1;
+	if (g_gunship.gunnerRef >= 0 && !CPools::GetPed(g_gunship.gunnerRef)) {
+		g_gunship.gunnerRef = -1;
+		g_gunship.gunnerLost = true;
+	}
+
+	if (heli->GetStatus() != STATUS_WRECKED && !heli->bRenderScorched && !heli->bHeliDestroyed) {
+		heli->OpenDoor(CAR_DOOR_RF, DOOR_FRONT_RIGHT, 1.0f);
+		heli->OpenDoor(CAR_DOOR_RR, DOOR_REAR_RIGHT, 1.0f);
+	}
+}

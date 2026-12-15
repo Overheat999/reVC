@@ -1005,6 +1005,36 @@ GetTaskHeliBulletDamage(eWeaponType weapon, bool firstPerson = false)
 	return firstPerson ? 4 : 6;
 }
 
+static bool
+TraceWeaponShotLine(CPed *shooterPed, const CVector &start, const CVector &end, CColPoint &point,
+	CEntity *&victim, eWeaponType wepType, CEntity *shooter)
+{
+	bool hit = CWeapon::ProcessLineOfSight(start, end, point, victim, wepType, shooter,
+		true, true, true, true, true, false, false);
+	if (hit && shooterPed && shooterPed->m_attachedTo && victim == shooterPed->m_attachedTo &&
+	    CHeli::IsGunshipGunner(shooterPed)) {
+		CEntity *prevIgnore = CWorld::pIgnoreEntity;
+		CWorld::pIgnoreEntity = shooterPed->m_attachedTo;
+		victim = nil;
+		hit = CWeapon::ProcessLineOfSight(start, end, point, victim, wepType, shooter,
+			true, true, true, true, true, false, false);
+		if (hit && victim == shooterPed) {
+			CVector dir = end - start;
+			const float lenSq = dir.MagnitudeSqr();
+			if (lenSq > 0.0001f) {
+				dir *= 1.0f / Sqrt(lenSq);
+				const float rem = (end - point.point).Magnitude();
+				const CVector resume = point.point + dir * Min(0.15f, rem * 0.5f);
+				victim = nil;
+				hit = CWeapon::ProcessLineOfSight(resume, end, point, victim, wepType, shooter,
+					true, true, true, true, true, false, false);
+			}
+		}
+		CWorld::pIgnoreEntity = prevIgnore;
+	}
+	return hit;
+}
+
 bool
 CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 {
@@ -1101,7 +1131,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				CWorld::bIncludeDeadPeds = true;
 
 			CWorld::bIncludeBikers = true;
-			ProcessLineOfSight(*fireSource, target, point, victim, m_eWeaponType, shooter, true, true, true, true, true, false, false);
+			TraceWeaponShotLine(shooterPed, *fireSource, target, point, victim, m_eWeaponType, shooter);
 			CWorld::bIncludeDeadPeds = false;
 			CWorld::bIncludeBikers = false;
 		}
@@ -1114,7 +1144,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			shooterPed->TransformToNode(target, PED_HANDR);
 
 			CWorld::bIncludeBikers = true;
-			ProcessLineOfSight(*fireSource, target, point, victim, m_eWeaponType, shooter, true, true, true, true, true, false, false);
+			TraceWeaponShotLine(shooterPed, *fireSource, target, point, victim, m_eWeaponType, shooter);
 			CWorld::bIncludeBikers = false;
 		}
 #ifdef FIX_BUGS

@@ -4589,6 +4589,7 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 		float oldHealth = m_fHealth;
 		if (m_fHealth > damage) {
 			m_fHealth -= damage;
+			CHeli::NoteGunshipHullDamage(this, oldHealth, damagedBy);
 #ifdef MODERN_TPS_COMBAT
 			ReportTpsFighterVehicleDamage(damagedBy, this, weaponType, oldHealth);
 			if(this != FindPlayerVehicle() && GetStatus() != STATUS_WRECKED && m_fHealth < oldHealth - .01f
@@ -4657,6 +4658,7 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 		}
 		else {
 			m_fHealth = 0.0f;
+			CHeli::NoteGunshipHullDamage(this, oldHealth, damagedBy);
 			if (weaponType == WEAPONTYPE_EXPLOSION && !IsHeli()) {
 				// between 1000 and 3047. Also not very nice: can't be saved by respray or cheat
 				m_nBombTimer = 1000 + CGeneral::GetRandomNumber() & 0x7FF;
@@ -5698,7 +5700,8 @@ CVehicle::KillPedsInVehicle(void)
 {
 	int i;
 	if(pDriver){
-		CDarkel::RegisterKillByPlayer(pDriver, WEAPONTYPE_EXPLOSION);
+		if (!CHeli::AccountGunshipWreckPed(this, pDriver))
+			CDarkel::RegisterKillByPlayer(pDriver, WEAPONTYPE_EXPLOSION);
 		if(pDriver->GetPedState() == PED_DRIVING){
 			pDriver->SetDead();
 			if(!pDriver->IsPlayer())
@@ -5708,7 +5711,8 @@ CVehicle::KillPedsInVehicle(void)
 	}
 	for(i = 0; i < m_nNumMaxPassengers; i++){
 		if(pPassengers[i]){
-			CDarkel::RegisterKillByPlayer(pPassengers[i], WEAPONTYPE_EXPLOSION);
+			if (!CHeli::AccountGunshipWreckPed(this, pPassengers[i]))
+				CDarkel::RegisterKillByPlayer(pPassengers[i], WEAPONTYPE_EXPLOSION);
 			if(pPassengers[i]->GetPedState() == PED_DRIVING){
 				pPassengers[i]->SetDead();
 				if(!pPassengers[i]->IsPlayer())
