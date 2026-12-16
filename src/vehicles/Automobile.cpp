@@ -1757,7 +1757,8 @@ CAutomobile::ProcessControl(void)
 
 			// Heli weapons
 #ifdef COMBAT_HELI_OVERHAUL
-			const CHeliSpec *pHeliWpnSpec = (GetStatus() == STATUS_PLAYER) ? CVehicle::GetHeliSpec(this) : nil;
+			const CHeliSpec *pHeliWpnSpec = (GetStatus() == STATUS_PLAYER || CFighterVulcanTracers::IsFiringActive(this))
+				? CVehicle::GetHeliSpec(this) : nil;
 			if(pHeliWpnSpec){
 				if(!pHeliWpnSpec->bIsRcHeli && (pHeliWpnSpec->bHasGun || pHeliWpnSpec->bHasRockets))
 					ProcessCombatHeliWeapons(pHeliWpnSpec);

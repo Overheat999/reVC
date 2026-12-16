@@ -618,6 +618,17 @@ void DetonateProjectile(const VehProjectile &proj, const CVector &hitPos,
 	}
 
 	if (proj.kind == VEHWEP_TANK_CANNON) {
+#ifdef MODERN_TPS_COMBAT
+		bool canReportHit = false;
+		if (ownerPed == FindPlayerPed() && hitEntity && CanShowTpsFeedback()) {
+			if (hitEntity->IsVehicle()) {
+				CVehicle *v = static_cast<CVehicle *>(hitEntity);
+				canReportHit = (v->GetStatus() != STATUS_WRECKED) && CanReportTpsVehicleDamage(v);
+			} else if (hitEntity->IsPed()) {
+				canReportHit = !static_cast<CPed *>(hitEntity)->DyingOrDead();
+			}
+		}
+#endif
 		// 1) Native tank explosion (pass nil explodingEntity like vanilla TankControl so
 		//    aircraft hits don't double-spawn CAirExplosions or trip AirVigilante friendly-blast exemption)
 		CExplosion::AddExplosion(nil, culprit, EXPLOSION_TANK_GRENADE, hitPos, 0);
@@ -655,7 +666,7 @@ void DetonateProjectile(const VehProjectile &proj, const CVector &hitPos,
 				CGeneral::GetRandomNumberInRange(0, 359), 0, CGeneral::GetRandomNumberInRange(700, 1250));
 		}
 #ifdef MODERN_TPS_COMBAT
-		if (ownerPed == FindPlayerPed() && hitEntity && (hitEntity->IsVehicle() || hitEntity->IsPed()) && CanShowTpsFeedback())
+		if (canReportHit)
 			QueueTpsHitMarker(TPS_HIT, &hitPos);
 #endif
 		return;
@@ -788,9 +799,10 @@ void PublishHudFrame(CAutomobile *car, const CVehicleWeaponSpec &spec, float dt)
 	}
 	VehProjectile view;
 	InitMotion(view, car, spec, start, dir);
+	const float previewDt = Max(dt, 1.0f / 30.0f);
 	for (int32 i = 1; i <= kMaxPreviewSteps; ++i) {
-		const uint32 ageMs = (uint32)(i * dt * 1000.0f);
-		const SceneStep state = StepScene(view, car, dt, ageMs, point, entity);
+		const uint32 ageMs = (uint32)(i * previewDt * 1000.0f);
+		const SceneStep state = StepScene(view, car, previewDt, ageMs, point, entity);
 		if (state == SceneStep::Moving)
 			continue;
 		if (state == SceneStep::Finished && i == 1)
@@ -1094,27 +1106,32 @@ CVehicleWeaponMgr::ProcessVehicleControl(CAutomobile *pCar)
 
 	CPad *pad = CPad::GetPad(0);
 	const bool mouseView = UsesMouseView(pCar);
-	bool cameraDrives = mouseView;
+	bool yawDrivenByCam = mouseView;
 #ifdef FREE_CAM
-	// A user-enabled legacy FreeCam already consumes the right stick.
-	cameraDrives = cameraDrives || (CCamera::bFreeCam && IsFollowTarget(pCar));
+	// A user-enabled legacy FreeCam already drives horizontal turret yaw via Cam.cpp.
+	yawDrivenByCam = yawDrivenByCam || (CCamera::bFreeCam && IsFollowTarget(pCar));
 #endif
+	const bool pitchDrivenByCam = mouseView;
 	VehicleFireSlot *slot = FindOrAllocFireSlot(pCar);
-	if (!cameraDrives) {
+	if (!yawDrivenByCam || !pitchDrivenByCam) {
 		const float dt = CTimer::GetTimeStepInSeconds();
-		const float lrInput = -pad->GetCarGunLeftRight() / 128.0f;
-		const float udInput = -pad->GetCarGunUpDown() / 128.0f;
-		if (Abs(lrInput) > 0.05f) {
-			const float step = lrInput * DEGTORAD(spec->yawRateDegS) * dt;
-			pCar->m_fCarGunLR = CGeneral::LimitRadianAngle(pCar->m_fCarGunLR + step);
-			if (!spec->full360Yaw)
-				pCar->m_fCarGunLR = Clamp(pCar->m_fCarGunLR, DEGTORAD(spec->minYawDeg), DEGTORAD(spec->maxYawDeg));
-			if (spec->playTurretServoAudio)
-				DMAudio.PlayOneShot(pCar->m_audioEntityId, SOUND_CAR_TANK_TURRET_ROTATE, Abs(step));
+		if (!yawDrivenByCam) {
+			const float lrInput = -pad->GetCarGunLeftRight() / 128.0f;
+			if (Abs(lrInput) > 0.05f) {
+				const float step = lrInput * DEGTORAD(spec->yawRateDegS) * dt;
+				pCar->m_fCarGunLR = CGeneral::LimitRadianAngle(pCar->m_fCarGunLR + step);
+				if (!spec->full360Yaw)
+					pCar->m_fCarGunLR = Clamp(pCar->m_fCarGunLR, DEGTORAD(spec->minYawDeg), DEGTORAD(spec->maxYawDeg));
+				if (spec->playTurretServoAudio)
+					DMAudio.PlayOneShot(pCar->m_audioEntityId, SOUND_CAR_TANK_TURRET_ROTATE, Abs(step));
+			}
 		}
-		if (Abs(udInput) > 0.05f) {
-			pCar->m_fCarGunUD = Clamp(pCar->m_fCarGunUD + udInput * DEGTORAD(spec->pitchRateDegS) * dt,
-				DEGTORAD(spec->minPitchDeg), DEGTORAD(spec->maxPitchDeg));
+		if (!pitchDrivenByCam) {
+			const float udInput = -pad->GetCarGunUpDown() / 128.0f;
+			if (Abs(udInput) > 0.05f) {
+				pCar->m_fCarGunUD = Clamp(pCar->m_fCarGunUD + udInput * DEGTORAD(spec->pitchRateDegS) * dt,
+					DEGTORAD(spec->minPitchDeg), DEGTORAD(spec->maxPitchDeg));
+			}
 		}
 	}
 

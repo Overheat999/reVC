@@ -4088,7 +4088,7 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 		case SOUND_WEAPON_MINIGUN_ATTACK:
 			m_sQueueSample.m_nSampleIndex = SFX_MINIGUN_FIRE_LEFT;
 			m_sQueueSample.m_nBankIndex = SFX_BANK_0;
-			m_sQueueSample.m_nCounter = 68;
+			m_sQueueSample.m_nCounter = 70;
 			m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(SFX_MINIGUN_FIRE_LEFT);
 			m_sQueueSample.m_nPriority = 2;
 			m_sQueueSample.m_fSpeedMultiplier = 3.0f;
@@ -4101,7 +4101,7 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 		case SOUND_WEAPON_MINIGUN_3:
 			m_sQueueSample.m_nSampleIndex = SFX_MINIGUN_STOP;
 			m_sQueueSample.m_nBankIndex = SFX_BANK_0;
-			m_sQueueSample.m_nCounter = 69;
+			m_sQueueSample.m_nCounter = 71;
 			m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(SFX_MINIGUN_STOP);
 			m_sQueueSample.m_nPriority = 4;
 			m_sQueueSample.m_fSpeedMultiplier = 0.0f;

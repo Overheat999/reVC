@@ -4737,6 +4737,7 @@ CFighterVulcanTracers::Spawn(const CVector &startPos, const CVector &endPos, con
 	}
 
 	CVector dir = delta * (1.0f / maxDist);
+	float fwdVel = Max(0.0f, DotProduct(inheritVel, dir));
 	CVector latVel = inheritVel - dir * DotProduct(inheritVel, dir);
 
 	CFighterVulcanTracer &tr = aTracers[slot];
@@ -4744,10 +4745,10 @@ CFighterVulcanTracers::Spawn(const CVector &startPos, const CVector &endPos, con
 	tr.m_bJustSpawned = true;
 	tr.m_origin       = startPos;
 	tr.m_dir          = dir;
-	tr.m_driftVel     = inheritVel;
+	tr.m_driftVel     = latVel * 0.35f;
 	tr.m_dist         = Min(maxDist, 1.8f);
 	tr.m_maxDist      = maxDist;
-	tr.m_speed        = 16.5f;
+	tr.m_speed        = 16.5f + fwdVel;
 	tr.m_warmTint     = (uint8)(CGeneral::GetRandomNumber() & 31);
 }
 

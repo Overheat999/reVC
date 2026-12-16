@@ -3453,8 +3453,19 @@ CPed::LineUpPedWithCar(PedLineUpPhase phase)
 	bool multExtractedFromAnim = false;
 	bool multExtractedFromAnimBus = false;
 	float zBlend;
-	if (m_pVehicleAnim) {
-		vehAnim = m_pVehicleAnim->animId;
+	CAnimBlendAssociation *lineUpAnim = m_pVehicleAnim;
+	if (bInVehicle && veh->GetModelIndex() == MI_SHAMAL &&
+	    (!lineUpAnim || lineUpAnim->animId == ANIM_STD_CAR_SIT || lineUpAnim->animId == ANIM_STD_CAR_SIT_LO)) {
+		// On the final frame of COACH_inL, PedSetInCarCB has already replaced m_pVehicleAnim with CAR_SIT
+		// while COACH_inL's final-frame bones are still baked on the clump for this frame.
+		CAnimBlendAssociation *finishingCoach = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_COACH_GET_IN_LHS);
+		if (!finishingCoach)
+			finishingCoach = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_COACH_GET_IN_RHS);
+		if (finishingCoach)
+			lineUpAnim = finishingCoach;
+	}
+	if (lineUpAnim) {
+		vehAnim = lineUpAnim->animId;
 
 		switch (vehAnim) {
 			case ANIM_STD_JACKEDCAR_RHS:
@@ -3637,14 +3648,14 @@ CPed::LineUpPedWithCar(PedLineUpPhase phase)
 		}
 	}
 
-	if (veh->GetModelIndex() == MI_SHAMAL && !vehIsUpsideDown && m_pVehicleAnim) {
-		int animId = m_pVehicleAnim->animId;
+	if (veh->GetModelIndex() == MI_SHAMAL && !vehIsUpsideDown && lineUpAnim) {
+		int animId = lineUpAnim->animId;
 		if (animId == ANIM_STD_COACH_GET_IN_LHS || animId == ANIM_STD_COACH_GET_IN_RHS || animId == ANIM_STD_COACH_GET_OUT_LHS) {
 			// COACH_inL/outL only lift ~0.95m (bus floor height), whereas Shamal's cabin floor
 			// sits ~1.43m above tarmac. Smoothly bridge the extra ~0.53m during stair climb/descent.
 			float cabinFloorZ = (veh->GetMatrix() * CVector(-0.350f, 3.796f, -0.700f)).z + FEET_OFFSET - 0.95f;
 			float liftMax = Max(0.0f, cabinFloorZ - autoZPos.z);
-			float prog = Clamp(m_pVehicleAnim->GetProgress(), 0.0f, 1.0f);
+			float prog = Clamp(lineUpAnim->GetProgress(), 0.0f, 1.0f);
 			float liftAlpha = (animId == ANIM_STD_COACH_GET_OUT_LHS)
 				? (1.0f - Clamp((prog - 0.10f) / 0.70f, 0.0f, 1.0f))
 				: Clamp((prog - 0.12f) / 0.60f, 0.0f, 1.0f);
@@ -3685,11 +3696,12 @@ CPed::LineUpPedWithCar(PedLineUpPhase phase)
 		CMatrix vehDoorMat(veh->GetMatrix());
 		vehDoorMat.GetPosition() += Multiply3x3(vehDoorMat, GetLocalPositionToOpenCarDoor(veh, m_vehDoor, 0.0f));
 
-		if (m_vehDoor == CAR_WINDSCREEN || veh->bIsBus) {
+		const bool isBusOrShamal = veh->bIsBus || veh->GetModelIndex() == MI_SHAMAL;
+		if (m_vehDoor == CAR_WINDSCREEN || isBusOrShamal) {
 			CMatrix correctionMat;
-			if (veh->bIsBus && (m_vehDoor == CAR_DOOR_LF || m_vehDoor == CAR_DOOR_LR))
+			if (isBusOrShamal && (m_vehDoor == CAR_DOOR_LF || m_vehDoor == CAR_DOOR_LR))
 				correctionMat.SetRotateZ(-HALFPI);
-			else if (veh->bIsBus && (m_vehDoor == CAR_DOOR_RF || m_vehDoor == CAR_DOOR_RR))
+			else if (isBusOrShamal && (m_vehDoor == CAR_DOOR_RF || m_vehDoor == CAR_DOOR_RR))
 				correctionMat.SetRotateZ(HALFPI);
 			else
 				correctionMat.SetRotateZ(PI);

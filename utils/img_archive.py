@@ -12,7 +12,7 @@ DEFAULT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 DEFAULT_RELEASE_DIR = os.path.join(DEFAULT_ROOT, 'bin', 'win-amd64-librw_d3d9-oal', 'Release')
 DEFAULT_GAMEFILES_DIR = os.path.join(DEFAULT_ROOT, 'gamefiles')
 
-# Fixed-wing aircraft models stored inside gta3.img (3 vanilla slot replacements + 7 custom IDs 4800..4806)
+# Custom aircraft & helicopter models stored inside gta3.img (3 vanilla slot replacements + 9 custom IDs 4800..4808)
 FIXEDWING_MODELS = (
     'fighter.dff', 'fighter.txd',
     'f18.dff', 'f18.txd',
@@ -24,6 +24,8 @@ FIXEDWING_MODELS = (
     'su25.dff', 'su25.txd',
     'f5f.dff', 'f5f.txd',
     'f15e.dff', 'f15e.txd',
+    'uh60.dff', 'uh60.txd',
+    'ah6.dff', 'ah6.txd',
 )
 
 # Companion runtime files under Release/ synced cleanly via gamefiles/ (excluding gta3.dir which is handled alongside gta3.img)
