@@ -25,7 +25,7 @@ enum Config {
 	MAX_CDCHANNELS = 5,
 
 	MODELINFOSIZE = 6500,	// 4900 on PS2
-	TXDSTORESIZE = 1385,
+	TXDSTORESIZE = 1536,
 	COLSTORESIZE = 31,
 	EXTRADIRSIZE = 256,
 	CUTSCENEDIRSIZE = 512,
@@ -559,6 +559,7 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #define CANCELLABLE_CAR_ENTER
 #define TACTICAL_NPC_COMBAT
 #define USS_NIMITZ_CARRIER
+#define VEHICLE_WEAPON_OVERHAUL
 
 // Camera
 #define IMPROVED_CAMERA		// Better Debug cam, and maybe more in the future

@@ -16,7 +16,15 @@ class CVehicle;
 //   To enable immediately with a vanilla heli, change -1 to MI_POLMAV or MI_MAVERICK,
 //   or call CNimitzMgr::SetReservedHeliModel(...) at runtime.
 #ifndef NIMITZ_RESERVED_HELI_MODEL
-#define NIMITZ_RESERVED_HELI_MODEL (-1)
+#define NIMITZ_RESERVED_HELI_MODEL 4807
+#endif
+
+#ifndef NIMITZ_RESERVED_HELI_COLOR1
+#define NIMITZ_RESERVED_HELI_COLOR1 (-1)
+#endif
+
+#ifndef NIMITZ_RESERVED_HELI_COLOR2
+#define NIMITZ_RESERVED_HELI_COLOR2 (-1)
 #endif
 
 // Set to 0 to disable the waterline rescue Sea Sparrow moored beside Elevator 2.

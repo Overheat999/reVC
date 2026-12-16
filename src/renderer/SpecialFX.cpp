@@ -50,6 +50,9 @@
 #ifdef USS_NIMITZ_CARRIER
 #include "NimitzMgr.h"
 #endif
+#ifdef VEHICLE_WEAPON_OVERHAUL
+#include "VehicleWeaponMgr.h"
+#endif
 #ifdef JET_ENGINE_SFX
 #include "sampman.h"
 #endif
@@ -231,6 +234,9 @@ CSpecialFX::Shutdown(void)
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	CWingtipVortices::Shutdown();
 #endif
+#ifdef VEHICLE_WEAPON_OVERHAUL
+	CVehicleWeaponMgr::Shutdown();
+#endif
 	CAirExplosions::Shutdown();
 #ifdef EXTENDED_RENDER_DISTANCE
 	CDistantCars::Shutdown();
@@ -261,6 +267,9 @@ CSpecialFX::Render(void)
 #endif
 #if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 		CFighterVulcanTracers::Render();
+#endif
+#ifdef VEHICLE_WEAPON_OVERHAUL
+		CVehicleWeaponMgr::Render();
 #endif
 	}
 #ifdef JET_EXHAUST_FX
@@ -4735,7 +4744,7 @@ CFighterVulcanTracers::Spawn(const CVector &startPos, const CVector &endPos, con
 	tr.m_bJustSpawned = true;
 	tr.m_origin       = startPos;
 	tr.m_dir          = dir;
-	tr.m_driftVel     = latVel * 0.35f;
+	tr.m_driftVel     = inheritVel;
 	tr.m_dist         = Min(maxDist, 1.8f);
 	tr.m_maxDist      = maxDist;
 	tr.m_speed        = 16.5f;

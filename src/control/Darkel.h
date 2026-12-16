@@ -30,7 +30,7 @@ private:
 	static bool bNeedHeadShot;
 	static bool bProperKillFrenzy;
 	static uint16 Status;
-	static uint16 RegisteredKills[NUM_DEFAULT_MODELS];
+	static uint16 RegisteredKills[MODELINFOSIZE];
 	static int32 ModelToKill;
 	static int32 ModelToKill2;
 	static int32 ModelToKill3;

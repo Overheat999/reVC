@@ -170,8 +170,8 @@ static bool              s_bJbdModelsPinned  = false;
 static int32             s_nJbdModelN        = -1;
 static int32             s_nJbdModelS        = -1;
 static int32             s_nReservedHeliModel  = NIMITZ_RESERVED_HELI_MODEL;
-static int16             s_nReservedHeliColor1 = -1;
-static int16             s_nReservedHeliColor2 = -1;
+static int16             s_nReservedHeliColor1 = NIMITZ_RESERVED_HELI_COLOR1;
+static int16             s_nReservedHeliColor2 = NIMITZ_RESERVED_HELI_COLOR2;
 static int32             s_nLastPromptCode   = 0;
 static wchar             s_lastPromptWbuf[HELP_MSG_LENGTH] = {};
 

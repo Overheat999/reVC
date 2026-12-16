@@ -295,6 +295,8 @@ cars
 4804, 	su25, 		su25, 		car, 	FIGHTER, 	SU25, 			null,	ignore,		10,	7,	0,		-1, 1.0
 4805, 	f5f, 		f5f, 		car, 	FIGHTER, 	F5F, 			null,	ignore,		10,	7,	0,		-1, 1.0
 4806, 	f15e, 		f15e, 		car, 	FIGHTER, 	F15E, 			null,	ignore,		10,	7,	0,		-1, 1.0
+4807, 	uh60, 		uh60, 		car, 	MAVERICK, 	UH60, 			null,	ignore,		10,	7,	0,		-1, 0.7
+4808, 	ah6, 		ah6, 		car, 	SPARROW, 	AH6, 			null,	ignore,		10,	7,	0,		-1, 0.7
 
 
 end

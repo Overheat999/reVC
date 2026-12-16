@@ -57,6 +57,9 @@
 #ifdef MODERN_TPS_COMBAT
 #include "TpsCombat.h"
 #endif
+#ifdef VEHICLE_WEAPON_OVERHAUL
+#include "VehicleWeaponMgr.h"
+#endif
 
 #include <cerrno>
 #include <cmath>
@@ -1115,6 +1118,9 @@ DebugMenuPopulate(void)
 #ifdef DEBUGMENU
 	CHeli::RegisterGunshipDebugMenu();
 #endif
+#if defined(VEHICLE_WEAPON_OVERHAUL) && defined(DEBUGMENU)
+	CVehicleWeaponMgr::RegisterDebugMenu();
+#endif
 	if(1){
 		static const char *weathers[] = {
 			"Sunny", "Cloudy", "Rainy", "Foggy", "Extrasunny", "Stormy"
@@ -1216,6 +1222,8 @@ DebugMenuPopulate(void)
 		DebugMenuAddCmd("Spawn", "Spawn Sparrow", [](){ SpawnCar(MI_SPARROW); });
 		DebugMenuAddCmd("Spawn", "Spawn Sea Sparrow", [](){ SpawnCar(MI_SEASPAR); });
 		DebugMenuAddCmd("Spawn", "Spawn Hunter", [](){ SpawnCar(MI_HUNTER); });
+		DebugMenuAddCmd("Spawn", "Spawn UH-60 Black Hawk", [](){ SpawnCar(MI_UH60); });
+		DebugMenuAddCmd("Spawn", "Spawn AH-6 Little Bird", [](){ SpawnCar(MI_AH6); });
 		DebugMenuAddCmd("Spawn", "Spawn RC Goblin (Remote)", [](){ SpawnRemoteVehicle(MI_RCGOBLIN); });
 		DebugMenuAddCmd("Spawn", "Spawn RC Raider (Remote)", [](){ SpawnRemoteVehicle(MI_RCRAIDER); });
 		DebugMenuAddCmd("Spawn", "Stop RC Remote", StopRemoteVehicle);

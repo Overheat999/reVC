@@ -38,7 +38,7 @@ bool CDarkel::bStandardSoundAndMessages;
 bool CDarkel::bNeedHeadShot;
 bool CDarkel::bProperKillFrenzy;
 uint16 CDarkel::Status;
-uint16 CDarkel::RegisteredKills[NUM_DEFAULT_MODELS];
+uint16 CDarkel::RegisteredKills[MODELINFOSIZE];
 int32 CDarkel::ModelToKill;
 int32 CDarkel::ModelToKill2;
 int32 CDarkel::ModelToKill3;
@@ -179,6 +179,8 @@ CDarkel::Init()
 uint16
 CDarkel::QueryModelsKilledByPlayer(int32 modelId)
 {
+	if (modelId < 0 || modelId >= MODELINFOSIZE)
+		return 0;
 	return RegisteredKills[modelId];
 }
 
@@ -203,14 +205,15 @@ CDarkel::RegisterCarBlownUpByPlayer(CVehicle *vehicle)
 	if (CReplay::IsPlayingBack())
 		return;
 #endif
+	const int32 modelId = vehicle->GetModelIndex();
 	if (FrenzyOnGoing()) {
-		int32 model = vehicle->GetModelIndex();
-		if (ModelToKill == FRENZY_ANY_CAR || ModelToKill == model || ModelToKill2 == model || ModelToKill3 == model || ModelToKill4 == model) {
+		if (ModelToKill == FRENZY_ANY_CAR || ModelToKill == modelId || ModelToKill2 == modelId || ModelToKill3 == modelId || ModelToKill4 == modelId) {
 			KillsNeeded--;
 			DMAudio.PlayFrontEndSound(SOUND_RAMPAGE_CAR_BLOWN, 0);
 		}
 	}
-	RegisteredKills[vehicle->GetModelIndex()]++;
+	if (modelId >= 0 && modelId < MODELINFOSIZE)
+		RegisteredKills[modelId]++;
 	switch (vehicle->GetVehicleAppearance()) {
 	case VEHICLE_APPEARANCE_CAR:
 	case VEHICLE_APPEARANCE_BIKE:
@@ -249,7 +252,9 @@ CDarkel::RegisterKillByPlayer(CPed *victim, eWeaponType weapon, bool headshot)
 		}
 	}
 	CStats::PeopleKilledByPlayer++;
-	RegisteredKills[victim->GetModelIndex()]++;
+	const int32 victimModelId = victim->GetModelIndex();
+	if (victimModelId >= 0 && victimModelId < MODELINFOSIZE)
+		RegisteredKills[victimModelId]++;
 	CStats::PedsKilledOfThisType[victim->bChrisCriminal ? PEDTYPE_CRIMINAL : victim->m_nPedType]++;
 	if (headshot)
 		CStats::HeadsPopped++;
@@ -269,7 +274,7 @@ CDarkel::RegisterKillNotByPlayer(CPed* victim, eWeaponType weapontype)
 void
 CDarkel::ResetModelsKilledByPlayer()
 {
-	for (int i = 0; i < NUM_DEFAULT_MODELS; i++)
+	for (int i = 0; i < MODELINFOSIZE; i++)
 		RegisteredKills[i] = 0;
 }
 

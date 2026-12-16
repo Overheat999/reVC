@@ -1098,8 +1098,14 @@ void SteerAroundBuildings(CAutomobile *heli, const CVector &playerPos, CVector &
 		goal.y = chosen.y;
 	} else {
 		g_gunship.turn = PolMavTurn{};
-		goal.x = heliPos.x + n2D.x * 14.0f;
-		goal.y = heliPos.y + n2D.y * 14.0f;
+		const CVector backCand(heliPos.x + n2D.x * 14.0f, heliPos.y + n2D.y * 14.0f, heliPos.z);
+		if (CWorld::GetIsLineOfSightClear(heliPos, backCand, true, false, false, false, false, false)) {
+			goal.x = backCand.x;
+			goal.y = backCand.y;
+		} else {
+			goal.x = heliPos.x;
+			goal.y = heliPos.y;
+		}
 		goal.z = Max(goal.z, heliPos.z + 8.0f);
 	}
 }
@@ -1501,7 +1507,7 @@ bool SpawnPolMavGunship()
 	return true;
 }
 
-void PickClearOrbitGoal(CAutomobile *heli, const CVector &playerPos, float &angle, float &dir, uint32 now, CVector &outGoal)
+void PickClearOrbitGoal(CAutomobile *heli, const CVector &playerPos, float &angle, float &dir, bool preferDefaultDir, uint32 now, CVector &outGoal)
 {
 	const CVector heliPos = heli->GetPosition();
 	const float curAng = CGeneral::GetATanOfXY(heliPos.x - playerPos.x, heliPos.y - playerPos.y);
@@ -1536,6 +1542,26 @@ void PickClearOrbitGoal(CAutomobile *heli, const CVector &playerPos, float &angl
 		return true;
 	};
 
+	const float defaultDir = (kGunnerSide == 3) ? -1.0f : 1.0f;
+	const bool flipReady = (g_gunship.orbitFlipCooldownUntil == 0) ||
+	                       ((int32)(now - g_gunship.orbitFlipCooldownUntil) >= 0);
+
+	// 0) After a temporary pendulum reversal, smoothly return to natural nose-forward orbit once clear
+	if (preferDefaultDir && dir != defaultDir && flipReady) {
+		const float natAng = normalizeAng(curAng + defaultDir * 0.42f);
+		for (float r : kRadii) {
+			CVector cand;
+			if (tryOrbitArc(natAng, r, cand)) {
+				dir = defaultDir;
+				g_gunship.orbitFlipCooldownUntil = now + 3000u;
+				angle = natAng;
+				outGoal.x = cand.x;
+				outGoal.y = cand.y;
+				return;
+			}
+		}
+	}
+
 	// 1) Pure-pursuit lead anchored to heli's true polar angle: breathe radius around nearby buildings
 	const float fwdAng = normalizeAng(curAng + dir * 0.42f);
 	for (float r : kRadii) {
@@ -1549,8 +1575,6 @@ void PickClearOrbitGoal(CAutomobile *heli, const CVector &playerPos, float &angl
 	}
 
 	// 2) Entire forward arc blocked by skyscraper: smoothly sweep back across open sky (pendulum pass)
-	const bool flipReady = (g_gunship.orbitFlipCooldownUntil == 0) ||
-	                       ((int32)(now - g_gunship.orbitFlipCooldownUntil) >= 0);
 	if (flipReady) {
 		const float revAng = normalizeAng(curAng - dir * 0.42f);
 		for (float r : kRadii) {
@@ -1749,13 +1773,16 @@ void UpdatePolMavGunship(int numHelisRequired)
 	const bool inInteriorTooLong = g_gunship.interiorSince != 0 && (now - g_gunship.interiorSince >= kGunshipInteriorLeaveMs);
 	const bool hardLeave = (numHelisRequired <= 0) || playerInAir || inInteriorTooLong || g_gunship.gunnerLost;
 	if (hardLeave) {
-		if (g_gunship.state != GUNSHIP_FLY_AWAY)
+		if (g_gunship.state != GUNSHIP_FLY_AWAY) {
 			g_gunship.stateTimer = now + kGunshipFlyAwayMaxMs;
+			g_gunship.turn = PolMavTurn{};
+		}
 		g_gunship.state = GUNSHIP_FLY_AWAY;
 	} else if (g_gunship.state == GUNSHIP_FLY_AWAY) {
 		// Cancel non-gunner-loss fly-away and re-engage if player steps back out or regains wanted level
 		g_gunship.state = (dist2D < 52.0f) ? GUNSHIP_ORBIT : GUNSHIP_CHASE;
 		g_gunship.stateTimer = 0;
+		g_gunship.turn = PolMavTurn{};
 		g_gunship.orbitAngle = CGeneral::GetATanOfXY(heliPos.x - playerPos.x, heliPos.y - playerPos.y);
 		g_gunship.losBlockedSince = 0;
 		g_gunship.hasShotWindow = true;
@@ -1771,13 +1798,25 @@ void UpdatePolMavGunship(int numHelisRequired)
 		}
 		heli->ClearHeliOrientation();
 		CVector2D awayDir(heliPos.x - playerPos.x, heliPos.y - playerPos.y);
-		if (awayDir.MagnitudeSqr() > 1.0f)
+		if (awayDir.MagnitudeSqr() > 1.0f) {
 			awayDir.Normalise();
-		else
+		} else {
 			awayDir = CVector2D(heli->GetForward().x, heli->GetForward().y);
+			if (awayDir.MagnitudeSqr() > 0.01f)
+				awayDir.Normalise();
+			else
+				awayDir = CVector2D(0.0f, 0.0f);
+		}
+		CVector flyGoal(heliPos.x + awayDir.x * 40.0f, heliPos.y + awayDir.y * 40.0f, 175.0f);
+		SteerAroundBuildings(heli, playerPos, flyGoal);
 		const float flyCeilZ = SampleCeilingAboveZ(heliPos.x, heliPos.y, heliPos.z, 35.0f);
-		const float flyGoalZ = (flyCeilZ < 1e8f) ? Min(heliPos.z, flyCeilZ - 3.5f) : 175.0f;
-		heli->TellHeliToGoToCoors(heliPos.x + awayDir.x * 40.0f, heliPos.y + awayDir.y * 40.0f, flyGoalZ, 55);
+		if (flyCeilZ < 1e8f) {
+			const float flyCapZ = flyCeilZ - 3.5f;
+			flyGoal.z = Min(heliPos.z, flyCapZ);
+			if (heliPos.z >= flyCapZ && heli->m_vecMoveSpeed.z > 0.0f)
+				heli->m_vecMoveSpeed.z = 0.0f;
+		}
+		heli->TellHeliToGoToCoors(flyGoal.x, flyGoal.y, flyGoal.z, 55);
 		if (heliPos.z > 145.0f || dist2D > 240.0f || (int32)(now - g_gunship.stateTimer) >= 0) {
 			const bool wasGunnerLost = g_gunship.gunnerLost;
 			DestroyGunship(true);
@@ -1883,10 +1922,13 @@ void UpdatePolMavGunship(int numHelisRequired)
 	} else if (g_gunship.state == GUNSHIP_ORBIT) {
 		const bool searchingAngle = !g_gunship.hasShotWindow && blockedMs < kGunshipFlankSearchMs;
 		const bool loiteringOverhead = !g_gunship.hasShotWindow && blockedMs >= kGunshipFlankSearchMs;
+		const float defaultDir = (kGunnerSide == 3) ? -1.0f : 1.0f;
 		float &activeDir = searchingAngle ? g_gunship.flankDir : g_gunship.orbitDir;
-		PickClearOrbitGoal(heli, playerPos, g_gunship.orbitAngle, activeDir, now, goal);
+		PickClearOrbitGoal(heli, playerPos, g_gunship.orbitAngle, activeDir, !searchingAngle, now, goal);
 		desiredZ = playerPos.z + kOrbitHeight;
 		wantSpeed = searchingAngle ? 0.44f : (loiteringOverhead ? 0.30f : 0.34f);
+		if (activeDir != defaultDir)
+			faceBroadside = false;
 	} else { // GUNSHIP_CHASE
 		desiredZ = playerPos.z + 24.0f;
 		wantSpeed = 0.65f;

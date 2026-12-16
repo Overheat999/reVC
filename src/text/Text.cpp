@@ -140,7 +140,7 @@ CText::Get(const char *key, bool *foundInGxt)
 #endif
 	if (foundInGxt)
 		*foundInGxt = result != 0;
-	if (!result && key && (strcmp(key, "F18") == 0 || strcmp(key, "SU27") == 0 || strcmp(key, "MIG29") == 0 || strcmp(key, "SHAMAL") == 0 || strcmp(key, "SU25") == 0 || strcmp(key, "F5F") == 0 || strcmp(key, "F15E") == 0)) {
+	if (!result && key && (strcmp(key, "F18") == 0 || strcmp(key, "SU27") == 0 || strcmp(key, "MIG29") == 0 || strcmp(key, "SHAMAL") == 0 || strcmp(key, "SU25") == 0 || strcmp(key, "F5F") == 0 || strcmp(key, "F15E") == 0 || strcmp(key, "UH60") == 0 || strcmp(key, "AH6") == 0)) {
 		// Match loaded GXT language (e.g. Chinese patch vs English) without non-ASCII source comments.
 		bool bUseChinese = false;
 		uint8 bFoundFighter = 0;
@@ -186,6 +186,16 @@ CText::Get(const char *key, bool *foundInGxt)
 			static wchar s_f15eNameZh[] = { 'F', '-', '1', '5', 'E', ' ', 0x653B, 0x51FB, 0x9E70, 0 }; // "F-15E Strike Eagle" (Chinese UTF-16)
 			static wchar s_f15eNameEn[] = { 'F', '-', '1', '5', 'E', ' ', 'S', 't', 'r', 'i', 'k', 'e', ' ', 'E', 'a', 'g', 'l', 'e', 0 };
 			return bUseChinese ? s_f15eNameZh : s_f15eNameEn;
+		}
+		if (strcmp(key, "UH60") == 0) {
+			static wchar s_uh60NameZh[] = { 'U', 'H', '-', '6', '0', ' ', 0x9ED1, 0x9E70, 0 }; // "UH-60 Black Hawk" (Chinese UTF-16)
+			static wchar s_uh60NameEn[] = { 'U', 'H', '-', '6', '0', ' ', 'B', 'l', 'a', 'c', 'k', ' ', 'H', 'a', 'w', 'k', 0 };
+			return bUseChinese ? s_uh60NameZh : s_uh60NameEn;
+		}
+		if (strcmp(key, "AH6") == 0) {
+			static wchar s_ah6NameZh[] = { 'A', 'H', '-', '6', ' ', 0x5C0F, 0x9E1F, 0 }; // "AH-6 Little Bird" (Chinese UTF-16)
+			static wchar s_ah6NameEn[] = { 'A', 'H', '-', '6', ' ', 'L', 'i', 't', 't', 'l', 'e', ' ', 'B', 'i', 'r', 'd', 0 };
+			return bUseChinese ? s_ah6NameZh : s_ah6NameEn;
 		}
 		static wchar s_mig29NameZh[] = { 'M', 'i', 'G', '-', '2', '9', ' ', 0x652F, 0x70B9, 0 }; // "MiG-29 Fulcrum" (Chinese UTF-16)
 		static wchar s_mig29NameEn[] = { 'M', 'i', 'G', '-', '2', '9', ' ', 'F', 'u', 'l', 'c', 'r', 'u', 'm', 0 };

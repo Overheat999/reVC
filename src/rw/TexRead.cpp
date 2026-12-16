@@ -87,6 +87,8 @@ RwTexDictionaryGtaStreamRead(RwStream *stream)
 		return nil;
 	if(RwStreamRead(stream, &numTextures, size) != size)
 		return nil;
+	// RW 3.5+ packs { uint16 numTextures, uint16 deviceId } into the 4-byte struct.
+	numTextures &= 0xFFFF;
 
 	texDict = RwTexDictionaryCreate();
 	if(texDict == nil)
@@ -122,6 +124,8 @@ RwTexDictionaryGtaStreamRead1(RwStream *stream)
 	assert(size == 4);
 	if(RwStreamRead(stream, &numTextures, size) != size)
 		return nil;
+	// RW 3.5+ packs { uint16 numTextures, uint16 deviceId } into the 4-byte struct.
+	numTextures &= 0xFFFF;
 
 	texDict = RwTexDictionaryCreate();
 	if(texDict == nil)

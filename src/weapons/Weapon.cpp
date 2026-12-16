@@ -1439,12 +1439,23 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				}
 #endif
 				break;
-			case ACE_HIT_WATER:
+			case ACE_HIT_WATER: {
 				victim = nil;
-				CParticle::AddParticle(PARTICLE_BOAT_SPLASH, bestPos, CVector(0.0f, 0.0f, 0.18f), nil, 0.65f);
-				for (int32 w = 0; w < 4; w++)
-					CParticle::AddParticle(PARTICLE_WATER_SPARK, bestPos, CVector(0.0f, 0.0f, 0.12f));
+				const RwRGBA splashCol = { 215, 232, 245, 220 };
+				CParticle::AddParticle(PARTICLE_BOAT_SPLASH, bestPos + CVector(0.0f, 0.0f, 0.08f),
+					CVector(0.0f, 0.0f, 0.20f), nil, 0.70f, splashCol, 0, 0, 0, 750);
+				for (int32 w = 0; w < 2; w++) {
+					const float ang = CGeneral::GetRandomNumberInRange(0.0f, TWOPI);
+					const float r = CGeneral::GetRandomNumberInRange(0.03f, 0.09f);
+					const float vz = CGeneral::GetRandomNumberInRange(0.16f, 0.28f);
+					CParticle::AddParticle(PARTICLE_BOAT_SPLASH,
+						bestPos + CVector(Cos(ang) * 0.25f, Sin(ang) * 0.25f, 0.10f),
+						CVector(Cos(ang) * r, Sin(ang) * r, vz), nil,
+						CGeneral::GetRandomNumberInRange(0.50f, 0.85f),
+						splashCol, 0, 0, 0, CGeneral::GetRandomNumberInRange(500, 850));
+				}
 				break;
+			}
 			case ACE_HIT_PLANE: {
 				victim = nil;
 #ifdef MODERN_TPS_COMBAT

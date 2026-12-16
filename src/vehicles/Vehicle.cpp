@@ -2100,6 +2100,8 @@ CVehicle::ProcessPlayerAircraftGun(const CAircraftSpec *pSpec)
 		CFighterVulcanTracers::SetFiringActive(this, false);
 		return;
 	}
+	const CVector coronaPos = GetMatrix() * pSpec->vecGunOffset + GetForward() * 0.22f + m_vecMoveSpeed * CTimer::GetTimeStep();
+	CCoronas::UpdateCoronaCoors((uint32)(uintptr)this + 95, coronaPos, 250.0f, 0.0f);
 	CPad *pad = CPad::GetPad(0);
 	uint32 nowMs = CTimer::GetTimeInMilliseconds();
 	int32 maxAmmo = (pSpec->nGunMaxAmmo > 0) ? pSpec->nGunMaxAmmo : 500;
@@ -2824,10 +2826,23 @@ CVehicle::ProcessCombatHeliWeapons(const CHeliSpec *pSpec)
 {
 	if(!pSpec || pSpec->bIsRcHeli)
 		return;
+#ifdef AUDIO_OAL
+	const bool bUseNativeMinigunSfx = (pSpec->nGunWeaponType == WEAPONTYPE_MINIGUN && !pSpec->szGunLoopAudioWav[0]);
+#else
+	const bool bUseNativeMinigunSfx = (pSpec->nGunWeaponType == WEAPONTYPE_MINIGUN);
+#endif
+	if(pSpec->bHasGun){
+		const CVector coronaPos = GetMatrix() * pSpec->vecGunOffset + GetForward() * 0.22f + m_vecMoveSpeed * CTimer::GetTimeStep();
+		CCoronas::UpdateCoronaCoors((uint32)(uintptr)this + 95, coronaPos, 250.0f, 0.0f);
+	}
 	CPad *pad = CPad::GetPad(0);
 	if(GetStatus() != STATUS_PLAYER || !pad || pad->ArePlayerControlsDisabled()){
-		if(pSpec->bHasGun)
+		if(pSpec->bHasGun){
+			const bool bWasGunFiring = CFighterVulcanTracers::IsFiringActive(this);
 			CFighterVulcanTracers::SetFiringActive(this, false);
+			if(bWasGunFiring && bUseNativeMinigunSfx)
+				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_MINIGUN_3, 0.0f);
+		}
 		return;
 	}
 
@@ -2868,9 +2883,11 @@ CVehicle::ProcessCombatHeliWeapons(const CHeliSpec *pSpec)
 				gun.FireInstantHit(this, &source);
 				gun.AddGunshell(this, source, CVector2D(0.0f, 0.1f), 0.025f);
 				CStats::RoundsFiredByPlayer++;
+				if(!bUseNativeMinigunSfx
 #ifdef AUDIO_OAL
-				if(!pSpec->szGunLoopAudioWav[0])
+				   && !pSpec->szGunLoopAudioWav[0]
 #endif
+				  )
 					DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 2.0f);
 			}
 		}
@@ -2880,7 +2897,15 @@ CVehicle::ProcessCombatHeliWeapons(const CHeliSpec *pSpec)
 		int32 roundsLeft = 0;
 		bool isReloading = false;
 		CFighterVulcanTracers::GetGunHudStatus(this, pSpec->nGunMaxAmmo, pSpec->nGunReloadMs, &roundsLeft, &isReloading, nil);
-		CFighterVulcanTracers::SetFiringActive(this, wantGun && !isReloading && roundsLeft > 0);
+		const bool bWasGunFiring = CFighterVulcanTracers::IsFiringActive(this);
+		const bool bNowGunFiring = wantGun && !isReloading && roundsLeft > 0;
+		CFighterVulcanTracers::SetFiringActive(this, bNowGunFiring);
+		if(bUseNativeMinigunSfx){
+			if(bNowGunFiring)
+				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_MINIGUN_ATTACK, 0.0f);
+			else if(bWasGunFiring)
+				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_MINIGUN_3, 0.0f);
+		}
 	}
 
 	// 2) Handbrake (default Space): 20-round fast alternating L/R unguided rockets along nose axis

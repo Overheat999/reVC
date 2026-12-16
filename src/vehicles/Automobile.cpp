@@ -59,6 +59,9 @@
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
+#ifdef VEHICLE_WEAPON_OVERHAUL
+#include "VehicleWeaponMgr.h"
+#endif
 #include "Heli.h"
 
 bool bAllCarCheat;
@@ -189,7 +192,7 @@ CAutomobile::CAutomobile(int32 id, uint8 CreatedBy)
 		Doors[DOOR_BOOT].Init(0.0, HALFPI, 1, 0);
 	else
 		Doors[DOOR_BOOT].Init(-PI*0.3f, 0.0f, 1, 0);
-	if(pHandling->Flags & HANDLING_NO_DOORS){
+	if((pHandling->Flags & HANDLING_NO_DOORS) || GetModelIndex() == MI_AH6){
 		Damage.SetDoorStatus(DOOR_FRONT_LEFT, DOOR_STATUS_MISSING);
 		Damage.SetDoorStatus(DOOR_FRONT_RIGHT, DOOR_STATUS_MISSING);
 		Damage.SetDoorStatus(DOOR_REAR_LEFT, DOOR_STATUS_MISSING);
@@ -702,13 +705,22 @@ CAutomobile::ProcessControl(void)
 
 	VehicleDamage(0.0f, 0);
 
+#ifdef VEHICLE_WEAPON_OVERHAUL
+	const bool handledVehicleWeapon = CVehicleWeaponMgr::ProcessVehicleControl(this);
+#endif
+
 	// special control
 	switch(GetModelIndex()){
 	case MI_FIRETRUCK:
 		FireTruckControl();
 		break;
 	case MI_RHINO:
+#ifdef VEHICLE_WEAPON_OVERHAUL
+		if(!handledVehicleWeapon)
+			TankControl();
+#else
 		TankControl();
+#endif
 		BlowUpCarsInPath();
 		break;
 	case MI_VOODOO:
@@ -2050,6 +2062,9 @@ CAutomobile::PreRender(void)
 	int i, j, n;
 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex());
 
+#ifdef VEHICLE_WEAPON_OVERHAUL
+	if(!CVehicleWeaponMgr::PreRenderVehicleTurret(this))
+#endif
 	if(GetModelIndex() == MI_RHINO && m_aCarNodes[CAR_WINDSCREEN]){
 		// Rotate Rhino turret
 		CMatrix m;
@@ -3512,29 +3527,35 @@ StartsWithPrefixCI(const char *str, const char *prefix, int32 len)
 	return true;
 }
 
+struct LiverySwapArgs {
+	const char *prefix;
+	int32 prefixLen;
+	RwTexture *targetTex;
+};
+
 static RpMaterial *
-SwapShamalBodyMatCB(RpMaterial *material, void *data)
+SwapBodyLiveryMatCB(RpMaterial *material, void *data)
 {
-	RwTexture *targetTex = (RwTexture *)data;
+	const LiverySwapArgs *args = (const LiverySwapArgs *)data;
 	RwTexture *curTex = RpMaterialGetTexture(material);
-	if (curTex && StartsWithPrefixCI(RwTextureGetName(curTex), "shamalbody", 10) && curTex != targetTex)
-		RpMaterialSetTexture(material, targetTex);
+	if (curTex && StartsWithPrefixCI(RwTextureGetName(curTex), args->prefix, args->prefixLen) && curTex != args->targetTex)
+		RpMaterialSetTexture(material, args->targetTex);
 	return material;
 }
 
 static RpAtomic *
-SwapShamalBodyAtomicCB(RpAtomic *atomic, void *data)
+SwapBodyLiveryAtomicCB(RpAtomic *atomic, void *data)
 {
 	RpGeometry *geom = RpAtomicGetGeometry(atomic);
 	if (geom)
-		RpGeometryForAllMaterials(geom, SwapShamalBodyMatCB, data);
+		RpGeometryForAllMaterials(geom, SwapBodyLiveryMatCB, data);
 	return atomic;
 }
 
 static void
-ApplyShamalLiveryByColour(RpClump *clump, CVehicleModelInfo *mi, uint8 col1)
+ApplyTextureLiveryByName(RpClump *clump, CVehicleModelInfo *mi, const char *prefix, int32 prefixLen, const char *wantName)
 {
-	if (!clump || !mi)
+	if (!clump || !mi || !wantName)
 		return;
 	int32 txdSlot = mi->GetTxdSlot();
 	if (txdSlot < 0 || !CTxdStore::GetSlot(txdSlot))
@@ -3542,7 +3563,16 @@ ApplyShamalLiveryByColour(RpClump *clump, CVehicleModelInfo *mi, uint8 col1)
 	RwTexDictionary *txd = CTxdStore::GetSlot(txdSlot)->texDict;
 	if (!txd)
 		return;
+	RwTexture *wantTex = RwTexDictionaryFindNamedTexture(txd, wantName);
+	if (wantTex) {
+		LiverySwapArgs args = { prefix, prefixLen, wantTex };
+		RpClumpForAllAtomics(clump, SwapBodyLiveryAtomicCB, &args);
+	}
+}
 
+static void
+ApplyShamalLiveryByColour(RpClump *clump, CVehicleModelInfo *mi, uint8 col1)
+{
 	static const char *kLiveryNames[4] = {
 		"Shamalbody256",
 		"Shamalbody_navy",
@@ -3559,9 +3589,7 @@ ApplyShamalLiveryByColour(RpClump *clump, CVehicleModelInfo *mi, uint8 col1)
 	else if (col1 == 70 || col1 == 0)
 		wantName = "Shamalbody_vip";
 
-	RwTexture *wantTex = RwTexDictionaryFindNamedTexture(txd, wantName);
-	if (wantTex)
-		RpClumpForAllAtomics(clump, SwapShamalBodyAtomicCB, wantTex);
+	ApplyTextureLiveryByName(clump, mi, "shamalbody", 10, wantName);
 }
 
 void
@@ -6180,7 +6208,7 @@ CAutomobile::Fix(void)
 
 	Damage.ResetDamageStatus();
 
-	if(pHandling->Flags & HANDLING_NO_DOORS){
+	if((pHandling->Flags & HANDLING_NO_DOORS) || GetModelIndex() == MI_AH6){
 		Damage.SetDoorStatus(DOOR_FRONT_LEFT, DOOR_STATUS_MISSING);
 		Damage.SetDoorStatus(DOOR_FRONT_RIGHT, DOOR_STATUS_MISSING);
 		Damage.SetDoorStatus(DOOR_REAR_LEFT, DOOR_STATUS_MISSING);

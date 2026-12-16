@@ -145,6 +145,8 @@ static const HangarAircraftEntry s_aHangarAircraft[] = {
 	{ MI_MAVERICK,12, true,  "CIVIL HELI" },
 	{ MI_POLMAV,  13, true,  "POLICE"     },
 	{ MI_VCNMAV,  14, true,  "NEWS HELI"  },
+	{ MI_UH60,    15, true,  "UH-60"      },
+	{ MI_AH6,     16, true,  "AH-6"       },
 };
 static const int32 NUM_HANGAR_AIRCRAFT = (int32)(sizeof(s_aHangarAircraft) / sizeof(s_aHangarAircraft[0]));
 

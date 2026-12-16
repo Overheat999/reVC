@@ -2870,7 +2870,7 @@ void CCarCtrl::SteerAIHeliTowardsTargetCoors(CAutomobile* pHeli)
 	if (!managed)
 		pHeli->GetMatrix().Translate(CTimer::GetTimeStep() * pHeli->GetMoveSpeed().x, CTimer::GetTimeStep() * pHeli->GetMoveSpeed().y, 0.0f);
 	float ZTarget = pHeli->AutoPilot.m_vecDestinationCoors.z;
-	if (CTimer::GetTimeInMilliseconds() & 0x800) // switch every ~2 seconds
+	if (!managed && (CTimer::GetTimeInMilliseconds() & 0x800)) // switch every ~2 seconds
 		ZTarget += 2.0f;
 	float ZSpeedTarget = (ZTarget - pHeli->GetPosition().z) * 0.01f;
 	float ZSpeedChangeTarget = ZSpeedTarget - pHeli->GetMoveSpeed().z;

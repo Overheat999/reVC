@@ -34,6 +34,9 @@
 #include "Train.h"
 #include "Transmission.h"
 #include "Vehicle.h"
+#ifdef VEHICLE_WEAPON_OVERHAUL
+#include "VehicleWeaponMgr.h"
+#endif
 #include "SpecialFX.h"
 #include "WaterCannon.h"
 #include "Weather.h"
@@ -3878,6 +3881,44 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 				}
 			}
 #endif
+#ifdef VEHICLE_WEAPON_OVERHAUL
+			{
+				float defaultTag = 0.0f;
+				if (CVehicleWeaponMgr::GetAudioTagForVehicle(params.m_pVehicle, defaultTag)) {
+					float shotTag = m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i];
+					if (shotTag < 0.5f)
+						shotTag = defaultTag;
+					if (shotTag > 2.5f) {
+						// 30mm Autocannon: pitched-down heavy thump
+						m_sQueueSample.m_nSampleIndex = SFX_SHOTGUN_LEFT;
+						m_sQueueSample.m_nFrequency = (SampleManager.GetSampleBaseFrequency(SFX_SHOTGUN_LEFT) * 3) / 4;
+						stereo = TRUE;
+					} else if (shotTag > 1.5f) {
+						// Mounted Machine Gun: crisp M60 burst
+						m_sQueueSample.m_nSampleIndex = SFX_M60_LEFT;
+						m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(SFX_M60_LEFT);
+						stereo = TRUE;
+					} else {
+						// Heavy Tank Cannon: deep pitched-down mono boom + urban reflection
+						m_sQueueSample.m_nSampleIndex = SFX_EXPLOSION_1;
+						m_sQueueSample.m_nFrequency = 15200;
+						stereo = FALSE;
+					}
+					m_sQueueSample.m_nBankIndex = SFX_BANK_0;
+					m_sQueueSample.m_nFrequency += RandomDisplacement(m_sQueueSample.m_nFrequency >> 4);
+					maxDist = SQR(VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST);
+					m_sQueueSample.m_nCounter = GunIndex++;
+					Vol = MAX_VOLUME;
+					if (GunIndex > 58)
+						GunIndex = 53;
+					m_sQueueSample.m_nPriority = 1;
+					m_sQueueSample.m_fSpeedMultiplier = 0.0f;
+					m_sQueueSample.m_MaxDistance = VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST;
+					SET_SOUND_REFLECTION(TRUE);
+					break;
+				}
+			}
+#endif
 			switch (params.m_pVehicle->m_modelIndex) {
 			case MI_HUNTER:
 			case MI_CHOPPER:
@@ -4043,6 +4084,31 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 			Vol = (37 * eventVol / (96.0f / 2500.0f)) + VEHICLE_ONE_SHOT_CAR_TANK_TURRET_VOLUME;
 			maxDist = SQR(VEHICLE_ONE_SHOT_CAR_TANK_TURRET_MAX_DIST);
 			bLoop = TRUE;
+			break;
+		case SOUND_WEAPON_MINIGUN_ATTACK:
+			m_sQueueSample.m_nSampleIndex = SFX_MINIGUN_FIRE_LEFT;
+			m_sQueueSample.m_nBankIndex = SFX_BANK_0;
+			m_sQueueSample.m_nCounter = 68;
+			m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(SFX_MINIGUN_FIRE_LEFT);
+			m_sQueueSample.m_nPriority = 2;
+			m_sQueueSample.m_fSpeedMultiplier = 3.0f;
+			m_sQueueSample.m_MaxDistance = VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST;
+			Vol = MAX_VOLUME;
+			maxDist = SQR(VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST);
+			m_sQueueSample.m_nFramesToPlay = 3;
+			bLoop = TRUE;
+			break;
+		case SOUND_WEAPON_MINIGUN_3:
+			m_sQueueSample.m_nSampleIndex = SFX_MINIGUN_STOP;
+			m_sQueueSample.m_nBankIndex = SFX_BANK_0;
+			m_sQueueSample.m_nCounter = 69;
+			m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(SFX_MINIGUN_STOP);
+			m_sQueueSample.m_nPriority = 4;
+			m_sQueueSample.m_fSpeedMultiplier = 0.0f;
+			m_sQueueSample.m_MaxDistance = VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST;
+			Vol = MAX_VOLUME;
+			maxDist = SQR(VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST);
+			SET_SOUND_REFLECTION(TRUE);
 			break;
 		default:
 			continue;

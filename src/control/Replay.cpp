@@ -6,6 +6,9 @@
 #ifdef USS_NIMITZ_CARRIER
 #include "NimitzMgr.h"
 #endif
+#ifdef VEHICLE_WEAPON_OVERHAUL
+#include "VehicleWeaponMgr.h"
+#endif
 #ifdef AIR_VIGILANTE_MISSION
 #include "AirVigilanteMgr.h"
 #endif
@@ -1365,6 +1368,9 @@ void CReplay::StoreStuffInMem(void)
 #ifdef USS_NIMITZ_CARRIER
 	CNimitzMgr::SaveForReplay();
 #endif
+#ifdef VEHICLE_WEAPON_OVERHAUL
+	CVehicleWeaponMgr::SaveForReplay();
+#endif
 #ifdef TACTICAL_NPC_COMBAT
 	CNpcCombatAI::SaveForReplay();
 #endif
@@ -1673,6 +1679,9 @@ void CReplay::RestoreStuffFromMem(void)
 #endif
 #ifdef USS_NIMITZ_CARRIER
 	CNimitzMgr::RestoreAfterReplay();
+#endif
+#ifdef VEHICLE_WEAPON_OVERHAUL
+	CVehicleWeaponMgr::RestoreAfterReplay();
 #endif
 #ifdef AIR_VIGILANTE_MISSION
 	CAirVigilanteMgr::RestoreAfterReplay();

@@ -33,6 +33,9 @@
 #ifdef AIRPORT_SAFEHOUSE
 #include "Pickups.h"
 #endif
+#ifdef VEHICLE_WEAPON_OVERHAUL
+#include "VehicleWeaponMgr.h"
+#endif
 #if defined(ACE_COMBAT_FLIGHT_HUD) || defined(COMBAT_HELI_OVERHAUL)
 #include "Draw.h"
 #include "ModelIndices.h"
@@ -1251,6 +1254,9 @@ void CHud::Draw()
 			}
 			CRadar::DrawBlips();
 		}
+#ifdef VEHICLE_WEAPON_OVERHAUL
+		CVehicleWeaponMgr::DrawMinimalistHud();
+#endif
 #ifdef MODERN_TPS_COMBAT
 		if(FrontEndMenuManager.m_PrefsShowHud)
 			DrawTpsHitMarker();
