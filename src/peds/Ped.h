@@ -699,6 +699,9 @@ public:
 	void Duck(void);
 	void ClearDuck(bool = false);
 	void ClearPointGunAt(void);
+#ifdef MODERN_TPS_COMBAT
+	void ClearPointGunPose(bool preserveLook);
+#endif
 	void BeingDraggedFromCar(void);
 	void RestartNonPartialAnims(void);
 	void LineUpPedWithCar(PedLineUpPhase phase);

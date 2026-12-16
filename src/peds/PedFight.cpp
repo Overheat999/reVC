@@ -310,14 +310,34 @@ CPed::PointGunAt(void)
 	}
 }
 
+#ifdef MODERN_TPS_COMBAT
 void
 CPed::ClearPointGunAt(void)
+{
+	ClearPointGunPose(false);
+}
+
+void
+CPed::ClearPointGunPose(bool preserveLook)
+#else
+void
+CPed::ClearPointGunAt(void)
+#endif
 {
 	CAnimBlendAssociation *animAssoc;
 	CWeaponInfo *weaponInfo;
 
-	ClearLookFlag();
-	ClearAimFlag();
+#ifdef MODERN_TPS_COMBAT
+	if (preserveLook) {
+		const uint32 lookTimer = m_lookTimer;
+		ClearAimFlag();
+		m_lookTimer = lookTimer;
+	} else
+#endif
+	{
+		ClearLookFlag();
+		ClearAimFlag();
+	}
 	bIsPointingGunAt = false;
 	if (m_nPedState == PED_AIM_GUN || m_nPedState == PED_ATTACK) {
 		SetPedState(PED_IDLE);

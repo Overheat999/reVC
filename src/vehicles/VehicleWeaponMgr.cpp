@@ -598,6 +598,15 @@ void DetonateProjectile(const VehProjectile &proj, const CVector &hitPos,
 	CPed *ownerPed = (proj.ownerPedRef >= 0) ? CPools::GetPed(proj.ownerPedRef) : nil;
 	CVehicle *ownerVeh = (proj.ownerVehRef >= 0) ? CPools::GetVehicle(proj.ownerVehRef) : nil;
 	CEntity *culprit = ownerPed ? static_cast<CEntity *>(ownerPed) : static_cast<CEntity *>(ownerVeh);
+#ifdef MODERN_TPS_COMBAT
+	const auto isCurrentTpsDriver = [&]() {
+		return ownerPed && ownerVeh
+			&& CPools::GetPed(proj.ownerPedRef) == ownerPed
+			&& CPools::GetVehicle(proj.ownerVehRef) == ownerVeh
+			&& ownerPed == FindPlayerPed() && ownerVeh == FindPlayerVehicle()
+			&& ownerVeh->pDriver == ownerPed && CanShowTpsFeedback();
+	};
+#endif
 
 	if (hitWater) {
 		const RwRGBA splashCol = { 215, 232, 245, 220 };
@@ -666,8 +675,10 @@ void DetonateProjectile(const VehProjectile &proj, const CVector &hitPos,
 				CGeneral::GetRandomNumberInRange(0, 359), 0, CGeneral::GetRandomNumberInRange(700, 1250));
 		}
 #ifdef MODERN_TPS_COMBAT
-		if (canReportHit)
+		if (canReportHit && isCurrentTpsDriver()) {
+			ScopedTpsGunSource source(ownerVeh, true);
 			QueueTpsHitMarker(TPS_HIT, &hitPos);
+		}
 #endif
 		return;
 	}
@@ -679,8 +690,10 @@ void DetonateProjectile(const VehProjectile &proj, const CVector &hitPos,
 			v->InflictDamage(culprit, (proj.kind == VEHWEP_AUTOCANNON) ? WEAPONTYPE_HELICANNON : WEAPONTYPE_M60,
 				proj.directDamage, hitPos);
 #ifdef MODERN_TPS_COMBAT
-			if (ownerPed == FindPlayerPed() && CanShowTpsFeedback() && CanReportTpsVehicleDamage(v))
+			if (isCurrentTpsDriver() && CanReportTpsVehicleDamage(v)) {
+				ScopedTpsGunSource source(ownerVeh, true);
 				QueueTpsHitMarker(v->GetStatus() == STATUS_WRECKED ? TPS_KILL : TPS_HIT, &hitPos);
+			}
 #endif
 		} else if (hitEntity->IsPed()) {
 			CPed *p = static_cast<CPed *>(hitEntity);
@@ -688,8 +701,11 @@ void DetonateProjectile(const VehProjectile &proj, const CVector &hitPos,
 			p->InflictDamage(culprit, (proj.kind == VEHWEP_AUTOCANNON) ? WEAPONTYPE_HELICANNON : WEAPONTYPE_M60,
 				proj.directDamage, PEDPIECE_TORSO, 0);
 #ifdef MODERN_TPS_COMBAT
-			if (ownerPed == FindPlayerPed() && CanShowTpsFeedback())
+			if (isCurrentTpsDriver()) {
+				ScopedTpsGunSource source(ownerVeh, true);
+				ScopedTpsGunImpact impact(&hitPos);
 				ReportTpsPedDamage(p, culprit, WEAPONTYPE_M60, beforeHp, false);
+			}
 #endif
 		}
 	}

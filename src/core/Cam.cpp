@@ -1514,8 +1514,14 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 			AlphaOffset = 0.0f;
 	}
 
+	const float followAlphaMax = DEGTORAD(45.0f);
 #ifdef MODERN_TPS_COMBAT
+	const auto limitTpsPitch = [this, followAlphaMax]() {
+		const float room = Max(0.0f, followAlphaMax - Alpha);
+		gTpsCombat.recoilPitch = Clamp(gTpsCombat.recoilPitch, 0.0f, room);
+	};
 	if(tps) {
+		limitTpsPitch();
 		const float absorbed = Min(gTpsCombat.recoilPitch, Max(0.0f, -AlphaOffset));
 		AlphaOffset += absorbed;
 		gTpsCombat.recoilPitch -= absorbed;
@@ -1529,7 +1535,7 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 	Beta += BetaOffset;
 	while(Beta >= PI) Beta -= 2*PI;
 	while(Beta < -PI) Beta += 2*PI;
-	if(Alpha > DEGTORAD(45.0f)) Alpha = DEGTORAD(45.0f);
+	if(Alpha > followAlphaMax) Alpha = followAlphaMax;
 	else if(Alpha < -DEGTORAD(89.5f)) Alpha = -DEGTORAD(89.5f);
 
 	// SA code
@@ -1556,7 +1562,8 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 	float renderBeta = Beta;
 #ifdef MODERN_TPS_COMBAT
 	if(tps) {
-		renderAlpha = Min(DEGTORAD(45.0f), Alpha + gTpsCombat.recoilPitch);
+		limitTpsPitch();
+		renderAlpha = Min(followAlphaMax, Alpha + gTpsCombat.recoilPitch);
 		renderBeta += gTpsCombat.recoilYaw;
 		CamDist += (profile->distance + profile->pitchDistance * Cos(Alpha) - CamDist) * gTpsCombat.aimBlend;
 	}

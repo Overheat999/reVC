@@ -2025,7 +2025,11 @@ CPlayerPed::ProcessControl(void)
 	ProcessAnimGroups();
 	if (padUsed) {
 		if (TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_FOLLOWPED
-			&& TheCamera.Cams[TheCamera.ActiveCam].DirectionWasLooking == LOOKING_BEHIND) {
+			&& TheCamera.Cams[TheCamera.ActiveCam].DirectionWasLooking == LOOKING_BEHIND
+#ifdef MODERN_TPS_COMBAT
+			&& (!gTpsCombat.ownsAimFlags || this != FindPlayerPed() || padUsed->GetLookBehindForPed())
+#endif
+		) {
 
 			m_lookTimer = 0;
 			float camAngle = CGeneral::LimitRadianAngle(TheCamera.Cams[TheCamera.ActiveCam].Front.Heading());

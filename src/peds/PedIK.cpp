@@ -494,12 +494,17 @@ const SupportProfile defaultSupportProfiles[] = {
 
 static_assert(ARRAY_SIZE(defaultSupportProfiles) == WEAPONTYPE_NUM_VALID - 3, "Missing handheld profile");
 
-auto supportProfiles = [] {
-	std::array<SupportProfile, ARRAY_SIZE(defaultSupportProfiles)> profiles;
+using PoseTable = std::array<SupportProfile, ARRAY_SIZE(defaultSupportProfiles)>;
+
+PoseTable MakeDefaultPoseTable()
+{
+	PoseTable profiles;
 	for (size_t i = 0; i < profiles.size(); ++i)
 		profiles[i] = defaultSupportProfiles[i];
 	return profiles;
-}();
+}
+
+PoseTable supportProfiles = MakeDefaultPoseTable();
 
 const SupportProfile *FindSupportProfile(eWeaponType type)
 {
@@ -1426,9 +1431,9 @@ bool BuildWeaponSupportPose(CPed &ped, WeaponSupportFit &fit, const GripPilotPro
 const char *poseFile = "weapon_pose_user.dat";
 auto publishedProfiles = supportProfiles;
 
-bool TransferTuning(FILE *file, bool save)
+bool TransferTuning(FILE *file, bool save, const PoseTable &base = publishedProfiles)
 {
-	auto profiles = supportProfiles;
+	auto profiles = save ? supportProfiles : base;
 	bool legacy = false;
 	for (SupportProfile &profile : profiles) {
 		if (legacy && (profile.mode == SUPPORT_SINGLE || profile.mode == SUPPORT_SINGLE_AIM))
@@ -1505,7 +1510,7 @@ bool PosePath(const char *relative, char (&path)[FILEMGR_PATH_SIZE])
 	return n > 0 && n < int(sizeof(path)) - 6;
 }
 
-bool ReadTuning(const char *relative, bool *invalid = nil)
+bool ReadTuning(const char *relative, bool *invalid = nil, const PoseTable &base = publishedProfiles)
 {
 	char path[FILEMGR_PATH_SIZE];
 	if (!PosePath(relative, path)) {
@@ -1518,7 +1523,7 @@ bool ReadTuning(const char *relative, bool *invalid = nil)
 		*invalid = !file && errno != ENOENT;
 	if (!file)
 		return false;
-	const bool valid = TransferTuning(file, false);
+	const bool valid = TransferTuning(file, false, base);
 	fclose(file);
 	if (invalid)
 		*invalid = !valid;
@@ -1529,23 +1534,26 @@ bool ReadTuning(const char *relative, bool *invalid = nil)
 
 bool LoadTuning(bool startup = false)
 {
-	const auto previous = supportProfiles;
+	const PoseTable previous = supportProfiles;
 	const PoseSettings previousSettings = settings;
 	bool invalid = false;
-	if (ReadTuning("data/weapon_pose.dat", &invalid)) {
-		publishedProfiles = supportProfiles;
-		publishedSettings = settings;
+	if (!ReadTuning("data/weapon_pose.dat", &invalid, MakeDefaultPoseTable())) {
+		if (invalid && !startup)
+			return false;
+		supportProfiles = publishedProfiles;
+		settings = publishedSettings;
 	}
-	if (invalid && !startup)
-		return false;
-	settings = publishedSettings;
-	supportProfiles = publishedProfiles;
-	ReadTuning(poseFile, &invalid);
+
+	const PoseTable nextPublished = supportProfiles;
+	const PoseSettings nextSettings = settings;
+	ReadTuning(poseFile, &invalid, nextPublished);
 	if (invalid && !startup) {
-		settings = previousSettings;
 		supportProfiles = previous;
+		settings = previousSettings;
 		return false;
 	}
+	publishedProfiles = nextPublished;
+	publishedSettings = nextSettings;
 	return true;
 }
 

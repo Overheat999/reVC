@@ -124,14 +124,17 @@ ReleaseTpsAim(CPlayerPed *player)
 	if(!gTpsCombat.ownsAimFlags && !gTpsCombat.ownsAimPose)
 		return;
 
+	if(player && player != FindPlayerPed())
+		return;
 	if(player && !player->m_pPointGunAt && !player->m_bHasLockOnTarget
-		&& !player->m_pLookTarget && !player->m_pSeekTarget
-		&& player->m_fLookDirection == gTpsCombat.aimFlagsHeading) {
+		&& !player->m_pLookTarget && !player->m_pSeekTarget) {
 		if(player->m_nPedState == PED_ATTACK)
 			return;
+		const bool ownLook = gTpsCombat.ownsAimFlags
+			&& player->m_fLookDirection == gTpsCombat.aimFlagsHeading;
 		if(gTpsCombat.ownsAimPose && player->m_nPedState == PED_AIM_GUN) {
-			player->ClearPointGunAt();
-		} else if(gTpsCombat.ownsAimFlags) {
+			player->ClearPointGunPose(!ownLook);
+		} else if(ownLook) {
 			player->ClearLookFlag();
 			player->ClearAimFlag();
 		}
@@ -339,7 +342,11 @@ QueueTpsHitMarker(eTpsHitMarker type, const CVector *impact)
 	if(!CanShowTpsFeedback())
 		return;
 
-	const bool worldSpace = IsTpsVehicleGunSource() && UseTpsWorldHitMarker();
+	const bool worldSpace = UseTpsWorldHitMarker();
+	if(worldSpace != IsTpsVehicleGunSource())
+		return;
+	if(hitMarker.type != TPS_HIT_NONE && hitMarker.worldSpace != worldSpace)
+		ClearTpsHitMarkers();
 	if(hitMarker.worldSpace == worldSpace && hitMarker.time > 0.0f && type < hitMarker.type)
 		return;
 	if(worldSpace) {
@@ -371,7 +378,8 @@ ClearTpsHitMarkers()
 void
 UpdateTpsHitMarkers(float dt)
 {
-	if(!CanShowTpsFeedback()) {
+	if(!CanShowTpsFeedback() || (hitMarker.type != TPS_HIT_NONE
+		&& hitMarker.worldSpace != UseTpsWorldHitMarker())) {
 		ClearTpsHitMarkers();
 		return;
 	}
