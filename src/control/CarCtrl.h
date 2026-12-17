@@ -12,10 +12,17 @@
 class CZoneInfo;
 class CAutomobile;
 
+#ifdef GROUND_VEHICLE_EXT
+enum{
+	MAX_CARS_TO_KEEP = 2,
+	MAX_CAR_MODELS_IN_ARRAY = 64,
+};
+#else
 enum{
 	MAX_CARS_TO_KEEP = 2,
 	MAX_CAR_MODELS_IN_ARRAY = 25,
 };
+#endif
 
 #ifdef FIX_BUGS
 #define FIX_PATHFIND_BUG

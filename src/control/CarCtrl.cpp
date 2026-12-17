@@ -930,6 +930,24 @@ CCarCtrl::ChooseModel(CZoneInfo* pZone, int* pClass) {
 	return model;
 }
 
+#ifdef GROUND_VEHICLE_EXT
+int32
+CCarCtrl::ChooseCarModel(int32 vehclass)
+{
+	if (vehclass < 0 || vehclass >= TOTAL_CUSTOM_CLASSES) {
+		Error("CarCtrl: invalid class %d\n", vehclass);
+		return -1;
+	}
+	++NumRequestsOfCarRating[vehclass];
+	const int32 n = NumOfLoadedCarsOfRating[vehclass];
+	if (!n) return -1;
+	const int32 total = CarFreqArrays[vehclass][n - 1];
+	const int32 rnd = CGeneral::GetRandomNumberInRange(0, total);
+	int32 i = 0;
+	while (i + 1 < n && rnd >= CarFreqArrays[vehclass][i]) ++i;
+	return LoadedCarsArray[vehclass][i];
+}
+#else
 int32
 CCarCtrl::ChooseCarModel(int32 vehclass)
 {
@@ -944,7 +962,50 @@ CCarCtrl::ChooseCarModel(int32 vehclass)
 	assert(LoadedCarsArray[vehclass][index]);
 	return LoadedCarsArray[vehclass][index];
 }
+#endif
 
+#ifdef GROUND_VEHICLE_EXT
+void
+CCarCtrl::AddToLoadedVehicleArray(int32 mi, int32 rating, int32 freq)
+{
+	if (rating < 0 || rating >= TOTAL_CUSTOM_CLASSES || mi < MI_FIRST_VEHICLE ||
+	    mi >= MODELINFOSIZE || freq <= 0 || freq > 32767) {
+		Error("CarCtrl: invalid loaded model %d/class %d/frequency %d\n", mi, rating, freq);
+		return;
+	}
+	int32 &n = NumOfLoadedCarsOfRating[rating];
+	for (int i = 0; i < n; ++i)
+		if (LoadedCarsArray[rating][i] == mi) return;
+	if (n >= MAX_CAR_MODELS_IN_ARRAY) {
+		Error("CarCtrl: loaded class %d full at %d\n", rating, mi);
+		return;
+	}
+	LoadedCarsArray[rating][n] = mi;
+	CarFreqArrays[rating][n] = freq + (n ? CarFreqArrays[rating][n - 1] : 0);
+	++n;
+}
+
+void
+CCarCtrl::RemoveFromLoadedVehicleArray(int mi, int32 rating)
+{
+	if (rating < 0 || rating >= TOTAL_CUSTOM_CLASSES) {
+		Error("CarCtrl: invalid class %d\n", rating);
+		return;
+	}
+	int32 &n = NumOfLoadedCarsOfRating[rating];
+	int i = 0;
+	while (i < n && LoadedCarsArray[rating][i] != mi) ++i;
+	if (i == n) return;
+	const int32 freq = CarFreqArrays[rating][i] - (i ? CarFreqArrays[rating][i - 1] : 0);
+	for (; i + 1 < n; ++i) {
+		LoadedCarsArray[rating][i] = LoadedCarsArray[rating][i + 1];
+		CarFreqArrays[rating][i] = CarFreqArrays[rating][i + 1] - freq;
+	}
+	--n;
+	LoadedCarsArray[rating][n] = -1;
+	CarFreqArrays[rating][n] = 0;
+}
+#else
 void
 CCarCtrl::AddToLoadedVehicleArray(int32 mi, int32 rating, int32 freq)
 {
@@ -976,6 +1037,7 @@ CCarCtrl::RemoveFromLoadedVehicleArray(int mi, int32 rating)
 	}
 	--NumOfLoadedCarsOfRating[rating];
 }
+#endif
 
 int32
 CCarCtrl::ChooseCarModelToLoad(int rating)
@@ -1046,12 +1108,31 @@ CCarCtrl::ChooseGangCarModel(int32 gang)
 	return -1;
 }
 
+#ifdef GROUND_VEHICLE_EXT
+void
+CCarCtrl::AddToCarArray(int32 id, int32 vehclass)
+{
+	if (vehclass < 0 || vehclass >= TOTAL_CUSTOM_CLASSES || id < MI_FIRST_VEHICLE || id >= MODELINFOSIZE) {
+		Error("CarCtrl: invalid class %d or model %d\n", vehclass, id);
+		return;
+	}
+	int32 &n = TotalNumOfCarsOfRating[vehclass];
+	for (int i = 0; i < n; ++i)
+		if (CarArrays[vehclass][i] == id) return;
+	if (n >= MAX_CAR_MODELS_IN_ARRAY) {
+		Error("CarCtrl: class %d full at %d\n", vehclass, id);
+		return;
+	}
+	CarArrays[vehclass][n++] = id;
+}
+#else
 void
 CCarCtrl::AddToCarArray(int32 id, int32 vehclass)
 {
 	assert(TotalNumOfCarsOfRating[vehclass] < MAX_CAR_MODELS_IN_ARRAY);
 	CarArrays[vehclass][TotalNumOfCarsOfRating[vehclass]++] = id;
 }
+#endif
 
 void
 CCarCtrl::RemoveDistantCars()

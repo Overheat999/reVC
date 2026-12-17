@@ -1,4 +1,8 @@
 #include "common.h"
+#ifdef GROUND_VEHICLE_EXT
+#include "GroundVehicleMgr.h"
+#include "VehicleConfig.h"
+#endif
 
 #include "AudioManager.h"
 #include "audio_enums.h"
@@ -51,6 +55,188 @@
 
 #ifndef GTA_PS2
 #define CHANNEL_PLAYER_VEHICLE_ENGINE m_nActiveSamples
+#endif
+
+#ifdef GROUND_VEHICLE_EXT
+namespace {
+enum { MAX_GROUND_AUDIO_CANDIDATES = 4 };
+
+struct GroundAudioCandidate {
+	CVehicle *veh;
+	float     distSq;
+	bool      isPlayer;
+};
+
+struct GroundServoCandidate {
+	CVehicle   *veh;
+	const char *wav;
+	float       rate01;
+	float       distSq;
+	bool        isPlayer;
+};
+
+GroundAudioCandidate s_aGroundCandidates[MAX_GROUND_AUDIO_CANDIDATES];
+int32                s_nNumGroundCandidates = 0;
+CVehicle            *s_apBoundGroundSlotVeh[MAX_GROUND_AUDIO_CANDIDATES] = { nil, nil, nil, nil };
+GroundServoCandidate s_groundServoCand = {};
+
+void RegisterGroundEngineCandidate(CVehicle *veh, bool isPlayer)
+{
+	if (!veh || !veh->bEngineOn || veh->GetStatus() == STATUS_WRECKED)
+		return;
+	const float distSq = (veh->GetPosition() - TheCamera.GetPosition()).MagnitudeSqr();
+	const float maxRangeSq = 160.0f * 160.0f;
+	if (!isPlayer && distSq > maxRangeSq)
+		return;
+	for (int32 i = 0; i < s_nNumGroundCandidates; ++i) {
+		if (s_aGroundCandidates[i].veh == veh) {
+			if (isPlayer) s_aGroundCandidates[i].isPlayer = true;
+			s_aGroundCandidates[i].distSq = distSq;
+			return;
+		}
+	}
+	if (s_nNumGroundCandidates < MAX_GROUND_AUDIO_CANDIDATES) {
+		GroundAudioCandidate &c = s_aGroundCandidates[s_nNumGroundCandidates++];
+		c.veh = veh;
+		c.distSq = distSq;
+		c.isPlayer = isPlayer;
+		return;
+	}
+	int32 worstIdx = -1;
+	float worstDist = isPlayer ? -1.0f : distSq;
+	for (int32 i = 0; i < MAX_GROUND_AUDIO_CANDIDATES; ++i) {
+		if (s_aGroundCandidates[i].isPlayer) continue;
+		if (s_aGroundCandidates[i].distSq > worstDist) {
+			worstDist = s_aGroundCandidates[i].distSq;
+			worstIdx = i;
+		}
+	}
+	if (worstIdx >= 0) {
+		s_aGroundCandidates[worstIdx].veh = veh;
+		s_aGroundCandidates[worstIdx].distSq = distSq;
+		s_aGroundCandidates[worstIdx].isPlayer = isPlayer;
+	}
+}
+
+void RegisterGroundServoCandidate(CVehicle *veh, const char *wav, float rate01, bool isPlayer)
+{
+	if (!veh || !wav || !wav[0] || veh->GetStatus() == STATUS_WRECKED)
+		return;
+	const float distSq = (veh->GetPosition() - TheCamera.GetPosition()).MagnitudeSqr();
+	const float maxRangeSq = 40.0f * 40.0f;
+	if (!isPlayer && distSq > maxRangeSq)
+		return;
+	if (s_groundServoCand.veh) {
+		if (s_groundServoCand.isPlayer && !isPlayer) return;
+		if (s_groundServoCand.isPlayer == isPlayer && distSq >= s_groundServoCand.distSq) return;
+	}
+	s_groundServoCand.veh = veh;
+	s_groundServoCand.wav = wav;
+	s_groundServoCand.rate01 = rate01;
+	s_groundServoCand.distSq = distSq;
+	s_groundServoCand.isPlayer = isPlayer;
+}
+}
+
+void
+cAudioManager::ResetGroundAudioCandidates()
+{
+	s_nNumGroundCandidates = 0;
+	s_groundServoCand = {};
+}
+
+void
+cAudioManager::ServiceGroundVehicleAudio()
+{
+	if (m_bIsPaused || CReplay::IsPlayingBack()) {
+		for (int32 k = 0; k < MAX_GROUND_AUDIO_CANDIDATES; ++k)
+			s_apBoundGroundSlotVeh[k] = nil;
+		SampleManager.StopGroundVehicleAudio(FALSE);
+		return;
+	}
+
+	if (s_nNumGroundCandidates == 0) {
+		for (int32 k = 0; k < MAX_GROUND_AUDIO_CANDIDATES; ++k) {
+			if (s_apBoundGroundSlotVeh[k]) {
+				s_apBoundGroundSlotVeh[k] = nil;
+				SampleManager.StopGroundEngineAudio(k);
+			}
+		}
+	} else {
+		for (int32 k = 0; k < MAX_GROUND_AUDIO_CANDIDATES; ++k) {
+			CVehicle *bound = s_apBoundGroundSlotVeh[k];
+			if (!bound) continue;
+			bool keep = false;
+			for (int32 c = 0; c < s_nNumGroundCandidates; ++c) {
+				if (s_aGroundCandidates[c].veh == bound) {
+					keep = true;
+					break;
+				}
+			}
+			if (!keep) {
+				s_apBoundGroundSlotVeh[k] = nil;
+				SampleManager.StopGroundEngineAudio(k);
+			}
+		}
+		for (int32 pass = 0; pass < 2; ++pass) {
+			const bool wantPlayer = (pass == 0);
+			for (int32 c = 0; c < s_nNumGroundCandidates; ++c) {
+				if (s_aGroundCandidates[c].isPlayer != wantPlayer) continue;
+				CVehicle *cand = s_aGroundCandidates[c].veh;
+				bool bound = false;
+				int32 freeSlot = -1;
+				for (int32 k = 0; k < MAX_GROUND_AUDIO_CANDIDATES; ++k) {
+					if (s_apBoundGroundSlotVeh[k] == cand) { bound = true; break; }
+					if (freeSlot < 0 && !s_apBoundGroundSlotVeh[k]) freeSlot = k;
+				}
+				if (!bound && freeSlot >= 0)
+					s_apBoundGroundSlotVeh[freeSlot] = cand;
+			}
+		}
+		CVehicle *pPlayerVeh = FindVehicleOfPlayer();
+		for (int32 k = 0; k < MAX_GROUND_AUDIO_CANDIDATES; ++k) {
+			CVehicle *veh = s_apBoundGroundSlotVeh[k];
+			if (!veh) continue;
+			const CGroundVehicleSpec *g = CGroundVehicleMgr::GetSpec(veh);
+			if (!g || (!g->szEngineIdleWav[0] && !g->szEngineHighWav[0] && !g->szTrackLoopWav[0]) ||
+			    !veh->bEngineOn || veh->GetStatus() == STATUS_WRECKED) {
+				s_apBoundGroundSlotVeh[k] = nil;
+				SampleManager.StopGroundEngineAudio(k);
+				continue;
+			}
+			const float maxVel = (veh->pHandling && veh->pHandling->Transmission.fMaxCruiseVelocity > 0.05f)
+				? veh->pHandling->Transmission.fMaxCruiseVelocity : 0.7f;
+			const float speed01 = Clamp(veh->m_vecMoveSpeed.Magnitude() / maxVel, 0.0f, 1.0f);
+			const float throttle = Clamp(Abs(veh->m_fGasPedal), 0.0f, 1.0f);
+			const float gearFrac = (veh->pHandling && veh->pHandling->Transmission.nNumberOfGears > 1)
+				? Clamp(float(veh->m_nCurrentGear) / float(veh->pHandling->Transmission.nNumberOfGears), 0.0f, 1.0f)
+				: speed01;
+			const float load01 = Clamp(Max(throttle * 0.85f + speed01 * 0.25f, speed01 * 0.75f + gearFrac * 0.20f), 0.0f, 1.0f);
+			const bool onGround = veh->IsCar() && ((CAutomobile*)veh)->m_nWheelsOnGround > 0;
+			CVector pos = veh->GetPosition();
+			CVector camRelPos(0.0f, 0.0f, 0.0f);
+			TranslateEntity(&pos, &camRelPos);
+			const bool isInterior = (veh == pPlayerVeh) && ((pos - TheCamera.GetPosition()).MagnitudeSqr() < 12.25f);
+			if (isInterior) camRelPos *= 0.25f;
+			const float waterDamp = veh->bIsDrowning ? 0.25f : 1.0f;
+			SampleManager.UpdateGroundEngineAudio(k, g->szEngineIdleWav, g->szEngineHighWav, g->szTrackLoopWav,
+				load01, speed01, onGround, camRelPos.x, camRelPos.y, camRelPos.z, isInterior, waterDamp);
+		}
+	}
+
+	if (s_groundServoCand.veh && s_groundServoCand.wav && s_groundServoCand.veh->GetStatus() != STATUS_WRECKED) {
+		CVector pos = s_groundServoCand.veh->GetPosition();
+		CVector camRelPos(0.0f, 0.0f, 0.0f);
+		TranslateEntity(&pos, &camRelPos);
+		const bool isInterior = s_groundServoCand.isPlayer && ((pos - TheCamera.GetPosition()).MagnitudeSqr() < 12.25f);
+		if (isInterior) camRelPos *= 0.25f;
+		const float waterDamp = s_groundServoCand.veh->bIsDrowning ? 0.25f : 1.0f;
+		SampleManager.UpdateGroundServoAudio(s_groundServoCand.wav, s_groundServoCand.rate01,
+			camRelPos.x, camRelPos.y, camRelPos.z, isInterior, waterDamp);
+	} else {
+		SampleManager.StopGroundServoAudio();
+	}
+}
 #endif
 
 #ifdef JET_ENGINE_SFX
@@ -1289,10 +1475,19 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 	params.m_pVehicle = veh;
 	params.m_fDistance = GetDistanceSquared(m_sQueueSample.m_vecPos);
 	params.m_pTransmission = veh->pHandling != nil ? &veh->pHandling->Transmission : nil;
-	params.m_nIndex = veh->IsJetAircraft()
-		? (MI_INFERNUS - MI_FIRST_VEHICLE) : (veh->m_modelIndex - MI_FIRST_VEHICLE);
-	if (params.m_nIndex < 0 || params.m_nIndex > (MI_LAST_VEHICLE - MI_FIRST_VEHICLE) || params.m_nIndex >= (int32)ARRAY_SIZE(aVehicleSettings))
-		params.m_nIndex = MI_INFERNUS - MI_FIRST_VEHICLE;
+#ifdef GROUND_VEHICLE_EXT
+	const int32 customAudioIdx = CGroundVehicleMgr::GetAudioCloneIndex(veh);
+	if (customAudioIdx >= 0 && customAudioIdx <= (MI_LAST_VEHICLE - MI_FIRST_VEHICLE) && customAudioIdx < (int32)ARRAY_SIZE(aVehicleSettings))
+		params.m_nIndex = customAudioIdx;
+	else {
+#endif
+		params.m_nIndex = veh->IsJetAircraft()
+			? (MI_INFERNUS - MI_FIRST_VEHICLE) : (veh->m_modelIndex - MI_FIRST_VEHICLE);
+		if (params.m_nIndex < 0 || params.m_nIndex > (MI_LAST_VEHICLE - MI_FIRST_VEHICLE) || params.m_nIndex >= (int32)ARRAY_SIZE(aVehicleSettings))
+			params.m_nIndex = MI_INFERNUS - MI_FIRST_VEHICLE;
+#ifdef GROUND_VEHICLE_EXT
+	}
+#endif
 	if (veh->GetStatus() == STATUS_SIMPLE)
 		params.m_fVelocityChange = veh->AutoPilot.m_fMaxTrafficSpeed * 0.02f;
 	else
@@ -1388,7 +1583,19 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 					if(HasAirBrakes(params.m_nIndex))
 						ProcessAirBrakes(params);
 					ProcessCarBombTick(params);
+#ifdef GROUND_VEHICLE_EXT
+					bool bMuteStockEngine = false;
+					if (const CGroundVehicleSpec *gAud = CGroundVehicleMgr::GetSpec(veh)) {
+						if (gAud->szEngineIdleWav[0] || gAud->szEngineHighWav[0] || gAud->szTrackLoopWav[0])
+							RegisterGroundEngineCandidate(veh, FindVehicleOfPlayer() == veh);
+						if (gAud->bMuteStockEngine && SampleManager.HasGroundEngineAudio(gAud->szEngineIdleWav, gAud->szEngineHighWav))
+							bMuteStockEngine = true;
+					}
+					if (!bMuteStockEngine)
+						ProcessVehicleEngine(params);
+#else
 					ProcessVehicleEngine(params);
+#endif
 					ProcessEngineDamage(params);
 					ProcessVehicleDoors(params);
 				}
@@ -1399,7 +1606,11 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 		((CAutomobile*)veh)->m_fVelocityChangeForAudio = params.m_fVelocityChange;
 		break;
 	case VEHICLE_TYPE_BOAT:
+#ifdef VEHICLE_EXT
+		if (VehicleConfig::IsWaterPlane(veh->m_modelIndex))
+#else
 		if (veh->m_modelIndex == MI_SKIMMER)
+#endif
 			ProcessCarHeli(params);
 		else
 			ProcessBoatEngine(params);
@@ -1462,7 +1673,11 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 	boat = nil;
 	automobile = nil;
 	hunterBool = FALSE;
+#ifdef VEHICLE_EXT
+	isPropPlane = (VehicleConfig::IsWaterPlane(params.m_pVehicle->GetModelIndex())) ||
+#else
 	isPropPlane = (params.m_pVehicle->GetModelIndex() == MI_SKIMMER) ||
+#endif
 		(params.m_VehicleType == VEHICLE_TYPE_CAR &&
 		 params.m_pVehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_PLANE &&
 		 !params.m_pVehicle->IsJetAircraft());
@@ -1484,7 +1699,11 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 		freqModifier = DotProduct(cameraMatrix.GetUp(), CVector(0.0f, 1.0f, 0.0f));
 		freqModifier = ABS(freqModifier);
 		cameraAngle = (DotProduct(params.m_pVehicle->GetMatrix().GetForward(), cameraMatrix.GetForward()) + 1.0f) / 2.0f;
+#ifdef VEHICLE_EXT
+		if (VehicleConfig::IsWaterPlane(params.m_pVehicle->GetModelIndex())) {
+#else
 		if (params.m_pVehicle->GetModelIndex() == MI_SKIMMER) {
+#endif
 			boat = (CBoat*)params.m_pVehicle;
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 			if (boat->GetStatus() == STATUS_WRECKED) {
@@ -3883,6 +4102,20 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 #endif
 #ifdef VEHICLE_WEAPON_OVERHAUL
 			{
+#ifdef GROUND_VEHICLE_EXT
+				if (const char *shotWav = CVehicleWeaponMgr::GetFireShotWav(params.m_pVehicle)) {
+					CVector camRelPos(0.0f, 0.0f, 0.0f);
+					TranslateEntity(&m_sQueueSample.m_vecPos, &camRelPos);
+					float pitchScale = 1.0f;
+#ifdef USE_TIME_SCALE_FOR_AUDIO
+					pitchScale = m_bIsPaused ? 1.0f : CTimer::GetTimeScale();
+#endif
+					if (SampleManager.PlayGroundOneShotWav(shotWav, camRelPos.x, camRelPos.y, camRelPos.z,
+							params.m_pVehicle == FindVehicleOfPlayer(), pitchScale,
+							m_nGlobalSfxVolumeMultiplier / 127.0f, VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST))
+						continue;
+				}
+#endif
 				float defaultTag = 0.0f;
 				if (CVehicleWeaponMgr::GetAudioTagForVehicle(params.m_pVehicle, defaultTag)) {
 					float shotTag = m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i];
@@ -4073,6 +4306,16 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 			eventVol = m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i];
 			if (eventVol > 96.0f / 2500.0f)
 				eventVol = 96.0f / 2500.0f;
+#if defined(GROUND_VEHICLE_EXT) && defined(VEHICLE_WEAPON_OVERHAUL)
+			if (const char *servoWav = CVehicleWeaponMgr::GetServoLoopWav(params.m_pVehicle)) {
+				if (SampleManager.HasGroundWav(servoWav)) {
+					RegisterGroundServoCandidate(params.m_pVehicle, servoWav,
+						Clamp(eventVol / (96.0f / 2500.0f), 0.0f, 1.0f),
+						params.m_pVehicle == FindVehicleOfPlayer());
+					continue;
+				}
+			}
+#endif
 			m_sQueueSample.m_nSampleIndex = SFX_TANK_TURRET;
 			m_sQueueSample.m_nBankIndex = SFX_BANK_0;
 			m_sQueueSample.m_nCounter = 79;

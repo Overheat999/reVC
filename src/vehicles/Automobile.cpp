@@ -1,4 +1,7 @@
 #include "common.h"
+#ifdef GROUND_VEHICLE_EXT
+#include "GroundVehicleMgr.h"
+#endif
 #include "TpsCombat.h"
 #include "main.h"
 
@@ -192,7 +195,11 @@ CAutomobile::CAutomobile(int32 id, uint8 CreatedBy)
 		Doors[DOOR_BOOT].Init(0.0, HALFPI, 1, 0);
 	else
 		Doors[DOOR_BOOT].Init(-PI*0.3f, 0.0f, 1, 0);
-	if((pHandling->Flags & HANDLING_NO_DOORS) || GetModelIndex() == MI_AH6){
+	if((pHandling->Flags & HANDLING_NO_DOORS) || GetModelIndex() == MI_AH6
+#ifdef GROUND_VEHICLE_EXT
+	   || CGroundVehicleMgr::IsDoorless(GetModelIndex())
+#endif
+	  ){
 		Damage.SetDoorStatus(DOOR_FRONT_LEFT, DOOR_STATUS_MISSING);
 		Damage.SetDoorStatus(DOOR_FRONT_RIGHT, DOOR_STATUS_MISSING);
 		Damage.SetDoorStatus(DOOR_REAR_LEFT, DOOR_STATUS_MISSING);
@@ -267,7 +274,11 @@ CAutomobile::CAutomobile(int32 id, uint8 CreatedBy)
 	m_nNumPassengers = 0;
 
 	if(m_nDoorLock == CARLOCK_UNLOCKED &&
-	   (id == MI_POLICE || id == MI_ENFORCER || id == MI_RHINO))
+	   (id == MI_POLICE || id == MI_ENFORCER || id == MI_RHINO
+#ifdef GROUND_VEHICLE_EXT
+	    || CGroundVehicleMgr::LocksInitially(id)
+#endif
+	   ))
 		m_nDoorLock = CARLOCK_LOCKED_INITIALLY;
 
 	m_fCarGunLR = 0.0f;
@@ -364,6 +375,11 @@ CAutomobile::ProcessControl(void)
 	// Scan if this car sees the player committing any crimes
 	if(GetStatus() != STATUS_ABANDONED && GetStatus() != STATUS_WRECKED &&
 	   GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE && GetStatus() != STATUS_PLAYER_DISABLED){
+#ifdef GROUND_VEHICLE_EXT
+		if(CGroundVehicleMgr::IsLawEnforcement(this)){
+			ScanForCrimes();
+		}else
+#endif
 		switch(GetModelIndex())
 		case MI_FBIRANCH:
 		case MI_POLICE:
@@ -482,7 +498,12 @@ CAutomobile::ProcessControl(void)
 			   m_aSuspensionSpringRatio[1] < 1.0f && CSurfaceTable::GetAdhesionGroup(m_aWheelColPoints[1].surfaceB) == ADHESIVE_SAND ||
 			   m_aSuspensionSpringRatio[2] < 1.0f && CSurfaceTable::GetAdhesionGroup(m_aWheelColPoints[2].surfaceB) == ADHESIVE_SAND ||
 			   m_aSuspensionSpringRatio[3] < 1.0f && CSurfaceTable::GetAdhesionGroup(m_aWheelColPoints[3].surfaceB) == ADHESIVE_SAND){
-				if(GetModelIndex() != MI_RCBANDIT && GetModelIndex() != MI_RHINO){
+				if(GetModelIndex() != MI_RCBANDIT &&
+#ifdef GROUND_VEHICLE_EXT
+				   !CGroundVehicleMgr::IsTracked(this)){
+#else
+				   GetModelIndex() != MI_RHINO){
+#endif
 					float slowdown;
 					CVector parallelSpeed = m_vecMoveSpeed - DotProduct(m_vecMoveSpeed, GetUp())*GetUp();
 					float fSpeed = parallelSpeed.MagnitudeSqr();
@@ -721,7 +742,9 @@ CAutomobile::ProcessControl(void)
 #else
 		TankControl();
 #endif
+#ifndef GROUND_VEHICLE_EXT
 		BlowUpCarsInPath();
+#endif
 		break;
 	case MI_VOODOO:
 		HydraulicControl();
@@ -771,6 +794,11 @@ CAutomobile::ProcessControl(void)
 		}
 		break;
 	}
+
+#ifdef GROUND_VEHICLE_EXT
+	if(CGroundVehicleMgr::CrushesCarsInPath(this))
+		BlowUpCarsInPath();
+#endif
 
 #ifdef AIR_UNIT_MANAGER
 	if(CAirUnitMgr::ProcessManagedFighterFlight(this)){
@@ -871,7 +899,11 @@ CAutomobile::ProcessControl(void)
 						m_aSuspensionSpringRatio[i] = 1.0f;
 				}
 			}else if(CSurfaceTable::GetAdhesionGroup(m_aWheelColPoints[i].surfaceB) == ADHESIVE_SAND &&
+#ifdef GROUND_VEHICLE_EXT
+			         !CGroundVehicleMgr::IsTracked(this)){
+#else
 			         GetModelIndex() != MI_RHINO){
+#endif
 				fwdSpeed *= 0.7f;
 				float f = 1.0f - fwdSpeed/0.3f - 0.7f*CWeather::WetRoads;
 				f = Max(f, 0.4f);
@@ -2637,7 +2669,12 @@ CAutomobile::PreRender(void)
 
 	bool bSkipJetCarLights = IsJetAircraft();
 	if(!bSkipJetCarLights && GetModelIndex() != MI_RCBANDIT && GetModelIndex() != MI_DODO &&
-	   GetModelIndex() != MI_RHINO && GetModelIndex() != MI_RCBARON &&
+#ifdef GROUND_VEHICLE_EXT
+	   !CGroundVehicleMgr::SkipsHeadlights(this) &&
+#else
+	   GetModelIndex() != MI_RHINO &&
+#endif
+	   GetModelIndex() != MI_RCBARON &&
 	   GetVehicleAppearance() != VEHICLE_APPEARANCE_HELI) {
 	// Process lights
 
@@ -3265,6 +3302,35 @@ CAutomobile::PreRender(void)
 
 		ProcessSwingingDoor(CAR_DOOR_LF, DOOR_FRONT_LEFT);
 		ProcessSwingingDoor(CAR_DOOR_RF, DOOR_FRONT_RIGHT);
+#ifdef GROUND_VEHICLE_EXT
+	}else if(
+		CGroundVehicleMgr::IsTracked(this)
+	){
+		// Front right wheel (guarded for track-baked models with optional hidden wheel dummies)
+		if(m_aCarNodes[CAR_WHEEL_RF]){
+			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_RF]));
+			pos = mat.GetPosition();
+			pos.z = m_aWheelPosition[CARWHEEL_FRONT_RIGHT];
+			// no damaged wheels or steering
+			mat.SetRotate(m_aWheelRotation[CARWHEEL_FRONT_RIGHT], 0.0f, 0.0f);
+			mat.Scale(mi->m_wheelScale);
+			mat.Translate(pos);
+			mat.UpdateRW();
+		}
+
+		// Front left wheel
+		if(m_aCarNodes[CAR_WHEEL_LF]){
+			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_LF]));
+			pos = mat.GetPosition();
+			pos.z = m_aWheelPosition[CARWHEEL_FRONT_LEFT];
+			// no damaged wheels or steering
+			mat.SetRotate(-m_aWheelRotation[CARWHEEL_FRONT_LEFT], 0.0f, PI);
+			mat.Scale(mi->m_wheelScale);
+			mat.Translate(pos);
+			mat.UpdateRW();
+		}
+	}else if(IsRealHeli()){
+#else
 	}else if(GetModelIndex() == MI_RHINO){
 		// Front right wheel
 		mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_WHEEL_RF]));
@@ -3286,6 +3352,7 @@ CAutomobile::PreRender(void)
 		mat.Translate(pos);
 		mat.UpdateRW();
 	}else if(IsRealHeli()){
+#endif
 		// Top rotor
 		if(m_aCarNodes[CAR_BONNET]){
 			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_BONNET]));
@@ -4960,8 +5027,12 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 		if(GetModelIndex() == MI_RCGOBLIN || GetModelIndex() == MI_RCRAIDER)
 			damage *= 30.0f;
 
+#ifdef GROUND_VEHICLE_EXT
+		damage *= CGroundVehicleMgr::GetCollisionDamageScale(this);
+#else
 		if(GetModelIndex() == MI_RHINO)
 			damage *= 0.15f;
+#endif
 
 		if(damage > 0.0f){
 			if(damage > 5.0f &&
@@ -5649,8 +5720,13 @@ float fBurstForceMult = 0.03f;
 void
 CAutomobile::BurstTyre(uint8 wheel, bool applyForces)
 {
+#ifdef GROUND_VEHICLE_EXT
+	if(CGroundVehicleMgr::HasBulletproofTyres(this) || bTyresDontBurst)
+		return;
+#else
 	if(GetModelIndex() == MI_RHINO || bTyresDontBurst)
 		return;
+#endif
 
 	switch(wheel){
 	case CAR_PIECE_WHEEL_LF: wheel = CARWHEEL_FRONT_LEFT; break;
@@ -5815,9 +5891,16 @@ CAutomobile::SetupSuspensionLines(void)
 		int32 numSpheres;
 		float origBoxMaxZ;
 		float origZ[32];
+#ifdef VEHICLE_EXT
+		const CColSphere *spheres;
+#endif
 	};
+#ifdef VEHICLE_EXT
+	static CColSphereOrigCache s_aOrigColZ[MAX_HANDLINGS];
+#else
 	static CColSphereOrigCache s_aOrigColZ[16];
 	static int32 s_nOrigColZ = 0;
+#endif
 
 	const CAircraftSpec *pSusSpec = CVehicle::GetAircraftSpecByModel(GetModelIndex());
 	bool bHasCalibGearZ = (pSusSpec && pSusSpec->fGearGroundZ < -0.1f);
@@ -5830,6 +5913,15 @@ CAutomobile::SetupSuspensionLines(void)
 	CColSphereOrigCache *pOrigCache = nil;
 	if(colModel->spheres && colModel->numSpheres > 0){
 		int32 curModel = GetModelIndex();
+#ifdef VEHICLE_EXT
+		CColSphereOrigCache &cached = s_aOrigColZ[mi->m_handlingId];
+		if (bHasCalibGearZ && cached.pCol == colModel && cached.modelIndex == curModel &&
+		    cached.spheres == colModel->spheres && cached.numSpheres == colModel->numSpheres)
+			pOrigCache = &cached;
+		if (!pOrigCache && bHasCalibGearZ) {
+			pOrigCache = &cached;
+			pOrigCache->spheres = colModel->spheres;
+#else
 		for(int32 k = 0; k < s_nOrigColZ; k++){
 			if(s_aOrigColZ[k].pCol == colModel && s_aOrigColZ[k].modelIndex == curModel &&
 			   s_aOrigColZ[k].numSpheres == colModel->numSpheres){
@@ -5840,6 +5932,7 @@ CAutomobile::SetupSuspensionLines(void)
 		if(!pOrigCache && bHasCalibGearZ){
 			int32 slot = (s_nOrigColZ < (int32)ARRAY_SIZE(s_aOrigColZ)) ? s_nOrigColZ++ : 0;
 			pOrigCache = &s_aOrigColZ[slot];
+#endif
 			pOrigCache->pCol = colModel;
 			pOrigCache->modelIndex = curModel;
 			pOrigCache->numSpheres = colModel->numSpheres;
@@ -5936,7 +6029,11 @@ CAutomobile::BlowUpCarsInPath(void)
 		for(i = 0; i < m_nCollisionRecords; i++)
 			if(m_aCollisionRecords[i] &&
 			   m_aCollisionRecords[i]->IsVehicle() &&
+#ifdef GROUND_VEHICLE_EXT
+			   !CGroundVehicleMgr::IsHeavyArmor((const CVehicle*)m_aCollisionRecords[i]) &&
+#else
 			   m_aCollisionRecords[i]->GetModelIndex() != MI_RHINO &&
+#endif
 			   !m_aCollisionRecords[i]->bRenderScorched){
 				if(this == FindPlayerVehicle())
 					CEventList::RegisterEvent(EVENT_EXPLOSION, EVENT_ENTITY_VEHICLE, m_aCollisionRecords[i], FindPlayerPed(), 2000);
@@ -6209,7 +6306,11 @@ CAutomobile::Fix(void)
 
 	Damage.ResetDamageStatus();
 
-	if((pHandling->Flags & HANDLING_NO_DOORS) || GetModelIndex() == MI_AH6){
+	if((pHandling->Flags & HANDLING_NO_DOORS) || GetModelIndex() == MI_AH6
+#ifdef GROUND_VEHICLE_EXT
+	   || CGroundVehicleMgr::IsDoorless(GetModelIndex())
+#endif
+	  ){
 		Damage.SetDoorStatus(DOOR_FRONT_LEFT, DOOR_STATUS_MISSING);
 		Damage.SetDoorStatus(DOOR_FRONT_RIGHT, DOOR_STATUS_MISSING);
 		Damage.SetDoorStatus(DOOR_REAR_LEFT, DOOR_STATUS_MISSING);
@@ -6453,6 +6554,12 @@ CAutomobile::RemoveBonnetInPedCollision(void)
 void
 CAutomobile::SetPanelDamage(int32 component, ePanels panel, bool noFlyingComponents)
 {
+#ifdef GROUND_VEHICLE_EXT
+	if (panel == VEHPANEL_WINDSCREEN && component == CAR_WINDSCREEN) {
+		const CGroundVehicleSpec *g = CGroundVehicleMgr::GetSpec(this);
+		if (g && g->bTurretWindscreen) return;
+	}
+#endif
 	int status = Damage.GetPanelStatus(panel);
 	if(m_aCarNodes[component] == nil)
 		return;

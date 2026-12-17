@@ -1,6 +1,9 @@
 #include <csignal>
 #define WITHWINDOWS
 #include "common.h"
+#ifdef GROUND_VEHICLE_EXT
+#include "GroundVehicleMgr.h"
+#endif
 #if defined DETECT_JOYSTICK_MENU && defined XINPUT
 #include <xinput.h>
 #if !defined(PSAPI_VERSION) || (PSAPI_VERSION > 1)
@@ -1083,7 +1086,7 @@ switchWeather(void)
 	CWeather::StreamAfterRainTimer = 0;
 }
 
-#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
+#if !defined(VEHICLE_EXT) && (defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL))
 static void
 ReloadAircraftSpecsCmd(void)
 {
@@ -1120,6 +1123,9 @@ DebugMenuPopulate(void)
 #endif
 #if defined(VEHICLE_WEAPON_OVERHAUL) && defined(DEBUGMENU)
 	CVehicleWeaponMgr::RegisterDebugMenu();
+#endif
+#if defined(GROUND_VEHICLE_EXT) && defined(DEBUGMENU)
+	CGroundVehicleMgr::RegisterDebugMenu();
 #endif
 	if(1){
 		static const char *weathers[] = {
@@ -1362,7 +1368,7 @@ extern bool gbRenderWorld2;
 // maybe put it back if we have more to reload 
 //		DebugMenuAddCmd("Reload", "HUD.TXD", CHud::ReloadTXD);
 #endif
-#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
+#if !defined(VEHICLE_EXT) && (defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL))
 		DebugMenuAddCmd("Debug", "Reload Aircraft Specs", ReloadAircraftSpecsCmd);
 #endif
 #ifdef EXTENDED_RENDER_DISTANCE

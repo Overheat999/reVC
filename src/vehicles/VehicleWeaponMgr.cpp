@@ -1,4 +1,8 @@
 #include "common.h"
+#ifdef GROUND_VEHICLE_EXT
+#include "VehicleConfig.h"
+#include "HandlingMgr.h"
+#endif
 #include "VehicleWeaponMgr.h"
 
 #ifdef VEHICLE_WEAPON_OVERHAUL
@@ -46,6 +50,91 @@ namespace {
 // ============================================================================
 // 1. Registry for compatible CAutomobile models only
 // ============================================================================
+#ifdef GROUND_VEHICLE_EXT
+CVehicleWeaponSpec MakeBuiltinRhinoSpec(void)
+{
+	CVehicleWeaponSpec s = {};
+	s.modelId = MI_RHINO;
+	s.kind = VEHWEP_TANK_CANNON;
+	s.turretCarNode = CAR_WINDSCREEN;
+	strncpy(s.barrelFrameName, "barrel", sizeof(s.barrelFrameName) - 1);
+	s.turretPivotLocal = CVector(0.0f, -1.394f, 1.296f);
+	s.muzzleOffsetLocal = CVector(0.0f, 3.207f, 0.683f);
+	s.yawRateDegS = 48.0f;
+	s.pitchRateDegS = 24.0f;
+	s.minPitchDeg = -8.0f;
+	s.maxPitchDeg = 22.0f;
+	s.full360Yaw = true;
+	s.minYawDeg = -180.0f;
+	s.maxYawDeg = 180.0f;
+	s.invertTurretNodeYaw = false;
+	s.playTurretServoAudio = true;
+	s.fireIntervalMs = 1800u;
+	s.muzzleSpeedMps = 185.0f;
+	s.gravityMps2 = 9.8f;
+	s.maxRange = 260.0f;
+	s.spreadDeg = 0.0f;
+	s.directDamage = 0.0f;
+	s.splashRadius = 0.0f;
+	s.recoilTurnScale = 1.0f;
+	s.recoilPushScale = 1.0f;
+	s.automaticFire = false;
+	s.useMouseFreeCam = true;
+	return s;
+}
+
+CVehicleWeaponSpec s_aWeaponSpecs[MAX_VEHICLE_WEAPON_SPECS];
+int32 s_nWeaponSpecCount = 0;
+bool s_registryEnabled = false;
+int16 s_aWeaponSpecIdxByModel[MODELINFOSIZE];
+bool  s_bWeaponRegistrySeeded = false;
+
+void EnsureBuiltinSeeded(void)
+{
+	if (s_bWeaponRegistrySeeded)
+		return;
+	s_aWeaponSpecs[0] = MakeBuiltinRhinoSpec();
+	s_nWeaponSpecCount = 1;
+	for (int32 i = 0; i < MODELINFOSIZE; ++i)
+		s_aWeaponSpecIdxByModel[i] = -1;
+	s_aWeaponSpecIdxByModel[MI_RHINO] = 0;
+	s_bWeaponRegistrySeeded = true;
+}
+
+const char *SpecError(const CVehicleWeaponSpec &spec)
+{
+	if (!memchr(spec.barrelFrameName, 0, sizeof(spec.barrelFrameName)) ||
+	    !memchr(spec.fireShotWav, 0, sizeof(spec.fireShotWav)) ||
+	    !memchr(spec.servoLoopWav, 0, sizeof(spec.servoLoopWav)))
+		return "unterminated name";
+	if ((spec.fireShotWav[0] && !VehicleConfig::AudioPath(spec.fireShotWav, sizeof(spec.fireShotWav))) ||
+	    (spec.servoLoopWav[0] && !VehicleConfig::AudioPath(spec.servoLoopWav, sizeof(spec.servoLoopWav))))
+		return "invalid weapon audio path";
+	if (spec.kind < VEHWEP_TANK_CANNON || spec.kind > VEHWEP_AUTOCANNON)
+		return "unsupported kind";
+	if (spec.turretCarNode != -1 && spec.turretCarNode != CAR_WINDSCREEN)
+		return "invalid car node index";
+	const CVector &a = spec.turretPivotLocal;
+	const CVector &b = spec.muzzleOffsetLocal;
+	const float values[] = {
+		a.x, a.y, a.z, b.x, b.y, b.z, spec.yawRateDegS, spec.pitchRateDegS,
+		spec.minPitchDeg, spec.maxPitchDeg, spec.minYawDeg, spec.maxYawDeg,
+		spec.muzzleSpeedMps, spec.gravityMps2, spec.maxRange, spec.spreadDeg,
+		spec.directDamage, spec.splashRadius, spec.recoilTurnScale, spec.recoilPushScale
+	};
+	for (float v : values)
+		if (!std::isfinite(v))
+			return "non-finite value";
+	if (spec.minPitchDeg > spec.maxPitchDeg || (!spec.full360Yaw && spec.minYawDeg > spec.maxYawDeg))
+		return "inverted bounds";
+	if (spec.fireIntervalMs == 0 || spec.yawRateDegS <= 0.0f || spec.pitchRateDegS <= 0.0f ||
+	    spec.muzzleSpeedMps <= 0.0f || spec.maxRange <= 0.0f || spec.gravityMps2 < 0.0f ||
+	    spec.spreadDeg < 0.0f || spec.directDamage < 0.0f || spec.splashRadius < 0.0f ||
+	    spec.recoilTurnScale < 0.0f || spec.recoilPushScale < 0.0f)
+		return "invalid numeric range";
+	return nil;
+}
+#else
 CVehicleWeaponSpec s_aWeaponSpecs[] = {
 	{
 		MI_RHINO,
@@ -159,6 +248,7 @@ void ValidateRegistry(void)
 			Error("VehicleWeaponMgr: disabled row %d (model %d): %s\n", i, spec.modelId, reason);
 	}
 }
+#endif
 
 struct TurretTuning
 {
@@ -308,10 +398,17 @@ RwFrame *FindNamedChildFrameCB(RwFrame *frame, void *data)
 	return frame;
 }
 
+#ifdef GROUND_VEHICLE_EXT
+RwFrame *FindBarrelFrame(CAutomobile *car, const CVehicleWeaponSpec &spec)
+{
+	if (!car || spec.barrelFrameName[0] == '\0')
+		return nil;
+#else
 RwFrame *FindBarrelFrame(CAutomobile *car, const CVehicleWeaponSpec &spec)
 {
 	if (!car || !spec.barrelFrameName || spec.barrelFrameName[0] == '\0')
 		return nil;
+#endif
 	RwFrame *root = (spec.turretCarNode >= 0 && spec.turretCarNode < NUM_CAR_NODES && car->m_aCarNodes[spec.turretCarNode])
 		? car->m_aCarNodes[spec.turretCarNode]
 		: (car->m_rwObject ? RpClumpGetFrame(car->GetClump()) : nil);
@@ -992,6 +1089,89 @@ void ResetAllRuntimeState(void)
 // ============================================================================
 // 6. Public CVehicleWeaponMgr Interface
 // ============================================================================
+#ifdef GROUND_VEHICLE_EXT
+CVehicleWeaponSpec
+CVehicleWeaponMgr::BuiltinSpec(void)
+{
+	return MakeBuiltinRhinoSpec();
+}
+
+bool
+CVehicleWeaponMgr::ValidFields(const CVehicleWeaponSpec &spec)
+{
+	const char *reason = SpecError(spec);
+	if (reason) Error("Ground: invalid companion: %s\n", reason);
+	return reason == nil;
+}
+
+bool
+CVehicleWeaponMgr::ReplaceSpecs(const CVehicleWeaponSpec *rows, int32 n)
+{
+	if (!rows || n < 1 || n > MAX_VEHICLE_WEAPON_SPECS || rows[0].modelId != MI_RHINO ||
+	    rows[0].kind != MakeBuiltinRhinoSpec().kind || rows[0].turretCarNode != CAR_WINDSCREEN) {
+		Error("Ground: bad companion count or missing built-in entry\n");
+		return false;
+	}
+	static int16 nextIndex[MODELINFOSIZE];
+	for (auto &slot : nextIndex) slot = -1;
+	for (int32 i = 0; i < n; ++i) {
+		const int32 id = rows[i].modelId;
+		if ((i && (!VehicleConfig::Candidate(id) || !VehicleConfig::IsRoad(id))) || !CModelInfo::GetModelInfo(id) || !CModelInfo::IsCarModel(id) ||
+		    !mod_HandlingManager.IsGroundHandling(((CVehicleModelInfo *)CModelInfo::GetModelInfo(id))->m_handlingId) ||
+		    nextIndex[id] != -1 || !ValidFields(rows[i])) {
+			Error("Ground: rejected companion row %d (model %d)\n", i, id);
+			return false;
+		}
+		nextIndex[id] = (int16)i;
+	}
+	for (int32 i = 0; i < n; ++i) s_aWeaponSpecs[i] = rows[i];
+	memcpy(s_aWeaponSpecIdxByModel, nextIndex, sizeof(nextIndex));
+	s_nWeaponSpecCount = n;
+	s_bWeaponRegistrySeeded = true;
+	s_registryEnabled = true;
+	return true;
+}
+
+void
+CVehicleWeaponMgr::Init(void)
+{
+	ResetAllRuntimeState();
+	EnsureBuiltinSeeded();
+	s_registryEnabled = CModelInfo::GetModelInfo(MI_RHINO) && CModelInfo::IsCarModel(MI_RHINO);
+	if (!s_registryEnabled) Error("Ground: built-in model unavailable\n");
+}
+
+void
+CVehicleWeaponMgr::Shutdown(void)
+{
+	ResetAllRuntimeState();
+	s_registryEnabled = false;
+}
+
+const CVehicleWeaponSpec *
+CVehicleWeaponMgr::GetSpec(const CVehicle *v)
+{
+	if (!s_registryEnabled || !v || v->m_vehType != VEHICLE_TYPE_CAR) return nil;
+	const int32 id = v->GetModelIndex();
+	if (id < 0 || id >= MODELINFOSIZE) return nil;
+	const int16 i = s_aWeaponSpecIdxByModel[id];
+	return i >= 0 && i < s_nWeaponSpecCount ? &s_aWeaponSpecs[i] : nil;
+}
+
+const char *
+CVehicleWeaponMgr::GetFireShotWav(const CVehicle *v)
+{
+	const CVehicleWeaponSpec *spec = GetSpec(v);
+	return spec && spec->fireShotWav[0] ? spec->fireShotWav : nil;
+}
+
+const char *
+CVehicleWeaponMgr::GetServoLoopWav(const CVehicle *v)
+{
+	const CVehicleWeaponSpec *spec = GetSpec(v);
+	return spec && spec->servoLoopWav[0] ? spec->servoLoopWav : nil;
+}
+#else
 void
 CVehicleWeaponMgr::Init(void)
 {
@@ -1019,6 +1199,7 @@ CVehicleWeaponMgr::GetSpec(const CVehicle *pVeh)
 	}
 	return nil;
 }
+#endif
 
 bool
 CVehicleWeaponMgr::UsesMouseView(const CEntity *pEnt)
@@ -1168,12 +1349,21 @@ CVehicleWeaponMgr::ProcessVehicleControl(CAutomobile *pCar)
 	return true;
 }
 
+#ifdef GROUND_VEHICLE_EXT
+bool
+CVehicleWeaponMgr::PreRenderVehicleTurret(CAutomobile *pCar)
+{
+	const CVehicleWeaponSpec *spec = GetSpec(pCar);
+	if (!spec)
+		return false;
+#else
 bool
 CVehicleWeaponMgr::PreRenderVehicleTurret(CAutomobile *pCar)
 {
 	const CVehicleWeaponSpec *spec = GetSpec(pCar);
 	if (!spec || CReplay::IsPlayingBack())
 		return false;
+#endif
 
 	if (spec->turretCarNode >= 0 && spec->turretCarNode < NUM_CAR_NODES && pCar->m_aCarNodes[spec->turretCarNode]) {
 		CMatrix m;
@@ -1530,10 +1720,18 @@ CVehicleWeaponMgr::RestoreAfterReplay(void)
 #endif
 
 #ifdef DEBUGMENU
+#ifdef GROUND_VEHICLE_EXT
+void
+CVehicleWeaponMgr::RegisterDebugMenu(void)
+{
+	EnsureBuiltinSeeded();
+	CVehicleWeaponSpec &rhino = s_aWeaponSpecs[0];
+#else
 void
 CVehicleWeaponMgr::RegisterDebugMenu(void)
 {
 	CVehicleWeaponSpec &rhino = s_aWeaponSpecs[0];
+#endif
 	DebugMenuAddVar("Vehicle Weapons", "Rhino Yaw Rate (deg/s)", &rhino.yawRateDegS, nil, 2.0f, 15.0f, 140.0f);
 	DebugMenuAddVar("Vehicle Weapons", "Rhino Pitch Rate (deg/s)", &rhino.pitchRateDegS, nil, 2.0f, 8.0f, 90.0f);
 	DebugMenuAddVar("Vehicle Weapons", "Rhino Min Pitch (deg)", &rhino.minPitchDeg, nil, 1.0f, -25.0f, 0.0f);

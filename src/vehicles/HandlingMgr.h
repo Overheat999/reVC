@@ -3,7 +3,11 @@
 
 #include "Transmission.h"
 
+#ifdef GROUND_VEHICLE_EXT
+enum tVehicleType : int32
+#else
 enum tVehicleType
+#endif
 {
 	HANDLING_LANDSTAL,
 	HANDLING_IDAHO,
@@ -249,6 +253,69 @@ struct  tFlyingHandlingData
 
 class CVehicle;
 
+#ifdef GROUND_VEHICLE_EXT
+enum { MAX_HANDLINGS = 384, HANDLING_NAME_LEN = 16 };
+enum class VehicleKind : uint8 { Invalid, Road, Bike, Boat, FixedWing, Rotor, WaterPlane };
+static_assert(sizeof(tVehicleType) == 4 && MAX_HANDLINGS < 32768, "handling id layout");
+
+class cHandlingDataMgr
+{
+	float field_0;
+public:
+	float fWheelFriction;
+private:
+	float field_8, field_C, field_10;
+	tHandlingData HandlingData[MAX_HANDLINGS];
+	tBikeHandlingData BikeHandlingData[MAX_HANDLINGS];
+	tFlyingHandlingData FlyingHandlingData[MAX_HANDLINGS];
+	tBoatHandlingData BoatHandlingData[MAX_HANDLINGS];
+	char names[MAX_HANDLINGS][HANDLING_NAME_LEN];
+	bool loaded[MAX_HANDLINGS];
+	uint8 special[MAX_HANDLINGS];
+	int32 count;
+	uint64 coldStamp;
+
+	int32 FindName(const char *name) const;
+	bool ReadTables(const cHandlingDataMgr *old);
+	bool SpecialRow(char **words, int n, int id);
+	friend class CGroundVehicleMgr;
+	bool PrepareGroundHandling(cHandlingDataMgr &next);
+	void CommitGroundHandling(const cHandlingDataMgr &next);
+public:
+	cHandlingDataMgr(void);
+	bool Initialise(void);
+	int FindExactWord(const char *word, const char *words, int wordLen, int numWords);
+	void ConvertDataToWorldUnits(tHandlingData *handling);
+	void ConvertDataToGameUnits(tHandlingData *handling);
+	void ConvertBikeDataToGameUnits(tBikeHandlingData *handling);
+	int32 GetHandlingId(const char *name);
+	int32 Count(void) const { return count; }
+	VehicleKind Kind(int32 id) const;
+	bool IsGroundHandling(int32 id) const
+	{
+		return Kind(id) == VehicleKind::Road;
+	}
+	tHandlingData *GetHandlingData(tVehicleType id)
+	{
+		if (id < 0 || id >= count || !loaded[id]) {
+			Error("Handling: invalid slot %d\n", (int)id);
+			return &HandlingData[HANDLING_LANDSTAL];
+		}
+		return &HandlingData[id];
+	}
+	tBikeHandlingData *GetBikePointer(int32 id)
+	{
+		if (Kind(id) == VehicleKind::Bike)
+			return &BikeHandlingData[id];
+		Error("Handling: invalid bike slot %d\n", id);
+		return nil;
+	}
+	tFlyingHandlingData *GetFlyingPointer(int32 id);
+	tBoatHandlingData *GetBoatPointer(int32 id);
+	bool HasRearWheelDrive(tVehicleType id) { return GetHandlingData(id)->Transmission.nDriveType != 'F'; }
+	bool HasFrontWheelDrive(tVehicleType id) { return GetHandlingData(id)->Transmission.nDriveType != 'R'; }
+};
+#else
 class cHandlingDataMgr
 {
 	float field_0;	// unused it seems
@@ -279,6 +346,7 @@ public:
 	bool HasRearWheelDrive(tVehicleType id) { return HandlingData[id].Transmission.nDriveType != 'F'; }
 	bool HasFrontWheelDrive(tVehicleType id) { return HandlingData[id].Transmission.nDriveType != 'R'; }
 };
+#endif
 extern cHandlingDataMgr mod_HandlingManager;
 
 #endif // __GTA_HANDLINGMGR_H__

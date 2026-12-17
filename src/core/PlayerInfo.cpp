@@ -1,4 +1,7 @@
 #include "common.h"
+#ifdef VEHICLE_EXT
+#include "VehicleConfig.h"
+#endif
 
 #include "Automobile.h"
 #include "Bridge.h"
@@ -358,7 +361,11 @@ CPlayerInfo::Process(void)
 				CEntity *surfaceBelow = m_pPed->m_pCurrentPhysSurface;
 				if (surfaceBelow && surfaceBelow->IsVehicle()) {
 					carBelow = (CVehicle*)surfaceBelow;
+#ifdef VEHICLE_EXT
+					if (carBelow->IsBoat() && !VehicleConfig::IsWaterPlane(carBelow->m_modelIndex)) {
+#else
 					if (carBelow->IsBoat() && carBelow->m_modelIndex != MI_SKIMMER) {
+#endif
 						weAreOnBoat = true;
 						m_pPed->bOnBoat = true;
 						if (carBelow->GetStatus() != STATUS_WRECKED && carBelow->GetUp().z > 0.3f)

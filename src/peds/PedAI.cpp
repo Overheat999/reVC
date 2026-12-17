@@ -1,4 +1,7 @@
 #include "common.h"
+#ifdef VEHICLE_EXT
+#include "VehicleConfig.h"
+#endif
 #include "NpcCombatAI.h"
 
 #include "main.h"
@@ -4202,7 +4205,11 @@ CPed::SetExitBoat(CVehicle *boat)
 		m_pCurSurface->RegisterReference((CEntity**)&m_pCurSurface);
 		m_pCurrentPhysSurface = boat;
 	} else {
+#ifdef VEHICLE_EXT
+		if (VehicleConfig::IsWaterPlane(boat->m_modelIndex)) {
+#else
 		if (boat->m_modelIndex == MI_SKIMMER) {
+#endif
 			if (!boat->bIsInWater) {
 				m_vehDoor = CAR_DOOR_RF;
 				PedSetOutCarCB(nil, this);

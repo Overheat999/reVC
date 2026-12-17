@@ -1,5 +1,8 @@
 #define WITHD3D
 #include "common.h"
+#ifdef VEHICLE_EXT
+#include "VehicleConfig.h"
+#endif
 
 #include "main.h"
 #include "Lights.h"
@@ -716,8 +719,13 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 					return VIS_OFFSCREEN;
 				}
 
+#ifdef VEHICLE_EXT
+				if(direction != LOOKING_BEHIND ||
+				   !veh->IsBoat() || model == MI_REEFER || model == MI_TROPIC || model == MI_PREDATOR || VehicleConfig::IsWaterPlane(model)){
+#else
 				if(direction != LOOKING_BEHIND ||
 				   !veh->IsBoat() || model == MI_REEFER || model == MI_TROPIC || model == MI_PREDATOR || model == MI_SKIMMER){
+#endif
 					m_pFirstPersonVehicle = (CVehicle*)ent;
 					ent->bNoBrightHeadLights = false;
 					return VIS_OFFSCREEN;

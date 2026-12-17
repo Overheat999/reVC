@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import re
 import shutil
 import sys
 
@@ -12,10 +13,12 @@ from img_archive import (
     REFERENCE_INDEX_REL,
     copy_if_changed,
     install_img_entries,
+    read_dir,
     sha256_file,
     validate_rw_payload,
     verify_img_entries,
 )
+from vehicle_tables import STOCK_IDS, V53_AIR, prepare_v53, validate_vehicles
 
 
 def collect_gta3_addons(addons_dir):
@@ -53,6 +56,12 @@ def collect_gamefiles_runtime_copies(gamefiles_dir):
             lower_name = fname.lower()
             if lower_name.endswith('.md'):
                 continue
+            if rel_dir_norm == 'data':
+                stem, ext = os.path.splitext(lower_name)
+                if stem == 'ground_handling' or (ext != '.ini' and stem in (
+                        'handling', 'vehicle_handling', 'boats', 'aircraft', 'heli', 'ground_vehicles')):
+                    print(f'Skipping obsolete vehicle config: {os.path.join(rel_dir, fname)}')
+                    continue
             # Sync only custom corridor routes (route_*.dat) under data/paths/; never overwrite vanilla flight*.dat / spath0.dat
             if rel_dir_norm == paths_rel and not (lower_name.startswith('route_') and lower_name.endswith('.dat')):
                 continue
@@ -288,6 +297,124 @@ def verify_runtime_copies(release_dir, gamefiles_dir, runtime_rels):
     return len(runtime_rels)
 
 
+def preflight_vehicle_models(release_dir, gamefiles_dir, runtime_rels, addons, dat_plan=None):
+    staged = {os.path.normcase(os.path.normpath(rel)): os.path.join(gamefiles_dir, rel)
+              for rel in runtime_rels}
+
+    def effective(rel):
+        return staged.get(os.path.normcase(os.path.normpath(rel)), os.path.join(release_dir, rel))
+
+    files = {}
+    for dat in ('default.dat', 'gta_vc.dat'):
+        dat_rel = os.path.join('data', dat)
+        path = effective(dat_rel)
+        if dat == 'gta_vc.dat' and dat_plan and dat_plan[2] is not None:
+            if os.path.normcase(dat_rel) in staged:
+                raise ValueError('Do not stage gta_vc.dat and patch its map entries in the same install')
+            lines = dat_plan[2]
+        else:
+            with open(path, encoding='latin-1') as src:
+                lines = src.read().splitlines()
+        for line in lines:
+            op, rel = _parse_engine_dat_line(line)
+            if op == 'EXIT':
+                break
+            if op != 'IDE':
+                continue
+            if not rel:
+                raise ValueError(f'Invalid IDE directive in {path}: {line!r}')
+            key = os.path.normcase(os.path.normpath(rel))
+            if key in files:
+                raise ValueError(f'Duplicate IDE load: {rel}')
+            files[key] = effective(rel)
+    if os.path.normcase(os.path.join('data', 'default.ide')) not in files:
+        raise ValueError('Missing active DATA\\DEFAULT.IDE')
+
+    cars = scan_vehicle_ide(files.values())
+    validate_vehicles(cars, lambda name: effective(os.path.join('data', name)))
+    assets = {e['name'].lower() for e in read_dir(os.path.join(release_dir, 'models', 'gta3.dir'))}
+    assets.update(name.lower() for name in addons)
+    tracked = set()
+    for mid, name, parts, where in cars:
+        if mid in STOCK_IDS and mid not in V53_AIR:
+            continue
+        for entry in (name + '.dff', parts[2].lower() + '.txd'):
+            if entry not in assets:
+                raise FileNotFoundError(f'Missing {entry} for {where}')
+            if mid not in STOCK_IDS:
+                tracked.add(entry)
+    return len(cars), tuple(sorted(tracked))
+
+
+def scan_vehicle_ide(paths):
+    ids, names, keys, classes = {}, {}, {}, {}
+    cars = []
+    for path in paths:
+        section = None
+        with open(path, encoding='latin-1') as src:
+            for number, raw in enumerate(src, 1):
+                parts = []
+                for part in _loadline_preprocess(raw).split():
+                    if part.startswith('#'):
+                        break
+                    parts.append(part)
+                if not parts or parts[0].startswith('#'):
+                    continue
+                if section is None:
+                    section = parts[0]
+                    continue
+                if parts[0] == 'end':
+                    section = None
+                    continue
+                if section not in ('objs', 'tobj', 'hier', 'weap', 'peds', 'cars'):
+                    continue
+                where = f'{path}:{number}'
+                if len(parts) < 2:
+                    raise ValueError(f'Incomplete {section} entry: {where}')
+                mid, name = int(parts[0]), parts[1].lower()
+                ids.setdefault(mid, []).append(where)
+                names.setdefault(name, []).append(where)
+                if section != 'cars':
+                    continue
+                layouts = {'car': 13, 'bike': 13, 'boat': 11, 'plane': 12, 'heli': 11, 'train': 11}
+                if (len(parts) < 11 or len(parts) != layouts.get(parts[3]) or
+                        len(raw.rstrip('\r\n')) > 253):
+                    raise ValueError(f'Invalid vehicle layout or line length: {where}')
+                cars.append((mid, name, parts, where))
+                key = parts[5].replace('_', ' ').upper()
+                keys.setdefault(key, []).append(where)
+                rating = parts[7].lower()
+                if rating != 'ignore':
+                    classes[rating] = classes.get(rating, 0) + 1
+                    if classes[rating] > 64:
+                        raise ValueError(f'Traffic class {rating} exceeds 64: {where}')
+        if section == 'cars':
+            raise ValueError(f'Unclosed cars section: {path}')
+    if len(cars) > 320:
+        raise ValueError(f'Vehicle pool exceeded: {len(cars)} > 320')
+    for mid, name, parts, where in cars:
+        if len(ids[mid]) != 1 or mid in (4850, 4851):
+            raise ValueError(f'Occupied vehicle ID {mid}: {ids[mid]}')
+        stock = mid in STOCK_IDS
+        key = parts[5].upper()
+        if not stock and not 4810 <= mid <= 4949:
+            raise ValueError(f'Invalid vehicle ID {mid}: {where}')
+        if (len(name) > (20 if stock else 19) or len(parts[2]) > 19 or len(key) > 9 or
+                len(parts[4]) > 15 or len(parts[6]) > 15 or len(parts[7]) > 11 or
+                not all(re.fullmatch(r'[A-Za-z0-9_-]+', s) for s in parts[1:8]) or
+                (not stock and (len(names[name]) != 1 or len(key) > 7 or '_' in key or len(keys[key]) != 1))):
+            raise ValueError(f'Invalid or duplicate vehicle name/key: {where}')
+        if (not all(re.fullmatch(r'[+-]?[0-9]+', parts[i]) for i in (0, 8, 9)) or
+                not 1 <= int(parts[8]) <= 32767 or not -128 <= int(parts[9]) <= 127 or
+                not re.fullmatch(r'(?:0[xX])?[0-9a-fA-F]+', parts[10]) or int(parts[10], 16) > 0xffffffff or
+                (len(parts) >= 12 and (not re.fullmatch(r'[+-]?[0-9]+', parts[11]) or
+                                       not -1 <= int(parts[11]) <= 32767)) or
+                (len(parts) == 13 and ('_' in parts[12] or not 0.001 <= float(parts[12]) <= 100)) or
+                (not stock and parts[3] == 'car' and int(parts[11]) not in (-1, 237, 238, 239, *range(250, 257)))):
+            raise ValueError(f'Invalid traffic, steering, LOD or wheel fields: {where}')
+    return cars
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='Install fixed-wing DFF/TXD models into gta3.img and sync gamefiles/ runtime assets into Release/.'
@@ -297,7 +424,16 @@ def main():
     parser.add_argument('--models-only', action='store_true', help='Only inject/verify gta3_models in gta3.img (skip runtime files & gta_vc.dat)')
     parser.add_argument('--verify-only', action='store_true', help='Verify gta3.img, runtime files (incl. Nimitz IDE/IPL/COL), and gta_vc.dat without writing')
     parser.add_argument('--dry-run', action='store_true', help='Preview install changes and run full layout preflight without modifying Release/')
+    parser.add_argument('--prepare-v53-physics', action='store_true',
+                        help='Create the initial aircraft physics INIs in gamefiles only; never overwrite edits')
     args = parser.parse_args()
+    if args.prepare_v53_physics:
+        if args.models_only or args.verify_only:
+            parser.error('--prepare-v53-physics cannot be combined with --models-only or --verify-only')
+        folder = os.path.join(args.gamefiles_dir, 'data')
+        cars = scan_vehicle_ide([os.path.join(folder, 'default.ide')])
+        print(prepare_v53(cars, folder, args.dry_run))
+        return
 
     img_path = os.path.join(args.release_dir, 'models', 'gta3.img')
     dir_path = os.path.join(args.release_dir, 'models', 'gta3.dir')
@@ -310,6 +446,7 @@ def main():
         verify_img_entries(img_path, dir_path, addons)
         print(f'Verified {len(addons)} DFF/TXD entries in {img_path} match {addons_dir} (1:1 SHA-256).')
         if not args.models_only:
+            preflight_vehicle_models(args.release_dir, args.gamefiles_dir, (), ())
             verified_cnt = verify_runtime_copies(args.release_dir, args.gamefiles_dir, runtime_rels)
             print(f'Verified {verified_cnt} runtime file(s) under {args.release_dir} (1:1 SHA-256).')
             dat_status = sync_nimitz_dat_entries(args.release_dir, args.gamefiles_dir, verify_only=True)
@@ -324,6 +461,8 @@ def main():
     dat_plan = ('skipped', None, None)
     if not args.models_only:
         dat_plan = plan_nimitz_dat_update(args.release_dir, args.gamefiles_dir)
+        count, _ = preflight_vehicle_models(args.release_dir, args.gamefiles_dir, runtime_rels, addons, dat_plan)
+        print(f'Preflight: {count} vehicle entries in active IDE files')
 
     stats = install_img_entries(img_path, dir_path, addons, dry_run=args.dry_run)
     print(

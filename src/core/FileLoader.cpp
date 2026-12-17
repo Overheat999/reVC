@@ -1,4 +1,7 @@
 #include "common.h"
+#ifdef VEHICLE_EXT
+#include "VehicleConfig.h"
+#endif
 #include <ctype.h>
 #include "main.h"
 
@@ -662,6 +665,20 @@ CFileLoader::LoadObjectTypes(const char *filename)
 		if(*line == '\0' || *line == '#')
 			continue;
 
+#ifdef GROUND_VEHICLE_EXT
+		if (section == OBJS || section == TOBJ || section == HIER || section == WEAP || section == PEDS) {
+			char *endp = nil;
+			const long candidate = strtol(line, &endp, 10);
+			if (endp != line && (*endp == '\0' || *endp == ' ' || *endp == '\t') &&
+			    candidate >= 0 && candidate < MODELINFOSIZE &&
+			    CModelInfo::GetModelInfo((int)candidate) &&
+			    CModelInfo::GetModelInfo((int)candidate)->GetModelType() == MITYPE_VEHICLE) {
+				Error("IDE: %s conflicts with vehicle %ld\n", filename, candidate);
+				VehicleConfig::Reject();
+				continue;
+			}
+		}
+#endif
 		if(section == NONE){
 			if(isLine4(line, 'o','b','j','s')) section = OBJS;
 			else if(isLine4(line, 't','o','b','j')) section = TOBJ;
@@ -883,6 +900,62 @@ CFileLoader::LoadClumpObject(const char *line)
 void
 CFileLoader::LoadVehicleObject(const char *line)
 {
+#ifdef GROUND_VEHICLE_EXT
+	using namespace VehicleConfig;
+	char copy[256], *w[13];
+	if (strlen(line) >= sizeof(copy)) {
+		Error("IDE: vehicle line too long\n");
+		Reject();
+		return;
+	}
+	strcpy(copy, line);
+	int n = 0;
+	for (char *s = strtok(copy, " \t"); s && *s != '#'; s = strtok(nil, " \t")) {
+		if (n == (int)ARRAY_SIZE(w)) {
+			Error("IDE: too many vehicle fields\n");
+			Reject();
+			return;
+		}
+		w[n++] = s;
+	}
+	int32 id, level, frequency, misc = 0;
+	uint32 comprules;
+	float wheelScale = 1.0f;
+	if (n < 11 || !Integer(w[0], 0, MODELINFOSIZE - 1, id) ||
+	    !Identifier(w[1], MAX_MODEL_NAME) || !Identifier(w[2], 20) ||
+	    !Identifier(w[4], HANDLING_NAME_LEN) || !Identifier(w[5], 10) ||
+	    !Identifier(w[6], 16) || !Identifier(w[7], 12) ||
+	    !Integer(w[8], 1, 32767, frequency) || !Integer(w[9], -128, 127, level) ||
+	    !Hex(w[10], comprules) || (n > 11 && !Integer(w[11], -1, 32767, misc)) ||
+	    (n > 12 && !Number(w[12], wheelScale, 0.001, 100.0))) {
+		Error("IDE: invalid vehicle row: %.120s\n", line);
+		Reject();
+		return;
+	}
+	char *model = w[1], *txd = w[2], *type = w[3], *handlingId = w[4];
+	char *gamename = w[5], *animFile = w[6], *vehclass = w[7], *p;
+	const bool car = !strcmp(type, "car");
+	const int expected = car || !strcmp(type, "bike") ? 13 : !strcmp(type, "plane") ? 12 :
+		(!strcmp(type, "boat") || !strcmp(type, "heli") || !strcmp(type, "train")) ? 11 : -1;
+	if (n != expected || (!Stock(id) && (!Candidate(id) || strlen(model) > 19 ||
+	    strlen(gamename) > 7 || strchr(gamename, '_') || CModelInfo::GetModelInfo(model, nil)))) {
+		Error("IDE: invalid vehicle identity or layout %d (%s)\n", id, model);
+		Reject();
+		return;
+	}
+	const int h = VehicleConfig::Resolve(id, model, type, handlingId, vehclass, misc);
+	if (h < 0) {
+		Error("IDE: incompatible vehicle %d (%s), type %s, handling %s, class %s\n",
+		      id, model, type, handlingId, vehclass);
+		Reject();
+		return;
+	}
+	CVehicleModelInfo *mi = CModelInfo::AddVehicleModel(id);
+	if (!mi) {
+		Reject();
+		return;
+	}
+#else
 	int id;
 	char model[24], txd[24];
 	char type[8], handlingId[16], gamename[32], animFile[16], vehclass[12];
@@ -898,6 +971,7 @@ CFileLoader::LoadVehicleObject(const char *line)
 		&frequency, &level, &comprules, &misc, &wheelScale);
 
 	mi = CModelInfo::AddVehicleModel(id);
+#endif
 	mi->SetModelName(model);
 	mi->SetTexDictionary(txd);
 	mi->SetAnimFile(animFile);
@@ -928,7 +1002,11 @@ CFileLoader::LoadVehicleObject(const char *line)
 	}else
 		assert(0);
 
+#ifdef GROUND_VEHICLE_EXT
+	mi->m_handlingId = (int16)h;
+#else
 	mi->m_handlingId = mod_HandlingManager.GetHandlingId(handlingId);
+#endif
 
 	if(strcmp(vehclass, "normal") == 0)
 		mi->m_vehicleClass = CCarCtrl::NORMAL;

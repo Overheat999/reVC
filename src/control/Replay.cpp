@@ -1,4 +1,7 @@
 #include "common.h"
+#ifdef GROUND_VEHICLE_EXT
+#include "VehicleConfig.h"
+#endif
 #ifdef GTA_REPLAY
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
@@ -760,6 +763,19 @@ bool CReplay::FastForwardToTime(uint32 start)
 	return true;
 }
 
+#ifdef GROUND_VEHICLE_EXT
+static int8
+PackGroundAngle(float radians)
+{
+	if (!std::isfinite(radians)) {
+		Error("Replay: non-finite node angle\n");
+		return 0;
+	}
+	const long q = std::lround(std::remainder(radians, TWOPI) * (128.0f / PI));
+	return (int8)(q == 128 ? -128 : q);
+}
+#endif
+
 void CReplay::StoreCarUpdate(CVehicle *vehicle, int id)
 {
 	tVehicleUpdatePacket* vp = (tVehicleUpdatePacket*)&Record.m_pBase[Record.m_nOffset];
@@ -775,10 +791,25 @@ void CReplay::StoreCarUpdate(CVehicle *vehicle, int id)
 	vp->mi = vehicle->GetModelIndex();
 	vp->primary_color = vehicle->m_currentColour1;
 	vp->secondary_color = vehicle->m_currentColour2;
+#ifdef GROUND_VEHICLE_EXT
+	vp->node_yaw = vp->node_pitch = 0;
+	vp->door_status = 0;
+	if (vehicle->GetModelIndex() == MI_RHINO)
+		vp->car_gun = PackGroundAngle(((CAutomobile*)vehicle)->m_fCarGunLR);
+	else {
+		const float steer = 50.0f * vehicle->m_fSteerAngle;
+		if (!std::isfinite(steer)) {
+			Error("Replay: non-finite steering\n");
+			vp->wheel_state = 0;
+		} else
+			vp->wheel_state = (int8)Max(-128.0f, Min(127.0f, steer));
+	}
+#else
 	if (vehicle->GetModelIndex() == MI_RHINO)
 		vp->car_gun = 128.0f / PI * ((CAutomobile*)vehicle)->m_fCarGunLR;
 	else
 		vp->wheel_state = 50.0f * vehicle->m_fSteerAngle;
+#endif
 	if (vehicle->IsCar()){
 		CAutomobile* car = (CAutomobile*)vehicle;
 		for (int i = 0; i < 4; i++){
@@ -792,8 +823,19 @@ void CReplay::StoreCarUpdate(CVehicle *vehicle, int id)
 			if (car->Damage.GetDoorStatus(i) == DOOR_STATUS_MISSING)
 				vp->door_status |= BIT(i);
 		}
+#ifdef GROUND_VEHICLE_EXT
+		if (CVehicleWeaponMgr::GetSpec(vehicle)) {
+			vp->node_yaw = PackGroundAngle(car->m_fCarGunLR);
+			vp->node_pitch = PackGroundAngle(car->m_fCarGunUD);
+			vp->door_status |= tVehicleUpdatePacket::HAS_NODE_ANGLES;
+		}
+#endif
 	}
+#ifdef VEHICLE_EXT
+	if (VehicleConfig::IsWaterPlane(vehicle->GetModelIndex()))
+#else
 	if (vehicle->GetModelIndex() == MI_SKIMMER)
+#endif
 		vp->skimmer_speed = 50.0f * ((CBoat*)vehicle)->m_fMovingSpeed;
 	vp->render_scorched = vehicle->bRenderScorched;
 	vp->vehicle_type = vehicle->m_vehType;
@@ -852,12 +894,27 @@ void CReplay::ProcessCarUpdate(CVehicle *vehicle, float interpolation, CAddressI
 	if (vehicle->IsCar())
 		ApplyPanelDamageToCar(vp->panels, (CAutomobile*)vehicle, true);
 	vehicle->m_vecMoveSpeed = CVector(vp->velocityX / 8000.0f, vp->velocityY / 8000.0f, vp->velocityZ / 8000.0f);
+#ifdef GROUND_VEHICLE_EXT
+	const bool legacyNode = vp->mi == MI_RHINO;
+	vehicle->m_fSteerAngle = legacyNode ? 0.0f : vp->wheel_state / 50.0f;
+	if (vehicle->IsCar()) {
+		CAutomobile *car = (CAutomobile*)vehicle;
+		if (vp->door_status & tVehicleUpdatePacket::HAS_NODE_ANGLES) {
+			car->m_fCarGunLR = vp->node_yaw * PI / 128.0f;
+			car->m_fCarGunUD = vp->node_pitch * PI / 128.0f;
+		} else if (legacyNode || VehicleConfig::Candidate(vp->mi)) {
+			car->m_fCarGunLR = legacyNode ? vp->car_gun * PI / 128.0f : 0.0f;
+			car->m_fCarGunUD = 0.0f;
+		}
+	}
+#else
 	if (vehicle->GetModelIndex() == MI_RHINO) {
 		((CAutomobile*)vehicle)->m_fCarGunLR = vp->car_gun * PI / 128.0f;
 		vehicle->m_fSteerAngle = 0.0f;
 	}else{
 		vehicle->m_fSteerAngle = vp->wheel_state / 50.0f;
 	}
+#endif
 	if (vehicle->IsCar()) {
 		CAutomobile* car = (CAutomobile*)vehicle;
 		for (int i = 0; i < 4; i++) {
@@ -903,7 +960,11 @@ void CReplay::ProcessCarUpdate(CVehicle *vehicle, float interpolation, CAddressI
 	if (vehicle->IsBoat())
 		((CBoat*)vehicle)->m_bIsAnchored = false;
 	vehicle->bRenderScorched = vp->render_scorched;
+#ifdef VEHICLE_EXT
+	if (VehicleConfig::IsWaterPlane(vehicle->GetModelIndex()))
+#else
 	if (vehicle->GetModelIndex() == MI_SKIMMER)
+#endif
 		((CBoat*)vehicle)->m_fMovingSpeed = vp->skimmer_speed / 50.0f;
 }
 

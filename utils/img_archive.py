@@ -42,6 +42,24 @@ COMPANION_FILES = (
 
 REFERENCE_INDEX_REL = os.path.join('gta3_models', 'gta3.dir.ref')
 
+COMPANION_FILES += (os.path.join('data', 'vehicle_handling.ini'), os.path.join('data', 'boats.ini'))
+OPTIONAL_COMPANION_FILES = (os.path.join('data', 'ground_vehicles.ini'),)
+
+
+def discover_tracked_img_models(gamefiles_dir, extra=()):
+    folder = os.path.join(gamefiles_dir, 'gta3_models')
+    names = {name.lower(): name for name in FIXEDWING_MODELS}
+    if os.path.isdir(folder):
+        for name in sorted(os.listdir(folder), key=str.lower):
+            if name.lower().endswith(('.dff', '.txd')) and os.path.isfile(os.path.join(folder, name)):
+                names[name.lower()] = name
+    for name in extra:
+        if (os.path.basename(name) != name or not name.lower().endswith(('.dff', '.txd'))
+                or len(name.encode('ascii')) > 23):
+            raise ValueError(f'Expected a single IMG entry name: {name!r}')
+        names.setdefault(name.lower(), name)
+    return tuple(names.values())
+
 
 def read_dir(dir_path):
     """Parse all 32-byte GTA III / Vice City IMG directory records."""

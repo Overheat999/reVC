@@ -1,4 +1,7 @@
 #include "common.h"
+#ifdef VEHICLE_EXT
+#include "VehicleConfig.h"
+#endif
 #include "main.h"
 
 #include "General.h"
@@ -890,9 +893,17 @@ bool IsPlayerInAircraft()
 	if (!veh)
 		return false;
 	return veh->IsHeli() || veh->IsPlane() || veh->IsRealHeli() || veh->IsRealPlane() ||
+#ifdef VEHICLE_EXT
+	       veh->IsJetAircraft() || VehicleConfig::IsWaterPlane(veh->GetModelIndex()) ||
+#else
 	       veh->IsJetAircraft() || veh->GetModelIndex() == MI_SKIMMER ||
+#endif
 	       veh->GetModelIndex() == MI_DODO ||
+#ifdef VEHICLE_EXT
+	       (veh->pHandling && mod_HandlingManager.Kind(veh->pHandling->nIdentifier) == VehicleKind::WaterPlane);
+#else
 	       (veh->pHandling && veh->pHandling->nIdentifier == HANDLING_SEAPLANE);
+#endif
 }
 
 bool IsPlayerInVehicle(CVehicle *veh)

@@ -16,6 +16,22 @@ enum eVehicleWeaponKind
 	VEHWEP_AUTOCANNON,    // Reserved: 20-30 mm HE/AP autocannon with small splash
 };
 
+#ifdef GROUND_VEHICLE_EXT
+enum {
+	MAX_VEHICLE_WEAPON_SPECS = 64,
+};
+
+struct CVehicleWeaponSpec
+{
+	int32 modelId;
+	eVehicleWeaponKind kind;
+
+	// Turret & optional independent barrel nodes
+	int32 turretCarNode;        // e.g. CAR_WINDSCREEN for vanilla MI_RHINO (-1 = none)
+	char  barrelFrameName[32];  // Optional sub-frame name for custom SA models (e.g. "barrel", "" if merged)
+	char  fireShotWav[64];      // Optional 3D one-shot WAV path (e.g. "audio/m1a2_120mm.wav", "" = stock SFX)
+	char  servoLoopWav[64];     // Optional turret servo loop WAV path (e.g. "audio/m1a2_servo.wav", "" = stock SFX)
+#else
 struct CVehicleWeaponSpec
 {
 	int32 modelId;
@@ -24,6 +40,7 @@ struct CVehicleWeaponSpec
 	// Turret & optional independent barrel nodes
 	int32 turretCarNode;        // e.g. CAR_WINDSCREEN for vanilla MI_RHINO (-1 = none)
 	const char *barrelFrameName;// Optional sub-frame name for custom SA models (e.g. "barrel", nil if merged)
+#endif
 
 	// Local offsets in vehicle space (when turret is facing forward +Y)
 	CVector turretPivotLocal;   // Turret rotation pivot
@@ -63,6 +80,13 @@ public:
 	static void SubmitLights(void);
 	static void Render(void);
 
+#ifdef GROUND_VEHICLE_EXT
+	static CVehicleWeaponSpec BuiltinSpec(void);
+	static bool ValidFields(const CVehicleWeaponSpec &spec);
+	static bool ReplaceSpecs(const CVehicleWeaponSpec *rows, int32 count);
+	static const char *GetFireShotWav(const CVehicle *pVeh);
+	static const char *GetServoLoopWav(const CVehicle *pVeh);
+#endif
 	static const CVehicleWeaponSpec *GetSpec(const CVehicle *pVeh);
 	static bool UsesMouseView(const CEntity *pEnt);
 

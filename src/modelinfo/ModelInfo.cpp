@@ -169,6 +169,13 @@ CModelInfo::AddPedModel(int id)
 CVehicleModelInfo*
 CModelInfo::AddVehicleModel(int id)
 {
+#ifdef GROUND_VEHICLE_EXT
+	if (id < 0 || id >= MODELINFOSIZE || id == 4850 || id == 4851 ||
+	    ms_modelInfoPtrs[id] || ms_vehicleModelStore.allocPtr >= VEHICLEMODELSIZE) {
+		Error("ModelInfo: invalid, occupied or over-capacity vehicle id %d\n", id);
+		return nil;
+	}
+#endif
 	CVehicleModelInfo *modelinfo;
 	modelinfo = CModelInfo::ms_vehicleModelStore.Alloc();
 	CModelInfo::ms_modelInfoPtrs[id] = modelinfo;

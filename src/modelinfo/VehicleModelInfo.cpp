@@ -1,4 +1,7 @@
 #include "common.h"
+#ifdef GROUND_VEHICLE_EXT
+#include "GroundVehicleMgr.h"
+#endif
 #include <rpmatfx.h>
 
 #include "RwHelper.h"
@@ -357,7 +360,14 @@ CVehicleModelInfo::SetAtomicRendererCB(RpAtomic *atomic, void *data)
 	alpha = false;
 	RpGeometryForAllMaterials(RpAtomicGetGeometry(atomic), HasAlphaMaterialCB, &alpha);
 	if(strstr(name, "_hi") || !CGeneral::faststrncmp(name, "extra", 5)) {
+#ifdef GROUND_VEHICLE_EXT
+		CClumpModelInfo *owner = clump ? CVisibilityPlugins::GetClumpModelInfo(clump) : nil;
+		const bool glass = strncmp(name, "windscreen", 10) == 0 &&
+			(!owner || !CGroundVehicleMgr::IsTurretWindscreenModelName(owner->GetModelName()));
+		if(alpha || glass)
+#else
 		if(alpha || strncmp(name, "windscreen", 10) == 0)
+#endif
 			CVisibilityPlugins::SetAtomicRenderCallback(atomic, CVisibilityPlugins::RenderVehicleHiDetailAlphaCB);
 		else
 			CVisibilityPlugins::SetAtomicRenderCallback(atomic, CVisibilityPlugins::RenderVehicleHiDetailCB);
@@ -542,7 +552,11 @@ CVehicleModelInfo::SetAtomicRenderCallbacks(void)
 
 	const bool fixedWing = (m_vehicleType == VEHICLE_TYPE_CAR &&
 		(mod_HandlingManager.GetHandlingData((tVehicleType)m_handlingId)->Flags & HANDLING_IS_PLANE)) ||
+#ifdef VEHICLE_EXT
+		(m_vehicleType == VEHICLE_TYPE_BOAT && mod_HandlingManager.Kind(m_handlingId) == VehicleKind::WaterPlane);
+#else
 		(m_vehicleType == VEHICLE_TYPE_BOAT && m_handlingId == HANDLING_SEAPLANE);
+#endif
 	if(fixedWing){
 		bool hasLowDetail = false;
 		RpClumpForAllAtomics(m_clump, FindVehicleLowDetailAtomicCB, &hasLowDetail);
@@ -672,7 +686,13 @@ CVehicleModelInfo::PreprocessHierarchy(void)
 		if(desc[i].flags & VEHICLE_FLAG_DOOR)
 			m_numDoors++;
 
+#ifdef GROUND_VEHICLE_EXT
+		const bool keepSubtree = (desc[i].flags & VEHICLE_FLAG_WINDSCREEN) &&
+			CGroundVehicleMgr::IsTurretWindscreenModelName(GetModelName());
+		if((desc[i].flags & VEHICLE_FLAG_COLLAPSE) && !keepSubtree){
+#else
 		if(desc[i].flags & VEHICLE_FLAG_COLLAPSE){
+#endif
 			RpAtomic *okdam[2] = { nil, nil };
 			RwFrameForAllChildren(assoc.frame, CollapseFramesCB, assoc.frame);
 			RwFrameUpdateObjects(assoc.frame);
@@ -714,7 +734,11 @@ CVehicleModelInfo::SetVehicleComponentFlags(RwFrame *frame, uint32 flags)
 #define SETFLAGS(f) RwFrameForAllObjects(frame, SetAtomicFlagCB, (void*)(f))
 
 	if(flags & VEHICLE_FLAG_WINDSCREEN){
-		if(this == CModelInfo::GetModelInfo(MI_RHINO))
+		if(this == CModelInfo::GetModelInfo(MI_RHINO)
+#ifdef GROUND_VEHICLE_EXT
+		   || CGroundVehicleMgr::IsTurretWindscreenModelName(GetModelName())
+#endif
+		  )
 			return;
 		SETFLAGS(ATOMIC_FLAG_WINDSCREEN);
 	}
@@ -1131,9 +1155,15 @@ CVehicleModelInfo::LoadVehicleColours(void)
 			ms_vehicleColourTable[numCols].alpha = 0xFF;
 			numCols++;
 		}else if(section == CARS){
+#ifdef GROUND_VEHICLE_EXT
+			n = sscanf(&line[start],	// BUG: games doesn't add start
+				"%63s %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d",
+				name,
+#else
 			n = sscanf(&line[start],	// BUG: games doesn't add start
 				"%s %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d",
 				name,
+#endif
 				&colors[0], &colors[1],
 				&colors[2], &colors[3],
 				&colors[4], &colors[5],
@@ -1142,6 +1172,19 @@ CVehicleModelInfo::LoadVehicleColours(void)
 				&colors[10], &colors[11],
 				&colors[12], &colors[13],
 				&colors[14], &colors[15]);
+#ifdef GROUND_VEHICLE_EXT
+			CBaseModelInfo *base = n >= 3 ? CModelInfo::GetModelInfo(name, nil) : nil;
+			if (!base || base->GetModelType() != MITYPE_VEHICLE || n < 3 || !(n & 1)) {
+				Error("Carcols: invalid vehicle or colour pairs: %.64s\n", &line[start]);
+				continue;
+			}
+			CVehicleModelInfo *mi = (CVehicleModelInfo *)base;
+			mi->m_numColours = (uint8)Min((n - 1) / 2, (int)NUM_VEHICLE_COLOURS);
+			for (i = 0; i < mi->m_numColours; ++i) {
+				mi->m_colours1[i] = colors[i*2];
+				mi->m_colours2[i] = colors[i*2 + 1];
+			}
+#else
 			CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(name, nil);
 			assert(mi);
 			mi->m_numColours = (n-1)/2;
@@ -1149,6 +1192,7 @@ CVehicleModelInfo::LoadVehicleColours(void)
 				mi->m_colours1[i] = colors[i*2 + 0];
 				mi->m_colours2[i] = colors[i*2 + 1];
 			}
+#endif
 		}
 	}
 

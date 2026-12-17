@@ -1,4 +1,7 @@
 #include "common.h"
+#ifdef VEHICLE_EXT
+#include "VehicleConfig.h"
+#endif
 
 #include "General.h"
 #include "Pad.h"
@@ -1684,9 +1687,17 @@ CStreaming::StreamVehiclesAndPeds(void)
 		(playerVeh->IsHeli() || playerVeh->IsPlane() ||
 		 playerVeh->IsRealHeli() || playerVeh->IsRealPlane() ||
 		 playerVeh->IsJetAircraft() ||
+#ifdef VEHICLE_EXT
+		 VehicleConfig::IsWaterPlane(playerVeh->GetModelIndex()) ||
+#else
 		 playerVeh->GetModelIndex() == MI_SKIMMER ||
+#endif
 		 playerVeh->GetModelIndex() == MI_DODO ||
+#ifdef VEHICLE_EXT
+		 (playerVeh->pHandling && mod_HandlingManager.Kind(playerVeh->pHandling->nIdentifier) == VehicleKind::WaterPlane));
+#else
 		 (playerVeh->pHandling && playerVeh->pHandling->nIdentifier == HANDLING_SEAPLANE));
+#endif
 	const bool helisRequired = !playerInAir && wanted->NumOfHelisRequired() > 0;
 	const int32 gunshipWeaponModel = CWeaponInfo::IsExtendedModelAvailable(MI_M16A1) ? MI_M16A1 : MI_RUGER;
 

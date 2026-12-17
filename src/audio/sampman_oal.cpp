@@ -801,6 +801,9 @@ void cSampleManager::ReleaseDigitalHandle(void)
 	StopAircraftAudio();
 #endif
 	StopCustomWeaponAudio();
+#ifdef GROUND_VEHICLE_EXT
+	StopGroundVehicleAudio(FALSE);
+#endif
 	// Suspending a context does not guarantee playback stops on every implementation.
 	alGetListenerf(AL_GAIN, &s_fFocusedListenerGain);
 	alListenerf(AL_GAIN, 0.0f);
@@ -1152,6 +1155,9 @@ void
 cSampleManager::Terminate(void)
 {
 	StopCustomWeaponAudio(TRUE);
+#ifdef GROUND_VEHICLE_EXT
+	StopGroundVehicleAudio(TRUE);
+#endif
 
 	for (int32 i = 0; i < MAX_STREAMS; i++)
 		aStream[i]->Close();
@@ -1255,6 +1261,10 @@ char cSampleManager::GetCDAudioDriveLetter(void)
 	return '\0';
 }
 
+#ifdef GROUND_VEHICLE_EXT
+static void UpdateGroundAudioEffectsVolume(float masterGain);
+#endif
+
 void
 cSampleManager::UpdateEffectsVolume(void)
 {
@@ -1274,6 +1284,9 @@ cSampleManager::UpdateEffectsVolume(void)
 				if (s_weaponShotSources[i] != AL_NONE)
 					alSourcef(s_weaponShotSources[i], AL_GAIN, s_weaponShotBaseGains[i] * masterGain);
 			}
+#ifdef GROUND_VEHICLE_EXT
+			UpdateGroundAudioEffectsVolume(masterGain);
+#endif
 		}
 	}
 }
@@ -3374,6 +3387,398 @@ cSampleManager::UpdateGuardCommsAudio(bool isPaused, bool isInvalid, bool rwrPri
 	}
 	bool duck = rwrPriorityActive || IsGuardCommsRwrBusy();
 	alSourcef(s_alGuardCommsSrc, AL_GAIN, (duck ? 0.25f : 1.0f) * 1.22f * masterScale);
+}
+#endif
+
+#ifdef GROUND_VEHICLE_EXT
+namespace {
+enum {
+	GROUND_WAV_CACHE_CAP = 32,
+	MAX_GROUND_ENGINE_SLOTS = 4,
+	MAX_GROUND_SHOT_SOURCES = 8,
+};
+
+struct GroundWavCacheEntry {
+	char   path[64];
+	ALuint buf;
+	bool   triedLoad;
+};
+
+struct GroundEngineAudioSlot {
+	ALuint alIdleSrc;
+	ALuint alHighSrc;
+	ALuint alTrackSrc;
+	char   szIdleWav[64];
+	char   szHighWav[64];
+	char   szTrackWav[64];
+	float  fSmoothLoad;
+	float  fSmoothSpeed;
+};
+
+GroundWavCacheEntry s_aGroundWavCache[GROUND_WAV_CACHE_CAP];
+GroundEngineAudioSlot s_aGroundEngineSlots[MAX_GROUND_ENGINE_SLOTS];
+ALuint s_aGroundShotSources[MAX_GROUND_SHOT_SOURCES];
+float  s_aGroundShotBaseGains[MAX_GROUND_SHOT_SOURCES];
+uint64 s_aGroundShotStarted[MAX_GROUND_SHOT_SOURCES];
+uint64 s_nGroundShotSerial = 0;
+bool   s_bGroundShotSourcesTried = false;
+uint32 s_nGroundShotPitchRng = 0x51A79B3Du;
+ALuint s_alGroundServoSrc = AL_NONE;
+char   s_szGroundServoWav[64];
+float  s_fGroundServoGain = 0.0f;
+float  s_fGroundServoPitch = 1.0f;
+
+ALuint GetOrLoadGroundWavBuffer(const char *path)
+{
+	if (!_bSampmanInitialised || !ALDevice || !ALContext || alcGetCurrentContext() != ALContext || !path || !path[0])
+		return AL_NONE;
+	int32 freeSlot = -1;
+	for (int32 i = 0; i < GROUND_WAV_CACHE_CAP; ++i) {
+		if (!s_aGroundWavCache[i].triedLoad) {
+			if (freeSlot < 0) freeSlot = i;
+			continue;
+		}
+		if (CGeneral::faststricmp(s_aGroundWavCache[i].path, path) == 0)
+			return s_aGroundWavCache[i].buf;
+	}
+	if (freeSlot < 0)
+		return AL_NONE;
+	GroundWavCacheEntry &entry = s_aGroundWavCache[freeSlot];
+	memset(entry.path, 0, sizeof(entry.path));
+	strncpy(entry.path, path, sizeof(entry.path) - 1);
+	entry.buf = AL_NONE;
+	entry.triedLoad = true;
+	ALuint buf = AL_NONE;
+	if (LoadPcmWavToALBuffer(entry.path, &buf) && buf != AL_NONE)
+		entry.buf = buf;
+	return entry.buf;
+}
+
+bool InitGroundShotSources(void)
+{
+	if (s_bGroundShotSourcesTried)
+		return s_aGroundShotSources[0] != AL_NONE;
+	s_bGroundShotSourcesTried = true;
+	alGetError();
+	alGenSources(MAX_GROUND_SHOT_SOURCES, s_aGroundShotSources);
+	bool ok = alGetError() == AL_NO_ERROR;
+	if (ok) {
+		for (ALuint src : s_aGroundShotSources) {
+			alSourcei(src, AL_SOURCE_RELATIVE, AL_TRUE);
+			alSourcei(src, AL_LOOPING, AL_FALSE);
+			alSourcef(src, AL_REFERENCE_DISTANCE, 14.0f);
+			alSourcef(src, AL_ROLLOFF_FACTOR, 1.0f);
+			alSourcef(src, AL_MAX_DISTANCE, 180.0f);
+		}
+		ok = alGetError() == AL_NO_ERROR;
+	}
+	if (!ok) {
+		for (ALuint &src : s_aGroundShotSources) {
+			if (src != AL_NONE && alIsSource(src))
+				alDeleteSources(1, &src);
+			src = AL_NONE;
+		}
+	}
+	return ok;
+}
+
+bool SyncGroundLoopLayer(ALuint &src, char (&boundPath)[64], const char *wantPath, float refDist, float maxDist)
+{
+	const char *target = (wantPath && wantPath[0]) ? wantPath : "";
+	if (!target[0]) {
+		if (src != AL_NONE) {
+			alSourceStop(src);
+			alSourcei(src, AL_BUFFER, 0);
+		}
+		boundPath[0] = '\0';
+		return false;
+	}
+	if (boundPath[0] && CGeneral::faststricmp(boundPath, target) == 0 && src != AL_NONE) {
+		ALint attached = AL_NONE;
+		alGetSourcei(src, AL_BUFFER, &attached);
+		if (attached != AL_NONE)
+			return true;
+	}
+	const ALuint buf = GetOrLoadGroundWavBuffer(target);
+	if (buf == AL_NONE) {
+		if (src != AL_NONE) {
+			alSourceStop(src);
+			alSourcei(src, AL_BUFFER, 0);
+		}
+		boundPath[0] = '\0';
+		return false;
+	}
+	if (src == AL_NONE) {
+		alGetError();
+		alGenSources(1, &src);
+		if (alGetError() != AL_NO_ERROR || src == AL_NONE) {
+			src = AL_NONE;
+			boundPath[0] = '\0';
+			return false;
+		}
+		alSourcei(src, AL_LOOPING, AL_TRUE);
+		alSourcei(src, AL_SOURCE_RELATIVE, AL_TRUE);
+		alSource3f(src, AL_POSITION, 0.0f, 0.0f, 0.0f);
+		alSourcef(src, AL_REFERENCE_DISTANCE, refDist);
+		alSourcef(src, AL_MAX_DISTANCE, maxDist);
+		alSourcef(src, AL_ROLLOFF_FACTOR, 1.0f);
+		alSourcef(src, AL_MAX_GAIN, 1.0f);
+		alSourcef(src, AL_GAIN, 0.0f);
+		alSourcef(src, AL_PITCH, 1.0f);
+	} else {
+		alSourceStop(src);
+	}
+	alGetError();
+	alSourcei(src, AL_BUFFER, (ALint)buf);
+	if (alGetError() != AL_NO_ERROR) {
+		boundPath[0] = '\0';
+		return false;
+	}
+	strncpy(boundPath, target, sizeof(boundPath) - 1);
+	boundPath[sizeof(boundPath) - 1] = '\0';
+	return true;
+}
+
+void ApplyGroundLoopParams(ALuint src, float gain, float pitch, float x, float y, float z, bool activePlay)
+{
+	if (src == AL_NONE)
+		return;
+	ALint state = AL_INITIAL;
+	alGetSourcei(src, AL_SOURCE_STATE, &state);
+	if (activePlay && gain > 0.002f) {
+		alSource3f(src, AL_POSITION, -x, y, z);
+		alSourcef(src, AL_PITCH, Clamp(pitch, 0.25f, 3.0f));
+		alSourcef(src, AL_GAIN, Clamp(gain, 0.0f, 1.5f));
+		if (state != AL_PLAYING)
+			alSourcePlay(src);
+	} else {
+		alSourcef(src, AL_GAIN, 0.0f);
+		if (state == AL_PLAYING)
+			alSourcePause(src);
+	}
+}
+
+void ReleaseGroundSource(ALuint &src, bool releaseResources, bool hasContext)
+{
+	if (src == AL_NONE)
+		return;
+	if (hasContext) {
+		alSourceStop(src);
+		alSourcef(src, AL_GAIN, 0.0f);
+		if (releaseResources) {
+			alSourcei(src, AL_BUFFER, 0);
+			alDeleteSources(1, &src);
+		}
+	}
+	if (releaseResources)
+		src = AL_NONE;
+}
+}
+
+static void
+UpdateGroundAudioEffectsVolume(float masterGain)
+{
+	for (uint32 i = 0; i < MAX_GROUND_SHOT_SOURCES; ++i) {
+		if (s_aGroundShotSources[i] != AL_NONE)
+			alSourcef(s_aGroundShotSources[i], AL_GAIN, s_aGroundShotBaseGains[i] * masterGain);
+	}
+}
+
+bool8
+cSampleManager::HasGroundWav(const char *wavPath)
+{
+	return GetOrLoadGroundWavBuffer(wavPath) != AL_NONE ? TRUE : FALSE;
+}
+
+bool8
+cSampleManager::HasGroundEngineAudio(const char *idleWav, const char *highWav)
+{
+	return ((idleWav && idleWav[0] && GetOrLoadGroundWavBuffer(idleWav) != AL_NONE) ||
+	        (highWav && highWav[0] && GetOrLoadGroundWavBuffer(highWav) != AL_NONE)) ? TRUE : FALSE;
+}
+
+bool8
+cSampleManager::PlayGroundOneShotWav(const char *wavPath, float x, float y, float z, bool playerShot, float pitchScale, float mixGain, float maxDistance)
+{
+	if (!ALContext || alcGetCurrentContext() != ALContext)
+		return FALSE;
+	const ALuint buf = GetOrLoadGroundWavBuffer(wavPath);
+	if (buf == AL_NONE)
+		return FALSE;
+	const float distLimit = Max(maxDistance, 20.0f);
+	if (s_bDigitalHandleReleased || CTimer::GetIsPaused() ||
+	    SQR(x) + SQR(y) + SQR(z) > SQR(distLimit))
+		return TRUE;
+	if (!InitGroundShotSources())
+		return FALSE;
+
+	alGetError();
+	uint32 slot = 0;
+	for (uint32 i = 0; i < MAX_GROUND_SHOT_SOURCES; ++i) {
+		ALint state = AL_PLAYING;
+		alGetSourcei(s_aGroundShotSources[i], AL_SOURCE_STATE, &state);
+		if (state == AL_STOPPED || state == AL_INITIAL) {
+			slot = i;
+			break;
+		}
+		if (s_aGroundShotStarted[i] < s_aGroundShotStarted[slot])
+			slot = i;
+	}
+	const ALuint src = s_aGroundShotSources[slot];
+	const float masterGain = float(m_nEffectsVolume) * float(m_nEffectsFadeVolume) / SQR(float(MAX_VOLUME));
+	s_nGroundShotPitchRng = 1664525u * s_nGroundShotPitchRng + 1013904223u;
+	const float jitter = float(s_nGroundShotPitchRng >> 8) * (2.0f / 16777216.0f) - 1.0f;
+	const float baseGain = Clamp(mixGain, 0.0f, 1.5f) * (playerShot ? 1.15f : 0.95f);
+	alSourceStop(src);
+	alSourcei(src, AL_BUFFER, (ALint)buf);
+	alSourcef(src, AL_MAX_DISTANCE, distLimit);
+	alSource3f(src, AL_POSITION, -x, y, z);
+	alSourcef(src, AL_GAIN, baseGain * masterGain);
+	alSourcef(src, AL_PITCH, Clamp(Max(0.01f, pitchScale) * (1.0f + 0.025f * jitter), 0.25f, 3.0f));
+	if (alGetError() != AL_NO_ERROR)
+		return FALSE;
+	alSourcePlay(src);
+	if (alGetError() != AL_NO_ERROR)
+		return FALSE;
+	s_aGroundShotBaseGains[slot] = baseGain;
+	s_aGroundShotStarted[slot] = ++s_nGroundShotSerial;
+	return TRUE;
+}
+
+bool8
+cSampleManager::UpdateGroundEngineAudio(int32 slotIdx, const char *idleWav, const char *highWav, const char *trackWav, float load01, float speed01, bool onGround, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp)
+{
+	if (!_bSampmanInitialised || !ALContext || alcGetCurrentContext() != ALContext ||
+	    s_bDigitalHandleReleased || slotIdx < 0 || slotIdx >= MAX_GROUND_ENGINE_SLOTS)
+		return FALSE;
+
+	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
+	if (MusicManager.GetMusicMode() == MUSICMODE_CUTSCENE) {
+		if (MusicManager.GetCurrentTrack() == STREAMED_SOUND_CUTSCENE_FINALE)
+			masterScale = 0.0f;
+		else
+			masterScale *= 0.25f;
+	}
+	masterScale *= Clamp(waterDamp, 0.0f, 1.0f);
+	if (masterScale <= 0.001f) {
+		StopGroundEngineAudio(slotIdx);
+		return FALSE;
+	}
+
+	GroundEngineAudioSlot &s = s_aGroundEngineSlots[slotIdx];
+	const bool hasIdle  = SyncGroundLoopLayer(s.alIdleSrc, s.szIdleWav, idleWav, 10.0f, 160.0f);
+	const bool hasHigh  = SyncGroundLoopLayer(s.alHighSrc, s.szHighWav, highWav, 12.0f, 160.0f);
+	const bool hasTrack = SyncGroundLoopLayer(s.alTrackSrc, s.szTrackWav, trackWav, 9.0f, 120.0f);
+	if (!hasIdle && !hasHigh && !hasTrack)
+		return FALSE;
+
+	const float dt = Clamp(CTimer::GetTimeStep(), 0.0f, 3.0f);
+	const float alpha = 1.0f - Pow(1.0f - 0.18f, dt);
+	s.fSmoothLoad += (Clamp(load01, 0.0f, 1.0f) - s.fSmoothLoad) * alpha;
+	s.fSmoothSpeed += (Clamp(speed01, 0.0f, 1.0f) - s.fSmoothSpeed) * alpha;
+
+	const float scale = masterScale * (isInteriorView ? 0.78f : 1.0f);
+	const float load = s.fSmoothLoad;
+	const float spd = s.fSmoothSpeed;
+	if (hasIdle && hasHigh) {
+		ApplyGroundLoopParams(s.alIdleSrc, (0.48f - 0.30f * load) * scale, 0.85f + 0.35f * load, camRelX, camRelY, camRelZ, true);
+		ApplyGroundLoopParams(s.alHighSrc, (0.06f + 0.86f * load) * scale, 0.76f + 0.54f * load + 0.12f * spd, camRelX, camRelY, camRelZ, true);
+	} else if (hasIdle) {
+		ApplyGroundLoopParams(s.alIdleSrc, (0.34f + 0.56f * load) * scale, 0.78f + 0.58f * load + 0.14f * spd, camRelX, camRelY, camRelZ, true);
+	} else if (hasHigh) {
+		ApplyGroundLoopParams(s.alHighSrc, (0.28f + 0.64f * load) * scale, 0.74f + 0.56f * load + 0.12f * spd, camRelX, camRelY, camRelZ, true);
+	}
+	if (hasTrack) {
+		const float trackRatio = onGround ? Clamp((spd - 0.04f) / 0.45f, 0.0f, 1.0f) : 0.0f;
+		ApplyGroundLoopParams(s.alTrackSrc, trackRatio * 0.72f * scale, 0.72f + 0.65f * spd, camRelX, camRelY, camRelZ, trackRatio > 0.01f);
+	}
+	return (hasIdle || hasHigh) ? TRUE : FALSE;
+}
+
+void
+cSampleManager::StopGroundEngineAudio(int32 slotIdx)
+{
+	if (slotIdx < 0 || slotIdx >= MAX_GROUND_ENGINE_SLOTS)
+		return;
+	const bool hasContext = ALContext && alcGetCurrentContext() == ALContext;
+	GroundEngineAudioSlot &s = s_aGroundEngineSlots[slotIdx];
+	ReleaseGroundSource(s.alIdleSrc, false, hasContext);
+	ReleaseGroundSource(s.alHighSrc, false, hasContext);
+	ReleaseGroundSource(s.alTrackSrc, false, hasContext);
+	s.fSmoothLoad = 0.0f;
+	s.fSmoothSpeed = 0.0f;
+}
+
+void
+cSampleManager::UpdateGroundServoAudio(const char *servoWav, float rate01, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp)
+{
+	if (!_bSampmanInitialised || !ALContext || alcGetCurrentContext() != ALContext || s_bDigitalHandleReleased)
+		return;
+	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME)) * Clamp(waterDamp, 0.0f, 1.0f);
+	if (masterScale <= 0.001f || !SyncGroundLoopLayer(s_alGroundServoSrc, s_szGroundServoWav, servoWav, 8.0f, 60.0f)) {
+		StopGroundServoAudio();
+		return;
+	}
+	const float rate = Clamp(rate01, 0.0f, 1.0f);
+	const float dt = Clamp(CTimer::GetTimeStep(), 0.0f, 3.0f);
+	const float alpha = 1.0f - Pow(1.0f - 0.30f, dt);
+	const float targetGain = (0.35f + 0.55f * rate) * (isInteriorView ? 0.85f : 1.0f) * masterScale;
+	const float targetPitch = 0.82f + 0.36f * rate;
+	s_fGroundServoGain += (targetGain - s_fGroundServoGain) * alpha;
+	s_fGroundServoPitch += (targetPitch - s_fGroundServoPitch) * alpha;
+	ApplyGroundLoopParams(s_alGroundServoSrc, s_fGroundServoGain, s_fGroundServoPitch, camRelX, camRelY, camRelZ, true);
+}
+
+void
+cSampleManager::StopGroundServoAudio(void)
+{
+	const bool hasContext = ALContext && alcGetCurrentContext() == ALContext;
+	ReleaseGroundSource(s_alGroundServoSrc, false, hasContext);
+	s_fGroundServoGain = 0.0f;
+}
+
+void
+cSampleManager::StopGroundVehicleAudio(bool8 releaseResources)
+{
+	const bool hasContext = ALContext && alcGetCurrentContext() == ALContext;
+	for (uint32 i = 0; i < MAX_GROUND_SHOT_SOURCES; ++i)
+		ReleaseGroundSource(s_aGroundShotSources[i], !!releaseResources, hasContext);
+	for (int32 k = 0; k < MAX_GROUND_ENGINE_SLOTS; ++k) {
+		GroundEngineAudioSlot &s = s_aGroundEngineSlots[k];
+		ReleaseGroundSource(s.alIdleSrc, !!releaseResources, hasContext);
+		ReleaseGroundSource(s.alHighSrc, !!releaseResources, hasContext);
+		ReleaseGroundSource(s.alTrackSrc, !!releaseResources, hasContext);
+		s.fSmoothLoad = 0.0f;
+		s.fSmoothSpeed = 0.0f;
+		if (releaseResources) {
+			s.szIdleWav[0] = s.szHighWav[0] = s.szTrackWav[0] = '\0';
+		}
+	}
+	ReleaseGroundSource(s_alGroundServoSrc, !!releaseResources, hasContext);
+	s_fGroundServoGain = 0.0f;
+	s_fGroundServoPitch = 1.0f;
+	if (releaseResources) {
+		s_szGroundServoWav[0] = '\0';
+		memset(s_aGroundShotStarted, 0, sizeof(s_aGroundShotStarted));
+		memset(s_aGroundShotBaseGains, 0, sizeof(s_aGroundShotBaseGains));
+		s_nGroundShotSerial = 0;
+		s_bGroundShotSourcesTried = false;
+		for (int32 i = 0; i < GROUND_WAV_CACHE_CAP; ++i) {
+			if (hasContext && s_aGroundWavCache[i].buf != AL_NONE)
+				alDeleteBuffers(1, &s_aGroundWavCache[i].buf);
+			s_aGroundWavCache[i].buf = AL_NONE;
+			s_aGroundWavCache[i].path[0] = '\0';
+			s_aGroundWavCache[i].triedLoad = false;
+		}
+	} else {
+		// Clear only negative-cache entries so newly deployed WAVs are picked up after pause/reload.
+		for (int32 i = 0; i < GROUND_WAV_CACHE_CAP; ++i) {
+			if (s_aGroundWavCache[i].triedLoad && s_aGroundWavCache[i].buf == AL_NONE) {
+				s_aGroundWavCache[i].path[0] = '\0';
+				s_aGroundWavCache[i].triedLoad = false;
+			}
+		}
+	}
 }
 #endif
 
