@@ -131,10 +131,8 @@ IsPlayerFlyingVehicle(CVehicle* pVeh)
 		return true;
 	if (pVeh->pHandling && (pVeh->pHandling->Flags & (HANDLING_IS_HELI | HANDLING_IS_PLANE)))
 		return true;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	if (CVehicle::GetAircraftSpec(pVeh) != nil)
 		return true;
-#endif
 	return false;
 }
 

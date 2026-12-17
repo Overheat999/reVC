@@ -811,7 +811,6 @@ CBoat::ProcessControl(void)
 
 	if(VehicleConfig::IsWaterPlane(m_modelIndex) && CTimer::GetTimeStep() > 0.0f){
 		if(GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE){
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 			float throttle = CVehicle::GetAceCombatThrottle(this);
 			float airspeed = m_vecMoveSpeed.Magnitude();
 			bool bSkimmerEngineActive = (bEngineOn || throttle > 0.01f);
@@ -819,24 +818,16 @@ CBoat::ProcessControl(void)
 				? Clamp(0.14f + Max(throttle * 0.28f, airspeed * 0.24f), 0.14f, 0.45f)
 				: 0.0f;
 			m_fMovingSpeed += (targetPropSpeed - m_fMovingSpeed) * Min(1.0f, 0.06f * CTimer::GetTimeStep());
-#else
-			if(m_fMovingSpeed < 0.22f)
-				m_fMovingSpeed += 0.001f*CTimer::GetTimeStep();
-#endif
 			FlyingControl(FLIGHT_MODEL_SEAPLANE);
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 			const CAircraftSpec *pBoatSpec = CVehicle::GetAircraftSpec(this);
 			ProcessPlayerAircraftGun(pBoatSpec);
 			ProcessPlayerAircraftFlares(pBoatSpec);
-#endif
 #ifdef AERIAL_TARGETS_EXPANDED
 			if(GetStatus() == STATUS_PLAYER && !bIsInWater && !bBoatInWater && !onLand)
 				CPlane::TestFighterCollision(this);
 #endif
 		}else{
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 			ProcessPlayerAircraftGun(nil);
-#endif
 			if(m_fMovingSpeed > 0.0005f*CTimer::GetTimeStep())
 				m_fMovingSpeed -= 0.0005f*CTimer::GetTimeStep();
 			else
@@ -1063,14 +1054,7 @@ CBoat::PreRender(void)
 			if(bManagedAi){
 				pitchCtrl = -Clamp(GetForward().z * 0.6f, -0.45f, 0.45f) / DEGTORAD(22.0f);
 			}else if(GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE){
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 				CVehicle::GetAceControlDeflections(this, &rollCtrl, &pitchCtrl, &yawCtrl);
-#else
-				float pitchInput = -CPad::GetPad(0)->GetSteeringUpDown()/128.0f;
-				if(Abs(CPad::GetPad(0)->GetCarGunUpDown()) > 1.0f)
-					pitchInput = -CPad::GetPad(0)->GetCarGunUpDown()/128.0f;
-				pitchCtrl = -pitchInput;
-#endif
 			}
 			float rudderAngle = Clamp(yawCtrl, -1.0f, 1.0f) * DEGTORAD(24.0f);
 			float aileronAngle = Clamp(rollCtrl, -1.0f, 1.0f) * DEGTORAD(20.0f);

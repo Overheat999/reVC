@@ -518,7 +518,6 @@ public:
 };
 #endif
 
-#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 #define MAX_VULCAN_TRACERS 64
 
 struct CFighterVulcanTracer
@@ -575,9 +574,7 @@ public:
 	static void RestoreAfterReplay(void);
 #endif
 };
-#endif
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 class CWingtipVortices
 {
 public:
@@ -586,7 +583,6 @@ public:
 	static void Update(void);
 	static void Render(void);
 };
-#endif
 
 class CAirExplosions
 {

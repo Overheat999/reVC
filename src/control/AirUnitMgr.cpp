@@ -451,7 +451,6 @@ ConfigureDefaultSlots(CAirUnitSlot *aSlots)
 	aSlots[0].m_nWingIndex = 0;
 
 	// Slots 1..2: 6-Star dual F/A-18 interceptor pair (woken by UpdateWantedF18Director)
-#ifdef FIGHTER_PLANE
 	for(int32 s = 1; s <= 2; s++){
 		aSlots[s].m_bConfigured = true;
 		aSlots[s].m_profile.m_eRole = AIRUNIT_ROLE_WANTED_FIGHTER;
@@ -468,7 +467,6 @@ ConfigureDefaultSlots(CAirUnitSlot *aSlots)
 		SetProfileHudTag(aSlots[s].m_profile, "F18");
 		aSlots[s].m_nWingIndex = s - 1;
 	}
-#endif
 
 	// Slots 3..5: Optional ambient corridor patrols on R1/R7/R9 (dormant unless SetRouteTrafficEnabled(true))
 	struct CAmbientCorridorPreset {
@@ -1192,13 +1190,9 @@ UpdateWantedF18Director(CAirUnitSlot *aSlots, uint32 nowMs, float dtSec)
 
 	bool bValidPlayerAlive = (pPlayer && pPlayer->GetPedState() != PED_DEAD && pPlayer->GetPedState() != PED_ARRESTED);
 	bool bInFixedWing = bValidPlayerAlive && pPlayerVeh && CVehicle::IsFixedWingAircraft(pPlayerVeh);
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	bool bHasAceSpec = (pPlayerVeh && CVehicle::GetAircraftSpec(pPlayerVeh) != nil);
 	bool bAirborneNow = bInFixedWing &&
 		(bHasAceSpec ? CVehicle::IsAirborneAceCombatVehicle(pPlayerVeh) : (pPlayerVeh->GetPosition().z > 24.0f));
-#else
-	bool bAirborneNow = bInFixedWing && (pPlayerVeh->GetPosition().z > 24.0f);
-#endif
 
 	if(!s_bWantedDogfightEnabled || wantedLv < 6 || !bValidPlayerAlive){
 		if(s_bScrambleEngaged)
@@ -1545,11 +1539,9 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 			up = CrossProduct(right, fwd);
 			up.Normalise();
 		}
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		else{
 			CVehicle::SetAceCombatThrottle(pAuto, bIsFighterJet ? 0.92f : 0.85f);
 		}
-#endif
 		pVeh = pAuto;
 	}else{
 		return false;
@@ -2631,11 +2623,9 @@ ProcessManagedRouteAutomobileFlight(CAutomobile *pAuto, CAirUnitSlot &slot)
 		pAuto->m_aWheelRotation[1] = CGeneral::LimitRadianAngle(pAuto->m_aWheelRotation[1] + 0.55f * CTimer::GetTimeStep());
 		pAuto->m_aWheelRotation[3] = CGeneral::LimitRadianAngle(pAuto->m_aWheelRotation[3] + 0.75f * CTimer::GetTimeStep());
 	}
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	else{
 		CVehicle::SetAceCombatThrottle(pAuto, 0.85f);
 	}
-#endif
 	return true;
 }
 
@@ -3051,9 +3041,7 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 	pJet->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 	pJet->bEngineOn = true;
 	pJet->bIsInSafePosition = true;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	CVehicle::SetAceCombatThrottle(pJet, aiThrottle);
-#endif
 
 	pJet->bHasContacted = false;
 	pJet->bWasPostponed = false;
@@ -3077,11 +3065,7 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 
 	// Radar lock + IR/Radar missile launch (enemy cannon disabled on all difficulties)
 #if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	bool bPlayerAirborneOrFast = (pPlayerVeh && (CVehicle::IsAirborneAceCombatVehicle(pPlayerVeh) || playerSpeedMps > 18.0f));
-#else
-	bool bPlayerAirborneOrFast = (pPlayerVeh && (pPlayerVeh->GetPosition().z > 24.0f || playerSpeedMps > 18.0f));
-#endif
 	bool bInLockWindow = !bCrippled && bPlayerFixedWing && bPlayerAirborneOrFast && pSlot->m_eTactic == AI_TAC_ATTACK &&
 		distToPlayer >= cfg.fireMinDist && distToPlayer <= cfg.fireMaxDist;
 	if(bInLockWindow){
@@ -3099,7 +3083,6 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 			if(pSlot->m_fLockOnPlayerSec >= cfg.lockTimeSec && bUnitReady && bPairStaggerReady){
 				CMatrix mslMat = pJet->GetMatrix();
 				RpAtomic *pMslAtom = nil;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 				const CAircraftSpec *pF18Spec = CVehicle::GetAircraftSpec(pJet);
 				int32 pylonSide = ((int32)(nowMs / 1000) + pSlot->m_nWingIndex) & 1;
 				if(pF18Spec){
@@ -3112,7 +3095,6 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 					else
 						mslMat.GetPosition() = pJet->GetMatrix() * pF18Spec->aPylonOffsets[pylonSide];
 				}
-#endif
 				mslMat.GetPosition() += newFwd * 1.6f;
 				float fwdUnits = DotProduct(pJet->m_vecMoveSpeed, newFwd);
 				CFighterMissiles::Spawn(pMslAtom, mslMat, newFwd, fwdUnits, pJet, pSlot->m_pPilot,

@@ -263,10 +263,8 @@ IsFixedWingFlightHudVehicle(CVehicle *vehicle)
 {
 	if(!vehicle || vehicle->GetModelIndex() == MI_RCBARON)
 		return false;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	if(CVehicle::GetAircraftSpec(vehicle))
 		return true;
-#endif
 	return vehicle->IsRealPlane();
 }
 
@@ -274,9 +272,7 @@ bool
 IsTpsAirVehicle(CVehicle *vehicle)
 {
 	return IsFixedWingFlightHudVehicle(vehicle) || vehicle->IsHeli() || vehicle->IsPlane() || vehicle->IsRealHeli()
-#ifdef COMBAT_HELI_OVERHAUL
 		|| CVehicle::GetHeliSpec(vehicle)
-#endif
 #ifdef AIR_UNIT_MANAGER
 		|| CAirUnitMgr::IsManagedVehicle(vehicle)
 #endif
@@ -463,9 +459,7 @@ CanReportTpsVehicleDamage(CVehicle *vehicle)
 		|| (vehicle->IsPlane() && model != MI_CHOPPER);
 	// Legacy CHeli traffic/mission actors have an implicit crew, not vehicle seat peds.
 	const bool seatBasedHeli = !vehicle->IsHeli() && (vehicle->IsRealHeli()
-#ifdef COMBAT_HELI_OVERHAUL
 		|| CVehicle::GetHeliSpec(vehicle)
-#endif
 	);
 	if(IsTpsVehicleGunSource() || (!fixedWing && !seatBasedHeli) || vehicle->pDriver)
 		return true;

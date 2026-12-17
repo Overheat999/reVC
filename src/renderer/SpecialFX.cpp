@@ -40,19 +40,15 @@
 #include "WaterLevel.h"
 #include "Automobile.h"
 #include "Replay.h"
-#if defined(FIGHTER_MISSILES) || defined(ACE_COMBAT_MISSILE_FCS) || defined(ACE_COMBAT_FLIGHT_MODEL)
 #include "Pools.h"
 #include "CutsceneMgr.h"
-#endif
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
 #ifdef USS_NIMITZ_CARRIER
 #include "NimitzMgr.h"
 #endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 #include "VehicleWeaponMgr.h"
-#endif
 #ifdef JET_ENGINE_SFX
 #include "sampman.h"
 #endif
@@ -121,9 +117,7 @@ CSpecialFX::Init(void)
 	CShinyTexts::Init();
 	CMoneyMessages::Init();
 	C3dMarkers::Init();
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	CVehicle::ResetAceCombatState();
-#endif
 #ifdef JET_EXHAUST_FX
 	CJetExhausts::Init();
 #endif
@@ -132,12 +126,8 @@ CSpecialFX::Init(void)
 	CFighterFlares::Init();
 	CFighterRWR::Init();
 #endif
-#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 	CFighterVulcanTracers::Init();
-#endif
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	CWingtipVortices::Init();
-#endif
 	CAirExplosions::Init();
 #ifdef EXTENDED_RENDER_DISTANCE
 	CDistantCars::Init();
@@ -209,12 +199,8 @@ CSpecialFX::Update(void)
 		CFighterFlares::Update();
 		CFighterRWR::Update();
 #endif
-#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 		CFighterVulcanTracers::Update();
-#endif
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		CWingtipVortices::Update();
-#endif
 		CAirExplosions::Update();
 	}
 }
@@ -228,15 +214,9 @@ CSpecialFX::Shutdown(void)
 	CFighterFlares::Shutdown();
 	CFighterRWR::Reset();
 #endif
-#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 	CFighterVulcanTracers::Shutdown();
-#endif
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	CWingtipVortices::Shutdown();
-#endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 	CVehicleWeaponMgr::Shutdown();
-#endif
 	CAirExplosions::Shutdown();
 #ifdef EXTENDED_RENDER_DISTANCE
 	CDistantCars::Shutdown();
@@ -265,20 +245,14 @@ CSpecialFX::Render(void)
 		CFighterMissiles::Render();
 		CFighterFlares::Render();
 #endif
-#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 		CFighterVulcanTracers::Render();
-#endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 		CVehicleWeaponMgr::Render();
-#endif
 	}
 #ifdef JET_EXHAUST_FX
 	CJetExhausts::Render();
 #endif
 	if (!CReplay::IsPlayingBack()) {
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		CWingtipVortices::Render();
-#endif
 		CAirExplosions::Render();
 	}
 	POP_RENDERGROUP();
@@ -1850,7 +1824,7 @@ CJetExhausts::Render(void)
 }
 #endif
 
-#if (defined(FIGHTER_MISSILES) || defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)) && defined(GTA_REPLAY)
+#ifdef GTA_REPLAY
 static int32
 GetSafeReplayVehRef(CVehicle *pVeh)
 {
@@ -2112,11 +2086,9 @@ static uint32
 GetAircraftReloadMs(CVehicle *pVeh)
 {
 	uint32 reloadMs = 4000;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	const CAircraftSpec *spec = pVeh ? CVehicle::GetAircraftSpec(pVeh) : nil;
 	if(spec && spec->nMissileReloadMs > 0)
 		reloadMs = spec->nMissileReloadMs;
-#endif
 	return reloadMs;
 }
 
@@ -2337,21 +2309,17 @@ CFighterMissiles::IsValidAirTarget(CVehicle *pTarget, bool bAllowPlayer)
 static bool
 IsFighterFcsCapable(CVehicle *pFighter)
 {
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	const CAircraftSpec *spec = pFighter ? CVehicle::GetAircraftSpec(pFighter) : nil;
 	if(spec)
 		return spec->bHasMissiles;
-#endif
 	return CVehicle::IsJetAircraft(pFighter);
 }
 
 static float GetFcsDetectRange(CVehicle *fighter)
 {
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	const CAircraftSpec *spec = CVehicle::GetAircraftSpec(fighter);
 	if(spec && spec->fDetectRange > 10.0f)
 		return spec->fDetectRange;
-#endif
 	return 2500.0f;
 }
 
@@ -2359,16 +2327,10 @@ static void
 GetFighterFcsEnvelope(CVehicle *pFighter, float &outDetectRange, float &outLockMaxRange, float &outLockConeDeg, float &outHoldConeDeg)
 {
 	outDetectRange = GetFcsDetectRange(pFighter);
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	const CAircraftSpec *spec = pFighter ? CVehicle::GetAircraftSpec(pFighter) : nil;
 	outLockMaxRange = (spec && spec->fLockRange > 10.0f)   ? spec->fLockRange   : 1650.0f;
 	outLockConeDeg  = (spec && spec->fLockConeDeg > 1.0f)  ? spec->fLockConeDeg : 19.0f;
 	outHoldConeDeg  = Max(outLockConeDeg + 8.0f, ACE_FCS_HOLD_CONE_DEG);
-#else
-	outLockMaxRange = 1650.0f;
-	outLockConeDeg  = 19.0f;
-	outHoldConeDeg  = ACE_FCS_HOLD_CONE_DEG;
-#endif
 }
 
 static void
@@ -2422,11 +2384,7 @@ static bool IsWithinFcsDetection(float distanceSquared, float detectRange)
 
 static bool IsFcsAirborne(const CVehicle *fighter)
 {
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	return CVehicle::IsAirborneAceCombatVehicle(fighter);
-#else
-	return fighter != nil;
-#endif
 }
 
 static bool CanSelectFcsContact(bool hostile, bool vigilanteActive)
@@ -3046,7 +3004,6 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 	m.m_fSeekerFovDeg = 52.0f;
 	m.m_fMaxTurnRateDegS = 58.0f;
 #endif
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	const CAircraftSpec *spec = CVehicle::GetAircraftSpec(pOwnerVeh);
 	if(spec){
 		if(spec->fMissileSpeed > 0.5f)
@@ -3060,7 +3017,6 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 			m.m_fMaxTurnRateDegS = spec->fMissileMaxTurnRate;
 #endif
 	}
-#endif
 	if(overrideMissileSpeed > 0.5f)
 		m.m_fTargetSpeed = overrideMissileSpeed;
 	if(overrideAccel > 0.001f)
@@ -4269,14 +4225,9 @@ CFighterRWR::NotifyEnemyRadarLock(CVehicle *pAttacker, float lockProgress01)
 	CVehicle *pPlayerVeh = FindPlayerVehicle();
 	if (!pPlayerVeh || !pAttacker || !IsVehiclePointerValid(pAttacker))
 		return;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	const CAircraftSpec *pSpec = CVehicle::GetAircraftSpec(pPlayerVeh);
 	if (!pSpec || !pSpec->bHasRwr)
 		return;
-#else
-	if (!pPlayerVeh->IsJetAircraft())
-		return;
-#endif
 	uint32 curFrame = CTimer::GetFrameCounter();
 	CVector plyPos = pPlayerVeh->GetPosition();
 	float newDistSq = (pAttacker->GetPosition() - plyPos).MagnitudeSqr();
@@ -4297,12 +4248,8 @@ CFighterRWR::Update(void)
 	CVehicle *pPlayerVeh = FindPlayerVehicle();
 	bool bRwrEnabled = false;
 	if (pPlayerVeh && IsVehiclePointerValid(pPlayerVeh)) {
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		const CAircraftSpec *pSpec = CVehicle::GetAircraftSpec(pPlayerVeh);
 		bRwrEnabled = (pSpec && pSpec->bHasRwr && CVehicle::IsFixedWingAircraft(pPlayerVeh));
-#else
-		bRwrEnabled = pPlayerVeh->IsJetAircraft();
-#endif
 	}
 
 	if (!bRwrEnabled) {
@@ -4383,11 +4330,9 @@ CFighterRWR::GetHudThreat(CVehicle *pPlayerVeh, CVector *pOutThreatPos,
 {
 	if (!pPlayerVeh || pPlayerVeh != FindPlayerVehicle() || s_rwrState.m_eLevel == FIGHTER_RWR_NONE)
 		return FIGHTER_RWR_NONE;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	const CAircraftSpec *pSpec = CVehicle::GetAircraftSpec(pPlayerVeh);
 	if (!pSpec || !pSpec->bHasRwr)
 		return FIGHTER_RWR_NONE;
-#endif
 	if (pOutThreatPos)     *pOutThreatPos     = s_rwrState.m_vecThreatPos;
 	if (pOutDist)          *pOutDist          = s_rwrState.m_fDist;
 	if (pOutUrgency01)     *pOutUrgency01     = s_rwrState.m_fUrgency01;
@@ -4402,12 +4347,8 @@ CFighterRWR::ConsumeAudioTriggers(int32 *pOutLevel, float *pOutUrgency01,
 	CVehicle *pPlayerVeh = FindPlayerVehicle();
 	bool bRwrEnabled = false;
 	if (pPlayerVeh && IsVehiclePointerValid(pPlayerVeh)) {
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		const CAircraftSpec *pSpec = CVehicle::GetAircraftSpec(pPlayerVeh);
 		bRwrEnabled = (pSpec && pSpec->bHasRwr && CVehicle::IsFixedWingAircraft(pPlayerVeh));
-#else
-		bRwrEnabled = pPlayerVeh->IsJetAircraft();
-#endif
 	}
 	if (!bRwrEnabled) {
 		if (pOutLevel)        *pOutLevel = 0;
@@ -4427,7 +4368,6 @@ CFighterRWR::ConsumeAudioTriggers(int32 *pOutLevel, float *pOutUrgency01,
 }
 #endif
 
-#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 CFighterVulcanTracer CFighterVulcanTracers::aTracers[MAX_VULCAN_TRACERS];
 CFighterGunState     CFighterVulcanTracers::aGunStates[MAX_FIGHTER_GUN_SLOTS];
 
@@ -4916,9 +4856,7 @@ CFighterVulcanTracers::Render(void)
 	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, prevZTest);
 	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, prevZWrite);
 }
-#endif
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 enum {
 	VORTEX_RIBBON_PTS = 28,
 	VORTEX_LIFE_MS    = 680
@@ -5336,7 +5274,6 @@ CWingtipVortices::Render(void)
 	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, prevZTest);
 	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, prevZWrite);
 }
-#endif // ACE_COMBAT_FLIGHT_MODEL
 
 // =============================================================================
 // CAirExplosions - Long-Range Two-Pass Aerial Detonation & Wreckage Choreography

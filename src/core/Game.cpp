@@ -21,9 +21,7 @@
 #ifdef USS_NIMITZ_CARRIER
 #include "NimitzMgr.h"
 #endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 #include "VehicleWeaponMgr.h"
-#endif
 #if defined(AIR_VIGILANTE_MISSION) || defined(FORK_VERSIONED_SAVES)
 #include "AirVigilanteMgr.h"
 #endif
@@ -591,9 +589,7 @@ bool CGame::Initialise(const char* datFile)
 #ifdef USS_NIMITZ_CARRIER
 	CNimitzMgr::Init();
 #endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 	CVehicleWeaponMgr::Init();
-#endif
 	CCredits::Init();
 	CRecordDataForChase::Init();
 	CReplay::Init();
@@ -646,15 +642,9 @@ bool CGame::ShutDown(void)
 #ifdef USS_NIMITZ_CARRIER
 	CNimitzMgr::Shutdown();
 #endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 	CVehicleWeaponMgr::Shutdown();
-#endif
 	CHeli::ShutdownGunship();
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	CVehicle::ResetAceCombatState();
-#elif defined(COMBAT_HELI_OVERHAUL)
-	CVehicle::ResetCombatHeliState();
-#endif
 	CPlane::Shutdown();
 	CTrain::Shutdown();
 	CScriptPaths::Shutdown();
@@ -803,9 +793,7 @@ void CGame::ReInitGameObjectVariables(void)
 #ifdef USS_NIMITZ_CARRIER
 		CNimitzMgr::Init();
 #endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 		CVehicleWeaponMgr::Init();
-#endif
 #ifdef AIRPORT_SAFEHOUSE
 		CPickups::EnsureAirportSafehouse();
 #endif
@@ -842,15 +830,9 @@ void CGame::ShutDownForRestart(void)
 #ifdef USS_NIMITZ_CARRIER
 	CNimitzMgr::Shutdown();
 #endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 	CVehicleWeaponMgr::Shutdown();
-#endif
 	CHeli::ShutdownGunship();
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	CVehicle::ResetAceCombatState();
-#elif defined(COMBAT_HELI_OVERHAUL)
-	CVehicle::ResetCombatHeliState();
-#endif
 	CWorld::ClearForRestart();
 	CGameLogic::ClearShortCut();
 	CTimer::Shutdown();
@@ -915,9 +897,7 @@ void CGame::InitialiseWhenRestarting(void)
 #ifdef USS_NIMITZ_CARRIER
 			CNimitzMgr::Init();
 #endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 			CVehicleWeaponMgr::Init();
-#endif
 #ifdef AIRPORT_SAFEHOUSE
 			CPickups::EnsureAirportSafehouse();
 #endif
@@ -1010,9 +990,7 @@ void CGame::Process(void)
 #ifdef USS_NIMITZ_CARRIER
 		CNimitzMgr::Update();
 #endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 		CVehicleWeaponMgr::Update();
-#endif
 #ifdef AIR_VIGILANTE_MISSION
 		CAirVigilanteMgr::Update();
 #endif
@@ -1076,9 +1054,7 @@ void CGame::Process(void)
 		CTimeCycle::Update();
 		if (CReplay::ShouldStandardCameraBeProcessed())
 			TheCamera.Process();
-#ifdef VEHICLE_WEAPON_OVERHAUL
 		CVehicleWeaponMgr::SubmitLights();
-#endif
 		CCullZones::Update();
 		if (!CReplay::IsPlayingBack())
 			CGameLogic::Update();

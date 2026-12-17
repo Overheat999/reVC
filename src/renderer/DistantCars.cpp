@@ -396,9 +396,7 @@ CDistantCars::Render(void)
 	CVehicle *pPlayVeh = FindPlayerVehicle();
 	if(pPlayVeh && camPos.z > 145.0f &&
 	   (pPlayVeh->IsHeli() || pPlayVeh->IsPlane() ||
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	    CVehicle::GetAircraftSpec(pPlayVeh) != nil ||
-#endif
 	    (pPlayVeh->pHandling && (pPlayVeh->pHandling->Flags & (HANDLING_IS_HELI | HANDLING_IS_PLANE))))){
 		// Real traffic cuts out above z = 200 m while vehMult pushes fadeInStart to 325 m;
 		// blend fadeInStart down to 145 m as altitude rises past 145-210 m so streets below stay populated.

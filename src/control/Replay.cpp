@@ -7,9 +7,7 @@
 #ifdef USS_NIMITZ_CARRIER
 #include "NimitzMgr.h"
 #endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 #include "VehicleWeaponMgr.h"
-#endif
 #ifdef AIR_VIGILANTE_MISSION
 #include "AirVigilanteMgr.h"
 #endif
@@ -1389,19 +1387,15 @@ void CReplay::StoreStuffInMem(void)
 		if (ped->m_attractor)
 			GetPedAttractorManager()->DeRegisterPed(ped, ped->m_attractor);
 	}
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	// Clear transient targets before copying either entity reference heads or the reference pool.
 	CVehicle::SaveAceRuntimeForReplay();
-#endif
 #ifdef AIR_UNIT_MANAGER
 	CAirUnitMgr::SaveForReplay();
 #endif
 #ifdef USS_NIMITZ_CARRIER
 	CNimitzMgr::SaveForReplay();
 #endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 	CVehicleWeaponMgr::SaveForReplay();
-#endif
 #ifdef TACTICAL_NPC_COMBAT
 	CNpcCombatAI::SaveForReplay();
 #endif
@@ -1481,9 +1475,7 @@ void CReplay::StoreStuffInMem(void)
 	CFighterMissiles::SaveForReplay();
 	CFighterFlares::SaveForReplay();
 #endif
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	CFighterVulcanTracers::SaveForReplay();
-#endif
 }
 
 void CReplay::RestoreStuffFromMem(void)
@@ -1711,9 +1703,7 @@ void CReplay::RestoreStuffFromMem(void)
 #ifdef USS_NIMITZ_CARRIER
 	CNimitzMgr::RestoreAfterReplay();
 #endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 	CVehicleWeaponMgr::RestoreAfterReplay();
-#endif
 #ifdef AIR_VIGILANTE_MISSION
 	CAirVigilanteMgr::RestoreAfterReplay();
 #endif
@@ -1721,10 +1711,8 @@ void CReplay::RestoreStuffFromMem(void)
 	CFighterMissiles::RestoreAfterReplay();
 	CFighterFlares::RestoreAfterReplay();
 #endif
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	CFighterVulcanTracers::RestoreAfterReplay();
 	CVehicle::RestoreAceRuntimeAfterReplay();
-#endif
 	CExplosion::ClearAllExplosions();
 	DMAudio.ChangeMusicMode(MUSICMODE_FRONTEND);
 	DMAudio.SetRadioInCar(OldRadioStation);

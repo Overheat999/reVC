@@ -260,7 +260,7 @@ public:
 	static void Draw3dMarkers();
 	static void DrawBlips();
 	static void DrawMap();
-#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
 	static bool IsAceAirRadarActive();
 	static void DrawAceAirRadarScope();
 	static void DrawAceAirRadarContacts();

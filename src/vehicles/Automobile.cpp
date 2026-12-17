@@ -60,9 +60,7 @@
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 #include "VehicleWeaponMgr.h"
-#endif
 #include "Heli.h"
 
 bool bAllCarCheat;
@@ -714,9 +712,7 @@ CAutomobile::ProcessControl(void)
 
 	VehicleDamage(0.0f, 0);
 
-#ifdef VEHICLE_WEAPON_OVERHAUL
 	const bool handledVehicleWeapon = CVehicleWeaponMgr::ProcessVehicleControl(this);
-#endif
 
 	// special control
 	switch(GetModelIndex()){
@@ -724,12 +720,8 @@ CAutomobile::ProcessControl(void)
 		FireTruckControl();
 		break;
 	case MI_RHINO:
-#ifdef VEHICLE_WEAPON_OVERHAUL
 		if(!handledVehicleWeapon)
 			TankControl();
-#else
-		TankControl();
-#endif
 		break;
 	case MI_VOODOO:
 		HydraulicControl();
@@ -946,7 +938,6 @@ CAutomobile::ProcessControl(void)
 				ApplySpringDampening(pHandling->fSuspensionDampingLevel,
 					springDirections[i], contactPoints[i], contactSpeeds[i]);
 
-#if defined(FIGHTER_PLANE) && defined(ACE_COMBAT_FLIGHT_MODEL)
 		// Narrow-track business jet ground roll stabilizer: VC derives one scalar TurnMass from
 		// fuselage length, leaving Shamal's narrow +/-1.11m main gear underdamped in roll.
 		if(GetModelIndex() == MI_SHAMAL &&
@@ -968,7 +959,6 @@ CAutomobile::ProcessControl(void)
 				m_vecTurnSpeed = dampedTurn;
 			}
 		}
-#endif
 
 		// Get speed at contact points again
 		for(i = 0; i < 4; i++){
@@ -987,7 +977,6 @@ CAutomobile::ProcessControl(void)
 		float acceleration = pHandling->Transmission.CalculateDriveAcceleration(m_fGasPedal, m_nCurrentGear, m_fChangeGearTime, fwdSpeed, gripCheat);
 		acceleration /= m_fForceMultiplier;
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		const CAircraftSpec *pAceSpec = CVehicle::GetAircraftSpec(this);
 		if(IsRealHeli() || (IsRealPlane() && !pAceSpec))
 			acceleration = 0.0f;
@@ -1005,22 +994,6 @@ CAutomobile::ProcessControl(void)
 			else
 				acceleration = 0.0f;
 		}
-#else
-		if(IsRealHeli() || (IsRealPlane() && !IsJetAircraft()))
-			acceleration = 0.0f;
-		else if(IsJetAircraft()){
-			float signedFwdSpeed = DotProduct(m_vecMoveSpeed, GetForward());
-			if(m_fGasPedal < 0.0f){
-				if(signedFwdSpeed > -0.068f)
-					acceleration *= 0.35f;
-				else
-					acceleration = 0.0f;
-			}else if(fwdSpeed < 0.14f)
-				acceleration *= 0.20f * (1.0f - Max(0.0f, fwdSpeed) / 0.14f);
-			else
-				acceleration = 0.0f;
-		}
-#endif
 
 		if(bAudioChangingGear && m_fGasPedal > 0.4f && m_fBrakePedal < 0.1f && fwdSpeed > 0.15f &&
 		   this == FindPlayerVehicle() && TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_1STPERSON){
@@ -1240,12 +1213,8 @@ CAutomobile::ProcessControl(void)
 
 			float rearBrake = brake;
 			float rearTraction = traction;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 			const CAircraftSpec *pRearAceSpec = CVehicle::GetAircraftSpec(this);
 			if(bIsHandbrakeOn && !(pRearAceSpec && pRearAceSpec->bDisableHandbrake)){
-#else
-			if(bIsHandbrakeOn && !IsJetAircraft()){
-#endif
 #ifdef FIX_BUGS
 				// Not sure if this is needed, but brake usually has timestep as a factor
 				rearBrake = 20000.0f * CTimer::GetTimeStepFix();
@@ -1577,7 +1546,6 @@ CAutomobile::ProcessControl(void)
 		// Flying
 
 		bool playRotorSound = false;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		const CAircraftSpec *pFlySpec = CVehicle::GetAircraftSpec(this);
 		bool isAcePlane = (((IsRealPlane() || pFlySpec != nil) && GetModelIndex() != MI_RCBARON) || (bAllDodosCheat && !IsRealHeli()));
 		if(isAcePlane && (GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE) && CTimer::GetTimeStep() > 0.0f){
@@ -1681,148 +1649,125 @@ CAutomobile::ProcessControl(void)
 			ProcessPlayerAircraftRockets(pFlySpec);
 			ProcessPlayerAircraftFlares(pFlySpec);
 		}else{
-#endif
-		bool isPlane = GetModelIndex() == MI_DODO || bAllDodosCheat;
+			bool isPlane = GetModelIndex() == MI_DODO || bAllDodosCheat;
 #ifdef FIX_BUGS
-		isPlane = isPlane && !IsRealHeli();
+			isPlane = isPlane && !IsRealHeli();
 #endif
-#ifndef ACE_COMBAT_FLIGHT_MODEL
-		bool isFighterAir = false;
-		if (IsJetAircraft() && (GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE || GetStatus() == STATUS_PHYSICS)) {
-			float fwdSpeed = DotProduct(m_vecMoveSpeed, GetForward());
-			bool pressTakeoff = (CPad::GetPad(0)->GetCarGunUpDown() < -1.0f);
-			if (m_nWheelsOnGround == 0 && fwdSpeed > 0.15f) {
-				isFighterAir = true;
-			} else if (m_nWheelsOnGround > 0 && fwdSpeed >= 0.35f && pressTakeoff) {
-				m_vecMoveSpeed.z = Max(m_vecMoveSpeed.z, 0.25f);
-				isFighterAir = true;
-			}
-		}
+			if(GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE && GetStatus() != STATUS_PHYSICS){
+				if(IsRealHeli()){
+					CFighterVulcanTracers::SetFiringActive(this, false);
+					bEngineOn = false;
+					m_aWheelSpeed[1] = Max(m_aWheelSpeed[1]-0.0005f, 0.0f);
+					if(GetModelIndex() != MI_RCRAIDER && GetModelIndex() != MI_RCGOBLIN)
+						if(m_aWheelSpeed[1] < 0.154f && m_aWheelSpeed[1] > 0.0044f)
+							playRotorSound = true;
+				}
+			}else if(isPlane && m_vecMoveSpeed.Magnitude() > 0.0f && CTimer::GetTimeStep() > 0.0f){
+				if(GetModelIndex() == MI_DODO)
+					FlyingControl(FLIGHT_MODEL_DODO);
+				else
+					FlyingControl(FLIGHT_MODEL_PLANE);
+			}else if(GetModelIndex() == MI_RCBARON){
+				FlyingControl(FLIGHT_MODEL_RCPLANE);
+			}else if(IsRealHeli() || bAllCarCheat){
+#ifdef RESTORE_ALLCARSHELI_CHEAT
+				if (bAllCarCheat)
+					FlyingControl(FLIGHT_MODEL_HELI);
+				else
+#endif
+				{
+					// Speed up rotor
+					if (m_aWheelSpeed[1] < 0.22f && !bIsInWater) {
+						if (GetModelIndex() == MI_RCRAIDER || GetModelIndex() == MI_RCGOBLIN)
+							m_aWheelSpeed[1] += 0.003f;
+						else
+							m_aWheelSpeed[1] += 0.001f;
+					}
+
+					// Fly
+					if (m_aWheelSpeed[1] > 0.15f) {
+						if (GetModelIndex() == MI_RCRAIDER || GetModelIndex() == MI_RCGOBLIN)
+							FlyingControl(FLIGHT_MODEL_RCHELI);
+						else if (m_nWheelsOnGround < 4 && !(GetModelIndex() == MI_SEASPAR && bTouchingWater) ||
+							CPad::GetPad(0)->GetAccelerate() != 0 ||
+#ifndef FREE_CAM
+							CPad::GetPad(0)->GetCarGunUpDown() > 1.0f ||
 #else
-		bool isFighterAir = false;
+							((!CCamera::bFreeCam || (CCamera::bFreeCam && !CPad::IsAffectedByController)) && CPad::GetPad(0)->GetCarGunUpDown() > 1.0f) ||
 #endif
-		if(GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE && GetStatus() != STATUS_PHYSICS){
-			if(IsRealHeli()){
-#ifdef COMBAT_HELI_OVERHAUL
-				CFighterVulcanTracers::SetFiringActive(this, false);
-#endif
-				bEngineOn = false;
-				m_aWheelSpeed[1] = Max(m_aWheelSpeed[1]-0.0005f, 0.0f);
+							Abs(m_vecMoveSpeed.x) > 0.02f ||
+							Abs(m_vecMoveSpeed.y) > 0.02f ||
+							Abs(m_vecMoveSpeed.z) > 0.02f)
+							FlyingControl(FLIGHT_MODEL_HELI);
+					}
+				}
+
+				// Blade collision
+				if(m_aWheelSpeed[1] > 0.015f && m_aCarNodes[CAR_BONNET]){
+					CMatrix mat;
+					mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_BONNET]));
+					if(GetModelIndex() == MI_RCRAIDER || GetModelIndex() == MI_RCGOBLIN)
+						DoBladeCollision(mat.GetPosition(), GetMatrix(), ROTOR_TOP, 0.72f, 0.25f);
+					else if(GetModelIndex() == MI_SPARROW || GetModelIndex() == MI_SEASPAR)
+						DoBladeCollision(mat.GetPosition(), GetMatrix(), ROTOR_TOP, 5.15f, 0.8f);
+					else if(GetModelIndex() == MI_HUNTER)
+						DoBladeCollision(mat.GetPosition(), GetMatrix(), ROTOR_TOP, 6.15f, 0.5f);
+					else
+						DoBladeCollision(mat.GetPosition(), GetMatrix(), ROTOR_TOP, 6.15f, 1.0f);
+				}
+
+				// Heli weapons
+				const CHeliSpec *pHeliWpnSpec = (GetStatus() == STATUS_PLAYER || CFighterVulcanTracers::IsFiringActive(this))
+					? CVehicle::GetHeliSpec(this) : nil;
+				if(pHeliWpnSpec){
+					if(!pHeliWpnSpec->bIsRcHeli && (pHeliWpnSpec->bHasGun || pHeliWpnSpec->bHasRockets))
+						ProcessCombatHeliWeapons(pHeliWpnSpec);
+				}else if(GetModelIndex() == MI_HUNTER && GetStatus() == STATUS_PLAYER){
+					// Hunter rockets
+					if(CPad::GetPad(0)->CarGunJustDown() && CTimer::GetTimeInMilliseconds() > m_nGunFiringTime+350){
+						CWeapon gun(WEAPONTYPE_ROCKETLAUNCHER, 100);
+						CVector source = vecHunterRocketPos;
+						source = GetMatrix()*source + Max(DotProduct(m_vecMoveSpeed, GetForward()), 0.0f)*GetForward()*CTimer::GetTimeStep();
+						gun.FireProjectile(this, &source, 0.0f);
+
+						source = vecHunterRocketPos;
+						source.x = -source.x;
+						source = GetMatrix()*source + Max(DotProduct(m_vecMoveSpeed, GetForward()), 0.0f)*GetForward()*CTimer::GetTimeStep();
+						gun.FireProjectile(this, &source, 0.0f);
+
+						CStats::RoundsFiredByPlayer++;
+						DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
+						m_nGunFiringTime = CTimer::GetTimeInMilliseconds();
+					// Hunter gun
+					}else if(CPad::GetPad(0)->GetHandBrake() && CTimer::GetTimeInMilliseconds() > m_nGunFiringTime+60){
+						CWeapon gun(WEAPONTYPE_HELICANNON, 5000);
+						CVector source = vecHunterGunPos;
+						source = GetMatrix()*source + m_vecMoveSpeed*CTimer::GetTimeStep();
+						gun.FireInstantHit(this, &source);
+						gun.AddGunshell(this, source, CVector2D(0.0f, 0.1f), 0.025f);
+						CStats::RoundsFiredByPlayer++;
+						DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
+						m_nGunFiringTime = CTimer::GetTimeInMilliseconds();
+					}
+				}else if(GetModelIndex() == MI_SEASPAR && GetStatus() == STATUS_PLAYER){
+					// Sea sparrow gun
+					if(CPad::GetPad(0)->GetHandBrake() && CTimer::GetTimeInMilliseconds() > m_nGunFiringTime+40){
+						CWeapon gun(WEAPONTYPE_M4, 5000);
+						CVector source = vecSeaSparrowGunPos;
+						source = GetMatrix()*source + m_vecMoveSpeed*CTimer::GetTimeStep();
+						gun.FireInstantHit(this, &source);
+						gun.AddGunshell(this, source, CVector2D(0.0f, 0.1f), 0.025f);
+						CStats::RoundsFiredByPlayer++;
+						DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
+						m_nGunFiringTime = CTimer::GetTimeInMilliseconds();
+					}
+				}
+
 				if(GetModelIndex() != MI_RCRAIDER && GetModelIndex() != MI_RCGOBLIN)
 					if(m_aWheelSpeed[1] < 0.154f && m_aWheelSpeed[1] > 0.0044f)
 						playRotorSound = true;
 			}
-		}else if((isPlane && m_vecMoveSpeed.Magnitude() > 0.0f && CTimer::GetTimeStep() > 0.0f) || isFighterAir){
-			if(GetModelIndex() == MI_DODO)
-				FlyingControl(FLIGHT_MODEL_DODO);
-			else
-				FlyingControl(FLIGHT_MODEL_PLANE);
-		}else if(GetModelIndex() == MI_RCBARON){
-			FlyingControl(FLIGHT_MODEL_RCPLANE);
-		}else if(IsRealHeli() || bAllCarCheat){
-#ifdef RESTORE_ALLCARSHELI_CHEAT
-			if (bAllCarCheat)
-				FlyingControl(FLIGHT_MODEL_HELI);
-			else
-#endif
-			{
-				// Speed up rotor
-				if (m_aWheelSpeed[1] < 0.22f && !bIsInWater) {
-					if (GetModelIndex() == MI_RCRAIDER || GetModelIndex() == MI_RCGOBLIN)
-						m_aWheelSpeed[1] += 0.003f;
-					else
-						m_aWheelSpeed[1] += 0.001f;
-				}
-
-				// Fly
-				if (m_aWheelSpeed[1] > 0.15f) {
-					if (GetModelIndex() == MI_RCRAIDER || GetModelIndex() == MI_RCGOBLIN)
-						FlyingControl(FLIGHT_MODEL_RCHELI);
-					else if (m_nWheelsOnGround < 4 && !(GetModelIndex() == MI_SEASPAR && bTouchingWater) ||
-						CPad::GetPad(0)->GetAccelerate() != 0 ||
-#ifndef FREE_CAM
-						CPad::GetPad(0)->GetCarGunUpDown() > 1.0f ||
-#else
-						((!CCamera::bFreeCam || (CCamera::bFreeCam && !CPad::IsAffectedByController)) && CPad::GetPad(0)->GetCarGunUpDown() > 1.0f) ||
-#endif
-						Abs(m_vecMoveSpeed.x) > 0.02f ||
-						Abs(m_vecMoveSpeed.y) > 0.02f ||
-						Abs(m_vecMoveSpeed.z) > 0.02f)
-						FlyingControl(FLIGHT_MODEL_HELI);
-				}
-			}
-
-			// Blade collision
-			if(m_aWheelSpeed[1] > 0.015f && m_aCarNodes[CAR_BONNET]){
-				CMatrix mat;
-				mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_BONNET]));
-				if(GetModelIndex() == MI_RCRAIDER || GetModelIndex() == MI_RCGOBLIN)
-					DoBladeCollision(mat.GetPosition(), GetMatrix(), ROTOR_TOP, 0.72f, 0.25f);
-				else if(GetModelIndex() == MI_SPARROW || GetModelIndex() == MI_SEASPAR)
-					DoBladeCollision(mat.GetPosition(), GetMatrix(), ROTOR_TOP, 5.15f, 0.8f);
-				else if(GetModelIndex() == MI_HUNTER)
-					DoBladeCollision(mat.GetPosition(), GetMatrix(), ROTOR_TOP, 6.15f, 0.5f);
-				else
-					DoBladeCollision(mat.GetPosition(), GetMatrix(), ROTOR_TOP, 6.15f, 1.0f);
-			}
-
-			// Heli weapons
-#ifdef COMBAT_HELI_OVERHAUL
-			const CHeliSpec *pHeliWpnSpec = (GetStatus() == STATUS_PLAYER || CFighterVulcanTracers::IsFiringActive(this))
-				? CVehicle::GetHeliSpec(this) : nil;
-			if(pHeliWpnSpec){
-				if(!pHeliWpnSpec->bIsRcHeli && (pHeliWpnSpec->bHasGun || pHeliWpnSpec->bHasRockets))
-					ProcessCombatHeliWeapons(pHeliWpnSpec);
-			}else
-#endif
-			if(GetModelIndex() == MI_HUNTER && GetStatus() == STATUS_PLAYER){
-				// Hunter rockets
-				if(CPad::GetPad(0)->CarGunJustDown() && CTimer::GetTimeInMilliseconds() > m_nGunFiringTime+350){
-					CWeapon gun(WEAPONTYPE_ROCKETLAUNCHER, 100);
-					CVector source = vecHunterRocketPos;
-					source = GetMatrix()*source + Max(DotProduct(m_vecMoveSpeed, GetForward()), 0.0f)*GetForward()*CTimer::GetTimeStep();
-					gun.FireProjectile(this, &source, 0.0f);
-
-					source = vecHunterRocketPos;
-					source.x = -source.x;
-					source = GetMatrix()*source + Max(DotProduct(m_vecMoveSpeed, GetForward()), 0.0f)*GetForward()*CTimer::GetTimeStep();
-					gun.FireProjectile(this, &source, 0.0f);
-
-					CStats::RoundsFiredByPlayer++;
-					DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
-					m_nGunFiringTime = CTimer::GetTimeInMilliseconds();
-				// Hunter gun
-				}else if(CPad::GetPad(0)->GetHandBrake() && CTimer::GetTimeInMilliseconds() > m_nGunFiringTime+60){
-					CWeapon gun(WEAPONTYPE_HELICANNON, 5000);
-					CVector source = vecHunterGunPos;
-					source = GetMatrix()*source + m_vecMoveSpeed*CTimer::GetTimeStep();
-					gun.FireInstantHit(this, &source);
-					gun.AddGunshell(this, source, CVector2D(0.0f, 0.1f), 0.025f);
-					CStats::RoundsFiredByPlayer++;
-					DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
-					m_nGunFiringTime = CTimer::GetTimeInMilliseconds();
-				}
-			}else if(GetModelIndex() == MI_SEASPAR && GetStatus() == STATUS_PLAYER){
-				// Sea sparrow gun
-				if(CPad::GetPad(0)->GetHandBrake() && CTimer::GetTimeInMilliseconds() > m_nGunFiringTime+40){
-					CWeapon gun(WEAPONTYPE_M4, 5000);
-					CVector source = vecSeaSparrowGunPos;
-					source = GetMatrix()*source + m_vecMoveSpeed*CTimer::GetTimeStep();
-					gun.FireInstantHit(this, &source);
-					gun.AddGunshell(this, source, CVector2D(0.0f, 0.1f), 0.025f);
-					CStats::RoundsFiredByPlayer++;
-					DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
-					m_nGunFiringTime = CTimer::GetTimeInMilliseconds();
-				}
-			}
-
-			if(GetModelIndex() != MI_RCRAIDER && GetModelIndex() != MI_RCGOBLIN)
-				if(m_aWheelSpeed[1] < 0.154f && m_aWheelSpeed[1] > 0.0044f)
-					playRotorSound = true;
 		}
-#ifdef ACE_COMBAT_FLIGHT_MODEL
-		}
-#endif
 
 		// Play rotor sound
 		if(playRotorSound && m_aCarNodes[CAR_BONNET]){
@@ -2074,9 +2019,7 @@ CAutomobile::PreRender(void)
 	int i, j, n;
 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex());
 
-#ifdef VEHICLE_WEAPON_OVERHAUL
 	if(!CVehicleWeaponMgr::PreRenderVehicleTurret(this))
-#endif
 	if(GetModelIndex() == MI_RHINO && m_aCarNodes[CAR_WINDSCREEN]){
 		// Rotate Rhino turret
 		CMatrix m;
@@ -2321,7 +2264,6 @@ CAutomobile::PreRender(void)
 	AddDamagedVehicleParticles();
 
 #ifdef JET_EXHAUST_FX
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	const CAircraftSpec *pExhaustSpec = CVehicle::GetAircraftSpec(this);
 	if(pExhaustSpec && pExhaustSpec->bHasJetExhaust && bEngineOn && GetStatus() != STATUS_WRECKED && !bIsDrowning){
 		float fThrottle = CVehicle::GetAceCombatThrottle(this);
@@ -2367,51 +2309,12 @@ CAutomobile::PreRender(void)
 			}
 		}
 	}
-#else
-	if(IsJetAircraft() && bEngineOn && GetStatus() != STATUS_WRECKED && !bIsDrowning){
-		float fThrottle = 0.45f;
-		if(fThrottle > 0.02f){
-			CVector localNozzle = mi->m_positions[CAR_POS_EXHAUST];
-			if(localNozzle == CVector(0.0f, 0.0f, 0.0f))
-				localNozzle = CVector(-0.02f, -10.55f, -0.44f);
-
-			const float abThresh = 0.65f;
-			float cruiseRatio = Clamp(fThrottle / abThresh, 0.0f, 1.0f);
-			float abRatio = Clamp((fThrottle - abThresh) / (1.0f - abThresh), 0.0f, 1.0f);
-			float flicker = 0.94f + 0.12f * ((CGeneral::GetRandomNumber() & 0xFF) / 255.0f);
-
-			CVector nozzleWorld = GetMatrix() * localNozzle;
-			CJetExhausts::Register(nozzleWorld, GetRight(), GetForward(), GetUp(),
-				0.38f, fThrottle, (uint32)(uintptr)this, 0.95f, 5.40f, abThresh);
-
-			uint8 corR = 255;
-			uint8 corG = (uint8)(135.0f * cruiseRatio + 65.0f * abRatio);
-			uint8 corB = (uint8)(45.0f * cruiseRatio + 70.0f * abRatio);
-			float corSize = (0.50f + 0.35f * cruiseRatio + 1.35f * abRatio) * flicker;
-			float corDist = 300.0f + 650.0f * abRatio;
-			CCoronas::RegisterCorona((uintptr)this + 60, corR, corG, corB, 255,
-				nozzleWorld, corSize, corDist,
-				CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
-				CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF,
-				CCoronas::STREAK_OFF, 0.0f);
-
-			if(GetStatus() == STATUS_PLAYER && (CTimer::GetFrameCounter() & 1) == 0 && CWeather::Rain == 0.0f){
-				CVector hazePos = nozzleWorld - GetForward() * (0.8f + 1.8f * abRatio);
-				CParticle::AddParticle(PARTICLE_HEATHAZE, hazePos, -GetForward() * (0.25f + 0.4f * abRatio));
-			}
-		}
-	}
-#endif
 #endif
 
 	// Exhaust smoke
 	if(bEngineOn && !(pHandling->Flags & HANDLING_NO_EXHAUST) && fwdSpeed < 130.0f
 #ifdef JET_EXHAUST_FX
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	   && !(pExhaustSpec ? pExhaustSpec->bHasJetExhaust : IsJetAircraft())
-#else
-	   && !IsJetAircraft()
-#endif
 #endif
 	){
 		CVector exhaustPos = mi->m_positions[CAR_POS_EXHAUST];
@@ -2965,7 +2868,6 @@ CAutomobile::PreRender(void)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_HELI);
 	else if (GetModelIndex() == MI_DODO)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_DODO);
-#ifdef FIGHTER_PLANE
 	else if (GetModelIndex() == MI_F18)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_F18);
 	else if (GetModelIndex() == MI_SHAMAL)
@@ -2980,7 +2882,6 @@ CAutomobile::PreRender(void)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_F5F);
 	else if (GetModelIndex() == MI_F15E)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_F15E);
-#endif
 	else if (IsJetAircraft())
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);
 	else if ( GetModelIndex() == MI_RCBARON)
@@ -3221,11 +3122,7 @@ CAutomobile::PreRender(void)
 		};
 		bool bEngineActive = bEngineOn && GetStatus() != STATUS_WRECKED;
 		float fwdSpeed = Max(0.0f, DotProduct(m_vecMoveSpeed, GetForward()));
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		float throttle = CVehicle::GetAceCombatThrottle(this);
-#else
-		float throttle = Max(0.0f, m_fGasPedal);
-#endif
 		bool bPropSpinning = bEngineActive || fwdSpeed > 0.05f;
 		bool bShowBlurProp = bEngineActive && (throttle > 0.28f || fwdSpeed > 0.18f || (m_nWheelsOnGround == 0 && !bIsInWater));
 		if(bPropSpinning){
@@ -3436,17 +3333,12 @@ CAutomobile::PreRender(void)
 	   m_aCarNodes[CAR_ELEVATOR_L] || m_aCarNodes[CAR_ELEVATOR_R] ||
 	   m_aCarNodes[CAR_RUDDER] || m_aCarNodes[CAR_RUDDER_L] || m_aCarNodes[CAR_RUDDER_R]){
 		float rollCtrl = 0.0f, pitchCtrl = 0.0f, yawCtrl = 0.0f;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		if(GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE){
 			CVehicle::GetAceControlDeflections(this, &rollCtrl, &pitchCtrl, &yawCtrl);
 		}else{
 			rollCtrl = Clamp(-m_fSteerAngle / DEGTORAD(20.0f), -1.0f, 1.0f);
 			yawCtrl = rollCtrl;
 		}
-#else
-		rollCtrl = Clamp(-m_fSteerAngle / DEGTORAD(20.0f), -1.0f, 1.0f);
-		yawCtrl = rollCtrl;
-#endif
 		if(m_aCarNodes[CAR_AILERON_L]){
 			mat.Attach(RwFrameGetMatrix(m_aCarNodes[CAR_AILERON_L]));
 			pos = mat.GetPosition();
@@ -3756,14 +3648,9 @@ void
 CAutomobile::ProcessControlInputs(uint8 pad)
 {
 	float speed = DotProduct(m_vecMoveSpeed, GetForward());
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	const CAircraftSpec *pInputAceSpec = CVehicle::GetAircraftSpec(this);
 	if(pInputAceSpec && pInputAceSpec->bDisableHandbrake)
 		bIsHandbrakeOn = false;
-#else
-	if(IsJetAircraft())
-		bIsHandbrakeOn = false;
-#endif
 	else if(!CPad::GetPad(pad)->GetExitVehicle() ||
 	   pDriver && pDriver->m_pVehicleAnim && (pDriver->m_pVehicleAnim->animId == ANIM_STD_ROLLOUT_LHS ||
 	                                          pDriver->m_pVehicleAnim->animId == ANIM_STD_ROLLOUT_RHS))
@@ -3854,19 +3741,12 @@ CAutomobile::ProcessControlInputs(uint8 pad)
 	else
 		fValue = sq(m_fSteerInput);
 	float fSteerLock = pHandling->fSteeringLock;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	if(pInputAceSpec){
 		float fTaperSpan = Max(pInputAceSpec->fSteerTaperEnd - pInputAceSpec->fSteerTaperStart, 0.01f);
 		float fSteerSpeedFrac = Clamp((Abs(speed) - pInputAceSpec->fSteerTaperStart) / fTaperSpan, 0.0f, 1.0f);
 		fSteerLock = pInputAceSpec->fLowSpeedSteerDeg +
 		             (pInputAceSpec->fHighSpeedSteerDeg - pInputAceSpec->fLowSpeedSteerDeg) * fSteerSpeedFrac;
 	}
-#else
-	if(IsJetAircraft()){
-		float fSteerSpeedFrac = Clamp((Abs(speed) - 0.14f) / (0.65f - 0.14f), 0.0f, 1.0f);
-		fSteerLock = pHandling->fSteeringLock + (2.0f - pHandling->fSteeringLock) * fSteerSpeedFrac;
-	}
-#endif
 	m_fSteerAngle = DEGTORAD(fSteerLock) * fValue;
 
 	if(bComedyControls){
@@ -3898,10 +3778,8 @@ CAutomobile::ProcessControlInputs(uint8 pad)
 #else
 	uint16 disabledControls = CPad::GetPad(0)->DisablePlayerControls;
 #endif
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	if(disabledControls == PLAYERCONTROL_DEBUGMENU && CVehicle::IsAirborneAceCombatVehicle(this))
 		disabledControls = PLAYERCONTROL_ENABLED;
-#endif
 	if(disabledControls != PLAYERCONTROL_ENABLED){
 		m_fBrakePedal = 1.0f;
 		bIsHandbrakeOn = true;
@@ -4903,11 +4781,7 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 				GetComponentWorldPosition(CAR_WING_LF, pos);
 				dmgDrawCarCollidingParticles(pos, impulse*damageMultiplier);
 #ifdef FIGHTER_MISSILES
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 				if(!CVehicle::IsFixedWingAircraft(this))
-#else
-				if(!IsJetAircraft())
-#endif
 #endif
 				if(Damage.ApplyDamage(COMPONENT_PANEL_FRONT_LEFT, impulse*impulseMult, pHandling->fCollisionDamageMultiplier))
 					SetPanelDamage(CAR_WING_LF, VEHPANEL_FRONT_LEFT);
@@ -4916,11 +4790,7 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 				GetComponentWorldPosition(CAR_WING_RF, pos);
 				dmgDrawCarCollidingParticles(pos, impulse*damageMultiplier);
 #ifdef FIGHTER_MISSILES
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 				if(!CVehicle::IsFixedWingAircraft(this))
-#else
-				if(!IsJetAircraft())
-#endif
 #endif
 				if(Damage.ApplyDamage(COMPONENT_PANEL_FRONT_RIGHT, impulse*impulseMult, pHandling->fCollisionDamageMultiplier))
 					SetPanelDamage(CAR_WING_RF, VEHPANEL_FRONT_RIGHT);
@@ -4929,11 +4799,7 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 				GetComponentWorldPosition(CAR_WING_LR, pos);
 				dmgDrawCarCollidingParticles(pos, impulse*damageMultiplier);
 #ifdef FIGHTER_MISSILES
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 				if(!CVehicle::IsFixedWingAircraft(this))
-#else
-				if(!IsJetAircraft())
-#endif
 #endif
 				if(Damage.ApplyDamage(COMPONENT_PANEL_REAR_LEFT, impulse*impulseMult, pHandling->fCollisionDamageMultiplier))
 					SetPanelDamage(CAR_WING_LR, VEHPANEL_REAR_LEFT);
@@ -4942,11 +4808,7 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 				GetComponentWorldPosition(CAR_WING_RR, pos);
 				dmgDrawCarCollidingParticles(pos, impulse*damageMultiplier);
 #ifdef FIGHTER_MISSILES
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 				if(!CVehicle::IsFixedWingAircraft(this))
-#else
-				if(!IsJetAircraft())
-#endif
 #endif
 				if(Damage.ApplyDamage(COMPONENT_PANEL_REAR_RIGHT, impulse*impulseMult, pHandling->fCollisionDamageMultiplier))
 					SetPanelDamage(CAR_WING_RR, VEHPANEL_REAR_RIGHT);
@@ -5824,7 +5686,6 @@ CAutomobile::SetupSuspensionLines(void)
 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex());
 	CColModel *colModel = mi->GetColModel();
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	struct CColSphereOrigCache
 	{
 		CColModel *pCol;
@@ -5863,16 +5724,13 @@ CAutomobile::SetupSuspensionLines(void)
 				pOrigCache->origZ[i] = colModel->spheres[i].center.z;
 		}
 	}
-#endif
 
 	// Each suspension line starts at the uppermost wheel position
 	// and extends down to the lowermost point on the tyre
 	for(i = 0; i < 4; i++){
 		mi->GetWheelPosn(i, posn);
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		if(bHasCalibGearZ)
 			posn.z = fCalibWheelZ;
-#endif
 		m_aWheelPosition[i] = posn.z;
 
 		// uppermost wheel position
@@ -5890,7 +5748,6 @@ CAutomobile::SetupSuspensionLines(void)
 		m_aSuspensionLineLength[i] = colModel->lines[i].p0.z - colModel->lines[i].p1.z;
 	}
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	// Restore original COL sphere heights & bounds before applying calibrated clearance (prevents hot-reload drift)
 	if(pOrigCache && colModel->spheres && colModel->numSpheres > 0){
 		int32 cnt = Min(colModel->numSpheres, (int32)ARRAY_SIZE(pOrigCache->origZ));
@@ -5908,7 +5765,6 @@ CAutomobile::SetupSuspensionLines(void)
 			colModel->boundingBox.max.z = Max(colModel->boundingBox.max.z, colModel->spheres[i].center.z + colModel->spheres[i].radius);
 		}
 	}
-#endif
 
 	// Compress spring somewhat to get normal height on road
 	m_fHeightAboveRoad = m_aSuspensionSpringLength[0]*(1.0f - 1.0f/(4.0f*Max(0.25f, pHandling->fSuspensionForceLevel)))

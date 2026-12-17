@@ -6,9 +6,7 @@
 #include "World.h"
 #include "Vehicle.h"
 #include "Automobile.h"
-#ifdef VEHICLE_WEAPON_OVERHAUL
 #include "VehicleWeaponMgr.h"
-#endif
 #include "Boat.h"
 #include "Bones.h"
 #include "Ped.h"
@@ -236,22 +234,16 @@ CCam::Process(void)
 		Process_FlyBy(CameraTarget, TargetOrientation, SpeedVar, TargetSpeedVar);
 		break;
 	case MODE_CAM_ON_A_STRING:
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		if(CamTargetEntity && CamTargetEntity->IsVehicle() &&
 		   ((((CVehicle*)CamTargetEntity)->IsRealPlane() && CamTargetEntity->GetModelIndex() != MI_RCBARON) ||
 		    (CVehicle::bAllDodosCheat && !((CVehicle*)CamTargetEntity)->IsRealHeli()))){
 			Process_AceCombatPlane(CameraTarget, TargetOrientation, SpeedVar, TargetSpeedVar);
 			break;
 		}
-#endif
 #ifdef FREE_CAM
-#ifdef VEHICLE_WEAPON_OVERHAUL
 		if((CCamera::bFreeCam || (this == &TheCamera.Cams[TheCamera.ActiveCam] &&
 		    CVehicleWeaponMgr::UsesMouseView(CamTargetEntity))) &&
 		    !CVehicle::bCheat5 && !IsPlayerHeliCamTarget(CamTargetEntity))
-#else
-		if(CCamera::bFreeCam && !CVehicle::bCheat5 && !IsPlayerHeliCamTarget(CamTargetEntity))
-#endif
 			Process_FollowCar_SA(CameraTarget, TargetOrientation, SpeedVar, TargetSpeedVar);
 		else
 #endif
@@ -2165,7 +2157,6 @@ CCam::Process_Cam_On_A_String(const CVector &CameraTarget, float TargetOrientati
 	ResetStatics = false;
 }
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 void
 CCam::Process_AceCombatPlane(const CVector &CameraTarget, float TargetOrientation, float, float)
 {
@@ -2332,7 +2323,6 @@ CCam::Process_AceCombatPlane(const CVector &CameraTarget, float TargetOrientatio
 
 	ResetStatics = false;
 }
-#endif
 
 // Basic Cam on a string algorithm
 void
@@ -3100,10 +3090,8 @@ CCam::Process_1stPerson(const CVector &CameraTarget, float TargetOrientation, fl
 		}
 
 		bool bApplyFlipCamOffset = ((CVehicle*)CamTargetEntity)->IsUpsideDown();
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		if(bApplyFlipCamOffset && CVehicle::IsFixedWingAircraft((CVehicle*)CamTargetEntity))
 			bApplyFlipCamOffset = false;
-#endif
 		if(bApplyFlipCamOffset){
 			if(DontLookThroughWorldFixer < 0.5f)
 				DontLookThroughWorldFixer += 0.03f;
@@ -5491,13 +5479,11 @@ CCam::Process_FollowCar_SA(const CVector& CameraTarget, float TargetOrientation,
 	// This is also original LCS and SA bug, or some attempt to fix lag. We'll never know
 
 	// if (car->m_vecMoveSpeed.MagnitudeSqr() < sq(0.2f))
-#ifdef VEHICLE_WEAPON_OVERHAUL
 		const bool bMouseTurretCar = nextDirectionIsForward &&
 			this == &TheCamera.Cams[TheCamera.ActiveCam] && CVehicleWeaponMgr::UsesMouseView(car);
 		if (bMouseTurretCar)
 			maxAlphaAllowed = DEGTORAD(26.0f);
 		else
-#endif
 		if (car->GetModelIndex() != MI_FIRETRUCK)
 			if (!isBike || ((CBike*)car)->m_nWheelsOnGround > 3)
 				if (!isHeli && (!isPlane || ((CAutomobile*)car)->m_nWheelsOnGround)) {
@@ -5596,7 +5582,6 @@ CCam::Process_FollowCar_SA(const CVector& CameraTarget, float TargetOrientation,
 		// If you want an ability to toggle free cam while steering with mouse, you can add an OR after DisableMouseSteering.
 		// There was a pad->NewState.m_bVehicleMouseLook in SA, which doesn't exists in III.
 
-#ifdef VEHICLE_WEAPON_OVERHAUL
 		if (bMouseTurretCar) {
 			// Do not leave the shared one-second countdown armed for the next car.
 			stepsLeftToChangeBetaByMouse = 0.0f;
@@ -5607,7 +5592,6 @@ CCam::Process_FollowCar_SA(const CVector& CameraTarget, float TargetOrientation,
 			targetAlpha = Alpha;
 			mouseChangesBeta = true;
 		} else
-#endif
 		if ((mouseX != 0.0 || mouseY != 0.0) && (CVehicle::m_bDisableMouseSteering)) {
 			yMovement = mouseY * FOV / 80.0f * TheCamera.m_fMouseAccelHorzntl; // Same as SA, horizontal sensitivity.
 			BetaSpeed = 0.0;
@@ -5707,10 +5691,8 @@ CCam::Process_FollowCar_SA(const CVector& CameraTarget, float TargetOrientation,
 
 	if (Alpha <= maxAlphaAllowed) {
 		float minAlphaAllowed = -CARCAM_SET[camSetArrPos][14];
-#ifdef VEHICLE_WEAPON_OVERHAUL
 		if (bMouseTurretCar)
 			minAlphaAllowed = -DEGTORAD(42.0f);
-#endif
 		if (minAlphaAllowed > Alpha) {
 			Alpha = minAlphaAllowed;
 			AlphaSpeed = 0.0f;
@@ -5757,7 +5739,6 @@ CCam::Process_FollowCar_SA(const CVector& CameraTarget, float TargetOrientation,
 
 	// SA calls SetColVarsVehicle in here
 	if (nextDirectionIsForward) {
-#ifdef VEHICLE_WEAPON_OVERHAUL
 		if (bMouseTurretCar) {
 			// Keep mouse-turret camera above hull/track level when pitching up at aerial targets.
 			const float minCamZ = car->GetPosition().z + Max(0.45f, colMaxZ * 0.28f);
@@ -5775,7 +5756,6 @@ CCam::Process_FollowCar_SA(const CVector& CameraTarget, float TargetOrientation,
 				TargetCoors.z += liftZ;
 			}
 		}
-#endif
 
 		// LCS uses exactly the same collision code as FollowPedWithMouse, so we will do so.
 
@@ -5875,9 +5855,7 @@ CCam::Process_FollowCar_SA(const CVector& CameraTarget, float TargetOrientation,
 	// SA
 	// gTargetCoordsForLookingBehind = TargetCoors;
 
-#ifdef VEHICLE_WEAPON_OVERHAUL
 	if (!bMouseTurretCar || !CVehicleWeaponMgr::UpdateCameraAim(car, Source, Front))
-#endif
 	// SA code from CAutomobile::TankControl/FireTruckControl.
 	if (car->GetModelIndex() == MI_RHINO || car->GetModelIndex() == MI_FIRETRUCK) {
 

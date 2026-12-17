@@ -44,20 +44,14 @@
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
-#if defined(FIGHTER_MISSILES) || defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 #include "SpecialFX.h"
-#endif
 #ifdef GTA_REPLAY
 #include "Replay.h"
 #endif
 #include "Weapon.h"
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 static void ClearAceRuntimeSlot(CVehicle *pVeh);
-#endif
-#ifdef COMBAT_HELI_OVERHAUL
 static void ClearHeliRuntimeSlot(CVehicle *pVeh);
-#endif
 
 struct CHeliYawRampState
 {
@@ -279,12 +273,8 @@ CVehicle::~CVehicle()
 #ifdef FIGHTER_MISSILES
 		CFighterMissiles::ClearLauncher(this);
 #endif
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		ClearAceRuntimeSlot(this);
-#endif
-#ifdef COMBAT_HELI_OVERHAUL
 		ClearHeliRuntimeSlot(this);
-#endif
 		ResetHeliYawRampState(this);
 	}
 }
@@ -397,7 +387,6 @@ ApplyAirspaceSoftBoundary(CVehicle *pVeh)
 }
 #endif
 
-#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 struct CUnguidedRocketState
 {
 	int32 nRocketsLeft;
@@ -408,9 +397,7 @@ struct CUnguidedRocketState
 	bool bRocketAlternate;
 	bool bInitialized;
 };
-#endif
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 enum {
 	MAX_AIRCRAFT_SPECS = VEHICLEMODELSIZE,
 	MAX_ACE_RUNTIME_SLOTS = 48
@@ -444,11 +431,7 @@ PopulateBuiltinAircraftSpecs(void)
 	{
 		CAircraftSpec &s = s_aAircraftSpecs[s_nNumAircraftSpecs++];
 		strncpy(s.szName, "FIGHTER", sizeof(s.szName) - 1);
-#ifdef FIGHTER_PLANE
 		s.nModelId = MI_FIGHTER;
-#else
-		s.nModelId = -1;
-#endif
 		s.bIsJet             = true;
 		s.bInstantEntry      = true;
 		s.fExplosionDamageScale = 0.20f; // 4 full-hit missiles (~1100*0.20*4=880 -> 120 HP) to catch fire
@@ -695,11 +678,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s = s_aAircraftSpecs[0]; // Start from FIGHTER (F-16) benchmark
 		s_nNumAircraftSpecs++;
 		strncpy(s.szName, "F18", sizeof(s.szName) - 1);
-#ifdef FIGHTER_PLANE
 		s.nModelId           = MI_F18;
-#else
-		s.nModelId           = -1;
-#endif
 		s.fExplosionDamageScale = 0.18f;
 		// Carrier takeoff & low-speed envelope
 		s.fGroundThrust      = 0.0064f;
@@ -753,11 +732,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s = s_aAircraftSpecs[0]; // Start from FIGHTER benchmark
 		s_nNumAircraftSpecs++;
 		strncpy(s.szName, "SU27", sizeof(s.szName) - 1);
-#ifdef FIGHTER_PLANE
 		s.nModelId           = MI_SU27;
-#else
-		s.nModelId           = -1;
-#endif
 		s.fExplosionDamageScale = 0.16f;
 		s.fGroundThrust      = 0.0058f;
 		s.fRotateSpeed       = 0.54f;   // ~97 km/h
@@ -813,11 +788,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s = s_aAircraftSpecs[0]; // Start from FIGHTER benchmark
 		s_nNumAircraftSpecs++;
 		strncpy(s.szName, "MIG29", sizeof(s.szName) - 1);
-#ifdef FIGHTER_PLANE
 		s.nModelId           = MI_MIG29;
-#else
-		s.nModelId           = -1;
-#endif
 		s.fGroundThrust      = 0.0066f; // Fastest short-field twin RD-33 scramble thrust
 		s.fRotateSpeed       = 0.48f;   // ~86 km/h
 		s.fTakeoffSpeed      = 0.80f;   // ~144 km/h
@@ -873,11 +844,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s = s_aAircraftSpecs[0]; // Start from FIGHTER benchmark, disable all combat/afterburner systems
 		s_nNumAircraftSpecs++;
 		strncpy(s.szName, "SHAMAL", sizeof(s.szName) - 1);
-#ifdef FIGHTER_PLANE
 		s.nModelId           = MI_SHAMAL;
-#else
-		s.nModelId           = -1;
-#endif
 		s.bIsJet             = true;
 		s.bInstantEntry      = false;  // Civil jet boards via left airstair cabin door
 		s.fExplosionDamageScale = 0.35f;
@@ -953,11 +920,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s = s_aAircraftSpecs[0];
 		memset(s.szName, 0, sizeof(s.szName));
 		strncpy(s.szName, "SU25", sizeof(s.szName) - 1);
-#ifdef FIGHTER_PLANE
 		s.nModelId = MI_SU25;
-#else
-		s.nModelId = -1;
-#endif
 		s.fExplosionDamageScale = 0.12f; // "Flying Tank" armored titanium bathtub
 		s.fGroundSpoolRate   = 0.0115f;
 		s.fGroundThrust      = 0.0056f;
@@ -1046,11 +1009,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s = s_aAircraftSpecs[0];
 		memset(s.szName, 0, sizeof(s.szName));
 		strncpy(s.szName, "F5F", sizeof(s.szName) - 1);
-#ifdef FIGHTER_PLANE
 		s.nModelId = MI_F5F;
-#else
-		s.nModelId = -1;
-#endif
 		s.bInstantEntry      = true;
 		s.fExplosionDamageScale = 0.24f;
 		s.fGroundSpoolRate   = 0.0125f;
@@ -1123,11 +1082,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s = s_aAircraftSpecs[0];
 		memset(s.szName, 0, sizeof(s.szName));
 		strncpy(s.szName, "F15E", sizeof(s.szName) - 1);
-#ifdef FIGHTER_PLANE
 		s.nModelId = MI_F15E;
-#else
-		s.nModelId = -1;
-#endif
 		s.bInstantEntry      = true;
 		s.fExplosionDamageScale = 0.16f;
 		s.fGroundSpoolRate   = 0.013f;
@@ -1225,7 +1180,6 @@ ResolveAircraftModelIdByName(const char *name)
 {
 	if(!name || !name[0])
 		return -1;
-#ifdef FIGHTER_PLANE
 	if(CGeneral::faststricmp(name, "FIGHTER") == 0)
 		return MI_FIGHTER;
 	if(CGeneral::faststricmp(name, "F18") == 0)
@@ -1242,7 +1196,6 @@ ResolveAircraftModelIdByName(const char *name)
 		return MI_F5F;
 	if(CGeneral::faststricmp(name, "F15E") == 0)
 		return MI_F15E;
-#endif
 	if(CGeneral::faststricmp(name, "SKIMMER") == 0)
 		return MI_SKIMMER;
 	if(CGeneral::faststricmp(name, "DODO") == 0)
@@ -1538,9 +1491,7 @@ CVehicle::ReloadAircraftSpecs(void)
 	s_bAircraftSpecsInitialised = true;
 	return true;
 }
-#endif // ACE_COMBAT_FLIGHT_MODEL
 
-#ifdef COMBAT_HELI_OVERHAUL
 #define MAX_HELI_SPECS VEHICLEMODELSIZE
 static CHeliSpec s_aHeliSpecs[MAX_HELI_SPECS];
 static int32 s_nNumHeliSpecs = 0;
@@ -1924,16 +1875,12 @@ CVehicle::GetHeliSpec(const CVehicle *pVeh)
 		return nil;
 	return GetHeliSpecByModel(pVeh->GetModelIndex());
 }
-#endif
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 void
 CVehicle::InitAircraftSpecs(void)
 {
 	ReloadAircraftSpecs();
-#ifdef COMBAT_HELI_OVERHAUL
 	InitHeliSpecs();
-#endif
 }
 
 const CAircraftSpec *
@@ -2235,13 +2182,9 @@ CVehicle::ResetAceCombatState(void)
 	for(int32 i = 0; i < MAX_ACE_RUNTIME_SLOTS; i++)
 		SetAceSlotVehicle(s_aAceRuntimeSlots[i], nil);
 	memset(s_aAceRuntimeSlots, 0, sizeof(s_aAceRuntimeSlots));
-#ifdef COMBAT_HELI_OVERHAUL
 	ResetCombatHeliState();
-#endif
 }
-#endif // ACE_COMBAT_FLIGHT_MODEL
 
-#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 static bool
 TraceBallisticRay(const CVehicle *pIgnoreVeh, const CVector &rayOrigin, const CVector &rayDir, float maxRange, CVector &outHitWorld)
 {
@@ -2412,9 +2355,7 @@ ProcessUnguidedRocketPodStep(CVehicle *pVeh, CPed *pDriver, CUnguidedRocketState
 	CStats::RoundsFiredByPlayer++;
 	DMAudio.PlayOneShot(pVeh->m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 1.0f);
 }
-#endif // ACE_COMBAT_FLIGHT_MODEL || COMBAT_HELI_OVERHAUL
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 void
 CVehicle::GetAircraftRocketHudStatus(const CVehicle *pVeh, int32 maxRockets, uint32 reloadMs,
 	int32 *pOutLeft, bool *pOutReloading, float *pOutReloadProg)
@@ -2496,9 +2437,7 @@ CVehicle::ProcessPlayerAircraftRockets(const CAircraftSpec *pSpec)
 	(void)pSpec;
 #endif
 }
-#endif // ACE_COMBAT_FLIGHT_MODEL
 
-#ifdef COMBAT_HELI_OVERHAUL
 #define MAX_HELI_RUNTIME_SLOTS 8
 struct CHeliRuntimeSlot
 {
@@ -2838,14 +2777,10 @@ CVehicle::ProcessCombatHeliWeapons(const CHeliSpec *pSpec)
 			pSpec->fRocketSpeed, pSpec->fRocketAccel, pSpec->fRocketSpread, pSpec->vecRocketPodOffset);
 	}
 }
-#endif // COMBAT_HELI_OVERHAUL
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 #ifdef GTA_REPLAY
 static int32 s_aAceReplayVehRefs[MAX_ACE_RUNTIME_SLOTS];
-#ifdef COMBAT_HELI_OVERHAUL
 static int32 s_aHeliReplayVehRefs[MAX_HELI_RUNTIME_SLOTS];
-#endif
 static int32 s_heliYawRampReplayRef = -1;
 static bool s_bAceReplayBackupValid = false;
 
@@ -2860,7 +2795,6 @@ CVehicle::SaveAceRuntimeForReplay(void)
 			ref = CPools::GetVehicleRef(pVeh);
 		s_aAceReplayVehRefs[i] = ref;
 	}
-#ifdef COMBAT_HELI_OVERHAUL
 	for(int32 i = 0; i < MAX_HELI_RUNTIME_SLOTS; i++){
 		CHeliRuntimeSlot &slot = s_aHeliRuntimeSlots[i];
 		SetHeliSlotAutoTarget(slot, nil);
@@ -2872,7 +2806,6 @@ CVehicle::SaveAceRuntimeForReplay(void)
 			ref = CPools::GetVehicleRef(pVeh);
 		s_aHeliReplayVehRefs[i] = ref;
 	}
-#endif
 	s_heliYawRampReplayRef = -1;
 	if(s_heliYawRamp.pVeh && pPool && pPool->GetJustIndex_NoFreeAssert(s_heliYawRamp.pVeh) >= 0)
 		s_heliYawRampReplayRef = CPools::GetVehicleRef(s_heliYawRamp.pVeh);
@@ -2896,7 +2829,6 @@ CVehicle::RestoreAceRuntimeAfterReplay(void)
 			s_aAceRuntimeSlots[i].pVeh = nil;
 		}
 	}
-#ifdef COMBAT_HELI_OVERHAUL
 	for(int32 i = 0; i < MAX_HELI_RUNTIME_SLOTS; i++){
 		int32 ref = s_aHeliReplayVehRefs[i];
 		CVehicle *pVeh = (ref >= 0 && CPools::GetVehiclePool()) ? CPools::GetVehicle(ref) : nil;
@@ -2908,7 +2840,6 @@ CVehicle::RestoreAceRuntimeAfterReplay(void)
 			s_aHeliRuntimeSlots[i].pVeh = nil;
 		}
 	}
-#endif
 	if(s_heliYawRampReplayRef >= 0 && CPools::GetVehiclePool()){
 		CVehicle *pRampVeh = CPools::GetVehicle(s_heliYawRampReplayRef);
 		if(pRampVeh && IsVehiclePointerValid(pRampVeh))
@@ -3199,24 +3130,17 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 	ApplyAirspaceSoftBoundary(pVeh);
 #endif
 }
-#endif
 
 bool
 CVehicle::IsJetAircraft(const CVehicle *pVeh)
 {
 	if(!pVeh)
 		return false;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	const CAircraftSpec *pSpec = GetAircraftSpec(pVeh);
 	if(pSpec)
 		return pSpec->bIsJet;
-#endif
-#ifdef FIGHTER_PLANE
 	int16 mi = pVeh->GetModelIndex();
 	return (mi == MI_FIGHTER || mi == MI_F18 || mi == MI_SU27 || mi == MI_MIG29 || mi == MI_SHAMAL || mi == MI_SU25 || mi == MI_F5F || mi == MI_F15E);
-#else
-	return false;
-#endif
 }
 
 bool
@@ -3234,11 +3158,7 @@ CVehicle::IsFixedWingAircraft(const CVehicle *pVeh)
 		return true;
 	if(VehicleConfig::IsWaterPlane(mi) || mi == MI_DODO || (pVeh->pHandling != nil && ((CVehicle*)pVeh)->IsRealPlane()))
 		return true;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	return GetAircraftSpec(pVeh) != nil;
-#else
-	return false;
-#endif
 }
 
 void
@@ -3247,7 +3167,6 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 	if(pFlyingHandling == nil)
 		return;
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	if(flightModel == FLIGHT_MODEL_DODO ||
 	   flightModel == FLIGHT_MODEL_SEAPLANE ||
 	   flightModel == FLIGHT_MODEL_PLANE_UNUSED ||
@@ -3255,7 +3174,6 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		AceCombatFlyingControl(this, flightModel);
 		return;
 	}
-#endif
 
 	switch(flightModel){
 	case FLIGHT_MODEL_DODO:
@@ -3521,9 +3439,7 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 
 		bool bRealHeliFlight = IsRealHeli();
 		bool bRcHeli = (flightModel == FLIGHT_MODEL_RCHELI);
-#ifdef COMBAT_HELI_OVERHAUL
 		const CHeliSpec *pHeliSpec = bRealHeliFlight ? GetHeliSpec(this) : nil;
-#endif
 		float rawDt = CTimer::GetTimeStep();
 		if (rawDt <= 0.0f)
 			break;
@@ -3583,11 +3499,7 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		float fThrust = fThrustIn;
 		float descendMult = 2.0f;
 		if (bRealHeliFlight) {
-#ifdef COMBAT_HELI_OVERHAUL
 			descendMult = pHeliSpec ? pHeliSpec->fDescendThrustMult : (bRcHeli ? 1.35f : 1.45f);
-#else
-			descendMult = bRcHeli ? 1.35f : 1.45f;
-#endif
 		}
 		if(fThrust < 0.0f)
 			fThrust *= descendMult;
@@ -3646,16 +3558,10 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 			fRoll = Clamp(flyingHandling->fRollStab * DotProduct(m_vecMoveSpeed, GetRight()), -200.0f, 1.3f);
 		} else if (bRealHeliFlight) {
 			// Soft attitude limits so helis don't over-pitch into ground or flip sideways
-#ifdef COMBAT_HELI_OVERHAUL
 			const CHeliSpec *pLimSpec = GetHeliSpec(this);
 			float maxFwdDeg  = pLimSpec ? Clamp(pLimSpec->fMaxFwdPitchDeg,  10.0f, 45.0f) : (bRcHeli ? 19.0f : 24.0f);
 			float maxBackDeg = pLimSpec ? Clamp(pLimSpec->fMaxBackPitchDeg, 10.0f, 40.0f) : (bRcHeli ? 17.0f : 24.0f);
 			float maxRollDeg = pLimSpec ? Clamp(pLimSpec->fMaxRollDeg,      12.0f, 50.0f) : (bRcHeli ? 22.0f : 34.0f);
-#else
-			float maxFwdDeg  = bRcHeli ? 19.0f : 24.0f;
-			float maxBackDeg = bRcHeli ? 17.0f : 24.0f;
-			float maxRollDeg = bRcHeli ? 22.0f : 34.0f;
-#endif
 			float maxFwdSin  = sinf(DEGTORAD(maxFwdDeg));
 			float maxBackSin = sinf(DEGTORAD(maxBackDeg));
 			float maxRollSin = sinf(DEGTORAD(maxRollDeg));
@@ -3679,15 +3585,9 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		float yawBrakePow = 1.0f;
 		float yawRampSec = 0.0f;
 		if (bRealHeliFlight) {
-#ifdef COMBAT_HELI_OVERHAUL
 			yawCmdScale = pHeliSpec ? pHeliSpec->fYawCmdScale : (bRcHeli ? 0.65f : 0.85f);
 			yawBrakePow = pHeliSpec ? pHeliSpec->fYawBrakePow : (bRcHeli ? 0.78f : 0.82f);
 			yawRampSec  = pHeliSpec ? pHeliSpec->fYawRampSec  : 0.15f;
-#else
-			yawCmdScale = bRcHeli ? 0.65f : 0.85f;
-			yawBrakePow = bRcHeli ? 0.78f : 0.82f;
-			yawRampSec  = 0.15f;
-#endif
 		}
 
 		float fYawEff = fYaw;
@@ -4532,23 +4432,17 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 			bAirUnitAdjusted = true;
 		}
 #endif
-#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
 		if (!bAirUnitAdjusted && (weaponType == WEAPONTYPE_EXPLOSION || weaponType == WEAPONTYPE_ROCKET)) {
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 			const CAircraftSpec *pDmgSpec = GetAircraftSpec(this);
 			if (pDmgSpec)
 				damage *= pDmgSpec->fExplosionDamageScale;
 			else
-#endif
 			{
-#ifdef COMBAT_HELI_OVERHAUL
 				const CHeliSpec *pHeliDmgSpec = GetHeliSpec(this);
 				if (pHeliDmgSpec)
 					damage *= pHeliDmgSpec->fExplosionDamageScale;
-#endif
 			}
 		}
-#endif
 		if (VehicleCreatedBy == RANDOM_VEHICLE && pDriver &&
 			!CGroundVehicleMgr::IsHeavyArmor(this) &&
 			(GetStatus() == STATUS_SIMPLE || GetStatus() == STATUS_PHYSICS) &&
@@ -5090,7 +4984,6 @@ CVehicle::CanPedExitCar(bool jumpExit)
 	}
 }
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 bool
 CVehicle::CanPlayerEjectFromAircraft(void) const
 {
@@ -5100,15 +4993,12 @@ CVehicle::CanPlayerEjectFromAircraft(void) const
 	const CAircraftSpec *spec = GetAircraftSpec(this);
 	return spec && spec->bInstantEntry && IsAirborneAceCombatVehicle(this);
 }
-#endif
 
 bool
 CVehicle::CanPedJumpOutCar(void)
 {
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	if(CanPlayerEjectFromAircraft())
 		return true;
-#endif
 	if(GetUp().z < 0.3f)
 		return false;
 	float speed = m_vecMoveSpeed.MagnitudeSqr();

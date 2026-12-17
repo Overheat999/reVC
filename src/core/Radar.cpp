@@ -586,7 +586,7 @@ void CRadar::DrawBlips()
 		RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)FALSE);
 
 		bool bAirScope = false;
-#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
 		bAirScope = IsAceAirRadarActive();
 #endif
 
@@ -632,7 +632,7 @@ void CRadar::DrawBlips()
 				ShowRadarTrace(out.x, out.y, 2, 255, 210, 64, 220);
 			}
 #endif
-#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
 			if (bAirScope) {
 				CVector2D airportPos(-1440.0f, -920.0f);
 				TransformRealWorldPointToRadarSpace(in, airportPos);
@@ -753,14 +753,14 @@ void CRadar::DrawBlips()
 			TransformRadarPointToScreenSpace(out, in);
 			DrawYouAreHereSprite(out.x, out.y);
 		}
-#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
 		if (bAirScope)
 			DrawAceAirRadarContacts();
 #endif
 	}
 }
 
-#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
 static void
 DrawRadarLine2D(float x0, float y0, float x1, float y1, float halfW, const CRGBA &col)
 {
@@ -784,12 +784,10 @@ static float
 GetAceAirRadarRange(CVehicle *pVeh)
 {
 	float fRange = 2500.0f;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	if (const CAircraftSpec *pSpec = pVeh ? CVehicle::GetAircraftSpec(pVeh) : nil) {
 		if (pSpec->fDetectRange > 10.0f)
 			fRange = Max(2500.0f, pSpec->fDetectRange);
 	}
-#endif
 	return fRange;
 }
 
@@ -950,7 +948,7 @@ void CRadar::DrawMap()
 {
 	if (!TheCamera.m_WideScreenOn && CHud::m_Wants_To_Draw_Hud) {
 		CalculateCachedSinCos();
-#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
 		if (IsAceAirRadarActive()) {
 			m_radarRange = GetAceAirRadarRange(FindPlayerVehicle());
 			vec2DRadarOrigin = CVector2D(FindPlayerCentreOfWorld_NoSniperShift());
@@ -1713,7 +1711,7 @@ CRadar::CalculateCachedSinCos()
 		FrontEndMenuManager.m_bMenuMapActive ) {
 		cachedSin = 0.0f;
 		cachedCos = 1.0f;
-#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
 	} else if (IsAceAirRadarActive()) {
 		CVehicle *pVeh = FindPlayerVehicle();
 		CVector fwd = pVeh ? pVeh->GetForward() : TheCamera.GetForward();

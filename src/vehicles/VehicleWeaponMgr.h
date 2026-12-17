@@ -2,7 +2,6 @@
 
 #include "common.h"
 
-#ifdef VEHICLE_WEAPON_OVERHAUL
 
 class CAutomobile;
 class CEntity;
@@ -100,4 +99,3 @@ public:
 #endif
 };
 
-#endif // VEHICLE_WEAPON_OVERHAUL

@@ -844,44 +844,9 @@ void CControllerConfigManager::AffectControllerStateOn_ButtonDown_Driving(int32 
 			state.RightStickX = 128;
 	}
 	
-	bool isDodo = false;
-#ifndef ACE_COMBAT_FLIGHT_MODEL
-	if (FindPlayerVehicle() && (FindPlayerVehicle()->IsVehicle() && (
-		FindPlayerVehicle()->GetModelIndex() == MI_DODO
-#ifdef FIX_BUGS
-		|| (CVehicle::bAllDodosCheat && !FindPlayerVehicle()->IsRealHeli())
-#endif
-		)))
-	{
-		isDodo = true;
-	}
-#endif
-
-	
 	if (button == GetControllerKeyAssociatedWithAction(VEHICLE_TURRETUP, type))
 	{
-		if (isDodo == true)
-		{
-#ifdef INVERT_FLIGHT_PITCH
-			if (state.LeftStickY == 128 || m_aSimCheckers[SIM_Y1][type]) // BUG: should be SIM_Y2. SIM_Y1 it's DPAD
-			{
-				state.LeftStickY = 0;
-				m_aSimCheckers[SIM_Y2][type] = true;
-			}
-			else
-				state.LeftStickY = -128;
-#else
-			if (state.LeftStickY == -128 || m_aSimCheckers[SIM_Y1][type]) // BUG: should be SIM_Y2. SIM_Y1 it's DPAD
-			{
-				state.LeftStickY = 0;
-				m_aSimCheckers[SIM_Y2][type] = true;
-			}
-			else
-				state.LeftStickY = 128;
-#endif
-		}
-
-		else if (state.RightStickY == -128 || m_aSimCheckers[SIM_Y2][type])
+		if (state.RightStickY == -128 || m_aSimCheckers[SIM_Y2][type])
 		{
 			state.RightStickY = 0;
 			m_aSimCheckers[SIM_Y2][type] = true;
@@ -894,28 +859,7 @@ void CControllerConfigManager::AffectControllerStateOn_ButtonDown_Driving(int32 
 	
 	if (button == GetControllerKeyAssociatedWithAction(VEHICLE_TURRETDOWN, type))
 	{
-		if (isDodo == true)
-		{
-#ifdef INVERT_FLIGHT_PITCH
-			if (state.LeftStickY == -128 || m_aSimCheckers[SIM_Y1][type]) // BUG: should be SIM_Y2. SIM_Y1 it's DPAD
-			{
-				state.LeftStickY = 0;
-				m_aSimCheckers[SIM_Y2][type] = true;
-			}
-			else
-				state.LeftStickY = 128;
-#else
-			if (state.LeftStickY == 128 || m_aSimCheckers[SIM_Y1][type]) // BUG: should be SIM_Y2. SIM_Y1 it's DPAD
-			{
-				state.LeftStickY = 0;
-				m_aSimCheckers[SIM_Y2][type] = true;
-			}
-			else
-				state.LeftStickY = -128;
-#endif
-		}
-
-		else if (state.RightStickY == 128 || m_aSimCheckers[SIM_Y2][type])
+		if (state.RightStickY == 128 || m_aSimCheckers[SIM_Y2][type])
 		{
 			state.RightStickY = 0;
 			m_aSimCheckers[SIM_Y2][type] = true;

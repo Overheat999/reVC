@@ -226,9 +226,7 @@ CExplosion::AddExplosion(CEntity *explodingEntity, CEntity *culprit, eExplosionT
 			if (veh->IsBike()) {
 				veh->GetComponentWorldPosition(BIKE_FORKS_REAR, componentPos);
 			} else if (veh->IsJetAircraft()
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 			           || CVehicle::GetAircraftSpec(veh) != nil
-#endif
 			          ) {
 				componentPos = veh->GetPosition();
 			} else if (veh->IsComponentPresent(CAR_BUMP_REAR) && veh->IsComponentPresent(CAR_WHEEL_LB)) { //mb it's another enum
@@ -360,9 +358,7 @@ CExplosion::AddExplosion(CEntity *explodingEntity, CEntity *culprit, eExplosionT
 		bool bIsFixedWingModel = pExpVeh && !bIsRcModel &&
 			(expMi == MI_SKIMMER || expMi == MI_DODO ||
 			 (pExpVeh->pHandling && (pExpVeh->pHandling->Flags & HANDLING_IS_PLANE))
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 			 || CVehicle::GetAircraftSpec(pExpVeh) != nil
-#endif
 			);
 		bool bIsAircraftKill = pExpVeh && !bIsRcModel && (pExpVeh->IsJetAircraft() || bIsFixedWingModel ||
 			pExpVeh->IsHeli() || (pExpVeh->pHandling && (pExpVeh->pHandling->Flags & HANDLING_IS_HELI)));

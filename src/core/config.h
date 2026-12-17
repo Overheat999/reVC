@@ -476,10 +476,6 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 // Vehicles
 #define EXPLODING_AIRTRAIN	// can blow up jumbo jet with rocket launcher
 #define CPLANE_ROTORS		// make the rotors of the NPC police heli rotate
-// Fighter model binding: MI_FIGHTER (id 248) is the vehicle model index and
-// HANDLING_FIGHTER is the last flying handling entry. Keeps GetFlyingPointer
-// returning the fighter's own slot instead of falling back to SEAPLANE data.
-#define FIGHTER_PLANE
 #define EXTENDED_AIRSPACE
 #ifdef EXTENDED_AIRSPACE
 #define EXTENDED_AIRSPACE_LIMIT 20000.0f
@@ -487,8 +483,6 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #define EXTENDED_AIRSPACE_MAX_ALTITUDE 5000.0f
 #endif
 #define ACE_OCEAN_SHADER
-#define ACE_COMBAT_FLIGHT_MODEL
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 #define INVERT_FLIGHT_PITCH
 // Global cross-aircraft flight & camera rule constants (per-aircraft physics/specs live in CAircraftSpec & DATA\AIRCRAFT.INI)
 #define ACE_STALL_PITCH_TORQUE  0.0085f
@@ -530,9 +524,7 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #define AIRTRAIN_RESPAWN_MS         60000
 #define AIR_UNIT_MANAGER
 #ifdef AIR_UNIT_MANAGER
-#if defined(FIGHTER_PLANE) && defined(ACE_COMBAT_FLIGHT_MODEL)
 #define AIR_VIGILANTE_MISSION
-#endif
 #define MAX_AIR_UNITS               24
 #define AIR_EVENT_SLOT_BEGIN        12
 #define AIR_UNIT_VIS_DIST           2500.0f
@@ -548,9 +540,6 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #define AIR_UNIT_RESPAWN_SAFE_DIST  800.0f
 #endif
 #endif
-#endif
-
-#define COMBAT_HELI_OVERHAUL
 
 // Pickups
 //#define MONEY_MESSAGES
@@ -560,13 +549,6 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #define CANCELLABLE_CAR_ENTER
 #define TACTICAL_NPC_COMBAT
 #define USS_NIMITZ_CARRIER
-#define VEHICLE_WEAPON_OVERHAUL
-#ifndef VEHICLE_WEAPON_OVERHAUL
-#error Native vehicle support requires VEHICLE_WEAPON_OVERHAUL
-#endif
-#if !defined(FIGHTER_PLANE) || !defined(ACE_COMBAT_FLIGHT_MODEL) || !defined(COMBAT_HELI_OVERHAUL)
-#error Native vehicle support requires FIGHTER_PLANE, ACE_COMBAT_FLIGHT_MODEL and COMBAT_HELI_OVERHAUL
-#endif
 
 // Camera
 #define IMPROVED_CAMERA		// Better Debug cam, and maybe more in the future

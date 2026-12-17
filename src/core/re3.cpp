@@ -58,9 +58,7 @@
 #ifdef MODERN_TPS_COMBAT
 #include "TpsCombat.h"
 #endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 #include "VehicleWeaponMgr.h"
-#endif
 
 #include <cerrno>
 #include <cmath>
@@ -1105,7 +1103,7 @@ DebugMenuPopulate(void)
 #ifdef DEBUGMENU
 	CHeli::RegisterGunshipDebugMenu();
 #endif
-#if defined(VEHICLE_WEAPON_OVERHAUL) && defined(DEBUGMENU)
+#ifdef DEBUGMENU
 	CVehicleWeaponMgr::RegisterDebugMenu();
 #endif
 #ifdef DEBUGMENU
@@ -1225,7 +1223,6 @@ DebugMenuPopulate(void)
 		DebugMenuAddCmd("Spawn", "Spawn Freeway", [](){ SpawnCar(MI_FREEWAY); });
 		DebugMenuAddCmd("Spawn", "Spawn Squalo", [](){ SpawnCar(MI_SQUALO); });
 		DebugMenuAddCmd("Spawn", "Spawn Skimmer", [](){ SpawnCar(MI_SKIMMER); });
-#ifdef FIGHTER_PLANE
 		DebugMenuAddCmd("Spawn", "Spawn F-16 Fighter", [](){ SpawnCar(MI_FIGHTER); });
 		DebugMenuAddCmd("Spawn", "Spawn Cessna 152 (Dodo)", [](){ SpawnCar(MI_DODO); });
 		DebugMenuAddCmd("Spawn", "Spawn F-18 Hornet", [](){ SpawnCar(MI_F18); });
@@ -1235,7 +1232,6 @@ DebugMenuPopulate(void)
 		DebugMenuAddCmd("Spawn", "Spawn Su-25 Frogfoot", [](){ SpawnCar(MI_SU25); });
 		DebugMenuAddCmd("Spawn", "Spawn F-5F Tiger II", [](){ SpawnCar(MI_F5F); });
 		DebugMenuAddCmd("Spawn", "Spawn F-15E Strike Eagle", [](){ SpawnCar(MI_F15E); });
-#endif
 
 		DebugMenuAddVarBool8("Render", "Draw hud", &CHud::m_Wants_To_Draw_Hud, nil);
 #ifdef PROPER_SCALING	

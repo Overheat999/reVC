@@ -1877,9 +1877,7 @@ CPed::ProcessObjective(void)
 				if (CTimer::GetTimeInMilliseconds() > m_leaveCarTimer) {
 					if (InVehicle() &&
 						(FindPlayerPed() != this || !CPad::GetPad(0)->GetAccelerate() || bBusJacked
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 						 || (m_pMyVehicle->pDriver == this && m_pMyVehicle->CanPlayerEjectFromAircraft())
-#endif
 						)) {
 
 						if (m_nPedState != PED_EXIT_CAR && m_nPedState != PED_DRAG_FROM_CAR && m_nPedState != PED_EXIT_TRAIN
@@ -4070,7 +4068,6 @@ CPed::SetEnterCar_AllClear(CVehicle *car, uint32 doorNode, uint32 doorFlag)
 		PedAnimAlignCB(0, this);
 		car->AutoPilot.m_nCruiseSpeed = 0;
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	} else if (CVehicle::GetAircraftSpec(car) && CVehicle::GetAircraftSpec(car)->bInstantEntry &&
 	           car->CanPedOpenLocks(this) && car->CanPedEnterCar() && !car->bIsBeingCarJacked) {
 		RemoveWeaponWhenEnteringVehicle();
@@ -4081,7 +4078,6 @@ CPed::SetEnterCar_AllClear(CVehicle *car, uint32 doorNode, uint32 doorFlag)
 		CWorld::Add(this);
 		PedSetInCarCB(nil, this);
 		bVehExitWillBeInstant = true;
-#endif
 	} else {
 		if (m_vehDoor == CAR_DOOR_LF || m_vehDoor == CAR_DOOR_LR)
 			m_pVehicleAnim = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, zDiff > 4.4f ? ANIM_STD_CAR_ALIGNHI_DOOR_RHS : ANIM_STD_CAR_ALIGN_DOOR_RHS, 4.0f);
@@ -4250,11 +4246,7 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 	bool teleportNeeded = false;
 	bool isLow = !!veh->bLowVehicle;
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	const bool bAirborneBailout = IsPlayer() && veh->pDriver == this && veh->CanPlayerEjectFromAircraft();
-#else
-	const bool bAirborneBailout = false;
-#endif
 	bool canJumpOut = bAirborneBailout;
 	if (!canJumpOut && !veh->CanPedExitCar(false) && !bBusJacked) {
 		if (IsPlayer()) {
@@ -4490,7 +4482,6 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 		}
 		bool bRestoreAirborneEject = false;
 		CVector ejectVel(0.0f, 0.0f, 0.0f);
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		const CAircraftSpec *spec = CVehicle::GetAircraftSpec(veh);
 		if (!teleportNeeded && spec && spec->bInstantEntry) {
 			m_vehDoor = optedDoorNode;
@@ -4521,7 +4512,6 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 			}
 			teleportNeeded = true;
 		}
-#endif
 
 		if (m_nPedState == PED_FLEE_POS) {
 			m_nLastPedState = PED_FLEE_POS;

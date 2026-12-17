@@ -138,9 +138,7 @@ SaveAceExtensions(uint8 *buf, uint32 *size)
 	int32 gunAmmo = 0;
 	bool gunReloading = false;
 	uint32 gunElapsedReloadMs = 0;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	CFighterVulcanTracers::GetGunSaveState(&gunVehRef, &gunAmmo, &gunReloading, &gunElapsedReloadMs);
-#endif
 	uint8 gunReloadFlag = gunReloading ? 1 : 0;
 	memcpy(buf, &gunVehRef, sizeof(gunVehRef)); buf += sizeof(gunVehRef);
 	memcpy(buf, &gunAmmo, sizeof(gunAmmo)); buf += sizeof(gunAmmo);
@@ -198,11 +196,7 @@ LoadAceExtensions(const uint8 *buf, uint32 size, AirVig::Progress &progress)
 		uint32 gunElapsedReloadMs = 0;
 		memcpy(&gunElapsedReloadMs, buf, sizeof(gunElapsedReloadMs)); buf += sizeof(gunElapsedReloadMs);
 		remaining -= gunBlockBytes;
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		CFighterVulcanTracers::RestoreGunSaveState(gunVehRef, gunAmmo, gunReloading, gunElapsedReloadMs);
-#else
-		(void)gunVehRef; (void)gunAmmo; (void)gunReloading; (void)gunElapsedReloadMs;
-#endif
 	}
 	if (remaining >= sizeof(int32) + sizeof(uint32)) {
 		int32 hangarSelectedModel = -1;

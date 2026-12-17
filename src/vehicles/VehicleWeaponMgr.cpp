@@ -3,7 +3,6 @@
 #include "HandlingMgr.h"
 #include "VehicleWeaponMgr.h"
 
-#ifdef VEHICLE_WEAPON_OVERHAUL
 
 #include <cmath>
 #include "Automobile.h"
@@ -1575,4 +1574,3 @@ CVehicleWeaponMgr::RegisterDebugMenu(void)
 }
 #endif
 
-#endif // VEHICLE_WEAPON_OVERHAUL

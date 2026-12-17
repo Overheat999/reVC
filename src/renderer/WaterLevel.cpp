@@ -1618,9 +1618,7 @@ CWaterLevel::RenderTransparentWater(void)
 		if ( CVehicle *playerVeh = FindPlayerVehicle() )
 		{
 			const bool isPlane = playerVeh->IsRealPlane()
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 				|| CVehicle::GetAircraftSpec(playerVeh) != nil
-#endif
 				;
 			if ( isPlane )
 				tOpaque = Max(tOpaque, 0.72f);

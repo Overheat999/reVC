@@ -1264,26 +1264,18 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 	else
 	{
 		uint32 model = shooter->GetModelIndex();
-#if defined(ACE_COMBAT_FLIGHT_MODEL) || defined(COMBAT_HELI_OVERHAUL)
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		const CAircraftSpec *pAceGunSpec = shooter->IsVehicle() ? CVehicle::GetAircraftSpec((CVehicle*)shooter) : nil;
-#endif
-#ifdef COMBAT_HELI_OVERHAUL
 		const CHeliSpec *pHeliGunSpec = nil;
 		if (shooter->IsVehicle() && ((CVehicle*)shooter)->GetStatus() == STATUS_PLAYER
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		    && !pAceGunSpec
-#endif
 		   )
 			pHeliGunSpec = CVehicle::GetHeliSpec((CVehicle*)shooter);
-#endif
 		CVehicle *pJet = (CVehicle*)shooter;
 		float fEffRange = 240.0f;
 		float fRoundDmg = 48.0f;
 		CVector shotDir = pJet->GetForward();
 		bool bHasCustomGunSpec = false;
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 		if (pAceGunSpec && pAceGunSpec->bHasGun)
 		{
 			bHasCustomGunSpec = true;
@@ -1295,8 +1287,6 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			shotDir = pJet->GetForward() + pJet->GetRight() * spreadR + pJet->GetUp() * spreadU;
 			shotDir.Normalise();
 		}
-#endif
-#ifdef COMBAT_HELI_OVERHAUL
 		if (!bHasCustomGunSpec && pHeliGunSpec && pHeliGunSpec->bHasGun)
 		{
 			bHasCustomGunSpec = true;
@@ -1326,7 +1316,6 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			shotDir = shotDir + gunRight * spreadR + gunUp * spreadU;
 			shotDir.Normalise();
 		}
-#endif
 		if (bHasCustomGunSpec)
 		{
 			fAceCustomDmg = fRoundDmg;
@@ -1431,13 +1420,11 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 
 			switch (bestKind) {
 			case ACE_HIT_WORLD:
-#ifdef COMBAT_HELI_OVERHAUL
 				if (pHeliGunSpec && pHeliGunSpec->bGunExplosiveVfx) {
 					CParticle::AddParticle(PARTICLE_EXPLOSION_MEDIUM, bestPos, CVector(0.0f, 0.0f, 0.08f), nil, 0.45f);
 					for (int32 s = 0; s < 6; s++)
 						CParticle::AddParticle(PARTICLE_SPARK, bestPos, CVector(0.0f, 0.0f, 0.0f));
 				}
-#endif
 				break;
 			case ACE_HIT_WATER: {
 				victim = nil;
@@ -1545,7 +1532,6 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			CFighterVulcanTracers::Spawn(*fireSource, bestPos, pJet->m_vecMoveSpeed);
 		}
 		else
-#endif
 		if (model == MI_HUNTER || model == MI_SEASPAR || model == MI_SPARROW)
 		{
 			float inaccuracyMult = 0.6f;
@@ -1822,11 +1808,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 		default: break;
 	}
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	DoBulletImpact(shooter, victim, fireSource, &target, &point, ahead, fAceCustomDmg);
-#else
-	DoBulletImpact(shooter, victim, fireSource, &target, &point, ahead);
-#endif
 #ifdef MODERN_TPS_COMBAT
 	if(tps)
 		TpsFireKick(player);

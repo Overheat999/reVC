@@ -403,7 +403,6 @@ CPlayerInfo::Process(void)
 							m_pPed->m_vehDoor = 0;
 							m_pPed->SetEnterCar(carBelow, m_pPed->m_vehDoor);
 						}
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 					} else if (CVehicle::GetAircraftSpec(carBelow) && CVehicle::GetAircraftSpec(carBelow)->bInstantEntry) {
 						bool bCloseAndClear = !carBelow->pDriver &&
 							carBelow->CanPedOpenLocks(m_pPed) &&
@@ -417,7 +416,6 @@ CPlayerInfo::Process(void)
 						} else {
 							m_pPed->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, carBelow);
 						}
-#endif
 					} else {
 						m_pPed->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, carBelow);
 					}

@@ -33,18 +33,12 @@
 #ifdef AIRPORT_SAFEHOUSE
 #include "Pickups.h"
 #endif
-#ifdef VEHICLE_WEAPON_OVERHAUL
 #include "VehicleWeaponMgr.h"
-#endif
-#if defined(ACE_COMBAT_FLIGHT_HUD) || defined(COMBAT_HELI_OVERHAUL)
 #include "Draw.h"
 #include "ModelIndices.h"
 #include "Vehicle.h"
 #include "WaterLevel.h"
-#if defined(ACE_COMBAT_MISSILE_FCS) || defined(COMBAT_HELI_OVERHAUL)
 #include "SpecialFX.h"
-#endif
-#endif
 
 #if defined(FIX_BUGS)
 	#define SCREEN_SCALE_X_FIX(a) SCREEN_SCALE_X(a)
@@ -1254,26 +1248,19 @@ void CHud::Draw()
 			}
 			CRadar::DrawBlips();
 		}
-#ifdef VEHICLE_WEAPON_OVERHAUL
 		CVehicleWeaponMgr::DrawMinimalistHud();
-#endif
 #ifdef MODERN_TPS_COMBAT
 		if(FrontEndMenuManager.m_PrefsShowHud)
 			DrawTpsHitMarker();
 #endif
-#if defined(ACE_COMBAT_FLIGHT_HUD) || defined(COMBAT_HELI_OVERHAUL)
 		if (FrontEndMenuManager.m_PrefsShowHud && !CCutsceneMgr::IsRunning() && !CTimer::GetIsUserPaused()) {
 			CVehicle *pFlightVeh = FindPlayerVehicle();
 #if defined(ACE_COMBAT_FLIGHT_HUD)
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 			const CAircraftSpec *pHudSpec = pFlightVeh ? CVehicle::GetAircraftSpec(pFlightVeh) : nil;
-#endif
 #ifdef MODERN_TPS_COMBAT
 			const bool bShowFlightHud = IsFixedWingFlightHudVehicle(pFlightVeh);
-#elif defined(ACE_COMBAT_FLIGHT_MODEL)
-			const bool bShowFlightHud = pFlightVeh && (pFlightVeh->IsRealPlane() || pHudSpec) && pFlightVeh->GetModelIndex() != MI_RCBARON;
 #else
-			const bool bShowFlightHud = pFlightVeh && pFlightVeh->IsRealPlane() && pFlightVeh->GetModelIndex() != MI_RCBARON;
+			const bool bShowFlightHud = pFlightVeh && (pFlightVeh->IsRealPlane() || pHudSpec) && pFlightVeh->GetModelIndex() != MI_RCBARON;
 #endif
 			if (bShowFlightHud) {
 				const CRGBA hudCol(75, 255, 130, 225);
@@ -1287,11 +1274,7 @@ void CHud::Draw()
 				RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
 				RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 				const bool bDrawReticle = pHudSpec ? (pHudSpec->bHasGun || pHudSpec->bHasMissiles || pHudSpec->bHasRockets) : true;
-#else
-				const bool bDrawReticle = true;
-#endif
 				// 1. Central boresight reticle projected 800m ahead along nose vector
 				if (bDrawReticle && (Mode == CCam::MODE_CAM_ON_A_STRING || Mode == CCam::MODE_1STPERSON)) {
 					if (TheCamera.Cams[TheCamera.ActiveCam].DirectionWasLooking == LOOKING_FORWARD) {
@@ -1427,13 +1410,8 @@ void CHud::Draw()
 				bool bDrewMissiles = false;
 #ifdef FIGHTER_MISSILES
 				{
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 					int32 nHudPylons = pHudSpec ? Clamp((int32)pHudSpec->nPylonCount, 0, MAX_FIGHTER_PYLONS) : 2;
 					bool bHudMissiles = pHudSpec ? pHudSpec->bHasMissiles : pFlightVeh->IsJetAircraft();
-#else
-					int32 nHudPylons = 2;
-					bool bHudMissiles = pFlightVeh->IsJetAircraft();
-#endif
 					if (bHudMissiles && nHudPylons > 0) {
 						bDrewMissiles = true;
 						bool pylonReady[MAX_FIGHTER_PYLONS] = { false, false };
@@ -1467,7 +1445,6 @@ void CHud::Draw()
 				}
 #endif
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 				bool bDrewRockets = false;
 				bool bHudRktReloading = false;
 #ifdef FIGHTER_MISSILES
@@ -1593,15 +1570,10 @@ void CHud::Draw()
 					CFont::SetColor(hudCol);
 				}
 #endif
-#endif
 
 #ifdef ACE_COMBAT_MISSILE_FCS
 				// 3. Minimalist Ace Combat target tracking box, lock-on bracket & off-screen arrow
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 				bool bHasFcsHud = pHudSpec ? pHudSpec->bHasMissiles : pFlightVeh->IsJetAircraft();
-#else
-				bool bHasFcsHud = pFlightVeh->IsJetAircraft();
-#endif
 				if (bHasFcsHud &&
 				    (Mode == CCam::MODE_CAM_ON_A_STRING || Mode == CCam::MODE_1STPERSON) &&
 				    TheCamera.Cams[TheCamera.ActiveCam].DirectionWasLooking == LOOKING_FORWARD) {
@@ -1788,7 +1760,7 @@ void CHud::Draw()
 				}
 #endif
 
-#if defined(ACE_COMBAT_FLIGHT_MODEL) && defined(FIGHTER_MISSILES)
+#ifdef FIGHTER_MISSILES
 				// 3b. Unguided Rocket CCIP Pipper (ground-attack aircraft with bHasRockets)
 				if (pHudSpec && pHudSpec->bHasRockets && pFlightVeh->IsCar() &&
 				    (Mode == CCam::MODE_CAM_ON_A_STRING || Mode == CCam::MODE_1STPERSON) &&
@@ -1819,7 +1791,7 @@ void CHud::Draw()
 				}
 #endif
 
-#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_FLIGHT_MODEL)
+#ifdef FIGHTER_MISSILES
 				if (pHudSpec && pHudSpec->bHasRwr) {
 					CVector rwrPos(0.0f, 0.0f, 0.0f);
 					float rwrDist = 0.0f, rwrUrgency = 0.0f;
@@ -1909,7 +1881,6 @@ void CHud::Draw()
 				CFont::SetDropShadowPosition(0);
 			}
 #endif
-#ifdef COMBAT_HELI_OVERHAUL
 #if defined(ACE_COMBAT_FLIGHT_HUD)
 			else
 #endif
@@ -2208,9 +2179,7 @@ void CHud::Draw()
 					CFont::SetDropShadowPosition(0);
 				}
 			}
-#endif
 		}
-#endif
 	}
 
 	/*

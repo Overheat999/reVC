@@ -112,7 +112,6 @@ enum eLights
 	VEHLIGHT_REAR_RIGHT,
 };
 
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 struct CAircraftSpec
 {
 	char szName[24];          // Profile name in aircraft.ini (e.g. "FIGHTER", "SKIMMER", "DODO")
@@ -223,9 +222,7 @@ struct CAircraftSpec
 	float fCamFovMaxAdd;        // Max dynamic FOV expansion at top speed (degrees)
 	float fCamSpeedPullback;    // Max camera distance pullback under acceleration (meters)
 };
-#endif
 
-#ifdef COMBAT_HELI_OVERHAUL
 struct CHeliSpec
 {
 	char  szName[24];
@@ -267,7 +264,6 @@ struct CHeliSpec
 	float  fYawRampSec;
 	float  fDescendThrustMult;
 };
-#endif
 
 enum
 {
@@ -497,7 +493,6 @@ public:
 	bool IsJetAircraft(void) const { return IsJetAircraft(this); }
 	static bool IsFixedWingAircraft(const CVehicle *pVeh);
 	void FlyingControl(eFlightModel flightModel);
-#ifdef ACE_COMBAT_FLIGHT_MODEL
 	static void InitAircraftSpecs(void);
 	static bool ReloadAircraftSpecs(void);
 	static const CAircraftSpec *GetAircraftSpec(const CVehicle *pVeh);
@@ -520,8 +515,6 @@ public:
 	static void GetAircraftRocketHudStatus(const CVehicle *pVeh, int32 maxRockets, uint32 reloadMs,
 		int32 *pOutLeft, bool *pOutReloading, float *pOutReloadProg);
 	static bool ComputeAircraftRocketCCIP(const CVehicle *pVeh, const CAircraftSpec *pSpec, CVector &outImpactWorld);
-#endif
-#ifdef COMBAT_HELI_OVERHAUL
 	static void InitHeliSpecs(void);
 	static bool ReloadHeliSpecs(void);
 	static const CHeliSpec *GetHeliSpec(const CVehicle *pVeh);
@@ -533,7 +526,6 @@ public:
 	static void GetHeliRocketHudStatus(const CVehicle *pHeli, int32 maxRockets, uint32 reloadMs,
 		int32 *pOutLeft, bool *pOutReloading, float *pOutReloadProg);
 	void ProcessCombatHeliWeapons(const CHeliSpec *pSpec);
-#endif
 	bool DoBladeCollision(CVector pos, CMatrix &matrix, int16 rotorType, float radius, float damageMult);
 	bool BladeColSectorList(CPtrList &list, CColModel &rotorColModel, CMatrix &matrix, int16 rotorType, float damageMult);
 
