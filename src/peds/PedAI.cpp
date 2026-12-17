@@ -5472,10 +5472,6 @@ CPed::SetEnterTrain(CVehicle *train, uint32 unused)
 	m_pVehicleAnim->SetFinishCallback(PedSetInTrainCB, this);
 	bUsesCollision = false;
 	LineUpPedWithTrain();
-	if (IsPlayer()) {
-		if (((CPlayerPed*)this)->m_bAdrenalineActive)
-			((CPlayerPed*)this)->ClearAdrenaline();
-	}
 }
 
 void

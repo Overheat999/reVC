@@ -1318,6 +1318,7 @@ void CReplay::TriggerPlayback(uint8 cam_mode, float cam_x, float cam_y, float ca
 {
 	if (Mode != MODE_RECORD)
 		return;
+	CPlayerInfo::StopSlowMo(true);
 	CameraFixedX = cam_x;
 	CameraFixedY = cam_y;
 	CameraFixedZ = cam_z;

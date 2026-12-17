@@ -23,6 +23,7 @@ struct CTpsWeaponTuning {
 struct CTpsCombatState {
 	float aimBlend, recoilPitch, recoilYaw, killFov, shoulder, hold, bloom;
 	float smoothRemainBeta, smoothRemainAlpha;
+	float locomotionBlend;
 	bool ownsAimPose;
 	bool ownsAimFlags;
 	float aimFlagsHeading;

@@ -639,6 +639,95 @@ bool LoadINISettings()
 	readTpsFloat("VerticalSensRatio", gTpsPrefs.verticalSensRatio, 1.00f, 0.40f, 1.50f);
 	readTpsFloat("AimSmoothTimeMs", gTpsPrefs.aimSmoothTimeMs, 0.0f, 0.0f, 40.0f);
 #endif
+	{
+		auto readRegenFloat = [](const char *key, float &dst, float fallback, float lo, float hi) {
+			dst = fallback;
+			mINI::INIMap<std::string> section = cfg.get("HealthRegen");
+			if (!section.has(key))
+				return;
+			const std::string raw = section.get(key);
+			const char *p = raw.c_str();
+			while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+				++p;
+			if (*p == '\0')
+				return;
+			char *endPtr = nil;
+			errno = 0;
+			const float parsed = strtof(p, &endPtr);
+			while (endPtr && (*endPtr == ' ' || *endPtr == '\t' || *endPtr == '\r' || *endPtr == '\n'))
+				++endPtr;
+			if (endPtr == p || (endPtr && *endPtr != '\0') || errno == ERANGE || !std::isfinite(parsed)) {
+				debug("reVC.ini [HealthRegen] %s='%s' is invalid; keeping default %.2f\n", key, raw.c_str(), fallback);
+				return;
+			}
+			dst = Clamp(parsed, lo, hi);
+		};
+		ReadIniIfExists("HealthRegen", "Enabled", &gHealthRegenPrefs.enabled);
+		readRegenFloat("CapPercent", gHealthRegenPrefs.capPercent, 75.0f, 25.0f, 100.0f);
+		readRegenFloat("DelaySec",   gHealthRegenPrefs.delaySec,    6.0f,  1.0f,  20.0f);
+		readRegenFloat("RatePerSec", gHealthRegenPrefs.ratePerSec,  9.0f,  1.0f,  30.0f);
+	}
+	{
+		auto readSlowMoFloat = [](const char *key, float &dst, float fallback, float lo, float hi) {
+			dst = fallback;
+			mINI::INIMap<std::string> section = cfg.get("SlowMo");
+			if (!section.has(key))
+				return;
+			const std::string raw = section.get(key);
+			const char *p = raw.c_str();
+			while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+				++p;
+			if (*p == '\0')
+				return;
+			char *endPtr = nil;
+			errno = 0;
+			const float parsed = strtof(p, &endPtr);
+			while (endPtr && (*endPtr == ' ' || *endPtr == '\t' || *endPtr == '\r' || *endPtr == '\n'))
+				++endPtr;
+			if (endPtr == p || (endPtr && *endPtr != '\0') || errno == ERANGE || !std::isfinite(parsed)) {
+				debug("reVC.ini [SlowMo] %s='%s' is invalid; keeping default %.2f\n", key, raw.c_str(), fallback);
+				return;
+			}
+			dst = Clamp(parsed, lo, hi);
+		};
+		ReadIniIfExists("SlowMo", "Enabled", &gSlowMoPrefs.enabled);
+		readSlowMoFloat("TimeScale",      gSlowMoPrefs.timeScale,      0.35f, 0.20f,   0.75f);
+		readSlowMoFloat("DurationSec",    gSlowMoPrefs.durationSec,   10.0f,  3.0f,   30.0f);
+		readSlowMoFloat("RegenSec",       gSlowMoPrefs.regenSec,      30.0f,  5.0f,  120.0f);
+		readSlowMoFloat("MinTriggerFrac", gSlowMoPrefs.minTriggerFrac, 0.15f, 0.05f,   0.50f);
+		ReadIniIfExists("SlowMo", "FilterEnabled", &gSlowMoPrefs.filterEnabled);
+		readSlowMoFloat("FilterStrength", gSlowMoPrefs.filterStrength, 1.0f,  0.0f,    2.0f);
+
+		char keyBuf[32];
+		if (ReadIniIfExists("SlowMo", "TriggerKey", keyBuf, sizeof(keyBuf))) {
+			char *s = keyBuf;
+			while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') ++s;
+			size_t len = strlen(s);
+			while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n'))
+				s[--len] = '\0';
+			gSlowMoPrefs.customKeyCode = 0;
+			if (strcasecmp(s, "LALT") == 0) {
+				gSlowMoPrefs.triggerKeyPreset = SLOWMO_KEY_LALT;
+			} else if (strcasecmp(s, "G") == 0) {
+				gSlowMoPrefs.triggerKeyPreset = SLOWMO_KEY_G;
+			} else if (strcasecmp(s, "MMB") == 0 || strcasecmp(s, "MIDDLE") == 0) {
+				gSlowMoPrefs.triggerKeyPreset = SLOWMO_KEY_MMB;
+			} else if (strcasecmp(s, "B") == 0) {
+				gSlowMoPrefs.triggerKeyPreset = SLOWMO_KEY_B;
+			} else if (strcasecmp(s, "T") == 0) {
+				gSlowMoPrefs.triggerKeyPreset = SLOWMO_KEY_T;
+			} else if (strcasecmp(s, "RALT") == 0) {
+				gSlowMoPrefs.triggerKeyPreset = SLOWMO_KEY_LALT;
+				gSlowMoPrefs.customKeyCode = rsRALT;
+			} else if (len == 1 && ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z'))) {
+				gSlowMoPrefs.triggerKeyPreset = SLOWMO_KEY_LALT;
+				gSlowMoPrefs.customKeyCode = (s[0] >= 'a' && s[0] <= 'z') ? (s[0] - 'a' + 'A') : s[0];
+			} else {
+				debug("reVC.ini [SlowMo] TriggerKey='%s' is invalid; keeping default LALT\n", s);
+				gSlowMoPrefs.triggerKeyPreset = SLOWMO_KEY_LALT;
+			}
+		}
+	}
 
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	bool migrate = cfg.get("FrontendOptions").size() != 0;
@@ -757,6 +846,31 @@ void SaveINISettings()
 	StoreIni("TpsCombat", "VerticalSensRatio", gTpsPrefs.verticalSensRatio);
 	StoreIni("TpsCombat", "AimSmoothTimeMs", gTpsPrefs.aimSmoothTimeMs);
 #endif
+	StoreIni("HealthRegen", "Enabled", (uint8)(gHealthRegenPrefs.enabled ? 1 : 0));
+	StoreIni("HealthRegen", "CapPercent", gHealthRegenPrefs.capPercent);
+	StoreIni("HealthRegen", "DelaySec", gHealthRegenPrefs.delaySec);
+	StoreIni("HealthRegen", "RatePerSec", gHealthRegenPrefs.ratePerSec);
+	StoreIni("SlowMo", "Enabled", (uint8)(gSlowMoPrefs.enabled ? 1 : 0));
+	StoreIni("SlowMo", "TimeScale", gSlowMoPrefs.timeScale);
+	StoreIni("SlowMo", "DurationSec", gSlowMoPrefs.durationSec);
+	StoreIni("SlowMo", "RegenSec", gSlowMoPrefs.regenSec);
+	StoreIni("SlowMo", "MinTriggerFrac", gSlowMoPrefs.minTriggerFrac);
+	StoreIni("SlowMo", "FilterEnabled", (uint8)(gSlowMoPrefs.filterEnabled ? 1 : 0));
+	StoreIni("SlowMo", "FilterStrength", gSlowMoPrefs.filterStrength);
+	{
+		char keyOut[16];
+		if (gSlowMoPrefs.customKeyCode == rsRALT) {
+			strcpy(keyOut, "RALT");
+		} else if (gSlowMoPrefs.customKeyCode >= 'A' && gSlowMoPrefs.customKeyCode <= 'Z') {
+			keyOut[0] = (char)gSlowMoPrefs.customKeyCode;
+			keyOut[1] = '\0';
+		} else {
+			static const char *kSlowMoIniKeys[] = { "LALT", "G", "MMB", "B", "T" };
+			const int32 idx = Clamp(gSlowMoPrefs.triggerKeyPreset, 0, (int32)SLOWMO_KEY_COUNT - 1);
+			strcpy(keyOut, kSlowMoIniKeys[idx]);
+		}
+		StoreIni("SlowMo", "TriggerKey", keyOut, sizeof(keyOut));
+	}
 #ifdef CUSTOM_FRONTEND_OPTIONS
 	for (int i = 0; i < MENUPAGES; i++) {
 		for (int j = 0; j < NUM_MENUROWS; j++) {
@@ -1099,6 +1213,39 @@ DebugMenuPopulate(void)
 #ifdef LOAD_INI_SETTINGS
 	DebugMenuAddCmd("TPS Combat", "Save Settings to reVC.ini", SaveINISettings);
 #endif
+#endif
+#ifdef DEBUGMENU
+	DebugMenuAddVarBool8("Gameplay", "Auto Health Regen", &gHealthRegenPrefs.enabled, nil);
+	DebugMenuAddVar("Gameplay", "Health Regen Cap (%)", &gHealthRegenPrefs.capPercent, nil, 5.0f, 25.0f, 100.0f);
+	DebugMenuAddVar("Gameplay", "Health Regen Delay (s)", &gHealthRegenPrefs.delaySec, nil, 0.5f, 1.0f, 20.0f);
+	DebugMenuAddVar("Gameplay", "Health Regen Rate (HP/s)", &gHealthRegenPrefs.ratePerSec, nil, 1.0f, 1.0f, 30.0f);
+	DebugMenuAddCmd("Gameplay", "Reset Health Regen Defaults", []() {
+		gHealthRegenPrefs = CHealthRegenPrefs{};
+	});
+#ifdef LOAD_INI_SETTINGS
+	DebugMenuAddCmd("Gameplay", "Save Health Regen to reVC.ini", SaveINISettings);
+#endif
+	{
+		static const char *kSlowMoKeyNames[] = { "Left Alt", "G", "Middle Mouse", "B", "T" };
+		DebugMenuAddVarBool8("Gameplay", "Slow-Mo Enabled", &gSlowMoPrefs.enabled, nil);
+		DebugMenuEntry *eKey = DebugMenuAddVar("Gameplay", "Slow-Mo Trigger Key", &gSlowMoPrefs.triggerKeyPreset,
+			[]() { gSlowMoPrefs.customKeyCode = 0; }, 1, 0, (int32)SLOWMO_KEY_COUNT - 1, kSlowMoKeyNames);
+		DebugMenuEntrySetWrap(eKey, true);
+		DebugMenuAddVar("Gameplay", "Slow-Mo Scale", &gSlowMoPrefs.timeScale, nil, 0.05f, 0.20f, 0.75f);
+		DebugMenuAddVar("Gameplay", "Slow-Mo Duration (s)", &gSlowMoPrefs.durationSec, nil, 1.0f, 3.0f, 30.0f);
+		DebugMenuAddVar("Gameplay", "Slow-Mo Regen (s)", &gSlowMoPrefs.regenSec, nil, 5.0f, 5.0f, 120.0f);
+		DebugMenuAddVarBool8("Gameplay", "Slow-Mo Screen Filter", &gSlowMoPrefs.filterEnabled, nil);
+		DebugMenuAddVar("Gameplay", "Slow-Mo Filter Strength", &gSlowMoPrefs.filterStrength, nil, 0.1f, 0.0f, 2.0f);
+		DebugMenuAddCmd("Gameplay", "Refill Slow-Mo Energy", []() {
+			CPlayerInfo::RefillSlowMoFromPickup();
+		});
+		DebugMenuAddCmd("Gameplay", "Reset Slow-Mo Defaults", []() {
+			gSlowMoPrefs = CSlowMoPrefs{};
+		});
+#ifdef LOAD_INI_SETTINGS
+		DebugMenuAddCmd("Gameplay", "Save Slow-Mo to reVC.ini", SaveINISettings);
+#endif
+	}
 #endif
 #ifdef DEBUGMENU
 	CHeli::RegisterGunshipDebugMenu();

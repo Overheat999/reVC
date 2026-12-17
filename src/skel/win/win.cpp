@@ -1203,6 +1203,21 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 #endif
 		}
 
+		case WM_SYSCHAR:
+		{
+			// Suppress Windows menu-mnemonic beep (MessageBeep) when pressing Alt+<game key>
+			return 0L;
+		}
+
+		case WM_SYSCOMMAND:
+		{
+			// Prevent Left Alt / F10 / Alt+Space from entering Windows' modal menu loop (SC_KEYMENU),
+			// which freezes the game loop until Alt is pressed again and drops key-up events.
+			if ( (wParam & 0xFFF0) == SC_KEYMENU )
+				return 0L;
+			break;
+		}
+
 		case WM_ACTIVATEAPP:
 		{
 #ifdef AUDIO_OAL
@@ -1342,13 +1357,16 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 			break;
 		}
 
-#ifdef FIX_BUGS // game turns on menu when focus is re-gained rather than lost
 		case WM_KILLFOCUS:
-#else
 		case WM_SETFOCUS:
-#endif
 		{
-			CGame::InitAfterFocusLoss();
+			CGame::SetWindowFocused(message == WM_SETFOCUS);
+#ifdef FIX_BUGS
+			if (message == WM_KILLFOCUS)
+#else
+			if (message == WM_SETFOCUS)
+#endif
+				CGame::InitAfterFocusLoss();
 			break;
 		}
 

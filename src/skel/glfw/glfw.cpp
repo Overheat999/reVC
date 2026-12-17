@@ -1906,6 +1906,7 @@ cursorEnterCB(GLFWwindow* window, int entered) {
 void
 windowFocusCB(GLFWwindow* window, int focused) {
 	WindowFocused = !!focused;
+	CGame::SetWindowFocused(!!focused);
 	if (!focused)
 		PSGLOBAL(cursorIsInWindow) = false;
 	else if (lastCursorMode == GLFW_CURSOR_DISABLED || glfwGetWindowAttrib(window, GLFW_HOVERED))

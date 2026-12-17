@@ -107,6 +107,17 @@ public:
 	void LoadPlayerInfo(uint8 *buf, uint32 size);
 	void SavePlayerInfo(uint8 *buf, uint32* size);
 	void FindClosestCarSectorList(CPtrList&, CPed*, float, float, float, float, float*, CVehicle**);
+	void ProcessHealthRegen(void);
+	static void ResetHealthRegenState(void);
+	static bool IsHealthRegenActive(void);
+	void ProcessSlowMo(bool windowFocused);
+	static void ResetSlowMoState(void);
+	static void StopSlowMo(bool immediate);
+	static void RefillSlowMoFromPickup(void);
+	static bool IsSlowMoActive(void);
+	static float GetSlowMoEnergy(void);
+	static float GetSlowMoBlend(void);
+	static float GetSlowMoFlashAlpha(void);
 
 #ifdef GTA_PC
 	void LoadPlayerSkin();
@@ -114,6 +125,41 @@ public:
 	void DeletePlayerSkin();
 #endif
 };
+
+struct CHealthRegenPrefs
+{
+	bool  enabled    = true;
+	float capPercent = 75.0f; // Recover up to 75% of m_nMaxHealth
+	float delaySec   = 6.0f;  // Out-of-combat delay after last health/armour loss
+	float ratePerSec = 9.0f;  // Health restored per second once active
+};
+
+extern CHealthRegenPrefs gHealthRegenPrefs;
+
+enum eSlowMoKeyPreset
+{
+	SLOWMO_KEY_LALT = 0,
+	SLOWMO_KEY_G    = 1,
+	SLOWMO_KEY_MMB  = 2,
+	SLOWMO_KEY_B    = 3,
+	SLOWMO_KEY_T    = 4,
+	SLOWMO_KEY_COUNT
+};
+
+struct CSlowMoPrefs
+{
+	bool  enabled          = true;
+	float timeScale        = 0.35f;          // Unified 0.35x slow-motion across all modes
+	float durationSec      = 10.0f;          // Full-bar real-time duration (seconds)
+	float regenSec         = 30.0f;          // Empty-to-full natural real-time recharge (seconds)
+	float minTriggerFrac   = 0.15f;          // Minimum energy fraction required to activate
+	bool  filterEnabled    = true;           // Cool cyan screen tint & soft 4-edge vignette
+	float filterStrength   = 1.0f;           // Visual filter intensity multiplier
+	int32 triggerKeyPreset = SLOWMO_KEY_LALT;// Debug-menu / default key preset
+	int32 customKeyCode    = 0;              // Optional reVC.ini override (e.g. rsRALT or 'H')
+};
+
+extern CSlowMoPrefs gSlowMoPrefs;
 
 CPlayerPed *FindPlayerPed(void);
 CVehicle *FindPlayerVehicle(void);

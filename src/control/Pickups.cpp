@@ -1584,8 +1584,7 @@ CPickups::GivePlayerGoodiesWithPickUpMI(int16 modelIndex, int playerIndex)
 	else player = CWorld::Players[playerIndex].m_pPed;
 
 	if (modelIndex == MI_PICKUP_ADRENALINE) {
-		player->m_bAdrenalineActive = true;
-		player->m_nAdrenalineTime = CTimer::GetTimeInMilliseconds() + 20000;
+		CPlayerInfo::RefillSlowMoFromPickup();
 		player->m_fCurrentStamina = player->m_fMaxStamina;
 		DMAudio.PlayFrontEndSound(SOUND_PICKUP_ADRENALINE, 0);
 		return true;

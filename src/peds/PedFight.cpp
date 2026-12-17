@@ -2443,10 +2443,7 @@ CPed::FightHitPed(CPed *victim, CVector &touchPoint, CVector &dir, int16 piece)
 		}
 	}
 
-	if (IsPlayer()) {
-		if (((CPlayerPed*)this)->m_bAdrenalineActive)
-			damageMult = 20;
-	} else if (!fightingWithWeapon) {
+	if (!IsPlayer() && !fightingWithWeapon) {
 		damageMult *= m_pedStats->m_attackStrength;
 	}
 

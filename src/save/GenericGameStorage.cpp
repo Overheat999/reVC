@@ -352,6 +352,7 @@ GenericSave(int file)
 	WriteDataToBufferPointer(buf, CClock::ms_nGameClockMinutes);
 	currPad = CPad::GetPad(0);
 	WriteDataToBufferPointer(buf, currPad->Mode);
+	CPlayerInfo::StopSlowMo(true);
 	WriteDataToBufferPointer(buf, CTimer::m_snTimeInMilliseconds);
 	WriteDataToBufferPointer(buf, CTimer::ms_fTimeScale);
 	WriteDataToBufferPointer(buf, CTimer::ms_fTimeStep);
@@ -544,6 +545,7 @@ GenericLoad()
 	currPad = CPad::GetPad(0);
 	ReadDataFromBufferPointer(buf, currPad->Mode);
 	ReadDataFromBufferPointer(buf, CTimer::m_snTimeInMilliseconds);
+	CPlayerInfo::ResetSlowMoState();
 	ReadDataFromBufferPointer(buf, CTimer::ms_fTimeScale);
 	ReadDataFromBufferPointer(buf, CTimer::ms_fTimeStep);
 	ReadDataFromBufferPointer(buf, CTimer::ms_fTimeStepNonClipped);

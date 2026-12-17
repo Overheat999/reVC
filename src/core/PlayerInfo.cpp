@@ -5,13 +5,19 @@
 #include "Bridge.h"
 #include "Camera.h"
 #include "CarCtrl.h"
+#include "ControllerConfig.h"
 #include "Cranes.h"
+#include "CutsceneMgr.h"
+#include "DMAudio.h"
 #include "Darkel.h"
 #include "Explosion.h"
 #include "Fire.h"
 #include "Frontend.h"
 #include "General.h"
 #include "HandlingMgr.h"
+#include "Timer.h"
+#include "sampman.h"
+#include "skeleton.h"
 #include "ModelInfo.h"
 #include "Messages.h"
 #include "Pad.h"
@@ -111,6 +117,8 @@ CPlayerInfo::Clear(void)
 	m_fMediaAttention = 0.0f;
 	m_nCurrentBustedAudio = 1;
 	m_nBustedAudioStatus = BUSTEDAUDIO_NONE;
+	ResetHealthRegenState();
+	ResetSlowMoState();
 }
 
 void
@@ -589,6 +597,417 @@ CPlayerInfo::Process(void)
 	CStats::HighestChaseValue = Max(m_fMediaAttention, CStats::HighestChaseValue);
 	m_nMoney = Min(999999999, m_nMoney);
 	m_nVisibleMoney = Min(999999999, m_nVisibleMoney);
+	ProcessHealthRegen();
+}
+
+CHealthRegenPrefs gHealthRegenPrefs;
+
+namespace {
+struct CHealthRegenRuntime {
+	const CPlayerPed *trackedPed;
+	float  lastHealth;
+	float  lastArmour;
+	uint32 lastDamageMs;
+	uint32 lastProcessedMs;
+	bool   active;
+	bool   initialised;
+};
+
+CHealthRegenRuntime s_healthRegen = {};
+}
+
+void
+CPlayerInfo::ResetHealthRegenState(void)
+{
+	s_healthRegen = {};
+}
+
+bool
+CPlayerInfo::IsHealthRegenActive(void)
+{
+	return gHealthRegenPrefs.enabled && s_healthRegen.active &&
+	       !CReplay::IsPlayingBack() && !CTimer::GetIsPaused();
+}
+
+void
+CPlayerInfo::ProcessHealthRegen(void)
+{
+	if (!gHealthRegenPrefs.enabled || !m_pPed) {
+		s_healthRegen.active = false;
+		if (m_pPed) {
+			s_healthRegen.trackedPed = m_pPed;
+			s_healthRegen.lastHealth = m_pPed->m_fHealth;
+			s_healthRegen.lastArmour = m_pPed->m_fArmour;
+			s_healthRegen.lastProcessedMs = CTimer::GetTimeInMilliseconds();
+			s_healthRegen.initialised = true;
+		}
+		return;
+	}
+
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	if (!s_healthRegen.initialised || s_healthRegen.trackedPed != m_pPed || now < s_healthRegen.lastProcessedMs) {
+		s_healthRegen.trackedPed = m_pPed;
+		s_healthRegen.lastHealth = m_pPed->m_fHealth;
+		s_healthRegen.lastArmour = m_pPed->m_fArmour;
+		s_healthRegen.lastProcessedMs = now;
+		s_healthRegen.active = false;
+		uint32 recentLoss = 0;
+		if (m_nTimeLastHealthLoss > 0 && m_nTimeLastHealthLoss <= now)
+			recentLoss = Max(recentLoss, m_nTimeLastHealthLoss);
+		if (m_nTimeLastArmourLoss > 0 && m_nTimeLastArmourLoss <= now)
+			recentLoss = Max(recentLoss, m_nTimeLastArmourLoss);
+		// Seed from current time if no recent damage timestamp exists (e.g. right after loading a save)
+		s_healthRegen.lastDamageMs = recentLoss ? recentLoss : now;
+		s_healthRegen.initialised = true;
+		return;
+	}
+
+	// 1. Detect any health or armour reduction (covers weapons, explosions, fire, drowning, crashes, scripts)
+	if (m_nTimeLastHealthLoss > 0 && m_nTimeLastHealthLoss <= now && m_nTimeLastHealthLoss > s_healthRegen.lastDamageMs)
+		s_healthRegen.lastDamageMs = m_nTimeLastHealthLoss;
+	if (m_nTimeLastArmourLoss > 0 && m_nTimeLastArmourLoss <= now && m_nTimeLastArmourLoss > s_healthRegen.lastDamageMs)
+		s_healthRegen.lastDamageMs = m_nTimeLastArmourLoss;
+	if (m_pPed->m_fHealth < s_healthRegen.lastHealth - 0.05f || m_pPed->m_fArmour < s_healthRegen.lastArmour - 0.05f)
+		s_healthRegen.lastDamageMs = now;
+
+	s_healthRegen.lastProcessedMs = now;
+
+	auto syncAndStop = [&](bool refreshHazardTimer) {
+		if (refreshHazardTimer)
+			s_healthRegen.lastDamageMs = now;
+		s_healthRegen.active = false;
+		s_healthRegen.lastHealth = m_pPed->m_fHealth;
+		s_healthRegen.lastArmour = m_pPed->m_fArmour;
+	};
+
+	// 2. Pause regen during cutscenes, pause, replay, or RC remote mode without penalizing timer
+	if (CCutsceneMgr::IsRunning() || CTimer::GetIsPaused() || CReplay::IsPlayingBack() || IsPlayerInRemoteMode()) {
+		syncAndStop(false);
+		return;
+	}
+
+	// 3. Block regen when dying/dead/arrested/wasted
+	if (m_WBState != WBSTATE_PLAYING || m_pPed->DyingOrDead() || m_pPed->m_fHealth < 1.0f ||
+	    m_pPed->GetPedState() == PED_ARRESTED || m_pPed->m_pArrestingCop != nil) {
+		syncAndStop(true);
+		return;
+	}
+
+	// 4. Block regen and hold combat timer while actively in environmental danger (fire, water, burning/sinking vehicle)
+	CVehicle *veh = m_pPed->bInVehicle ? m_pPed->m_pMyVehicle : nil;
+	const bool inBurningOrSinkingVeh = veh != nil &&
+		(veh->m_fHealth < 250.0f || veh->GetStatus() == STATUS_WRECKED || veh->bIsDrowning);
+	if (m_pPed->m_pFire != nil || m_pPed->bIsInWater || m_pPed->bIsDrowning || inBurningOrSinkingVeh) {
+		syncAndStop(true);
+		return;
+	}
+
+	// 5. Compute 75% (configurable) cap relative to m_nMaxHealth; never clamp down health already above cap
+	const float maxHealth = (m_nMaxHealth > 0) ? (float)m_nMaxHealth : 100.0f;
+	const float capFrac   = Clamp(gHealthRegenPrefs.capPercent, 25.0f, 100.0f) * 0.01f;
+	const float regenCap  = maxHealth * capFrac;
+	if (m_pPed->m_fHealth >= regenCap) {
+		syncAndStop(false);
+		return;
+	}
+
+	const uint32 delayMs = (uint32)(Clamp(gHealthRegenPrefs.delaySec, 1.0f, 20.0f) * 1000.0f);
+	if (now - s_healthRegen.lastDamageMs >= delayMs) {
+		const float dtSec = Clamp(CTimer::GetTimeStepInSeconds(), 0.0f, 0.25f);
+		const float rate  = Clamp(gHealthRegenPrefs.ratePerSec, 1.0f, 30.0f);
+		m_pPed->m_fHealth = Min(regenCap, m_pPed->m_fHealth + rate * dtSec);
+		s_healthRegen.active = (m_pPed->m_fHealth < regenCap);
+	} else {
+		s_healthRegen.active = false;
+	}
+
+	s_healthRegen.lastHealth = m_pPed->m_fHealth;
+	s_healthRegen.lastArmour = m_pPed->m_fArmour;
+}
+
+CSlowMoPrefs gSlowMoPrefs;
+
+namespace {
+struct CSlowMoRuntime {
+	float  energy;
+	float  blend;
+	float  flashAlpha;
+	float  appliedScale;
+	uint32 lastWallMs;
+	uint32 lastAltToggleWallMs;
+	float  preToggleEnergy;
+	float  preToggleBlend;
+	bool   preToggleActive;
+	bool   altComboGuard;
+	bool   active;
+	bool   owningTimeScale;
+	bool   skipNextUpdate;
+	bool   initialised;
+};
+
+CSlowMoRuntime s_slowMo = {};
+
+static int32
+ResolveSlowMoKeyCode(void)
+{
+	if (gSlowMoPrefs.customKeyCode != 0)
+		return gSlowMoPrefs.customKeyCode;
+	switch (gSlowMoPrefs.triggerKeyPreset) {
+	case SLOWMO_KEY_G:   return 'G';
+	case SLOWMO_KEY_MMB: return -1; // Middle mouse button sentinel
+	case SLOWMO_KEY_B:   return 'B';
+	case SLOWMO_KEY_T:   return 'T';
+	case SLOWMO_KEY_LALT:
+	default:
+		return rsLALT;
+	}
+}
+
+static bool
+IsAltSystemComboHeld(void)
+{
+#ifdef GTA_PC_CONTROLS
+	return ControlsManager.GetIsKeyboardKeyDown(rsTAB) ||
+	       ControlsManager.GetIsKeyboardKeyDown(rsENTER) ||
+	       ControlsManager.GetIsKeyboardKeyDown(rsF4) ||
+	       ControlsManager.GetIsKeyboardKeyDown(rsLCTRL) ||
+	       ControlsManager.GetIsKeyboardKeyDown(rsRCTRL);
+#else
+	return false;
+#endif
+}
+
+static bool
+IsSlowMoToggleJustPressed(bool &outUsedLAlt)
+{
+	outUsedLAlt = false;
+#ifdef GTA_PC_CONTROLS
+	if (FrontEndMenuManager.GetIsMenuActive())
+		return false;
+	CPad *pad = CPad::GetPad(0);
+	if (!pad || pad->ArePlayerControlsDisabled())
+		return false;
+
+	const int32 key = ResolveSlowMoKeyCode();
+	if (key == -1)
+		return CPad::NewMouseControllerState.MMB && !CPad::OldMouseControllerState.MMB;
+	if (key == rsLALT) {
+		if (IsAltSystemComboHeld())
+			return false;
+		if (ControlsManager.GetIsKeyboardKeyJustDown(rsLALT)) {
+			outUsedLAlt = true;
+			return true;
+		}
+		return false;
+	}
+	// Avoid accidental toggles while using Ctrl+M or Alt system combos on letter keys
+	if (key != rsRALT &&
+	    (ControlsManager.GetIsKeyboardKeyDown(rsLCTRL) || ControlsManager.GetIsKeyboardKeyDown(rsRCTRL) ||
+	     ControlsManager.GetIsKeyboardKeyDown(rsLALT)  || ControlsManager.GetIsKeyboardKeyDown(rsRALT)))
+		return false;
+	return ControlsManager.GetIsKeyboardKeyJustDown((RsKeyCodes)key);
+#else
+	return false;
+#endif
+}
+
+static void
+ReleaseSlowMoTimeScale(void)
+{
+	if (!s_slowMo.owningTimeScale)
+		return;
+	// Compare the stored float, not a recomputed curve: another writer may have taken over.
+	if (CTimer::GetTimeScale() == s_slowMo.appliedScale)
+		CTimer::SetTimeScale(1.0f);
+	s_slowMo.owningTimeScale = false;
+	CPlayerPed *ped = FindPlayerPed();
+	if (ped) {
+		ped->m_bAdrenalineActive = false;
+		ped->m_nAdrenalineTime = 0;
+	}
+}
+
+static void
+ApplySlowMoTimeScale(CPlayerPed *ped)
+{
+	if (!s_slowMo.active && s_slowMo.blend <= 0.0f) {
+		ReleaseSlowMoTimeScale();
+		return;
+	}
+	const float b = Clamp(s_slowMo.blend, 0.0f, 1.0f);
+	const float eased = b * b * (3.0f - 2.0f * b);
+	const float target = Clamp(gSlowMoPrefs.timeScale, 0.20f, 0.75f);
+	s_slowMo.appliedScale = 1.0f + (target - 1.0f) * eased;
+	CTimer::SetTimeScale(s_slowMo.appliedScale);
+	s_slowMo.owningTimeScale = true;
+	ped->m_bAdrenalineActive = true;
+}
+
+static void
+PlaySlowMoToggleSound(void)
+{
+	SampleManager.PlaySlowMoAudio(s_slowMo.active);
+}
+}
+
+void
+CPlayerInfo::ResetSlowMoState(void)
+{
+	ReleaseSlowMoTimeScale();
+	s_slowMo = {};
+	s_slowMo.energy = 1.0f;
+	s_slowMo.lastWallMs = RsTimer();
+	s_slowMo.initialised = true;
+}
+
+void
+CPlayerInfo::StopSlowMo(bool immediate)
+{
+	s_slowMo.active = false;
+	if (immediate) {
+		s_slowMo.altComboGuard = false;
+		s_slowMo.blend = 0.0f;
+		ReleaseSlowMoTimeScale();
+	}
+}
+
+void
+CPlayerInfo::RefillSlowMoFromPickup(void)
+{
+	if (CReplay::IsPlayingBack())
+		return;
+	if (!s_slowMo.initialised)
+		ResetSlowMoState();
+	s_slowMo.energy = 1.0f;
+	if (s_slowMo.altComboGuard)
+		s_slowMo.preToggleEnergy = 1.0f;
+	s_slowMo.flashAlpha = 1.0f;
+}
+
+bool
+CPlayerInfo::IsSlowMoActive(void)
+{
+	return gSlowMoPrefs.enabled && s_slowMo.active && !CReplay::IsPlayingBack() && !CTimer::GetIsPaused();
+}
+
+float
+CPlayerInfo::GetSlowMoEnergy(void)
+{
+	if (!s_slowMo.initialised)
+		return 1.0f;
+	return Clamp(s_slowMo.energy, 0.0f, 1.0f);
+}
+
+float
+CPlayerInfo::GetSlowMoBlend(void)
+{
+	if (!gSlowMoPrefs.enabled || CReplay::IsPlayingBack() || CTimer::GetIsPaused())
+		return 0.0f;
+	return Clamp(s_slowMo.blend, 0.0f, 1.0f);
+}
+
+float
+CPlayerInfo::GetSlowMoFlashAlpha(void)
+{
+	if (!gSlowMoPrefs.enabled || CReplay::IsPlayingBack() || CTimer::GetIsPaused())
+		return 0.0f;
+	return Clamp(s_slowMo.flashAlpha, 0.0f, 1.0f);
+}
+
+void
+CPlayerInfo::ProcessSlowMo(bool windowFocused)
+{
+	const bool interrupted = !windowFocused || FrontEndMenuManager.GetIsMenuActive() || CTimer::GetIsPaused();
+	if (interrupted && s_slowMo.altComboGuard)
+		s_slowMo.energy = s_slowMo.preToggleEnergy;
+
+	// The replay owns a temporary ped pool. Test playback before accessing the live player.
+	if (interrupted || !gSlowMoPrefs.enabled || CReplay::IsPlayingBack() || CWorld::bProcessCutsceneOnly ||
+	    CCutsceneMgr::IsRunning() || CCutsceneMgr::IsCutsceneProcessing() || !m_pPed || IsPlayerInRemoteMode() ||
+	    m_WBState != WBSTATE_PLAYING || m_pPed->DyingOrDead() || m_pPed->m_fHealth < 1.0f ||
+	    m_pPed->GetPedState() == PED_ARRESTED || m_pPed->m_pArrestingCop != nil) {
+		StopSlowMo(true);
+		s_slowMo.skipNextUpdate = true;
+		return;
+	}
+
+	if (!s_slowMo.initialised)
+		ResetSlowMoState();
+	const uint32 nowWallMs = RsTimer();
+	const uint32 dtWallMs = nowWallMs - s_slowMo.lastWallMs;
+	s_slowMo.lastWallMs = nowWallMs;
+	if (s_slowMo.skipNextUpdate) {
+		s_slowMo.skipNextUpdate = false;
+		return;
+	}
+
+	const float expectedScale = s_slowMo.owningTimeScale ? s_slowMo.appliedScale : 1.0f;
+	const bool canControlScale = CTimer::GetTimeScale() == expectedScale;
+	if (!canControlScale && (s_slowMo.owningTimeScale || s_slowMo.altComboGuard)) {
+		StopSlowMo(true);
+		return;
+	}
+
+	// Test interruption before expiry, including a gap longer than the entire 350 ms guard.
+	if (dtWallMs > 250u || (s_slowMo.altComboGuard && IsAltSystemComboHeld())) {
+		if (s_slowMo.altComboGuard) {
+			s_slowMo.active = s_slowMo.preToggleActive;
+			s_slowMo.energy = s_slowMo.preToggleEnergy;
+			s_slowMo.blend = s_slowMo.preToggleBlend;
+			s_slowMo.altComboGuard = false;
+			ApplySlowMoTimeScale(m_pPed);
+		}
+		return;
+	}
+#ifdef GTA_PC_CONTROLS
+	if (s_slowMo.altComboGuard && (!ControlsManager.GetIsKeyboardKeyDown(rsLALT) ||
+	    nowWallMs - s_slowMo.lastAltToggleWallMs >= 350u)) {
+		s_slowMo.altComboGuard = false;
+		if (s_slowMo.active != s_slowMo.preToggleActive)
+			PlaySlowMoToggleSound();
+	}
+#endif
+
+	const float dtRealSec = Clamp((float)dtWallMs * 0.001f, 0.0f, 0.10f);
+	s_slowMo.flashAlpha = Max(0.0f, s_slowMo.flashAlpha - dtRealSec / 0.65f);
+
+	bool usedLAlt = false;
+	const float minFrac = Clamp(gSlowMoPrefs.minTriggerFrac, 0.05f, 0.50f);
+	if (canControlScale && (s_slowMo.active || s_slowMo.energy >= minFrac) && IsSlowMoToggleJustPressed(usedLAlt)) {
+		s_slowMo.altComboGuard = usedLAlt;
+		if (usedLAlt) {
+			s_slowMo.lastAltToggleWallMs = nowWallMs;
+			s_slowMo.preToggleActive = s_slowMo.active;
+			s_slowMo.preToggleEnergy = s_slowMo.energy;
+			s_slowMo.preToggleBlend = s_slowMo.blend;
+		}
+		s_slowMo.active = !s_slowMo.active;
+		if (!usedLAlt)
+			PlaySlowMoToggleSound();
+	}
+
+	// Drain during slow-mo or recharge naturally while inactive (real wall-clock seconds)
+	if (s_slowMo.active) {
+		const float dur = Clamp(gSlowMoPrefs.durationSec, 3.0f, 30.0f);
+		s_slowMo.energy = Max(0.0f, s_slowMo.energy - dtRealSec / dur);
+		if (s_slowMo.energy <= 0.0f) {
+			// At 5% of 3 s the bar can empty before the Alt chord is confirmed.
+			StopSlowMo(false);
+			if (!s_slowMo.altComboGuard)
+				PlaySlowMoToggleSound();
+		}
+	} else {
+		const float reg = Clamp(gSlowMoPrefs.regenSec, 5.0f, 120.0f);
+		s_slowMo.energy = Min(1.0f, s_slowMo.energy + dtRealSec / reg);
+	}
+
+	// Smooth 0.18 s ease-in / 0.15 s ease-out transition
+	if (s_slowMo.active)
+		s_slowMo.blend = Min(1.0f, s_slowMo.blend + dtRealSec / 0.18f);
+	else
+		s_slowMo.blend = Max(0.0f, s_slowMo.blend - dtRealSec / 0.15f);
+
+	ApplySlowMoTimeScale(m_pPed);
 }
 
 bool
@@ -650,6 +1069,8 @@ CPlayerInfo::LoadPlayerInfo(uint8 *buf, uint32 size)
 	CopyFromBuf(buf, CWorld::Players[CWorld::PlayerInFocus].m_nBustedAudioStatus);
 	CopyFromBuf(buf, CWorld::Players[CWorld::PlayerInFocus].m_nCurrentBustedAudio)
 #undef CopyFromBuf
+	ResetHealthRegenState();
+	ResetSlowMoState();
 }
 
 void
@@ -833,6 +1254,8 @@ CPlayerInfo::KillPlayer()
 
 	m_WBState = WBSTATE_WASTED;
 	m_nWBTime = CTimer::GetTimeInMilliseconds();
+	ResetHealthRegenState();
+	StopSlowMo(true);
 	CDarkel::ResetOnPlayerDeath();
 	CMessages::AddBigMessage(TheText.Get("DEAD"), 4000, 2);
 	CStats::TimesDied++;
@@ -846,6 +1269,8 @@ CPlayerInfo::ArrestPlayer()
 	m_WBState = WBSTATE_BUSTED;
 	m_nWBTime = CTimer::GetTimeInMilliseconds();
 	m_nBustedAudioStatus = BUSTEDAUDIO_NONE;
+	ResetHealthRegenState();
+	StopSlowMo(true);
 	CDarkel::ResetOnPlayerDeath();
 	CMessages::AddBigMessage(TheText.Get("BUSTED"), 5000, 2);
 	CStats::TimesArrested++;

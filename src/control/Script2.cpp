@@ -292,6 +292,7 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 	}
 	case COMMAND_SET_TIME_SCALE:
 		CollectParameters(&m_nIp, 1);
+		CPlayerInfo::StopSlowMo(true);
 		CTimer::SetTimeScale(*(float*)&ScriptParams[0]);
 		return 0;
 	/*

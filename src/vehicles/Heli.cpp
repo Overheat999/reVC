@@ -1138,7 +1138,6 @@ struct PolMavNav {
 		if (lowOnly && roof > playerZ + 24.0f)
 			return false;
 		const float floor = Max(ground, roof);
-		const float stopZ = leaving && covered ? Min(pos.z, cap) : cap;
 		float need = Max(requiredZ, floor + (covered ? 3.5f : 10.0f));
 		for (int i = 0; i < count; ++i) {
 			const CVector2D rel = CVector2D(canopy[i]) - CVector2D(pos);
@@ -1147,10 +1146,11 @@ struct PolMavNav {
 			    Abs(CrossProduct2D(rel, dir)) <= 5.5f)
 				need = Max(need, canopy[i].z + 2.5f);
 		}
-		if (need > stopZ)
+		if (need > cap)
 			return false;
-		const float wanted = Max(baseZ, floor + 10.0f);
-		const float z = Clamp(wanted, need, stopZ);
+		// Under cover, retreat level unless clearance requires a climb.
+		const float wanted = leaving && covered ? Min(pos.z, cap) : Max(baseZ, floor + 10.0f);
+		const float z = Clamp(wanted, need, cap);
 
 		const bool sameRay = (length <= horizon || motion.distance >= 0.0f) &&
 		                     motion.dir.x == dir.x && motion.dir.y == dir.y;
@@ -1249,11 +1249,13 @@ struct PolMavNav {
 		}
 		v.x = velocity.x;
 		v.y = velocity.y;
+		const bool retreatCovered = leaving && covered;
+		const float ceilLimit = retreatCovered ? Min(goal.z, cap) : cap;
 		if (pinched)
 			v.z = 0.0f;
-		else if (lift && v.z < 0.16f && !(leaving && covered))
+		else if (lift && v.z < 0.16f && (!retreatCovered || goal.z > pos.z))
 			v.z += 0.01f * dt;
-		if (covered && v.z > 0.0f && (leaving || pos.z + v.z * dt >= cap))
+		if (covered && v.z > 0.0f && pos.z + v.z * dt >= ceilLimit)
 			v.z = 0.0f;
 		return diverted || slow;
 	}
@@ -1930,8 +1932,6 @@ void UpdatePolMavGunship(int numHelisRequired)
 		for (float offset : offsets)
 			if (nav.TryPoint(center + side * offset, true))
 				break;
-		const float distance = (nav.goal - heliPos).Magnitude2D();
-		wantSpeed = playerSpeed2D + Clamp(distance * 0.005f, 0.10f, 0.38f);
 		faceBroadside = dist2D < 78.0f;
 	} else if (orbit) {
 		const bool search = !g_gunship.hasShotWindow && blockedMs < kGunshipFlankSearchMs;
@@ -1943,6 +1943,10 @@ void UpdatePolMavGunship(int numHelisRequired)
 		nav.TryPoint(CVector2D(playerPos));
 	}
 	const bool deflectedByWall = nav.Resolve(heli, now);
+	if (escort) {
+		const float distance = (nav.goal - heliPos).Magnitude2D();
+		wantSpeed = playerSpeed2D + Clamp(distance * 0.005f, 0.10f, 0.38f);
+	}
 
 	// Release broadside lock whenever detouring or nose points within 15 m of a building so nose turns cleanly away
 	bool noseNearWall = deflectedByWall;

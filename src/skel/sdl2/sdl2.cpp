@@ -1288,6 +1288,7 @@ cursorEnterCB(int entered) {
 
 void windowFocusCB(int focused) {
     WindowFocused = !!focused;
+    CGame::SetWindowFocused(!!focused);
     if (!focused) {
         // deltas accumulated while unfocused must not fire on refocus
         mouseRelX = mouseRelY = 0;

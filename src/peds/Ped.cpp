@@ -4406,9 +4406,6 @@ CPed::PedSetInCarCB(CAnimBlendAssociation *animAssoc, void *arg)
 	if (veh->m_nNumGettingIn)
 		--veh->m_nNumGettingIn;
 
-	if (ped->IsPlayer() && ((CPlayerPed*)ped)->m_bAdrenalineActive)
-		((CPlayerPed*)ped)->ClearAdrenaline();
-
 	if (veh->IsBoat()) {
 		if (ped->IsPlayer()) {
 			CCarCtrl::RegisterVehicleOfInterest(veh);

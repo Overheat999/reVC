@@ -137,6 +137,17 @@ int gameTxdSlot;
 uint8 gameProcessPirateCheck = 0;
 #endif
 
+static bool s_windowFocused = true;
+static bool s_lostFocus = false;
+
+void CGame::SetWindowFocused(bool focused)
+{
+	s_windowFocused = focused;
+	// Focus can be lost and regained between two game updates.
+	if (!focused)
+		s_lostFocus = true;
+}
+
 bool DoRWStuffStartOfFrame(int16 TopRed, int16 TopGreen, int16 TopBlue, int16 BottomRed, int16 BottomGreen, int16 BottomBlue, int16 Alpha);
 void DoRWStuffEndOfFrame(void);
 #ifdef PS2_MENU
@@ -959,6 +970,9 @@ void CGame::Process(void)
 	CStreaming::Update();
 	uint32 processTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond() - startTime;
 	CWindModifiers::Number = 0;
+	const bool slowMoFocused = s_windowFocused && !s_lostFocus;
+	s_lostFocus = false;
+	CWorld::Players[CWorld::PlayerInFocus].ProcessSlowMo(slowMoFocused);
 	if (!CTimer::GetIsPaused())
 	{
 #ifndef MASTER

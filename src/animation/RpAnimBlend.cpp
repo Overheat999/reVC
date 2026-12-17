@@ -457,6 +457,7 @@ struct TpsAnimFrameUpdate {
 	AnimBlendFrameUpdateData &animation;
 	void (*update)(AnimBlendFrameData *, void *);
 	int weaponAnimGroup;
+	float locomotionBlend;
 	bool compressed;
 	bool hasRoot;
 	bool hasPelvis;
@@ -601,7 +602,7 @@ UpdateTpsAnimFrame(AnimBlendFrameData *frame, void *arg)
 
 			masked[count] = assoc;
 			blend[count++] = assoc->blendAmount;
-			assoc->blendAmount = 0.0f;
+			assoc->blendAmount *= 1.0f - data.locomotionBlend;
 		}
 		if (count > 0)
 			data.hasMaskedWeapon = true;
@@ -675,9 +676,16 @@ RpAnimBlendClumpUpdateAnimations(RpClump *clump, float timeDelta, bool doRender)
 #ifdef MODERN_TPS_COMBAT
 	CPlayerPed *player = FindPlayerPed();
 	CPad *pad = CPad::GetPad(0);
-	const bool tpsMoving = player && player->m_rwObject && player->GetClump() == clump &&
-		IsClumpSkinned(clump) && !player->bIsDucking && IsInTpsCombatStrafe(player) &&
-		!IsTpsHeavyFireStance(player) && (pad->GetPedWalkLeftRight() || pad->GetPedWalkUpDown());
+	const bool playerClump = player && player->m_rwObject && player->GetClump() == clump;
+	const bool tpsStrafe = playerClump && IsClumpSkinned(clump) && !player->bIsDucking &&
+		IsInTpsCombatStrafe(player) && !IsTpsHeavyFireStance(player);
+	const bool tpsMoving = tpsStrafe && (pad->GetPedWalkLeftRight() || pad->GetPedWalkUpDown());
+	if (playerClump) {
+		// Ease the lower-body mask in both directions without delaying gait input.
+		float &blend = gTpsCombat.locomotionBlend;
+		const float step = timeDelta / 0.12f;
+		blend = tpsStrafe ? Clamp(blend + (tpsMoving ? step : -step), 0.0f, 1.0f) : 0.0f;
+	}
 	float gaitDistance = 0.0f;
 #endif
 	// Update blend and get node array
@@ -731,10 +739,12 @@ RpAnimBlendClumpUpdateAnimations(RpClump *clump, float timeDelta, bool doRender)
 
 	const auto updateFrames = [&](void (*update)(AnimBlendFrameData *, void *), bool compressed) {
 #ifdef MODERN_TPS_COMBAT
-		if(tpsMoving) {
+		if (tpsStrafe && gTpsCombat.locomotionBlend > 0.0f) {
 			const CWeaponInfo *weapon = CWeaponInfo::GetWeaponInfo(player->GetWeapon()->m_eWeaponType);
+			// Spine compensation already measures the difference from the unmasked pose.
+			const float t = gTpsCombat.locomotionBlend;
 			TpsAnimFrameUpdate tpsUpdate = {
-				updateData, update, weapon->m_AnimToPlay, compressed,
+				updateData, update, weapon->m_AnimToPlay, t * t * (3.0f - 2.0f * t), compressed,
 				false, false, false,
 				CQuaternion(0.0f, 0.0f, 0.0f, 1.0f), CQuaternion(0.0f, 0.0f, 0.0f, 1.0f),
 				CQuaternion(0.0f, 0.0f, 0.0f, 1.0f), CQuaternion(0.0f, 0.0f, 0.0f, 1.0f),

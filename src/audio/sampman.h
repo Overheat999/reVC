@@ -337,6 +337,13 @@ public:
 	inline void StopAircraftAudio(void) {}
 #endif
 #endif
+#ifdef AUDIO_OAL
+	void  PlaySlowMoAudio(bool entering);
+	void  StopSlowMoAudio(void);
+#else
+	inline void PlaySlowMoAudio(bool) {}
+	inline void StopSlowMoAudio(void) {}
+#endif
 };
 
 extern cSampleManager SampleManager;

@@ -35,7 +35,9 @@
 #include "oal/aldlist.h"
 #include "oal/channel.h"
 
+#include <cmath>
 #include <utility>
+#include <vector>
 #ifdef MULTITHREADED_AUDIO
 #include <mutex>
 #include <queue>
@@ -800,6 +802,7 @@ void cSampleManager::ReleaseDigitalHandle(void)
 #ifdef JET_ENGINE_SFX
 	StopAircraftAudio();
 #endif
+	StopSlowMoAudio();
 	StopCustomWeaponAudio();
 	StopGroundVehicleAudio(FALSE);
 	// Suspending a context does not guarantee playback stops on every implementation.
@@ -1148,6 +1151,7 @@ static void DestroyJetCannonAudio(bool resetTriedInit);
 static void DestroyJetRwrAudio(bool resetTriedInit);
 static void DestroyGuardCommsAudio(bool resetTriedInit);
 #endif
+static void DestroySlowMoAudio(bool resetTriedInit);
 
 void
 cSampleManager::Terminate(void)
@@ -1195,6 +1199,7 @@ cSampleManager::Terminate(void)
 	StopGuardCommsAudio();
 	DestroyGuardCommsAudio(true);
 #endif
+	DestroySlowMoAudio(true);
 	CChannel::DestroyChannels();
 	
 	if ( ALContext )
@@ -3770,6 +3775,202 @@ cSampleManager::StopGroundVehicleAudio(bool8 releaseResources)
 			}
 		}
 	}
+}
+
+namespace {
+ALuint s_alSlowMoSrc      = AL_NONE;
+ALuint s_alSlowMoEnterBuf = AL_NONE;
+ALuint s_alSlowMoExitBuf  = AL_NONE;
+bool8  s_bSlowMoTriedInit = FALSE;
+bool8  s_bSlowMoReady     = FALSE;
+
+double SlowMoCosineFade(double t, double dur)
+{
+	if (t <= 0.0)
+		return 0.0;
+	if (t >= dur)
+		return 1.0;
+	return 0.5 * (1.0 - std::cos(3.14159265358979323846 * t / dur));
+}
+
+bool8 SynthesizeSlowMoPcmBuffer(bool entering, ALuint *outBuf)
+{
+	if (!outBuf)
+		return FALSE;
+	*outBuf = AL_NONE;
+
+	const int32 sampleRate = 44100;
+	const double kTwoPi = 6.28318530717958647692;
+	const double dur = entering ? 0.240 : 0.175;
+	const int32 numSamples = (int32)(dur * sampleRate + 0.5);
+	std::vector<int16> pcm((size_t)numSamples, 0);
+
+	if (entering) {
+		double phiSub = 0.0;
+		double phiP1 = 0.0;
+		double phiP2 = 0.0;
+		double phiP3 = 0.0;
+		for (int32 i = 0; i < numSamples; i++) {
+			const double t = (double)i / (double)sampleRate;
+			const double rem = (double)(numSamples - 1 - i) / (double)sampleRate;
+
+			// Sub-bass downward sweep (165 Hz -> 38 Hz) with mild 2nd harmonic warmth
+			const double fSub = 38.0 + (165.0 - 38.0) * std::exp(-t / 0.062);
+			phiSub += kTwoPi * fSub / (double)sampleRate;
+			const double sub = std::sin(phiSub) + 0.16 * std::sin(2.0 * phiSub);
+			const double subEnv = SlowMoCosineFade(t, 0.004) * std::exp(-t / 0.110) * SlowMoCosineFade(rem, 0.024);
+
+			// Subtle cool neon synth fifth pulse (D6 + detuned D6 + A6) with gentle downward pitch drag
+			const double drag = 1.0 - 0.035 * (t / dur);
+			phiP1 += kTwoPi * (1174.66 * drag) / (double)sampleRate;
+			phiP2 += kTwoPi * (1760.00 * drag) / (double)sampleRate;
+			phiP3 += kTwoPi * (1179.50 * drag) / (double)sampleRate;
+			const double pulseMod = 0.84 + 0.16 * std::cos(kTwoPi * 55.0 * t);
+			const double pulse = (0.50 * std::sin(phiP1) + 0.25 * std::sin(phiP3) + 0.25 * std::sin(phiP2)) * pulseMod;
+			const double pulseEnv = SlowMoCosineFade(t, 0.003) * std::exp(-t / 0.048) * SlowMoCosineFade(rem, 0.020);
+
+			const double mix = sub * subEnv + 0.15 * pulse * pulseEnv;
+			const double shaped = std::tanh(mix * 1.15) * 0.84;
+			const int32 q = (int32)std::lround(shaped * 32767.0);
+			pcm[(size_t)i] = (int16)Clamp(q, -32767, 32767);
+		}
+	} else {
+		double phiUp = 0.0;
+		double phiC1 = 0.0;
+		double phiC2 = 0.0;
+		for (int32 i = 0; i < numSamples; i++) {
+			const double t = (double)i / (double)sampleRate;
+			const double u = t / dur;
+			const double rem = (double)(numSamples - 1 - i) / (double)sampleRate;
+
+			// Crisp upward bass-to-low-mid rebound (62 Hz -> 245 Hz)
+			const double fUp = 62.0 + (245.0 - 62.0) * std::pow(u, 1.35);
+			phiUp += kTwoPi * fUp / (double)sampleRate;
+			const double up = std::sin(phiUp) + 0.12 * std::sin(2.0 * phiUp);
+			const double bodyArc = 0.35 + 0.65 * std::sin(3.14159265358979323846 * Min(1.0, u * 0.95));
+			const double upEnv = SlowMoCosineFade(t, 0.004) * bodyArc * std::exp(-t / 0.135) * SlowMoCosineFade(rem, 0.022);
+
+			// Short rising fifth tail chime (A5 -> E6)
+			const double fChime = 880.0 + (1318.51 - 880.0) * u;
+			phiC1 += kTwoPi * fChime / (double)sampleRate;
+			phiC2 += kTwoPi * (fChime * 1.5) / (double)sampleRate;
+			const double d = (t - 0.045) / 0.036;
+			const double chimeWin = std::exp(-(d * d));
+			const double chime = (0.72 * std::sin(phiC1) + 0.28 * std::sin(phiC2)) * chimeWin * SlowMoCosineFade(t, 0.003) * SlowMoCosineFade(rem, 0.018);
+
+			const double mix = up * upEnv + 0.13 * chime;
+			const double shaped = std::tanh(mix * 1.08) * 0.72;
+			const int32 q = (int32)std::lround(shaped * 32767.0);
+			pcm[(size_t)i] = (int16)Clamp(q, -32767, 32767);
+		}
+	}
+
+	alGetError();
+	ALuint buf = AL_NONE;
+	alGenBuffers(1, &buf);
+	if (alGetError() != AL_NO_ERROR || buf == AL_NONE)
+		return FALSE;
+
+	alBufferData(buf, AL_FORMAT_MONO16, pcm.data(), (ALsizei)(pcm.size() * sizeof(int16)), sampleRate);
+	if (alGetError() != AL_NO_ERROR) {
+		alDeleteBuffers(1, &buf);
+		return FALSE;
+	}
+	*outBuf = buf;
+	return TRUE;
+}
+
+bool8 InitSlowMoAudio(void)
+{
+	if (s_bSlowMoTriedInit)
+		return s_bSlowMoReady;
+	s_bSlowMoTriedInit = TRUE;
+
+	if (!_bSampmanInitialised || !ALDevice || !ALContext)
+		return FALSE;
+
+	if (!SynthesizeSlowMoPcmBuffer(true, &s_alSlowMoEnterBuf) ||
+	    !SynthesizeSlowMoPcmBuffer(false, &s_alSlowMoExitBuf)) {
+		DestroySlowMoAudio(false);
+		return FALSE;
+	}
+
+	alGetError();
+	alGenSources(1, &s_alSlowMoSrc);
+	if (alGetError() != AL_NO_ERROR || s_alSlowMoSrc == AL_NONE) {
+		DestroySlowMoAudio(false);
+		return FALSE;
+	}
+
+	alSourcei(s_alSlowMoSrc, AL_SOURCE_RELATIVE, AL_TRUE);
+	alSource3f(s_alSlowMoSrc, AL_POSITION, 0.0f, 0.0f, 0.0f);
+	alSource3f(s_alSlowMoSrc, AL_VELOCITY, 0.0f, 0.0f, 0.0f);
+	alSourcef(s_alSlowMoSrc, AL_ROLLOFF_FACTOR, 0.0f);
+	alSourcei(s_alSlowMoSrc, AL_LOOPING, AL_FALSE);
+	s_bSlowMoReady = TRUE;
+	return TRUE;
+}
+} // namespace
+
+static void
+DestroySlowMoAudio(bool resetTriedInit)
+{
+	const bool hasContext = ALContext && alcGetCurrentContext() == ALContext;
+	if (s_alSlowMoSrc != AL_NONE) {
+		if (hasContext) {
+			alSourceStop(s_alSlowMoSrc);
+			alSourcei(s_alSlowMoSrc, AL_BUFFER, 0);
+			alDeleteSources(1, &s_alSlowMoSrc);
+		}
+		s_alSlowMoSrc = AL_NONE;
+	}
+	if (s_alSlowMoEnterBuf != AL_NONE) {
+		if (hasContext)
+			alDeleteBuffers(1, &s_alSlowMoEnterBuf);
+		s_alSlowMoEnterBuf = AL_NONE;
+	}
+	if (s_alSlowMoExitBuf != AL_NONE) {
+		if (hasContext)
+			alDeleteBuffers(1, &s_alSlowMoExitBuf);
+		s_alSlowMoExitBuf = AL_NONE;
+	}
+	s_bSlowMoReady = FALSE;
+	if (resetTriedInit)
+		s_bSlowMoTriedInit = FALSE;
+}
+
+void
+cSampleManager::StopSlowMoAudio(void)
+{
+	if (!s_bSlowMoReady || s_alSlowMoSrc == AL_NONE)
+		return;
+	if (ALContext && alcGetCurrentContext() == ALContext)
+		alSourceStop(s_alSlowMoSrc);
+}
+
+void
+cSampleManager::PlaySlowMoAudio(bool entering)
+{
+	if (!_bSampmanInitialised || !InitSlowMoAudio())
+		return;
+	if (s_alSlowMoSrc == AL_NONE)
+		return;
+	if (ALContext && alcGetCurrentContext() != ALContext)
+		return;
+
+	const ALuint buf = entering ? s_alSlowMoEnterBuf : s_alSlowMoExitBuf;
+	if (buf == AL_NONE)
+		return;
+
+	const float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
+	if (masterScale <= 0.005f)
+		return;
+
+	alSourceStop(s_alSlowMoSrc);
+	alSourcei(s_alSlowMoSrc, AL_BUFFER, (ALint)buf);
+	alSourcef(s_alSlowMoSrc, AL_GAIN, 0.85f * masterScale);
+	alSourcef(s_alSlowMoSrc, AL_PITCH, 1.0f);
+	alSourcePlay(s_alSlowMoSrc);
 }
 
 #endif

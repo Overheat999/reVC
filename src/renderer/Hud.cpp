@@ -306,6 +306,103 @@ DrawTpsHitMarker()
 }
 #endif
 
+static void
+DrawSlowMoScreenFilter(void)
+{
+	if (!gSlowMoPrefs.filterEnabled)
+		return;
+	const float blend = CPlayerInfo::GetSlowMoBlend();
+	if (blend <= 0.005f)
+		return;
+
+	const float k = blend * Clamp(gSlowMoPrefs.filterStrength, 0.0f, 2.0f);
+	const uint8 tintAlpha = (uint8)Min(255.0f, 26.0f * k);
+	const uint8 edgeAlpha = (uint8)Min(255.0f, 92.0f * k);
+	if (tintAlpha == 0 && edgeAlpha == 0)
+		return;
+
+	RwRenderStateSet(rwRENDERSTATESHADEMODE, (void*)rwSHADEMODEGOURAUD);
+	if (tintAlpha > 0) {
+		const CRGBA tint(18, 92, 118, tintAlpha);
+		CSprite2d::DrawRectXLU(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), tint, tint, tint, tint);
+	}
+	if (edgeAlpha > 0) {
+		// DrawRectXLU corner order: c0=BL, c1=BR, c2=TL, c3=TR
+		const CRGBA edge(6, 52, 74, edgeAlpha);
+		const CRGBA clear(6, 52, 74, 0);
+		const float vigH = SCREEN_HEIGHT * 0.19f;
+		const float vigW = SCREEN_WIDTH * 0.15f;
+		CSprite2d::DrawRectXLU(CRect(0.0f, 0.0f, SCREEN_WIDTH, vigH), clear, clear, edge, edge);
+		CSprite2d::DrawRectXLU(CRect(0.0f, SCREEN_HEIGHT - vigH, SCREEN_WIDTH, SCREEN_HEIGHT), edge, edge, clear, clear);
+		CSprite2d::DrawRectXLU(CRect(0.0f, 0.0f, vigW, SCREEN_HEIGHT), edge, clear, edge, clear);
+		CSprite2d::DrawRectXLU(CRect(SCREEN_WIDTH - vigW, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), clear, edge, clear, edge);
+	}
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)FALSE);
+}
+
+static void
+DrawSlowMoEnergyBar(void)
+{
+	if (!gSlowMoPrefs.enabled || !FrontEndMenuManager.m_PrefsShowHud ||
+	    CCutsceneMgr::IsRunning() || CTimer::GetIsUserPaused())
+		return;
+
+	const float energy   = CPlayerInfo::GetSlowMoEnergy();
+	const float minFrac  = Clamp(gSlowMoPrefs.minTriggerFrac, 0.05f, 0.50f);
+	const bool  active   = CPlayerInfo::IsSlowMoActive();
+	const float flash    = CPlayerInfo::GetSlowMoFlashAlpha();
+
+	const float radarLeft   = SCREEN_SCALE_X_FIX(RADAR_LEFT);
+	const float radarWidth  = SCREEN_SCALE_X(RADAR_WIDTH);
+	const float radarBottom = SCREEN_SCALE_FROM_BOTTOM(RADAR_BOTTOM);
+
+	const float padX   = SCREEN_SCALE_X(4.0f);
+	const float barL   = radarLeft - padX;
+	const float barR   = radarLeft + radarWidth + padX;
+	const float barT   = radarBottom + SCREEN_SCALE_Y(11.0f);
+	const float barH   = SCREEN_SCALE_Y(7.0f);
+	const float barB   = barT + barH;
+	const float bordX  = Max(1.5f, SCREEN_SCALE_X(1.8f));
+	const float bordY  = Max(1.5f, SCREEN_SCALE_Y(1.8f));
+
+	// Classic Vice City black outline + deep cyan-black track
+	CSprite2d::DrawRect(CRect(barL - bordX, barT - bordY, barR + bordX, barB + bordY), CRGBA(0, 0, 0, 215));
+	CSprite2d::DrawRect(CRect(barL, barT, barR, barB), CRGBA(10, 32, 44, 190));
+
+	const float barW = barR - barL;
+	if (energy > 0.001f) {
+		const float fillR = barL + barW * energy;
+		CRGBA colL, colR;
+		if (active) {
+			const float pulse = 0.5f + 0.5f * Sin((CTimer::GetTimeInMillisecondsPauseMode() & 511) / 512.0f * 6.283185f);
+			const uint8 r = (uint8)(55 + 65 * pulse);
+			const uint8 g = (uint8)(232 + 23 * pulse);
+			colL = CRGBA(r, g, 255, 245);
+			colR = CRGBA((uint8)Min(255, r + 45), 255, 255, 255);
+		} else if (energy >= minFrac) {
+			colL = CRGBA(22, 182, 224, 228);
+			colR = CRGBA(58, 224, 248, 238);
+		} else {
+			colL = CRGBA(42, 98, 118, 195);
+			colR = CRGBA(56, 120, 140, 205);
+		}
+		RwRenderStateSet(rwRENDERSTATESHADEMODE, (void*)rwSHADEMODEGOURAUD);
+		CSprite2d::DrawRectXLU(CRect(barL, barT, fillR, barB), colL, colR, colL, colR);
+	}
+
+	// Subtle activation-threshold notch (15% default)
+	const float notchX = barL + barW * minFrac;
+	const float notchW = Max(1.0f, SCREEN_SCALE_X(1.0f));
+	CSprite2d::DrawRect(CRect(notchX - notchW * 0.5f, barT, notchX + notchW * 0.5f, barB), CRGBA(0, 0, 0, 165));
+
+	// Brief icy-white flash when an adrenaline pill refills the bar to 100%
+	if (flash > 0.01f) {
+		const CRGBA glow(220, 252, 255, (uint8)Min(255.0f, 185.0f * flash));
+		CSprite2d::DrawRectXLU(CRect(barL, barT, barR, barB), glow, glow, glow, glow);
+	}
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)FALSE);
+}
+
 void CHud::Draw()
 {
 	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERNEAREST);
@@ -318,6 +415,9 @@ void CHud::Draw()
 
 	if (CReplay::IsPlayingBack())
 		return;
+
+	if (!TheCamera.m_WideScreenOn)
+		DrawSlowMoScreenFilter();
 
 	if (m_Wants_To_Draw_Hud && !TheCamera.m_WideScreenOn) {
 		// unused statics in here
@@ -707,8 +807,15 @@ void CHud::Draw()
 					if (FrontEndMenuManager.m_PrefsShowHud) {
 						CFont::PrintString(SCREEN_SCALE_FROM_RIGHT(110.0f), SCREEN_SCALE_Y(65.0f), sPrint);
 
-						if (!CWorld::Players[CWorld::PlayerInFocus].m_nTimeLastHealthLoss || CTimer::GetTimeInMilliseconds() > CWorld::Players[CWorld::PlayerInFocus].m_nTimeLastHealthLoss + 2000 || FRAMECOUNTER & 4) {
-							// CFont::SetColor(HEALTH_COLOR);
+						const uint32 lastLoss = CWorld::Players[CWorld::PlayerInFocus].m_nTimeLastHealthLoss;
+						const bool lossFlash = lastLoss != 0 && CTimer::GetTimeInMilliseconds() <= lastLoss + 2000;
+						if (!lossFlash || (FRAMECOUNTER & 4)) {
+							if (!lossFlash && CPlayerInfo::IsHealthRegenActive()) {
+								const float pulse = 0.5f + 0.5f * Sin((CTimer::GetTimeInMilliseconds() & 1023) / 1024.0f * 6.283185f);
+								const uint8 g = (uint8)(HEALTH_COLOR.g + (225 - HEALTH_COLOR.g) * pulse);
+								const uint8 b = (uint8)(HEALTH_COLOR.b + (245 - HEALTH_COLOR.b) * pulse);
+								CFont::SetColor(CRGBA(255, g, b, HEALTH_COLOR.a));
+							}
 							CFont::PrintString(SCREEN_SCALE_FROM_RIGHT(110.0f + 54.0f), SCREEN_SCALE_Y(65.0f), sPrintIcon);
 						}
 					}
@@ -1247,6 +1354,7 @@ void CHud::Draw()
 				Sprites[HUD_RADARDISC].Draw(rect, RADARDISC_COLOR);
 			}
 			CRadar::DrawBlips();
+			DrawSlowMoEnergyBar();
 		}
 		CVehicleWeaponMgr::DrawMinimalistHud();
 #ifdef MODERN_TPS_COMBAT

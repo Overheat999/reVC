@@ -634,8 +634,6 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
 							{
 								if ( shooterPed->IsPlayer() && isHeavy && anim2Playing )
 									victimPed->InflictDamage(shooterPed, m_eWeaponType, 100.0f, PEDPIECE_TORSO, localDir);
-								else if ( shooterPed->IsPlayer() && ((CPlayerPed*)shooterPed)->m_bAdrenalineActive )
-									victimPed->InflictDamage(shooterPed, m_eWeaponType, 3.5f*info->m_nDamage, PEDPIECE_TORSO, localDir);
 								else
 								{
 									if ( victimPed->IsPlayer() && isHeavy ) // wtf, it's not fair
@@ -875,12 +873,29 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
 
 #ifdef MODERN_TPS_COMBAT
 static void
-EmitTpsMuzzleFlash(const CVector &muzzle, const CVector &barrelDirection, float radius)
+GetTpsMoveCompensation(const CPlayerPed *player, CVector &outStep, CVector &outVel)
 {
-	const CVector still(0.0f, 0.0f, 0.0f);
+	outStep = CVector(0.0f, 0.0f, 0.0f);
+	outVel = CVector(0.0f, 0.0f, 0.0f);
+	if (!player || player->bInVehicle || player->bIsFrozen || player->m_attachedTo ||
+	    player->bIsStuck || player->bHitSomethingLastFrame)
+		return;
+	const CVector &vel = player->m_vecMoveSpeed;
+	if (vel.MagnitudeSqr() <= 0.000001f)
+		return;
+	outVel = vel;
+	outStep = vel * CTimer::GetTimeStep();
+	const float stepSq = outStep.MagnitudeSqr();
+	if (stepSq > 0.35f * 0.35f)
+		outStep *= 0.35f / Sqrt(stepSq);
+}
+
+static void
+EmitTpsMuzzleFlash(const CVector &muzzle, const CVector &barrelDirection, float radius, const CVector &flashVel)
+{
 	const RwRGBA flashColor = {255, 226, 174, 255};
-	CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, muzzle, still, nil, radius, flashColor, 0, 0, 0, 45);
-	CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, muzzle + barrelDirection * radius, still,
+	CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, muzzle, flashVel, nil, radius, flashColor, 0, 0, 0, 45);
+	CParticle::AddParticle(PARTICLE_GUNFLASH_NOANIM, muzzle + barrelDirection * radius, flashVel,
 		nil, radius * .65f, flashColor, 0, 0, 0, 38);
 }
 
@@ -1058,8 +1073,20 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 	CVector meshOrigin, flashDirection, shellOrigin;
 	const bool calibrated = tps && player->GetWeapon() == this &&
 		player->m_pedIK.GetTpsEffectPoints(meshOrigin, flashDirection, shellOrigin);
-	if (calibrated)
-		fireSource = &meshOrigin;
+	CVector tpsStep(0.0f, 0.0f, 0.0f);
+	CVector tpsFlashVel(0.0f, 0.0f, 0.0f);
+	CVector tpsFireSource = *fireSource;
+	if (tps) {
+		GetTpsMoveCompensation(player, tpsStep, tpsFlashVel);
+		if (calibrated) {
+			meshOrigin += tpsStep;
+			shellOrigin += tpsStep;
+			tpsFireSource = meshOrigin;
+		} else {
+			tpsFireSource += tpsStep;
+		}
+		fireSource = &tpsFireSource;
+	}
 	CVector tpsDirection, bridge;
 	const bool tpsRay = tps && TpsAimRay(*fireSource, bridge, tpsDirection);
 #endif
@@ -1640,9 +1667,10 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 #ifdef MODERN_TPS_COMBAT
 	CVector flashMuzzle = *fireSource;
 	if(tps && !calibrated) {
-		if(m_eWeaponType == WEAPONTYPE_MINIGUN && player->m_pMinigunTopAtomic)
+		if(m_eWeaponType == WEAPONTYPE_MINIGUN && player->m_pMinigunTopAtomic) {
 			player->GetMinigunMuzzle(flashMuzzle, flashDirection);
-		else
+			flashMuzzle += tpsStep;
+		} else
 			flashDirection = GetTpsHandBarrelDirection(player);
 	}
 #endif
@@ -1661,7 +1689,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 
 #ifdef MODERN_TPS_COMBAT
 			if(tps)
-				EmitTpsMuzzleFlash(flashMuzzle, flashDirection, m_eWeaponType == WEAPONTYPE_MINIGUN ? .12f : .10f);
+				EmitTpsMuzzleFlash(flashMuzzle, flashDirection, m_eWeaponType == WEAPONTYPE_MINIGUN ? .12f : .10f, tpsFlashVel);
 #endif
 
 			if ( !bIsAceGun && (info->m_nFiringRate >= 50 || !(++counter & 1)) )
@@ -1671,7 +1699,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 					CPointLights::AddLight(CPointLights::LIGHT_POINT, flashMuzzle, CVector(0.0f, 0.0f, 0.0f),
 						5.0f, 1.0f, 0.8f, 0.0f, CPointLights::FOG_NONE, false);
 					CParticle::AddParticle(PARTICLE_GUNSMOKE2, flashMuzzle,
-						flashDirection * CGeneral::GetRandomNumberInRange(0.05f, 0.25f));
+						flashDirection * CGeneral::GetRandomNumberInRange(0.05f, 0.25f) + tpsFlashVel * 0.35f);
 				} else
 #endif
 				{
@@ -1708,7 +1736,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 
 #ifdef MODERN_TPS_COMBAT
 			if(tps)
-				EmitTpsMuzzleFlash(flashMuzzle, flashDirection, .082f);
+				EmitTpsMuzzleFlash(flashMuzzle, flashDirection, .082f, tpsFlashVel);
 			else
 #endif
 			{
@@ -1739,7 +1767,12 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				smokeDir = flashDirection;
 #endif
 			float rnd = CGeneral::GetRandomNumberInRange(0.05f, 0.25f);
-			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * rnd);
+#ifdef MODERN_TPS_COMBAT
+			const CVector smgSmokeVel = tps ? (smokeDir * rnd + tpsFlashVel * 0.35f) : (smokeDir * rnd);
+#else
+			const CVector smgSmokeVel = smokeDir * rnd;
+#endif
+			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smgSmokeVel);
 
 			CVector gunshellPos = *fireSource;
 #ifdef MODERN_TPS_COMBAT
@@ -1766,7 +1799,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 
 #ifdef MODERN_TPS_COMBAT
 			if(tps)
-				EmitTpsMuzzleFlash(flashMuzzle, flashDirection, .077f);
+				EmitTpsMuzzleFlash(flashMuzzle, flashDirection, .077f, tpsFlashVel);
 			else
 #endif
 			{
@@ -1787,10 +1820,13 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 #ifdef MODERN_TPS_COMBAT
 			if (calibrated)
 				smokeDir = flashDirection;
+			const CVector smokeCarry = tps ? (tpsFlashVel * 0.35f) : CVector(0.0f, 0.0f, 0.0f);
+#else
+			const CVector smokeCarry(0.0f, 0.0f, 0.0f);
 #endif
-			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.10f, nil, 0.005f);
-			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.15f, nil, 0.015f);
-			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.20f, nil, 0.025f);
+			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.10f + smokeCarry, nil, 0.005f);
+			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.15f + smokeCarry, nil, 0.015f);
+			CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.20f + smokeCarry, nil, 0.025f);
 
 			CVector gunshellPos = *fireSource;
 #ifdef MODERN_TPS_COMBAT
@@ -2287,13 +2323,22 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 	CVector smokeDir(rotOffset.x, rotOffset.y, 0.0f);
 #ifdef MODERN_TPS_COMBAT
 	CVector meshOrigin, flashDirection, shellOrigin;
+	CVector tpsStep(0.0f, 0.0f, 0.0f);
+	CVector tpsFlashVel(0.0f, 0.0f, 0.0f);
+	CVector tpsFireSource = *fireSource;
 	if(tps) {
+		GetTpsMoveCompensation(player, tpsStep, tpsFlashVel);
 		if (player->GetWeapon() == this && player->m_pedIK.GetTpsEffectPoints(meshOrigin, flashDirection, shellOrigin)) {
-			fireSource = &meshOrigin;
+			meshOrigin += tpsStep;
+			shellOrigin += tpsStep;
+			tpsFireSource = meshOrigin;
 			smokeDir = flashDirection;
-		} else
+		} else {
+			tpsFireSource += tpsStep;
 			flashDirection = GetTpsHandBarrelDirection(player);
-		EmitTpsMuzzleFlash(*fireSource, flashDirection, .11f);
+		}
+		fireSource = &tpsFireSource;
+		EmitTpsMuzzleFlash(*fireSource, flashDirection, .11f, tpsFlashVel);
 	} else
 #endif
 	{
@@ -2308,10 +2353,15 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 	}
 
 	CVector gunsmokePos = *fireSource;
-	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.10f, nil, 0.1f);
-	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.15f, nil, 0.1f);
-	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.20f, nil, 0.1f);
-	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.25f, nil, 0.1f);
+#ifdef MODERN_TPS_COMBAT
+	const CVector smokeCarry = tpsFlashVel * 0.35f;
+#else
+	const CVector smokeCarry(0.0f, 0.0f, 0.0f);
+#endif
+	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.10f + smokeCarry, nil, 0.1f);
+	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.15f + smokeCarry, nil, 0.1f);
+	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.20f + smokeCarry, nil, 0.1f);
+	CParticle::AddParticle(PARTICLE_GUNSMOKE2, gunsmokePos, smokeDir * 0.25f + smokeCarry, nil, 0.1f);
 
 	CEventList::RegisterEvent(EVENT_GUNSHOT, EVENT_ENTITY_PED, shooter, (CPed*)shooter, 1000);
 
@@ -2845,8 +2895,12 @@ CWeapon::FireAreaEffect(CEntity *shooter, CVector *fireSource)
 	CPlayerPed *player = FindPlayerPed();
 	CVector meshOrigin, meshDirection, shellOrigin;
 	if (player && shooter == player && player->GetWeapon() == this && IsModernTpsActive(player) &&
-		player->m_pedIK.GetTpsEffectPoints(meshOrigin, meshDirection, shellOrigin))
+		player->m_pedIK.GetTpsEffectPoints(meshOrigin, meshDirection, shellOrigin)) {
+		CVector tpsStep, tpsFlashVel;
+		GetTpsMoveCompensation(player, tpsStep, tpsFlashVel);
+		meshOrigin += tpsStep;
 		fireSource = &meshOrigin;
+	}
 #endif
 
 	CWeaponInfo *info = GetInfo();

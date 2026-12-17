@@ -156,10 +156,9 @@ CPlayerPed::AnnoyPlayerPed(bool annoyedByPassingEntity)
 void
 CPlayerPed::ClearAdrenaline(void)
 {
-	if (m_bAdrenalineActive && m_nAdrenalineTime != 0) {
-		m_nAdrenalineTime = 0;
-		CTimer::SetTimeScale(1.0f);
-	}
+	CPlayerInfo::StopSlowMo(true);
+	m_bAdrenalineActive = false;
+	m_nAdrenalineTime = 0;
 }
 
 CPlayerInfo *
@@ -288,6 +287,8 @@ CPlayerPed::SetInitialState(void)
 	m_nDrunkCountdown = 0;
 	m_bAdrenalineActive = false;
 	m_nAdrenalineTime = 0;
+	if (!CReplay::IsPlayingBack())
+		CPlayerInfo::ResetSlowMoState();
 	CTimer::SetTimeScale(1.0f);
 	m_pSeekTarget = nil;
 	m_vecSeekPos = CVector(0.0f, 0.0f, 0.0f);
@@ -537,34 +538,30 @@ CPlayerPed::SetRealMoveAnim(void)
 			}
 		}
 	}
-	if (m_bAdrenalineActive) {
-		if (CTimer::GetTimeInMilliseconds() > m_nAdrenalineTime) {
-			m_bAdrenalineActive = false;
-			CTimer::SetTimeScale(1.0f);
-			if (curWalkStartAssoc)
-				curWalkStartAssoc->speed = 1.0f;
-			if (curWalkAssoc)
-				curWalkAssoc->speed = 1.0f;
-			if (curRunAssoc)
-				curRunAssoc->speed = 1.0f;
-			if (curSprintAssoc)
+	const float slowBlend = CPlayerInfo::GetSlowMoBlend();
+	if (m_bAdrenalineActive && slowBlend > 0.001f) {
+		const float moveSpeed = 1.0f + slowBlend; // Smoothly ramps 1.0x -> 2.0x to keep Tommy agile in slow-mo
+		if (curWalkStartAssoc)
+			curWalkStartAssoc->speed = moveSpeed;
+		if (curWalkAssoc)
+			curWalkAssoc->speed = moveSpeed;
+		if (curRunAssoc)
+			curRunAssoc->speed = moveSpeed;
+		if (curSprintAssoc)
+			curSprintAssoc->speed = moveSpeed;
+	} else {
+		if (curWalkStartAssoc)
+			curWalkStartAssoc->speed = 1.0f;
+		if (curWalkAssoc)
+			curWalkAssoc->speed = 1.0f;
+		if (curRunAssoc)
+			curRunAssoc->speed = 1.0f;
+		if (curSprintAssoc) {
+			if (TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_FIXED) {
+				curSprintAssoc->speed = 0.7f;
+			} else
 				curSprintAssoc->speed = 1.0f;
-		} else {
-			CTimer::SetTimeScale(1.0f / 3);
-			if (curWalkStartAssoc)
-				curWalkStartAssoc->speed = 2.0f;
-			if (curWalkAssoc)
-				curWalkAssoc->speed = 2.0f;
-			if (curRunAssoc)
-				curRunAssoc->speed = 2.0f;
-			if (curSprintAssoc)
-				curSprintAssoc->speed = 2.0f;
 		}
-	} else if (curSprintAssoc) {
-		if (TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_FIXED) {
-			curSprintAssoc->speed = 0.7f;
-		} else
-			curSprintAssoc->speed = 1.0f;
 	}
 }
 
