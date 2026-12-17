@@ -13,16 +13,17 @@ GTA: Vice City 安装即可还原本 fork 的玩法（战机、武器、海洋�
 ```bash
 python utils/install_fixedwing_assets.py --release-dir "<你的 GTA Vice City 目录>"
 # 只注入模型：--models-only    只校验：--verify-only    预览：--dry-run
+# 首次生成 20 款独立航空物理 INI（已存在时绝不覆盖用户调参）：--prepare-v53-physics
 ```
 
 ## 目录一览
 
 | 路径 | 内容 | 部署方式 |
 | :--- | :--- | :--- |
-| [`gta3_models/`](gta3_models) | 10 架固定翼 `.dff` + `.txd`（fighter / f18 / su27 / mig29 / shamal / su25 / f5f / f15e / dodo / skimmer）、新增直升机（`uh60` / `ah6`，含 32-bit `1024×512` 深炭灰重绘 `ah6.txd`）及 USS Nimitz 航母模型（`wnimitz*.dff` / `LODmitz*.dff` / 高清重绘 `wnimitz.txd`） | 注入 `gta3.img` |
+| [`gta3_models/`](gta3_models) | 10 架固定翼 `.dff` + `.txd`（fighter / f18 / su27 / mig29 / shamal / su25 / f5f / f15e / dodo / skimmer）、新增直升机（`uh60` / `ah6`，含 32-bit `1024×512` 深炭灰重绘 `ah6.txd`）、USS Nimitz 航母模型（`wnimitz*.dff` / `LODmitz*.dff` / 高清重绘 `wnimitz.txd`）及后续扩展载具 `.dff`/`.txd` | 注入 `gta3.img`（自动发现 + 预检） |
 | [`gta3_models/gta3.dir.ref`](gta3_models/gta3.dir.ref) | 原版 `gta3.dir` 参考索引 | **仅参考，禁止覆盖本地 `models/gta3.dir`** |
 | [`models/`](models) | `particle.txd`（`ocean_normal` 海面法线 + 各机型 `shad_*` 剪影）、`fonts_r.txd`、`frontend_*.txd`、`coll/vehicles.col`、`coll/nimitz.col` | 复制 |
-| [`data/`](data) | `aircraft.ini`、`heli.ini`、`handling.ini`、`default.ide`、`carcols.dat`、`freeroam_miami.scm`、`maps/nimitz/`（150 盏夜航灯 IDE + 动态 IPL）、`paths/` | 复制（并幂等写入 `data/gta_vc.dat`；`paths/` 见下） |
+| [`data/`](data) | `aircraft.ini`、`heli.ini`、`handling.ini`、`vehicle_handling.ini`（20 款独立航空物理 + 扩展载具物理表）、`boats.ini`（水上飞机/扩展船只 `%` 表）、`ground_vehicles.ini`（可选地面车辆/坦克模板与规格）、`default.ide`、`carcols.dat`、`freeroam_miami.scm`、`maps/nimitz/`（150 盏夜航灯 IDE + 动态 IPL）、`paths/` | 复制（校验跨 IDE/物理/INI 绑定，并幂等写入 `data/gta_vc.dat`；`paths/` 见下） |
 | [`audio/`](audio) | 喷气 / 涡扇 / 机炮 / RWR / 干扰弹 / 121.5 Guard（13 条）+ 空战义警 `[VICE RADAR]`（16 条）通讯音效（`.wav`） | 复制 |
 | [`TEXT/`](TEXT) | GXT 语言表（中 / 英等），可用 [`utils/gxt/gxt_tool.py`](../utils/gxt/gxt_tool.py) 重建 | 复制 |
 | [`neo/`](neo) | Neo 渲染管线 tweaking table | 复制 |
