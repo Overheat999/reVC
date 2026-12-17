@@ -1,8 +1,6 @@
 #include "common.h"
-#ifdef GROUND_VEHICLE_EXT
 #include "VehicleConfig.h"
 #include "HandlingMgr.h"
-#endif
 #include "VehicleWeaponMgr.h"
 
 #ifdef VEHICLE_WEAPON_OVERHAUL
@@ -50,7 +48,6 @@ namespace {
 // ============================================================================
 // 1. Registry for compatible CAutomobile models only
 // ============================================================================
-#ifdef GROUND_VEHICLE_EXT
 CVehicleWeaponSpec MakeBuiltinRhinoSpec(void)
 {
 	CVehicleWeaponSpec s = {};
@@ -134,121 +131,6 @@ const char *SpecError(const CVehicleWeaponSpec &spec)
 		return "invalid numeric range";
 	return nil;
 }
-#else
-CVehicleWeaponSpec s_aWeaponSpecs[] = {
-	{
-		MI_RHINO,
-		VEHWEP_TANK_CANNON,
-		CAR_WINDSCREEN,          // Vanilla Rhino turret frame
-		"barrel",                // Auto-elevates if a custom SA tank DFF provides a "barrel" sub-frame
-		CVector(0.0f, -1.394f, 1.296f), // Model-space turret pivot (corrected from vanilla +1.0 offset)
-		CVector(0.0f,  3.207f, 0.683f), // Muzzle offset relative to turret pivot
-		48.0f,                   // Hardcore heavy tank horizontal traverse (deg/s)
-		24.0f,                   // Hardcore heavy tank vertical elevation (deg/s)
-		-8.0f,                   // Gun depression (deg)
-		22.0f,                   // Gun elevation (deg) - easily engages overhead MI_POLMAV gunship
-		true, -180.0f, 180.0f,
-		false,
-		true,
-		1800u,                   // Heavy cannon reload cycle (ms)
-		185.0f,                  // High-velocity AP/HE shell speed (m/s)
-		9.8f,                    // Realistic slight ballistic drop (m/s^2)
-		260.0f,                  // Effective range (m)
-		0.0f,                    // Pinpoint cannon accuracy
-		0.0f,                    // Tank cannon damage handled by EXPLOSION_TANK_GRENADE
-		0.0f,
-		1.0f,                    // Recoil rocking torque scale
-		1.0f,                    // Recoil linear kickback scale
-		false,                   // Semi-auto
-		true                     // Stabilized mouse turret free-cam
-	},
-	/*
-	// --- Reserved Template A: Roof / Coaxial Machine Gun (e.g. Armed Patriot / Technical) ---
-	{
-		MI_PATRIOT,
-		VEHWEP_TURRET_MG,
-		CAR_WINDSCREEN,          // Or -1 for fixed/invisible mount
-		"gun_barrel",
-		CVector(0.0f, -0.35f, 1.45f),
-		CVector(0.0f,  1.25f, 0.15f),
-		120.0f, 80.0f, -15.0f, 38.0f,
-		true, -180.0f, 180.0f,
-		false, false,
-		105u,                    // ~570 RPM
-		320.0f, 2.0f, 165.0f,
-		1.1f,                    // Mild dispersion (deg)
-		24.0f, 0.0f,
-		0.0f, 0.0f,
-		true, true,
-	},
-	// --- Reserved Template B: 30mm IFV / APC Autocannon ---
-	{
-		MI_BARRACKS,
-		VEHWEP_AUTOCANNON,
-		CAR_WINDSCREEN,
-		"barrel",
-		CVector(0.0f, 0.20f, 1.85f),
-		CVector(0.0f, 2.40f, 0.18f),
-		78.0f, 48.0f, -10.0f, 42.0f,
-		true, -180.0f, 180.0f,
-		false, true,
-		220u,                    // ~270 RPM thump-thump-thump
-		240.0f, 6.5f, 220.0f,
-		0.55f,
-		55.0f, 3.2f,             // Direct damage + 3.2 m HE splash
-		0.18f, 0.12f,
-		true, true
-	},
-	*/
-};
-
-constexpr int32 kSpecCount = ARRAY_SIZE(s_aWeaponSpecs);
-bool s_specEnabled[kSpecCount];
-
-const char *SpecError(const CVehicleWeaponSpec &spec)
-{
-	if (spec.modelId < 0 || spec.modelId >= MODELINFOSIZE ||
-	    !CModelInfo::GetModelInfo(spec.modelId) || !CModelInfo::IsCarModel(spec.modelId))
-		return "expected a registered car model";
-	if (spec.kind < VEHWEP_TANK_CANNON || spec.kind > VEHWEP_AUTOCANNON)
-		return "unsupported kind";
-	if (spec.turretCarNode != -1 && (spec.turretCarNode < CAR_WHEEL_RF || spec.turretCarNode >= NUM_CAR_NODES))
-		return "invalid car node index";
-	const CVector &a = spec.turretPivotLocal;
-	const CVector &b = spec.muzzleOffsetLocal;
-	const float values[] = {
-		a.x, a.y, a.z, b.x, b.y, b.z, spec.yawRateDegS, spec.pitchRateDegS,
-		spec.minPitchDeg, spec.maxPitchDeg, spec.minYawDeg, spec.maxYawDeg,
-		spec.muzzleSpeedMps, spec.gravityMps2, spec.maxRange, spec.spreadDeg,
-		spec.directDamage, spec.splashRadius, spec.recoilTurnScale, spec.recoilPushScale
-	};
-	for (float v : values)
-		if (!std::isfinite(v))
-			return "non-finite value";
-	if (spec.minPitchDeg > spec.maxPitchDeg || (!spec.full360Yaw && spec.minYawDeg > spec.maxYawDeg))
-		return "inverted bounds";
-	if (spec.fireIntervalMs == 0 || spec.yawRateDegS <= 0.0f || spec.pitchRateDegS <= 0.0f ||
-	    spec.muzzleSpeedMps <= 0.0f || spec.maxRange <= 0.0f || spec.gravityMps2 < 0.0f ||
-	    spec.spreadDeg < 0.0f || spec.directDamage < 0.0f || spec.splashRadius < 0.0f ||
-	    spec.recoilTurnScale < 0.0f || spec.recoilPushScale < 0.0f)
-		return "invalid numeric range";
-	return nil;
-}
-
-void ValidateRegistry(void)
-{
-	for (int32 i = 0; i < kSpecCount; ++i) {
-		const CVehicleWeaponSpec &spec = s_aWeaponSpecs[i];
-		const char *reason = SpecError(spec);
-		for (int32 j = 0; !reason && j < i; ++j)
-			if (s_specEnabled[j] && s_aWeaponSpecs[j].modelId == spec.modelId)
-				reason = "duplicate model";
-		s_specEnabled[i] = reason == nil;
-		if (reason)
-			Error("VehicleWeaponMgr: disabled row %d (model %d): %s\n", i, spec.modelId, reason);
-	}
-}
-#endif
 
 struct TurretTuning
 {
@@ -398,17 +280,10 @@ RwFrame *FindNamedChildFrameCB(RwFrame *frame, void *data)
 	return frame;
 }
 
-#ifdef GROUND_VEHICLE_EXT
 RwFrame *FindBarrelFrame(CAutomobile *car, const CVehicleWeaponSpec &spec)
 {
 	if (!car || spec.barrelFrameName[0] == '\0')
 		return nil;
-#else
-RwFrame *FindBarrelFrame(CAutomobile *car, const CVehicleWeaponSpec &spec)
-{
-	if (!car || !spec.barrelFrameName || spec.barrelFrameName[0] == '\0')
-		return nil;
-#endif
 	RwFrame *root = (spec.turretCarNode >= 0 && spec.turretCarNode < NUM_CAR_NODES && car->m_aCarNodes[spec.turretCarNode])
 		? car->m_aCarNodes[spec.turretCarNode]
 		: (car->m_rwObject ? RpClumpGetFrame(car->GetClump()) : nil);
@@ -1089,7 +964,6 @@ void ResetAllRuntimeState(void)
 // ============================================================================
 // 6. Public CVehicleWeaponMgr Interface
 // ============================================================================
-#ifdef GROUND_VEHICLE_EXT
 CVehicleWeaponSpec
 CVehicleWeaponMgr::BuiltinSpec(void)
 {
@@ -1171,35 +1045,6 @@ CVehicleWeaponMgr::GetServoLoopWav(const CVehicle *v)
 	const CVehicleWeaponSpec *spec = GetSpec(v);
 	return spec && spec->servoLoopWav[0] ? spec->servoLoopWav : nil;
 }
-#else
-void
-CVehicleWeaponMgr::Init(void)
-{
-	ResetAllRuntimeState();
-	ValidateRegistry();
-}
-
-void
-CVehicleWeaponMgr::Shutdown(void)
-{
-	ResetAllRuntimeState();
-	for (bool &enabled : s_specEnabled)
-		enabled = false;
-}
-
-const CVehicleWeaponSpec *
-CVehicleWeaponMgr::GetSpec(const CVehicle *pVeh)
-{
-	if (!pVeh || pVeh->m_vehType != VEHICLE_TYPE_CAR)
-		return nil;
-	const int32 mi = pVeh->GetModelIndex();
-	for (int32 i = 0; i < kSpecCount; ++i) {
-		if (s_specEnabled[i] && s_aWeaponSpecs[i].modelId == mi)
-			return &s_aWeaponSpecs[i];
-	}
-	return nil;
-}
-#endif
 
 bool
 CVehicleWeaponMgr::UsesMouseView(const CEntity *pEnt)
@@ -1349,21 +1194,12 @@ CVehicleWeaponMgr::ProcessVehicleControl(CAutomobile *pCar)
 	return true;
 }
 
-#ifdef GROUND_VEHICLE_EXT
 bool
 CVehicleWeaponMgr::PreRenderVehicleTurret(CAutomobile *pCar)
 {
 	const CVehicleWeaponSpec *spec = GetSpec(pCar);
 	if (!spec)
 		return false;
-#else
-bool
-CVehicleWeaponMgr::PreRenderVehicleTurret(CAutomobile *pCar)
-{
-	const CVehicleWeaponSpec *spec = GetSpec(pCar);
-	if (!spec || CReplay::IsPlayingBack())
-		return false;
-#endif
 
 	if (spec->turretCarNode >= 0 && spec->turretCarNode < NUM_CAR_NODES && pCar->m_aCarNodes[spec->turretCarNode]) {
 		CMatrix m;
@@ -1720,18 +1556,11 @@ CVehicleWeaponMgr::RestoreAfterReplay(void)
 #endif
 
 #ifdef DEBUGMENU
-#ifdef GROUND_VEHICLE_EXT
 void
 CVehicleWeaponMgr::RegisterDebugMenu(void)
 {
 	EnsureBuiltinSeeded();
 	CVehicleWeaponSpec &rhino = s_aWeaponSpecs[0];
-#else
-void
-CVehicleWeaponMgr::RegisterDebugMenu(void)
-{
-	CVehicleWeaponSpec &rhino = s_aWeaponSpecs[0];
-#endif
 	DebugMenuAddVar("Vehicle Weapons", "Rhino Yaw Rate (deg/s)", &rhino.yawRateDegS, nil, 2.0f, 15.0f, 140.0f);
 	DebugMenuAddVar("Vehicle Weapons", "Rhino Pitch Rate (deg/s)", &rhino.pitchRateDegS, nil, 2.0f, 8.0f, 90.0f);
 	DebugMenuAddVar("Vehicle Weapons", "Rhino Min Pitch (deg)", &rhino.minPitchDeg, nil, 1.0f, -25.0f, 0.0f);

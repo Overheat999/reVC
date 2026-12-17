@@ -1,6 +1,5 @@
 #pragma once
 #include "common.h"
-#ifdef GROUND_VEHICLE_EXT
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -247,4 +246,3 @@ bool ReadProfiles(const char *file, bool rotor, Find find, Apply apply)
 	return true;
 }
 }
-#endif

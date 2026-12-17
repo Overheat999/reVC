@@ -801,9 +801,7 @@ void cSampleManager::ReleaseDigitalHandle(void)
 	StopAircraftAudio();
 #endif
 	StopCustomWeaponAudio();
-#ifdef GROUND_VEHICLE_EXT
 	StopGroundVehicleAudio(FALSE);
-#endif
 	// Suspending a context does not guarantee playback stops on every implementation.
 	alGetListenerf(AL_GAIN, &s_fFocusedListenerGain);
 	alListenerf(AL_GAIN, 0.0f);
@@ -1155,9 +1153,7 @@ void
 cSampleManager::Terminate(void)
 {
 	StopCustomWeaponAudio(TRUE);
-#ifdef GROUND_VEHICLE_EXT
 	StopGroundVehicleAudio(TRUE);
-#endif
 
 	for (int32 i = 0; i < MAX_STREAMS; i++)
 		aStream[i]->Close();
@@ -1261,9 +1257,7 @@ char cSampleManager::GetCDAudioDriveLetter(void)
 	return '\0';
 }
 
-#ifdef GROUND_VEHICLE_EXT
 static void UpdateGroundAudioEffectsVolume(float masterGain);
-#endif
 
 void
 cSampleManager::UpdateEffectsVolume(void)
@@ -1284,9 +1278,7 @@ cSampleManager::UpdateEffectsVolume(void)
 				if (s_weaponShotSources[i] != AL_NONE)
 					alSourcef(s_weaponShotSources[i], AL_GAIN, s_weaponShotBaseGains[i] * masterGain);
 			}
-#ifdef GROUND_VEHICLE_EXT
 			UpdateGroundAudioEffectsVolume(masterGain);
-#endif
 		}
 	}
 }
@@ -3390,7 +3382,6 @@ cSampleManager::UpdateGuardCommsAudio(bool isPaused, bool isInvalid, bool rwrPri
 }
 #endif
 
-#ifdef GROUND_VEHICLE_EXT
 namespace {
 enum {
 	GROUND_WAV_CACHE_CAP = 32,
@@ -3780,6 +3771,5 @@ cSampleManager::StopGroundVehicleAudio(bool8 releaseResources)
 		}
 	}
 }
-#endif
 
 #endif

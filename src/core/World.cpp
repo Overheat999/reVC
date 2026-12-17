@@ -1,7 +1,5 @@
 #include "common.h"
-#ifdef GROUND_VEHICLE_EXT
 #include "GroundVehicleMgr.h"
-#endif
 #include "TpsCombat.h"
 #ifdef AIR_VIGILANTE_MISSION
 #include "AirUnitMgr.h"
@@ -2263,11 +2261,7 @@ CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, floa
 			CObject *pObject = (CObject *)pEntity;
 			CVehicle *pVehicle = (CVehicle *)pEntity;
 			if(!pEntity->bExplosionProof && (!pEntity->IsPed() || !pPed->bInVehicle)) {
-#ifdef GROUND_VEHICLE_EXT
 				bool bIsRhino = (pEntity->IsVehicle() && CGroundVehicleMgr::IsImmuneToSelfAndLightBlast(pVehicle));
-#else
-				bool bIsRhino = (pEntity->IsVehicle() && pVehicle->GetModelIndex() == MI_RHINO);
-#endif
 				if(bIsRhino) {
 					// Immune to own rammed-car / point-blank main-cannon blast and light civil vehicle/boat/barrel explosions
 					bool bSelfBlast = (pCreator != nil && (pCreator == pVehicle || pCreator == pVehicle->pDriver));

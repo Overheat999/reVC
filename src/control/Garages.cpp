@@ -1,7 +1,5 @@
 #include "common.h"
-#ifdef GROUND_VEHICLE_EXT
 #include "GroundVehicleMgr.h"
-#endif
 
 #include "Garages.h"
 #include "main.h"
@@ -1431,10 +1429,8 @@ void CGarages::PrintMessages()
 
 bool CGarages::IsCarSprayable(CVehicle * pVehicle)
 {
-#ifdef GROUND_VEHICLE_EXT
 	if (CGroundVehicleMgr::BlocksPayNSpray(pVehicle))
 		return false;
-#endif
 	switch (pVehicle->GetModelIndex()) {
 	case MI_FIRETRUCK:
 	case MI_AMBULAN:

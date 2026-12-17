@@ -17,12 +17,6 @@
 #endif
 #define AIRPORT_SAFEHOUSE // Purchasable $100,000 safehouse + save pickup at (-1776, -890, 15)
 
-#define VEHICLE_EXT
-#ifdef VEHICLE_EXT
-#define GROUND_VEHICLE_EXT
-#elif defined(GROUND_VEHICLE_EXT)
-#error Enable VEHICLE_EXT instead of GROUND_VEHICLE_EXT
-#endif
 
 enum Config {
 	NUMPLAYERS = 1,
@@ -32,11 +26,7 @@ enum Config {
 	MAX_CDCHANNELS = 5,
 
 	MODELINFOSIZE = 6500,	// 4900 on PS2
-#ifdef GROUND_VEHICLE_EXT
 	TXDSTORESIZE = 2048,
-#else
-	TXDSTORESIZE = 1536,
-#endif
 	COLSTORESIZE = 31,
 	EXTRADIRSIZE = 256,
 	CUTSCENEDIRSIZE = 512,
@@ -46,11 +36,7 @@ enum Config {
 	CLUMPMODELSIZE = 5,
 	WEAPONMODELSIZE = 48,
 	PEDMODELSIZE = 130,
-#ifdef GROUND_VEHICLE_EXT
 	VEHICLEMODELSIZE = 320,
-#else
-	VEHICLEMODELSIZE = 140,
-#endif
 	TWODFXSIZE = 1600,
 #if defined ANDROID
 	MAXVEHICLESLOADED = 70,
@@ -79,11 +65,7 @@ enum Config {
 	NUMOBJECTS = 460,
 	NUMDUMMIES = 2340,
 	NUMAUDIOSCRIPTOBJECTS = 192,
-#ifdef GROUND_VEHICLE_EXT
 	NUMCOLMODELS = 5000,
-#else
-	NUMCOLMODELS = 4400,
-#endif
 	NUMCUTSCENEOBJECTS = 50,	// not a pool in VC
 
 	NUMANIMBLOCKS = 35,
@@ -579,11 +561,11 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #define TACTICAL_NPC_COMBAT
 #define USS_NIMITZ_CARRIER
 #define VEHICLE_WEAPON_OVERHAUL
-#if defined(GROUND_VEHICLE_EXT) && !defined(VEHICLE_WEAPON_OVERHAUL)
-#error GROUND_VEHICLE_EXT requires VEHICLE_WEAPON_OVERHAUL
+#ifndef VEHICLE_WEAPON_OVERHAUL
+#error Native vehicle support requires VEHICLE_WEAPON_OVERHAUL
 #endif
-#if defined(VEHICLE_EXT) && (!defined(FIGHTER_PLANE) || !defined(ACE_COMBAT_FLIGHT_MODEL) || !defined(COMBAT_HELI_OVERHAUL))
-#error VEHICLE_EXT requires the v53 aircraft and helicopter modules
+#if !defined(FIGHTER_PLANE) || !defined(ACE_COMBAT_FLIGHT_MODEL) || !defined(COMBAT_HELI_OVERHAUL)
+#error Native vehicle support requires FIGHTER_PLANE, ACE_COMBAT_FLIGHT_MODEL and COMBAT_HELI_OVERHAUL
 #endif
 
 // Camera

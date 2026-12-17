@@ -1,7 +1,5 @@
 #include "common.h"
-#ifdef GROUND_VEHICLE_EXT
 #include "GroundVehicleMgr.h"
-#endif
 
 #include "FileMgr.h"
 #ifdef MORE_LANGUAGES
@@ -143,7 +141,6 @@ CText::Get(const char *key, bool *foundInGxt)
 #endif
 	if (foundInGxt)
 		*foundInGxt = result != 0;
-#ifdef GROUND_VEHICLE_EXT
 	if (!result && key && key[0] != '\0') {
 		bool bUseChinese = false;
 		uint8 bFoundFighter = 0;
@@ -163,7 +160,6 @@ CText::Get(const char *key, bool *foundInGxt)
 		if (wchar *customVehName = CGroundVehicleMgr::LookupDisplayName(key, bUseChinese))
 			return customVehName;
 	}
-#endif
 	if (!result && key && (strcmp(key, "F18") == 0 || strcmp(key, "SU27") == 0 || strcmp(key, "MIG29") == 0 || strcmp(key, "SHAMAL") == 0 || strcmp(key, "SU25") == 0 || strcmp(key, "F5F") == 0 || strcmp(key, "F15E") == 0 || strcmp(key, "UH60") == 0 || strcmp(key, "AH6") == 0)) {
 		// Match loaded GXT language (e.g. Chinese patch vs English) without non-ASCII source comments.
 		bool bUseChinese = false;

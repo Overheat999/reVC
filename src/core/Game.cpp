@@ -1,8 +1,6 @@
 #include "common.h"
-#ifdef GROUND_VEHICLE_EXT
 #include "GroundVehicleMgr.h"
 #include "VehicleConfig.h"
-#endif
 #include "NpcCombatAI.h"
 #ifdef MODERN_TPS_COMBAT
 #include "PedIK.h"
@@ -348,12 +346,8 @@ bool CGame::InitialiseOnceAfterRW(void)
 	CPedIK::LoadWeaponSupport();
 #endif
 	CTempColModels::Initialise();
-#ifdef GROUND_VEHICLE_EXT
 	if (!mod_HandlingManager.Initialise())
 		VehicleConfig::StartupFailure("Check handling.ini, vehicle_handling.ini and boats.ini. Restore or migrate missing data to INI.");
-#else
-	mod_HandlingManager.Initialise();
-#endif
 	CSurfaceTable::Initialise("DATA\\SURFACE.DAT");
 	CPedStats::Initialise();
 	CTimeCycle::Initialise();
@@ -485,24 +479,18 @@ bool CGame::Initialise(const char* datFile)
 
 	CdStreamAddImage("MODELS\\GTA3.IMG");
 
-#ifdef VEHICLE_EXT
 	VehicleConfig::Begin();
-#endif
 	CFileLoader::LoadLevel("DATA\\DEFAULT.DAT");
 	CFileLoader::LoadLevel(datFile);
-#ifdef VEHICLE_EXT
 	if (!VehicleConfig::Finish()) {
 		POP_MEMID();
 		VehicleConfig::StartupFailure("Check loaded IDE files, aircraft.ini, heli.ini and the log.");
 	}
-#endif
 
 	LoadingScreen("Loading the Game", "Add Particles", nil);
 	CWorld::AddParticles();
 	CVehicleModelInfo::LoadVehicleColours();
-#ifdef GROUND_VEHICLE_EXT
 	CGroundVehicleMgr::LoadSpecs();
-#endif
 	CVehicleModelInfo::LoadEnvironmentMaps();
 	CTheZones::PostZoneCreation();
 	POP_MEMID();
@@ -597,13 +585,6 @@ bool CGame::Initialise(const char* datFile)
 
 	CTrain::InitTrains();
 	CPlane::InitPlanes();
-#ifndef VEHICLE_EXT
-#ifdef ACE_COMBAT_FLIGHT_MODEL
-	CVehicle::InitAircraftSpecs();
-#elif defined(COMBAT_HELI_OVERHAUL)
-	CVehicle::InitHeliSpecs();
-#endif
-#endif
 #ifdef AIR_UNIT_MANAGER
 	CAirUnitMgr::Init();
 #endif

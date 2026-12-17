@@ -1,8 +1,6 @@
 #include "common.h"
-#ifdef GROUND_VEHICLE_EXT
 #include "GroundVehicleMgr.h"
 #include "VehicleConfig.h"
-#endif
 
 #include "AudioManager.h"
 #include "audio_enums.h"
@@ -57,7 +55,6 @@
 #define CHANNEL_PLAYER_VEHICLE_ENGINE m_nActiveSamples
 #endif
 
-#ifdef GROUND_VEHICLE_EXT
 namespace {
 enum { MAX_GROUND_AUDIO_CANDIDATES = 4 };
 
@@ -237,7 +234,6 @@ cAudioManager::ServiceGroundVehicleAudio()
 		SampleManager.StopGroundServoAudio();
 	}
 }
-#endif
 
 #ifdef JET_ENGINE_SFX
 #define MAX_JET_AUDIO_CANDIDATES 4
@@ -1475,19 +1471,15 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 	params.m_pVehicle = veh;
 	params.m_fDistance = GetDistanceSquared(m_sQueueSample.m_vecPos);
 	params.m_pTransmission = veh->pHandling != nil ? &veh->pHandling->Transmission : nil;
-#ifdef GROUND_VEHICLE_EXT
 	const int32 customAudioIdx = CGroundVehicleMgr::GetAudioCloneIndex(veh);
 	if (customAudioIdx >= 0 && customAudioIdx <= (MI_LAST_VEHICLE - MI_FIRST_VEHICLE) && customAudioIdx < (int32)ARRAY_SIZE(aVehicleSettings))
 		params.m_nIndex = customAudioIdx;
 	else {
-#endif
 		params.m_nIndex = veh->IsJetAircraft()
 			? (MI_INFERNUS - MI_FIRST_VEHICLE) : (veh->m_modelIndex - MI_FIRST_VEHICLE);
 		if (params.m_nIndex < 0 || params.m_nIndex > (MI_LAST_VEHICLE - MI_FIRST_VEHICLE) || params.m_nIndex >= (int32)ARRAY_SIZE(aVehicleSettings))
 			params.m_nIndex = MI_INFERNUS - MI_FIRST_VEHICLE;
-#ifdef GROUND_VEHICLE_EXT
 	}
-#endif
 	if (veh->GetStatus() == STATUS_SIMPLE)
 		params.m_fVelocityChange = veh->AutoPilot.m_fMaxTrafficSpeed * 0.02f;
 	else
@@ -1583,7 +1575,6 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 					if(HasAirBrakes(params.m_nIndex))
 						ProcessAirBrakes(params);
 					ProcessCarBombTick(params);
-#ifdef GROUND_VEHICLE_EXT
 					bool bMuteStockEngine = false;
 					if (const CGroundVehicleSpec *gAud = CGroundVehicleMgr::GetSpec(veh)) {
 						if (gAud->szEngineIdleWav[0] || gAud->szEngineHighWav[0] || gAud->szTrackLoopWav[0])
@@ -1593,9 +1584,6 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 					}
 					if (!bMuteStockEngine)
 						ProcessVehicleEngine(params);
-#else
-					ProcessVehicleEngine(params);
-#endif
 					ProcessEngineDamage(params);
 					ProcessVehicleDoors(params);
 				}
@@ -1606,11 +1594,7 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 		((CAutomobile*)veh)->m_fVelocityChangeForAudio = params.m_fVelocityChange;
 		break;
 	case VEHICLE_TYPE_BOAT:
-#ifdef VEHICLE_EXT
 		if (VehicleConfig::IsWaterPlane(veh->m_modelIndex))
-#else
-		if (veh->m_modelIndex == MI_SKIMMER)
-#endif
 			ProcessCarHeli(params);
 		else
 			ProcessBoatEngine(params);
@@ -1673,11 +1657,7 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 	boat = nil;
 	automobile = nil;
 	hunterBool = FALSE;
-#ifdef VEHICLE_EXT
 	isPropPlane = (VehicleConfig::IsWaterPlane(params.m_pVehicle->GetModelIndex())) ||
-#else
-	isPropPlane = (params.m_pVehicle->GetModelIndex() == MI_SKIMMER) ||
-#endif
 		(params.m_VehicleType == VEHICLE_TYPE_CAR &&
 		 params.m_pVehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_PLANE &&
 		 !params.m_pVehicle->IsJetAircraft());
@@ -1699,11 +1679,7 @@ cAudioManager::ProcessCarHeli(cVehicleParams& params)
 		freqModifier = DotProduct(cameraMatrix.GetUp(), CVector(0.0f, 1.0f, 0.0f));
 		freqModifier = ABS(freqModifier);
 		cameraAngle = (DotProduct(params.m_pVehicle->GetMatrix().GetForward(), cameraMatrix.GetForward()) + 1.0f) / 2.0f;
-#ifdef VEHICLE_EXT
 		if (VehicleConfig::IsWaterPlane(params.m_pVehicle->GetModelIndex())) {
-#else
-		if (params.m_pVehicle->GetModelIndex() == MI_SKIMMER) {
-#endif
 			boat = (CBoat*)params.m_pVehicle;
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 			if (boat->GetStatus() == STATUS_WRECKED) {
@@ -4102,7 +4078,6 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 #endif
 #ifdef VEHICLE_WEAPON_OVERHAUL
 			{
-#ifdef GROUND_VEHICLE_EXT
 				if (const char *shotWav = CVehicleWeaponMgr::GetFireShotWav(params.m_pVehicle)) {
 					CVector camRelPos(0.0f, 0.0f, 0.0f);
 					TranslateEntity(&m_sQueueSample.m_vecPos, &camRelPos);
@@ -4115,7 +4090,6 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 							m_nGlobalSfxVolumeMultiplier / 127.0f, VEHICLE_ONE_SHOT_WEAPON_SHOT_FIRED_MAX_DIST))
 						continue;
 				}
-#endif
 				float defaultTag = 0.0f;
 				if (CVehicleWeaponMgr::GetAudioTagForVehicle(params.m_pVehicle, defaultTag)) {
 					float shotTag = m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i];
@@ -4306,7 +4280,7 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 			eventVol = m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i];
 			if (eventVol > 96.0f / 2500.0f)
 				eventVol = 96.0f / 2500.0f;
-#if defined(GROUND_VEHICLE_EXT) && defined(VEHICLE_WEAPON_OVERHAUL)
+#ifdef VEHICLE_WEAPON_OVERHAUL
 			if (const char *servoWav = CVehicleWeaponMgr::GetServoLoopWav(params.m_pVehicle)) {
 				if (SampleManager.HasGroundWav(servoWav)) {
 					RegisterGroundServoCandidate(params.m_pVehicle, servoWav,

@@ -1,6 +1,5 @@
 #include "common.h"
 #include "GroundVehicleMgr.h"
-#ifdef GROUND_VEHICLE_EXT
 #include "Automobile.h"
 #include "VehicleConfig.h"
 #include "HandlingMgr.h"
@@ -761,5 +760,4 @@ void CGroundVehicleMgr::RegisterDebugMenu(void)
 	DebugMenuAddCmd("Spawn", "Extended Vehicles: Spawn Selected", SpawnSelectedVehicle);
 	DebugMenuAddCmd("Debug", "Reload Ground Vehicle Specs", ReloadGround);
 }
-#endif
 #endif

@@ -1,7 +1,5 @@
 #include "common.h"
-#ifdef GROUND_VEHICLE_EXT
 #include "GroundVehicleMgr.h"
-#endif
 #include <time.h>
 #include "soundlist.h"
 #include "MusicManager.h"
@@ -1297,10 +1295,8 @@ cMusicManager::GetNextCarTuning()
 bool8
 cMusicManager::UsesPoliceRadio(CVehicle *veh)
 {
-#ifdef GROUND_VEHICLE_EXT
 	if (CGroundVehicleMgr::UsesMilitaryRadio(veh))
 		return TRUE;
-#endif
 	switch (veh->GetModelIndex())
 	{
 	case MI_VCNMAV:

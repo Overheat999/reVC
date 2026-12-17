@@ -1,7 +1,5 @@
 #include "common.h"
-#ifdef VEHICLE_EXT
 #include "VehicleConfig.h"
-#endif
 #include "TpsCombat.h"
 
 #include "main.h"
@@ -409,11 +407,7 @@ CBoat::ProcessControl(void)
 
 		m_fVolumeUnderWater = mod_Buoyancy.m_volumeUnderWater;
 		m_vecBuoyancePoint = buoyancePoint;
-#ifdef VEHICLE_EXT
 		if(VehicleConfig::IsWaterPlane(GetModelIndex()) && GetUp().z < -0.5f && Abs(m_vecMoveSpeed.x) < 0.2f && Abs(m_vecMoveSpeed.y) < 0.2f)
-#else
-		if(GetModelIndex() == MI_SKIMMER && GetUp().z < -0.5f && Abs(m_vecMoveSpeed.x) < 0.2f && Abs(m_vecMoveSpeed.y) < 0.2f)
-#endif
 			ApplyMoveForce(0.03f*buoyanceImpulse);
 		else
 			ApplyMoveForce(buoyanceImpulse);
@@ -421,11 +415,7 @@ CBoat::ProcessControl(void)
 			ApplyTurnForce(0.4f*buoyanceImpulse, buoyancePoint);
 
 		// TODO: what is this?
-#ifdef VEHICLE_EXT
 		if(VehicleConfig::IsWaterPlane(GetModelIndex()))
-#else
-		if(GetModelIndex() == MI_SKIMMER)
-#endif
 			if(m_skimmerThingTimer != 0.0f ||
 			   GetForward().z < -0.5f && GetUp().z > -0.5f && m_vecMoveSpeed.z < -0.15f &&
 			   buoyanceImpulse.z > 0.01f*m_fMass * GRAVITY*CTimer::GetTimeStep() &&
@@ -444,11 +434,7 @@ CBoat::ProcessControl(void)
 
 		if(!onLand && bBoatInWater && GetUp().z > 0.0f){
 			float impulse = m_vecMoveSpeed.MagnitudeSqr()*pBoatHandling->fAqPlaneForce*buoyanceImpulse.z*CTimer::GetTimeStep()*0.5f;
-#ifdef VEHICLE_EXT
 			if(VehicleConfig::IsWaterPlane(GetModelIndex()))
-#else
-			if(GetModelIndex() == MI_SKIMMER)
-#endif
 				impulse *= 1.0f + m_fGasPedal;
 			else if(m_fGasPedal > 0.05f)
 				impulse *= m_fGasPedal;
@@ -491,11 +477,7 @@ CBoat::ProcessControl(void)
 				bPropellerInWater = true;
 
 				bool bSlowAhead = false;
-#ifdef VEHICLE_EXT
 				if(Abs(m_fGasPedal) > 0.01f && !VehicleConfig::IsWaterPlane(GetModelIndex())){
-#else
-				if(Abs(m_fGasPedal) > 0.01f && GetModelIndex() != MI_SKIMMER){
-#endif
 					if(Abs(m_fGasPedal) < 0.05f)
 						bSlowAhead = true;
 
@@ -600,11 +582,7 @@ CBoat::ProcessControl(void)
 		if(!onLand && bBoatInWater && !bSeparateTurnForce)
 			ApplyWaterResistance();
 
-#ifdef VEHICLE_EXT
 		if((!VehicleConfig::IsWaterPlane(GetModelIndex()) || m_skimmerThingTimer == 0.0f) && !bSeparateTurnForce){
-#else
-		if((GetModelIndex() != MI_SKIMMER || m_skimmerThingTimer == 0.0f) && !bSeparateTurnForce){
-#endif
 			// No idea what exactly is going on here besides drag in YZ
 			float fx = Pow(pBoatHandling->vecTurnRes.x, CTimer::GetTimeStep());
 			float fy = Pow(pBoatHandling->vecTurnRes.y, CTimer::GetTimeStep());
@@ -812,11 +790,7 @@ CBoat::ProcessControl(void)
 				numWaterDropOnScreen++;
 		}
 
-#ifdef VEHICLE_EXT
 		if(m_fPrevVolumeUnderWater == 0.0f && m_fVolumeUnderWater > 0.0f && VehicleConfig::IsWaterPlane(GetModelIndex())){
-#else
-		if(m_fPrevVolumeUnderWater == 0.0f && m_fVolumeUnderWater > 0.0f && GetModelIndex() == MI_SKIMMER){
-#endif
 			CVector splashDir(0.0f, 0.0f, 0.25f*speed);
 			CVector splashPos = GetPosition();
 			float level = splashPos.z;
@@ -835,11 +809,7 @@ CBoat::ProcessControl(void)
 #endif
 	}
 
-#ifdef VEHICLE_EXT
 	if(VehicleConfig::IsWaterPlane(m_modelIndex) && CTimer::GetTimeStep() > 0.0f){
-#else
-	if(m_modelIndex == MI_SKIMMER && CTimer::GetTimeStep() > 0.0f){
-#endif
 		if(GetStatus() == STATUS_PLAYER || GetStatus() == STATUS_PLAYER_REMOTE){
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 			float throttle = CVehicle::GetAceCombatThrottle(this);
@@ -924,11 +894,7 @@ CBoat::ApplyWaterResistance(void)
 {
 	// TODO: figure out how this works
 	float resistance = 0.001f * pHandling->fSuspensionForceLevel * SQR(m_fVolumeUnderWater) * m_fMass;
-#ifdef VEHICLE_EXT
 	if(VehicleConfig::IsWaterPlane(GetModelIndex()))
-#else
-	if(GetModelIndex() == MI_SKIMMER)
-#endif
 		resistance *= fSeaPlaneWaterResistance;
 	float fwdSpeed = DotProduct(GetMoveSpeed(), GetForward());
 	float magic = (SQR(fwdSpeed) + 0.05f) * resistance + 1.0f;
@@ -1075,11 +1041,7 @@ CBoat::PreRender(void)
 	CVector pos;
 	RpAtomic *atomic;
 
-#ifdef VEHICLE_EXT
 	if(VehicleConfig::IsWaterPlane(GetModelIndex())){
-#else
-	if(GetModelIndex() == MI_SKIMMER){
-#endif
 		m_fMovingRotation += m_fMovingSpeed*CTimer::GetTimeStep();
 		if(m_fMovingRotation > TWOPI) m_fMovingRotation -= TWOPI;
 		int alpha = (1.0f - Min(2.0f*m_fMovingSpeed*8.0f/PI, 1.0f))*255.0f;
@@ -1280,11 +1242,7 @@ CBoat::Render()
 void
 CBoat::RenderWaterOutPolys(void)
 {
-#ifdef VEHICLE_EXT
 	if(VehicleConfig::IsWaterPlane(GetModelIndex()))
-#else
-	if(GetModelIndex() == MI_SKIMMER)
-#endif
 		return;
 	KeepWaterOutIndices[0] = 0;
 	KeepWaterOutIndices[1] = 2;

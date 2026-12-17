@@ -1,7 +1,5 @@
 #include "common.h"
-#ifdef VEHICLE_EXT
 #include "VehicleConfig.h"
-#endif
 
 #ifdef AIR_UNIT_MANAGER
 
@@ -1322,13 +1320,8 @@ IsAirUnitVehicleModel(int32 modelId, bool allowSkimmer)
 		return false;
 
 	const int32 vehicleType = static_cast<const CVehicleModelInfo*>(info)->m_vehicleType;
-#ifdef VEHICLE_EXT
 	return vehicleType == VEHICLE_TYPE_CAR ||
 		(allowSkimmer && VehicleConfig::IsWaterPlane(modelId) && vehicleType == VEHICLE_TYPE_BOAT);
-#else
-	return vehicleType == VEHICLE_TYPE_CAR ||
-		(allowSkimmer && modelId == MI_SKIMMER && vehicleType == VEHICLE_TYPE_BOAT);
-#endif
 }
 
 static bool
@@ -1515,11 +1508,7 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 	CVehicle *pVeh = nil;
 	CVector moveFwd = fwd;
 	bool bHideFixedWingGear = false;
-#ifdef VEHICLE_EXT
 	if(VehicleConfig::IsWaterPlane(vehModel)){
-#else
-	if(vehModel == MI_SKIMMER){
-#endif
 		CBoat *pBoat = new CBoat(vehModel, MISSION_VEHICLE);
 		if(!pBoat)
 			return false;

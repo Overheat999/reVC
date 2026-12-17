@@ -1,9 +1,7 @@
 #ifndef __GTA_REPLAY_H__
 #define __GTA_REPLAY_H__
 
-#ifdef GROUND_VEHICLE_EXT
 #include <stddef.h>
-#endif
 #include "Pools.h"
 #include "World.h"
 #include "WeaponEffects.h"
@@ -220,22 +218,18 @@ class CReplay
 		bool render_scorched;
 		int8 skimmer_speed;
 		int8 vehicle_type;
-#ifdef GROUND_VEHICLE_EXT
 		enum { HAS_NODE_ANGLES = 0x40 };
 		int8 node_yaw;
 		int8 node_pitch;
-#endif
 
 	};
 	VALIDATE_SIZE(tVehicleUpdatePacket, 52);
-#ifdef GROUND_VEHICLE_EXT
 	static_assert(sizeof(tVehicleUpdatePacket) == 52 &&
 		offsetof(tVehicleUpdatePacket, wheel_state) == 35 &&
 		offsetof(tVehicleUpdatePacket, door_status) == 44 &&
 		offsetof(tVehicleUpdatePacket, vehicle_type) == 49 &&
 		offsetof(tVehicleUpdatePacket, node_yaw) == 50 &&
 		offsetof(tVehicleUpdatePacket, node_pitch) == 51, "unexpected vehicle replay ABI");
-#endif
 
 	struct tBikeUpdatePacket
 	{

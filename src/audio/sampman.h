@@ -198,7 +198,6 @@ public:
 #ifdef AUDIO_OAL
 	bool8 PlayCustomWeaponShotAudio(int32 weaponType, float camRelX, float camRelY, float camRelZ, bool playerShot, float pitchScale, float mixGain);
 	void StopCustomWeaponAudio(bool8 releaseResources = FALSE);
-#ifdef GROUND_VEHICLE_EXT
 	bool8 HasGroundWav(const char *wavPath);
 	bool8 HasGroundEngineAudio(const char *idleWav, const char *highWav);
 	bool8 PlayGroundOneShotWav(const char *wavPath, float camRelX, float camRelY, float camRelZ, bool playerShot, float pitchScale, float mixGain, float maxDistance);
@@ -207,11 +206,9 @@ public:
 	void  UpdateGroundServoAudio(const char *servoWav, float rate01, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp);
 	void  StopGroundServoAudio(void);
 	void  StopGroundVehicleAudio(bool8 releaseResources = FALSE);
-#endif
 #else
 	inline bool8 PlayCustomWeaponShotAudio(int32, float, float, float, bool, float, float) { return FALSE; }
 	inline void StopCustomWeaponAudio(bool8 = FALSE) {}
-#ifdef GROUND_VEHICLE_EXT
 	inline bool8 HasGroundWav(const char *) { return FALSE; }
 	inline bool8 HasGroundEngineAudio(const char *, const char *) { return FALSE; }
 	inline bool8 PlayGroundOneShotWav(const char *, float, float, float, bool, float, float, float) { return FALSE; }
@@ -220,7 +217,6 @@ public:
 	inline void  UpdateGroundServoAudio(const char *, float, float, float, float, bool, float) {}
 	inline void  StopGroundServoAudio(void) {}
 	inline void  StopGroundVehicleAudio(bool8 = FALSE) {}
-#endif
 #endif
 	
 	bool8 Initialise(void);

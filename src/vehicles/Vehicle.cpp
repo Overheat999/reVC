@@ -1,8 +1,6 @@
 #include "common.h"
-#ifdef GROUND_VEHICLE_EXT
 #include "GroundVehicleMgr.h"
 #include "VehicleConfig.h"
-#endif
 #include "TpsCombat.h"
 #include "main.h"
 
@@ -414,11 +412,7 @@ struct CUnguidedRocketState
 
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 enum {
-#ifdef VEHICLE_EXT
 	MAX_AIRCRAFT_SPECS = VEHICLEMODELSIZE,
-#else
-	MAX_AIRCRAFT_SPECS = 32,
-#endif
 	MAX_ACE_RUNTIME_SLOTS = 48
 };
 
@@ -1535,7 +1529,6 @@ RebuildAircraftSpecLookupTable(void)
 bool
 CVehicle::ReloadAircraftSpecs(void)
 {
-#ifdef VEHICLE_EXT
 	if (!VehicleConfig::LoadingProfiles())
 		return VehicleConfig::Fail("aircraft.ini", 0, "restart required");
 	PopulateBuiltinAircraftSpecs();
@@ -1544,67 +1537,11 @@ CVehicle::ReloadAircraftSpecs(void)
 	RebuildAircraftSpecLookupTable();
 	s_bAircraftSpecsInitialised = true;
 	return true;
-#else
-	PopulateBuiltinAircraftSpecs();
-	s_bAircraftSpecsInitialised = true;
-
-	CFileMgr::SetDir("DATA");
-	int fd = CFileMgr::OpenFile("aircraft.ini", "r");
-	if(fd <= 0)
-		fd = CFileMgr::OpenFile("aircraft.cfg", "r");
-	CFileMgr::SetDir("");
-	if(fd <= 0){
-		RebuildAircraftSpecLookupTable();
-		return false;
-	}
-
-	char lineBuf[256];
-	CAircraftSpec *pCurrentSpec = nil;
-	while(CFileMgr::ReadLine(fd, lineBuf, sizeof(lineBuf))){
-		// Strip comments (# or ;)
-		for(char *c = lineBuf; *c; c++){
-			if(*c == '#' || *c == ';'){
-				*c = '\0';
-				break;
-			}
-		}
-		char *line = TrimSpecWhitespace(lineBuf);
-		if(!line[0])
-			continue;
-
-		if(line[0] == '['){
-			char *closeBracket = strchr(line, ']');
-			if(closeBracket){
-				*closeBracket = '\0';
-				char *secName = TrimSpecWhitespace(line + 1);
-				pCurrentSpec = FindOrAddAircraftSpecByName(secName);
-			}
-			continue;
-		}
-
-		if(pCurrentSpec){
-			char *eq = strchr(line, '=');
-			if(eq){
-				*eq = '\0';
-				char *key = TrimSpecWhitespace(line);
-				char *val = TrimSpecWhitespace(eq + 1);
-				ApplyAircraftSpecKeyValue(pCurrentSpec, key, val);
-			}
-		}
-	}
-	CFileMgr::CloseFile(fd);
-	RebuildAircraftSpecLookupTable();
-	return true;
-#endif
 }
 #endif // ACE_COMBAT_FLIGHT_MODEL
 
 #ifdef COMBAT_HELI_OVERHAUL
-#ifdef VEHICLE_EXT
 #define MAX_HELI_SPECS VEHICLEMODELSIZE
-#else
-#define MAX_HELI_SPECS 32
-#endif
 static CHeliSpec s_aHeliSpecs[MAX_HELI_SPECS];
 static int32 s_nNumHeliSpecs = 0;
 static int16 s_aHeliSpecIdxByModel[MODELINFOSIZE];
@@ -1952,7 +1889,6 @@ RebuildHeliSpecLookupTable(void)
 bool
 CVehicle::ReloadHeliSpecs(void)
 {
-#ifdef VEHICLE_EXT
 	if (!VehicleConfig::LoadingProfiles())
 		return VehicleConfig::Fail("heli.ini", 0, "restart required");
 	InitBuiltinHeliSpecs();
@@ -1961,57 +1897,6 @@ CVehicle::ReloadHeliSpecs(void)
 	RebuildHeliSpecLookupTable();
 	s_bHeliSpecsInitialised = true;
 	return true;
-#else
-	InitBuiltinHeliSpecs();
-	s_bHeliSpecsInitialised = true;
-
-	CFileMgr::SetDir("DATA");
-	int fd = CFileMgr::OpenFile("heli.ini", "r");
-	if(fd <= 0)
-		fd = CFileMgr::OpenFile("heli.cfg", "r");
-	CFileMgr::SetDir("");
-	if(fd <= 0){
-		RebuildHeliSpecLookupTable();
-		return false;
-	}
-
-	char lineBuf[256];
-	CHeliSpec *pCurSpec = nil;
-	while(CFileMgr::ReadLine(fd, lineBuf, sizeof(lineBuf))){
-		for(char *p = lineBuf; *p; p++){
-			if(*p == '#' || *p == ';'){
-				*p = '\0';
-				break;
-			}
-		}
-		char *line = TrimHeliSpecWhitespace(lineBuf);
-		if(!line[0])
-			continue;
-		if(line[0] == '['){
-			char *close = strchr(line, ']');
-			if(close){
-				*close = '\0';
-				char *sec = TrimHeliSpecWhitespace(line + 1);
-				pCurSpec = FindOrAddHeliSpecByName(sec);
-			}else{
-				pCurSpec = nil;
-			}
-			continue;
-		}
-		if(pCurSpec){
-			char *eq = strchr(line, '=');
-			if(eq){
-				*eq = '\0';
-				char *key = TrimHeliSpecWhitespace(line);
-				char *val = TrimHeliSpecWhitespace(eq + 1);
-				ApplyHeliSpecKeyValue(pCurSpec, key, val);
-			}
-		}
-	}
-	CFileMgr::CloseFile(fd);
-	RebuildHeliSpecLookupTable();
-	return true;
-#endif
 }
 
 void
@@ -2023,12 +1908,7 @@ CVehicle::InitHeliSpecs(void)
 const CHeliSpec *
 CVehicle::GetHeliSpecByModel(int32 modelId)
 {
-#ifdef VEHICLE_EXT
 	if (!VehicleConfig::Published() || !s_bHeliSpecsInitialised) return nil;
-#else
-	if(!s_bHeliSpecsInitialised)
-		ReloadHeliSpecs();
-#endif
 	if(modelId >= 0 && modelId < MODELINFOSIZE){
 		int16 idx = s_aHeliSpecIdxByModel[modelId];
 		if(idx >= 0 && idx < s_nNumHeliSpecs)
@@ -2059,12 +1939,7 @@ CVehicle::InitAircraftSpecs(void)
 const CAircraftSpec *
 CVehicle::GetAircraftSpecByModel(int32 modelId)
 {
-#ifdef VEHICLE_EXT
 	if (!VehicleConfig::Published() || !s_bAircraftSpecsInitialised) return nil;
-#else
-	if(!s_bAircraftSpecsInitialised)
-		ReloadAircraftSpecs();
-#endif
 	if(modelId >= 0 && modelId < MODELINFOSIZE){
 		int16 specIdx = s_aSpecIdxByModel[modelId];
 		return (specIdx >= 0) ? &s_aAircraftSpecs[specIdx] : nil;
@@ -2819,9 +2694,7 @@ CVehicle::ComputeCombatHeliGunAutoTarget(const CVehicle *pHeli, const CHeliSpec 
 			tier = 0; // hostile police/scripted heli
 		}else if(v->bIsLawEnforcer || v->GetModelIndex() == MI_PREDATOR ||
 		         v->GetModelIndex() == MI_RHINO || v->GetModelIndex() == MI_BARRACKS
-#ifdef GROUND_VEHICLE_EXT
 		         || CGroundVehicleMgr::IsPriorityMilitaryTarget(v)
-#endif
 		        ){
 			tier = 0; // hostile law enforcement / military vehicle
 		}
@@ -3359,11 +3232,7 @@ CVehicle::IsFixedWingAircraft(const CVehicle *pVeh)
 		return false;
 	if(IsJetAircraft(pVeh))
 		return true;
-#ifdef VEHICLE_EXT
 	if(VehicleConfig::IsWaterPlane(mi) || mi == MI_DODO || (pVeh->pHandling != nil && ((CVehicle*)pVeh)->IsRealPlane()))
-#else
-	if(mi == MI_SKIMMER || mi == MI_DODO || (pVeh->pHandling != nil && ((CVehicle*)pVeh)->IsRealPlane()))
-#endif
 		return true;
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	return GetAircraftSpec(pVeh) != nil;
@@ -4497,7 +4366,6 @@ ComputeRhinoArmorDamage(CVehicle *pTank, CEntity *damagedBy, eWeaponType weaponT
 	}
 }
 
-#ifdef GROUND_VEHICLE_EXT
 static float
 ComputeLightArmorDamage(eWeaponType type, float damage)
 {
@@ -4520,7 +4388,6 @@ ComputeLightArmorDamage(eWeaponType type, float damage)
 		return 0.0f;
 	}
 }
-#endif
 
 void
 CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage, CVector pos)
@@ -4593,7 +4460,6 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 	if(bFrightensDriver && GetStatus() == STATUS_PLAYER && m_fHealth < 250.0f)
 		return;
 
-#ifdef GROUND_VEHICLE_EXT
 	const eGroundArmorClass armorCls = CGroundVehicleMgr::GetArmorClass(this);
 	if (armorCls == GROUND_ARMOR_HEAVY_MBT) {
 		damage = ComputeRhinoArmorDamage(this, damagedBy, weaponType, damage, pos) * CGroundVehicleMgr::GetArmorDamageScale(this);
@@ -4604,13 +4470,6 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 		if (damage <= 0.0f)
 			return;
 	}
-#else
-	if (GetModelIndex() == MI_RHINO) {
-		damage = ComputeRhinoArmorDamage(this, damagedBy, weaponType, damage, pos);
-		if (damage <= 0.0f)
-			return;
-	}
-#endif
 
 	if(GetStatus() == STATUS_PLAYER && CStats::GetPercentageProgress() >= 100.0f)
 		damage *= 0.5f;
@@ -4691,11 +4550,7 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 		}
 #endif
 		if (VehicleCreatedBy == RANDOM_VEHICLE && pDriver &&
-#ifdef GROUND_VEHICLE_EXT
 			!CGroundVehicleMgr::IsHeavyArmor(this) &&
-#else
-			GetModelIndex() != MI_RHINO &&
-#endif
 			(GetStatus() == STATUS_SIMPLE || GetStatus() == STATUS_PHYSICS) &&
 			AutoPilot.m_nCarMission == MISSION_CRUISE) {
 			if (m_randomSeed < DAMAGE_FLEE_IN_CAR_PROBABILITY_VALUE) {
@@ -4719,11 +4574,7 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 				QueueTpsHitMarker(TPS_HIT);
 #endif
 			if (VehicleCreatedBy == RANDOM_VEHICLE && !IsBoat() &&
-#ifdef GROUND_VEHICLE_EXT
 				(!CGroundVehicleMgr::IsHeavyArmor(this) || m_fHealth < DAMAGE_HEALTH_TO_CATCH_FIRE)) {
-#else
-				(GetModelIndex() != MI_RHINO || m_fHealth < DAMAGE_HEALTH_TO_CATCH_FIRE)) {
-#endif
 				switch (GetStatus()) {
 				case STATUS_SIMPLE:
 				case STATUS_PHYSICS:
@@ -5056,10 +4907,8 @@ CVehicle::ProcessDelayedExplosion(void)
 bool
 CVehicle::IsLawEnforcementVehicle(void)
 {
-#ifdef GROUND_VEHICLE_EXT
 	if (CGroundVehicleMgr::IsLawEnforcement(this))
 		return true;
-#endif
 	switch(GetModelIndex()){
 	case MI_PATRIOT:
 		// bIsLawEnforcer is cleared when the driver exits; retain the vehicle's origin.
@@ -5080,10 +4929,8 @@ CVehicle::IsLawEnforcementVehicle(void)
 bool
 CVehicle::UsesSiren(void)
 {
-#ifdef GROUND_VEHICLE_EXT
 	if (CGroundVehicleMgr::HasSiren(this))
 		return true;
-#endif
 	switch(GetModelIndex()){
 	case MI_FIRETRUCK:
 	case MI_AMBULAN:

@@ -1,8 +1,6 @@
 #include "common.h"
-#ifdef GROUND_VEHICLE_EXT
 #include "GroundVehicleMgr.h"
 #include "VehicleConfig.h"
-#endif
 #ifdef DEBUGMENU
 #include "debugmenu.h"
 #endif
@@ -757,11 +755,7 @@ CCamera::CamControl(void)
 			}else
 #endif
 			{
-#ifdef VEHICLE_EXT
 				if(((CVehicle*)pTargetEntity)->IsBoat() && !VehicleConfig::IsWaterPlane(pTargetEntity->GetModelIndex()))
-#else
-				if(((CVehicle*)pTargetEntity)->IsBoat() && pTargetEntity->GetModelIndex() != MI_SKIMMER)
-#endif
 					boatTarget = true;
 
 				// Change user selected mode
@@ -790,11 +784,7 @@ CCamera::CamControl(void)
 						ReqMode = CCam::MODE_CAM_ON_A_STRING;
 
 				int vehType = ((CVehicle*)pTargetEntity)->m_vehType;
-#ifdef VEHICLE_EXT
 				if(((CVehicle*)pTargetEntity)->IsBoat() && VehicleConfig::IsWaterPlane(pTargetEntity->GetModelIndex()))
-#else
-				if(((CVehicle*)pTargetEntity)->IsBoat() && pTargetEntity->GetModelIndex() == MI_SKIMMER)
-#endif
 					vehType = VEHICLE_TYPE_CAR;
 
 				switch(vehType){
@@ -1007,11 +997,7 @@ CCamera::CamControl(void)
 				// Fallen into water
 				if(Cams[ActiveCam].IsTargetInWater(Cams[ActiveCam].Source) && !boatTarget &&
 				   !Cams[ActiveCam].CamTargetEntity->IsPed() &&
-#ifdef VEHICLE_EXT
 				   !VehicleConfig::IsWaterPlane(pTargetEntity->GetModelIndex()) && pTargetEntity->GetModelIndex() != MI_SEASPAR)
-#else
-				   pTargetEntity->GetModelIndex() != MI_SKIMMER && pTargetEntity->GetModelIndex() != MI_SEASPAR)
-#endif
 					ReqMode = CCam::MODE_PLAYER_FALLEN_WATER;
 			}
 		}
@@ -2636,17 +2622,9 @@ CCamera::IsItTimeForNewcam(int32 obbeMode, int32 time)
 	case OBBE_WHEEL:
 		veh = FindPlayerVehicle();
 		if(veh){
-#ifdef VEHICLE_EXT
 			if(veh->IsBoat() && !VehicleConfig::IsWaterPlane(pTargetEntity->GetModelIndex()))
-#else
-			if(veh->IsBoat() && pTargetEntity->GetModelIndex() != MI_SKIMMER)
-#endif
 				return true;
-#ifdef GROUND_VEHICLE_EXT
 			if(CGroundVehicleMgr::IsTracked(veh))
-#else
-			if(veh->GetModelIndex() == MI_RHINO)
-#endif
 				return true;
 			if(!CWorld::GetIsLineOfSightClear(pTargetEntity->GetPosition(), Cams[ActiveCam].Source, true, false, false, false, false, false, false))
 				return true;
@@ -2656,11 +2634,7 @@ CCamera::IsItTimeForNewcam(int32 obbeMode, int32 time)
 		SetNearClipScript(0.6f);
 		return false;
 	case OBBE_1:
-#ifdef VEHICLE_EXT
 		if(FindPlayerVehicle() && FindPlayerVehicle()->IsBoat() && !VehicleConfig::IsWaterPlane(pTargetEntity->GetModelIndex()))
-#else
-		if(FindPlayerVehicle() && FindPlayerVehicle()->IsBoat() && pTargetEntity->GetModelIndex() != MI_SKIMMER)
-#endif
 			return true;
 		if(!CWorld::GetIsLineOfSightClear(FindPlayerCoors(), m_vecFixedModeSource, true, false, false, false, false, false, false))
 			return true;
@@ -2676,11 +2650,7 @@ CCamera::IsItTimeForNewcam(int32 obbeMode, int32 time)
 			return true;
 		return false;
 	case OBBE_2:
-#ifdef VEHICLE_EXT
 		if(FindPlayerVehicle() && FindPlayerVehicle()->IsBoat() && !VehicleConfig::IsWaterPlane(pTargetEntity->GetModelIndex()))
-#else
-		if(FindPlayerVehicle() && FindPlayerVehicle()->IsBoat() && pTargetEntity->GetModelIndex() != MI_SKIMMER)
-#endif
 			return true;
 		if(!CWorld::GetIsLineOfSightClear(FindPlayerCoors(), m_vecFixedModeSource, true, false, false, false, false, false, false))
 			return true;
@@ -2712,11 +2682,7 @@ CCamera::IsItTimeForNewcam(int32 obbeMode, int32 time)
 	case OBBE_1STPERSON:
 		return CTimer::GetTimeInMilliseconds() > t+3000;
 	case OBBE_5:
-#ifdef VEHICLE_EXT
 		if(FindPlayerVehicle() && FindPlayerVehicle()->IsBoat() && !VehicleConfig::IsWaterPlane(pTargetEntity->GetModelIndex()))
-#else
-		if(FindPlayerVehicle() && FindPlayerVehicle()->IsBoat() && pTargetEntity->GetModelIndex() != MI_SKIMMER)
-#endif
 			return true;
 		if(!CWorld::GetIsLineOfSightClear(FindPlayerCoors(), m_vecFixedModeSource, true, false, false, false, false, false, false))
 			return true;
@@ -2893,11 +2859,7 @@ CCamera::TryToStartNewCamMode(int obbeMode)
 	switch(obbeMode){
 	case OBBE_WHEEL:
 		veh = FindPlayerVehicle();
-#ifdef GROUND_VEHICLE_EXT
 		if(veh == nil || (veh->IsBoat() && !VehicleConfig::IsWaterPlane(pTargetEntity->GetModelIndex())) || CGroundVehicleMgr::IsTracked(veh))
-#else
-		if(veh == nil || (veh->IsBoat() && pTargetEntity->GetModelIndex() != MI_SKIMMER) || veh->GetModelIndex() == MI_RHINO)
-#endif
 			return false;
 		target = Multiply3x3(FindPlayerVehicle()->GetMatrix(), CVector(-1.4f, -2.3f, 0.3f));
 		target += FindPlayerVehicle()->GetPosition();
@@ -2912,11 +2874,7 @@ CCamera::TryToStartNewCamMode(int obbeMode)
 		playerSpeed.Normalise();
 		camPos += 20.0f*playerSpeed;
 		camPos += 3.0f*CVector(playerSpeed.y, -playerSpeed.x, 0.0f);
-#ifdef VEHICLE_EXT
 		if(FindPlayerVehicle() && FindPlayerVehicle()->IsBoat() && !VehicleConfig::IsWaterPlane(pTargetEntity->GetModelIndex()))
-#else
-		if(FindPlayerVehicle() && FindPlayerVehicle()->IsBoat() && pTargetEntity->GetModelIndex() != MI_SKIMMER)
-#endif
 			return false;
 
 		ground = CWorld::FindGroundZFor3DCoord(camPos.x, camPos.y, camPos.z+5.0f, &foundGround);
@@ -2943,11 +2901,7 @@ CCamera::TryToStartNewCamMode(int obbeMode)
 		TakeControl(FindPlayerEntity(), CCam::MODE_FIXED, JUMP_CUT, CAMCONTROL_OBBE);
 		return true;
 	case OBBE_2:
-#ifdef VEHICLE_EXT
 		if(FindPlayerVehicle() && FindPlayerVehicle()->IsBoat() && !VehicleConfig::IsWaterPlane(pTargetEntity->GetModelIndex()))
-#else
-		if(FindPlayerVehicle() && FindPlayerVehicle()->IsBoat() && pTargetEntity->GetModelIndex() != MI_SKIMMER)
-#endif
 			return false;
 		camPos = FindPlayerCoors();
 		playerSpeed = FindPlayerSpeed();
@@ -3030,11 +2984,7 @@ CCamera::TryToStartNewCamMode(int obbeMode)
 			return false;
 		if(FindPlayerVehicle() == nil)
 			return false;
-#ifdef VEHICLE_EXT
 		if(FindPlayerVehicle() && FindPlayerVehicle()->IsBoat() && !VehicleConfig::IsWaterPlane(pTargetEntity->GetModelIndex()))
-#else
-		if(FindPlayerVehicle() && FindPlayerVehicle()->IsBoat() && pTargetEntity->GetModelIndex() != MI_SKIMMER)
-#endif
 			return false;
 		i = CPools::GetVehiclePool()->GetSize();
 		while(--i >= 0){
@@ -3062,11 +3012,7 @@ CCamera::TryToStartNewCamMode(int obbeMode)
 			return false;
 		if(FindPlayerVehicle() == nil)
 			return false;
-#ifdef VEHICLE_EXT
 		if(FindPlayerVehicle() && FindPlayerVehicle()->IsBoat() && !VehicleConfig::IsWaterPlane(pTargetEntity->GetModelIndex()))
-#else
-		if(FindPlayerVehicle() && FindPlayerVehicle()->IsBoat() && pTargetEntity->GetModelIndex() != MI_SKIMMER)
-#endif
 			return false;
 		i = CPools::GetVehiclePool()->GetSize();
 		while(--i >= 0){

@@ -2,7 +2,6 @@
 
 #include "common.h"
 
-#ifdef GROUND_VEHICLE_EXT
 
 class CVehicle;
 
@@ -115,4 +114,3 @@ public:
 #endif
 };
 
-#endif // GROUND_VEHICLE_EXT

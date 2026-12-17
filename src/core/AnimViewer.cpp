@@ -1,7 +1,5 @@
 #include "common.h"
-#ifdef VEHICLE_EXT
 #include "VehicleConfig.h"
-#endif
 
 #include "Font.h"
 #include "Pad.h"
@@ -83,12 +81,8 @@ CAnimViewer::Initialise(void) {
 	ThePaths.AllocatePathFindInfoMem(4500);
 	CCollision::Init();
 	CWorld::Initialise();
-#ifdef GROUND_VEHICLE_EXT
 	if (!mod_HandlingManager.Initialise())
 		VehicleConfig::StartupFailure("AnimViewer: check handling.ini, vehicle_handling.ini and boats.ini. Restore or migrate missing data to INI.");
-#else
-	mod_HandlingManager.Initialise();
-#endif
 	CTempColModels::Initialise();
 	CAnimManager::Initialise();
 	CModelInfo::Initialise();
@@ -97,15 +91,11 @@ CAnimViewer::Initialise(void) {
 	CPedStats::Initialise();
 	CMessages::Init();
 	CdStreamAddImage("MODELS\\GTA3.IMG");
-#ifdef VEHICLE_EXT
 	VehicleConfig::Begin();
-#endif
 	CFileLoader::LoadLevel("DATA\\DEFAULT.DAT");
 	CFileLoader::LoadLevel("DATA\\ANIMVIEWER.DAT");
-#ifdef VEHICLE_EXT
 	if (!VehicleConfig::Finish())
 		VehicleConfig::StartupFailure("AnimViewer: check vehicle IDE files, aircraft.ini, heli.ini and the log.");
-#endif
 	CStreaming::Init();
 	for(int i = 0; i < MODELINFOSIZE; i++)
 		if(CModelInfo::GetModelInfo(i))

@@ -930,7 +930,6 @@ CCarCtrl::ChooseModel(CZoneInfo* pZone, int* pClass) {
 	return model;
 }
 
-#ifdef GROUND_VEHICLE_EXT
 int32
 CCarCtrl::ChooseCarModel(int32 vehclass)
 {
@@ -947,24 +946,7 @@ CCarCtrl::ChooseCarModel(int32 vehclass)
 	while (i + 1 < n && rnd >= CarFreqArrays[vehclass][i]) ++i;
 	return LoadedCarsArray[vehclass][i];
 }
-#else
-int32
-CCarCtrl::ChooseCarModel(int32 vehclass)
-{
-	int32 model = -1;
-	++NumRequestsOfCarRating[vehclass];
-	if (NumOfLoadedCarsOfRating[vehclass] == 0)
-		return -1;
-	int32 rnd = CGeneral::GetRandomNumberInRange(0, CarFreqArrays[vehclass][NumOfLoadedCarsOfRating[vehclass] - 1]);
-	int32 index = 0;
-	while (rnd > CarFreqArrays[vehclass][index])
-		index++;
-	assert(LoadedCarsArray[vehclass][index]);
-	return LoadedCarsArray[vehclass][index];
-}
-#endif
 
-#ifdef GROUND_VEHICLE_EXT
 void
 CCarCtrl::AddToLoadedVehicleArray(int32 mi, int32 rating, int32 freq)
 {
@@ -1005,39 +987,6 @@ CCarCtrl::RemoveFromLoadedVehicleArray(int mi, int32 rating)
 	LoadedCarsArray[rating][n] = -1;
 	CarFreqArrays[rating][n] = 0;
 }
-#else
-void
-CCarCtrl::AddToLoadedVehicleArray(int32 mi, int32 rating, int32 freq)
-{
-	LoadedCarsArray[rating][NumOfLoadedCarsOfRating[rating]] = mi;
-	assert(mi >= 130);
-	CarFreqArrays[rating][NumOfLoadedCarsOfRating[rating]] = freq;
-	if (NumOfLoadedCarsOfRating[rating])
-		CarFreqArrays[rating][NumOfLoadedCarsOfRating[rating]] += CarFreqArrays[rating][NumOfLoadedCarsOfRating[rating] - 1];
-	NumOfLoadedCarsOfRating[rating]++;
-}
-
-void
-CCarCtrl::RemoveFromLoadedVehicleArray(int mi, int32 rating)
-{
-	int index = 0;
-	while (LoadedCarsArray[rating][index] != -1) {
-		if (LoadedCarsArray[rating][index] == mi)
-			break;
-		index++;
-	}
-	assert(LoadedCarsArray[rating][index] == mi);
-	int32 freq = CarFreqArrays[rating][index];
-	if (index > 0)
-		freq -= CarFreqArrays[rating][index - 1];
-	while (LoadedCarsArray[rating][index + 1] != -1) {
-		LoadedCarsArray[rating][index] = LoadedCarsArray[rating][index + 1];
-		CarFreqArrays[rating][index] = CarFreqArrays[rating][index + 1] - freq;
-		index++;
-	}
-	--NumOfLoadedCarsOfRating[rating];
-}
-#endif
 
 int32
 CCarCtrl::ChooseCarModelToLoad(int rating)
@@ -1108,7 +1057,6 @@ CCarCtrl::ChooseGangCarModel(int32 gang)
 	return -1;
 }
 
-#ifdef GROUND_VEHICLE_EXT
 void
 CCarCtrl::AddToCarArray(int32 id, int32 vehclass)
 {
@@ -1125,14 +1073,6 @@ CCarCtrl::AddToCarArray(int32 id, int32 vehclass)
 	}
 	CarArrays[vehclass][n++] = id;
 }
-#else
-void
-CCarCtrl::AddToCarArray(int32 id, int32 vehclass)
-{
-	assert(TotalNumOfCarsOfRating[vehclass] < MAX_CAR_MODELS_IN_ARRAY);
-	CarArrays[vehclass][TotalNumOfCarsOfRating[vehclass]++] = id;
-}
-#endif
 
 void
 CCarCtrl::RemoveDistantCars()

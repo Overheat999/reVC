@@ -381,10 +381,8 @@ public:
 	void ServiceJetEngineAudio();
 	void ServiceJetRwrAudio();
 #endif
-#ifdef GROUND_VEHICLE_EXT
 	void ResetGroundAudioCandidates();
 	void ServiceGroundVehicleAudio();
-#endif
 	bool8 ProcessCarHeli(cVehicleParams &params);
 	void ProcessRainOnVehicle(cVehicleParams &params);
 	bool8 ProcessReverseGear(cVehicleParams &params);

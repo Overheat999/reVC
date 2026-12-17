@@ -1,5 +1,4 @@
 #include "common.h"
-#ifdef VEHICLE_EXT
 #include "VehicleConfig.h"
 #include "Vehicle.h"
 #include "ModelInfo.h"
@@ -196,4 +195,3 @@ bool Finish(void)
 	return true;
 }
 }
-#endif

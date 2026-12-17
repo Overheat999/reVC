@@ -1,7 +1,5 @@
 #include "common.h"
-#ifdef VEHICLE_EXT
 #include "VehicleConfig.h"
-#endif
 #include "main.h"
 #include "FileMgr.h"
 #include "FileLoader.h"
@@ -3214,11 +3212,7 @@ CWaterLevel::RenderBoatWakes(void)
 		float fSize = pBoat->GetColModel()->boundingBox.max.z
 				* 0.65f;
 		
-#ifdef VEHICLE_EXT
 		if ( VehicleConfig::IsWaterPlane(pBoat->GetModelIndex()))
-#else
-		if ( pBoat->GetModelIndex() == MI_SKIMMER)
-#endif
 			fSize *= 0.4f;
 		
 		float fAplhaA = 255.0f;

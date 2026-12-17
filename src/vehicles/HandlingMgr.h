@@ -3,11 +3,7 @@
 
 #include "Transmission.h"
 
-#ifdef GROUND_VEHICLE_EXT
 enum tVehicleType : int32
-#else
-enum tVehicleType
-#endif
 {
 	HANDLING_LANDSTAL,
 	HANDLING_IDAHO,
@@ -253,7 +249,6 @@ struct  tFlyingHandlingData
 
 class CVehicle;
 
-#ifdef GROUND_VEHICLE_EXT
 enum { MAX_HANDLINGS = 384, HANDLING_NAME_LEN = 16 };
 enum class VehicleKind : uint8 { Invalid, Road, Bike, Boat, FixedWing, Rotor, WaterPlane };
 static_assert(sizeof(tVehicleType) == 4 && MAX_HANDLINGS < 32768, "handling id layout");
@@ -315,38 +310,6 @@ public:
 	bool HasRearWheelDrive(tVehicleType id) { return GetHandlingData(id)->Transmission.nDriveType != 'F'; }
 	bool HasFrontWheelDrive(tVehicleType id) { return GetHandlingData(id)->Transmission.nDriveType != 'R'; }
 };
-#else
-class cHandlingDataMgr
-{
-	float field_0;	// unused it seems
-public:
-	float fWheelFriction;	// wheel related
-private:
-	float field_8;	//
-	float field_C;	// unused it seems
-	float field_10;	//
-	tHandlingData HandlingData[NUMHANDLINGS];
-	tBikeHandlingData BikeHandlingData[NUMBIKEHANDLINGS];
-	tFlyingHandlingData FlyingHandlingData[NUMFLYINGHANDLINGS];
-	tBoatHandlingData BoatHandlingData[NUMBOATHANDLINGS];
-
-public:
-	cHandlingDataMgr(void);
-	void Initialise(void);
-	void LoadHandlingData(void);
-	int FindExactWord(const char *word, const char *words, int wordLen, int numWords);
-	void ConvertDataToWorldUnits(tHandlingData *handling);
-	void ConvertDataToGameUnits(tHandlingData *handling);
-	void ConvertBikeDataToGameUnits(tBikeHandlingData *handling);
-	int32 GetHandlingId(const char *name);
-	tHandlingData *GetHandlingData(tVehicleType id) { return &HandlingData[id]; }
-	tBikeHandlingData *GetBikePointer(uint8 id) { return &BikeHandlingData[id-HANDLING_BIKE]; }
-	tFlyingHandlingData *GetFlyingPointer(uint8 id);
-	tBoatHandlingData *GetBoatPointer(uint8 id);
-	bool HasRearWheelDrive(tVehicleType id) { return HandlingData[id].Transmission.nDriveType != 'F'; }
-	bool HasFrontWheelDrive(tVehicleType id) { return HandlingData[id].Transmission.nDriveType != 'R'; }
-};
-#endif
 extern cHandlingDataMgr mod_HandlingManager;
 
 #endif // __GTA_HANDLINGMGR_H__

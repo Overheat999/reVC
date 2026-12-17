@@ -1,7 +1,5 @@
 #include "common.h"
-#ifdef VEHICLE_EXT
 #include "VehicleConfig.h"
-#endif
 #include <ctype.h>
 #include "main.h"
 
@@ -665,7 +663,6 @@ CFileLoader::LoadObjectTypes(const char *filename)
 		if(*line == '\0' || *line == '#')
 			continue;
 
-#ifdef GROUND_VEHICLE_EXT
 		if (section == OBJS || section == TOBJ || section == HIER || section == WEAP || section == PEDS) {
 			char *endp = nil;
 			const long candidate = strtol(line, &endp, 10);
@@ -678,7 +675,6 @@ CFileLoader::LoadObjectTypes(const char *filename)
 				continue;
 			}
 		}
-#endif
 		if(section == NONE){
 			if(isLine4(line, 'o','b','j','s')) section = OBJS;
 			else if(isLine4(line, 't','o','b','j')) section = TOBJ;
@@ -900,7 +896,6 @@ CFileLoader::LoadClumpObject(const char *line)
 void
 CFileLoader::LoadVehicleObject(const char *line)
 {
-#ifdef GROUND_VEHICLE_EXT
 	using namespace VehicleConfig;
 	char copy[256], *w[13];
 	if (strlen(line) >= sizeof(copy)) {
@@ -955,23 +950,6 @@ CFileLoader::LoadVehicleObject(const char *line)
 		Reject();
 		return;
 	}
-#else
-	int id;
-	char model[24], txd[24];
-	char type[8], handlingId[16], gamename[32], animFile[16], vehclass[12];
-	uint32 frequency, comprules;
-	int32 level, misc;
-	float wheelScale;
-	CVehicleModelInfo *mi;
-	char *p;
-
-	sscanf(line, "%d %s %s %s %s %s %s %s %d %d %x %d %f",
-		&id, model, txd,
-		type, handlingId, gamename, animFile, vehclass,
-		&frequency, &level, &comprules, &misc, &wheelScale);
-
-	mi = CModelInfo::AddVehicleModel(id);
-#endif
 	mi->SetModelName(model);
 	mi->SetTexDictionary(txd);
 	mi->SetAnimFile(animFile);
@@ -1002,11 +980,7 @@ CFileLoader::LoadVehicleObject(const char *line)
 	}else
 		assert(0);
 
-#ifdef GROUND_VEHICLE_EXT
 	mi->m_handlingId = (int16)h;
-#else
-	mi->m_handlingId = mod_HandlingManager.GetHandlingId(handlingId);
-#endif
 
 	if(strcmp(vehclass, "normal") == 0)
 		mi->m_vehicleClass = CCarCtrl::NORMAL;
