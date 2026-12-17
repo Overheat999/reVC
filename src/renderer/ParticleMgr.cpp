@@ -24,7 +24,12 @@ void cParticleSystemMgr::Initialise()
 void cParticleSystemMgr::LoadParticleData()
 {
 	CFileMgr::SetDir("DATA");
-	CFileMgr::LoadFile(ParticleFilename, work_buff, ARRAY_SIZE(work_buff), "r");
+	if ( CFileMgr::LoadFile(ParticleFilename, work_buff, ARRAY_SIZE(work_buff), "r") <= 0 &&
+	     CFileMgr::LoadFile("PARTICLE.CFG", work_buff, ARRAY_SIZE(work_buff), "r") <= 0 )
+	{
+		CFileMgr::SetDir("");
+		return;
+	}
 	CFileMgr::SetDir("");
 	
 	tParticleSystemData *entry = nil;

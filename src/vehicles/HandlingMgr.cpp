@@ -151,7 +151,11 @@ cHandlingDataMgr::LoadHandlingData(void)
 	tBikeHandlingData *bikeHandling;
 
 	CFileMgr::SetDir("DATA");
-	CFileMgr::LoadFile(HandlingFilename, work_buff, sizeof(work_buff), "r");
+	if(CFileMgr::LoadFile(HandlingFilename, work_buff, sizeof(work_buff), "r") <= 0 &&
+	   CFileMgr::LoadFile("HANDLING.CFG", work_buff, sizeof(work_buff), "r") <= 0){
+		CFileMgr::SetDir("");
+		return;
+	}
 	CFileMgr::SetDir("");
 
 	start = (char*)work_buff;

@@ -1532,6 +1532,8 @@ CVehicle::ReloadAircraftSpecs(void)
 
 	CFileMgr::SetDir("DATA");
 	int fd = CFileMgr::OpenFile("aircraft.ini", "r");
+	if(fd <= 0)
+		fd = CFileMgr::OpenFile("aircraft.cfg", "r");
 	CFileMgr::SetDir("");
 	if(fd <= 0){
 		RebuildAircraftSpecLookupTable();
@@ -1932,6 +1934,8 @@ CVehicle::ReloadHeliSpecs(void)
 
 	CFileMgr::SetDir("DATA");
 	int fd = CFileMgr::OpenFile("heli.ini", "r");
+	if(fd <= 0)
+		fd = CFileMgr::OpenFile("heli.cfg", "r");
 	CFileMgr::SetDir("");
 	if(fd <= 0){
 		RebuildHeliSpecLookupTable();
