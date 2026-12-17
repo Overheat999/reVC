@@ -115,7 +115,7 @@ enum eLights
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 struct CAircraftSpec
 {
-	char szName[24];          // Profile name in aircraft.cfg (e.g. "FIGHTER", "SKIMMER", "DODO")
+	char szName[24];          // Profile name in aircraft.ini (e.g. "FIGHTER", "SKIMMER", "DODO")
 	int16 nModelId;           // Resolved vehicle model index (MI_FIGHTER, MI_SKIMMER, etc.)
 	bool bIsJet;              // True = turbofan/turbojet, False = piston/turboprop
 	bool bInstantEntry;       // True = warp directly in/out of cockpit without enter/exit animation

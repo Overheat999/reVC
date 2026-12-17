@@ -133,7 +133,11 @@ float4 main(PS_in input) : COLOR
 	seaColor = lerp(seaColor, foamCol, foamMask);
 
 	float3 finalRGB = lerp(fogColor.rgb, seaColor, fogFactor);
-	float outAlpha = input.Color.a * lerp(0.62, 1.0, smoothstep(0.0, 10.0, shoreMeters));
+	// Keep shallow coastal water clear, while smoothly turning deeper open sea opaque at all altitudes.
+	float shoreFade = lerp(0.62, 1.0, smoothstep(0.0, 10.0, shoreMeters));
+	float deepOpaque = max(smoothstep(24.0, 88.0, shoreMeters), deepMix);
+	float waterAlpha = lerp(input.Color.a, 1.0, deepOpaque);
+	float outAlpha = waterAlpha * shoreFade;
 
 	return float4(finalRGB, outAlpha);
 }

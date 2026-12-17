@@ -1609,10 +1609,21 @@ CWaterLevel::RenderTransparentWater(void)
 		const float invFadeSpan = 1.0f / Max(fadeEndDist * 0.40f, 8.0f);
 		CustomPipes::SetOceanNearWaveParams(waveAngle, windAmp, fadeEndDist, invFadeSpan);
 
-		float altT = Clamp((camPos3.z - 12.0f) / 18.0f, 0.0f, 1.0f);
+		float altT = Clamp((camPos3.z - 16.0f) / 80.0f, 0.0f, 1.0f);
+		altT = altT * altT * (3.0f - 2.0f * altT);
 		float edgeDist = Max(Abs(camPos3.x + WATER_X_OFFSET), Abs(camPos3.y));
 		float offT = Clamp((edgeDist - 1950.0f) / 400.0f, 0.0f, 1.0f);
 		float tOpaque = Max(altT, offT);
+		if ( CVehicle *playerVeh = FindPlayerVehicle() )
+		{
+			const bool isPlane = playerVeh->IsRealPlane()
+#ifdef ACE_COMBAT_FLIGHT_MODEL
+				|| CVehicle::GetAircraftSpec(playerVeh) != nil
+#endif
+				;
+			if ( isPlane )
+				tOpaque = Max(tOpaque, 0.72f);
+		}
 		colorTrans.alpha = (uint8)Clamp((int32)(colorTrans.alpha + (255.0f - colorTrans.alpha) * tOpaque + 0.5f), 0, 255);
 		// The shader applies shore opacity after interpolating the vertex alpha.
 		RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);

@@ -7,7 +7,7 @@
 
 cHandlingDataMgr mod_HandlingManager;
 
-const char *HandlingFilename = "HANDLING.CFG";
+const char *HandlingFilename = "HANDLING.INI";
 
 const char VehicleNames[NUMHANDLINGS][14] = {
 	"LANDSTAL",

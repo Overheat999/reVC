@@ -1089,11 +1089,11 @@ ReloadAircraftSpecsCmd(void)
 {
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 	bool ok = CVehicle::ReloadAircraftSpecs();
-	printf("Aircraft specs %s (DATA/AIRCRAFT.CFG)\n", ok ? "reloaded" : "loaded builtin defaults");
+	printf("Aircraft specs %s (DATA/AIRCRAFT.INI)\n", ok ? "reloaded" : "loaded builtin defaults");
 #endif
 #ifdef COMBAT_HELI_OVERHAUL
 	bool hok = CVehicle::ReloadHeliSpecs();
-	printf("Heli specs %s (DATA/HELI.CFG)\n", hok ? "reloaded" : "loaded builtin defaults");
+	printf("Heli specs %s (DATA/HELI.INI)\n", hok ? "reloaded" : "loaded builtin defaults");
 #endif
 }
 #endif

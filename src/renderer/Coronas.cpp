@@ -290,7 +290,7 @@ CCoronas::Render(void)
 			   spriteCoors.x > screenw || spriteCoors.y > screenh){
 				aCoronas[i].offScreen = true;
 				aCoronas[i].sightClear = false;
-			}else{
+			}else if(aCoronas[i].drawStreak){
 				if(CTimer::GetTimeInMilliseconds() > aCoronas[i].lastLOScheck + 2000){
 					aCoronas[i].lastLOScheck = CTimer::GetTimeInMilliseconds();
 					aCoronas[i].sightClear = CWorld::GetIsLineOfSightClear(
@@ -715,13 +715,13 @@ CRegisteredCorona::Update(void)
 	if(!registeredThisFrame)
 		alpha = 0;
 
-	if(LOScheck &&
+	if(offScreen){
+		// Same when off screen (skip expensive LOS raycast)
+		fadeAlpha = Max(fadeAlpha - 15.0f*CTimer::GetTimeStep(), 0.0f);
+	}else if(LOScheck &&
 	   (CCoronas::SunBlockedByClouds && id == CCoronas::SUN_CORONA ||
 	    !CWorld::GetIsLineOfSightClear(coors, TheCamera.GetPosition(), true, false, false, false, false, false))){
 		// Corona is blocked, fade out
-		fadeAlpha = Max(fadeAlpha - 15.0f*CTimer::GetTimeStep(), 0.0f);
-	}else if(offScreen){
-		// Same when off screen
 		fadeAlpha = Max(fadeAlpha - 15.0f*CTimer::GetTimeStep(), 0.0f);
 	}else{
 		// Visible

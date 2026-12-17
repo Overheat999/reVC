@@ -490,7 +490,7 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fIdleDecay         = 0.0060f;
 		s.fMaxAltitude       = 5000.0f;
 
-		// Weapons & Fire Control System (FCS) - builtin F-16 baseline matching DATA/AIRCRAFT.CFG
+		// Weapons & Fire Control System (FCS) - builtin F-16 baseline matching DATA/AIRCRAFT.INI
 		s.bHasMissiles       = true;
 		s.bIndependentMissiles = true;
 		s.nPylonCount        = 2;
@@ -527,7 +527,7 @@ PopulateBuiltinAircraftSpecs(void)
 		strncpy(s.szRwrVoiceMissileWav, "audio/rwr_voice_missile.wav", sizeof(s.szRwrVoiceMissileWav) - 1);
 		strncpy(s.szFlareAudioWav, "audio/jet_flare_dispense.wav", sizeof(s.szFlareAudioWav) - 1);
 
-		// Jet Exhaust VFX, Audio & Chase Camera - builtin F-16 baseline matching DATA/AIRCRAFT.CFG
+		// Jet Exhaust VFX, Audio & Chase Camera - builtin F-16 baseline matching DATA/AIRCRAFT.INI
 		s.bHasJetExhaust     = true;
 		s.nExhaustNozzles    = 1;
 		s.fExhaustSpacingX   = 0.0f;
@@ -1510,7 +1510,7 @@ RebuildAircraftSpecLookupTable(void)
 	for(int32 i = 0; i < MODELINFOSIZE; i++)
 		s_aSpecIdxByModel[i] = -1;
 
-	// Iterate in reverse so custom aircraft.cfg sections override built-in fallback specs
+	// Iterate in reverse so custom aircraft.ini sections override built-in fallback specs
 	for(int32 i = s_nNumAircraftSpecs - 1; i >= 0; i--){
 		SanitizeAircraftSpec(s_aAircraftSpecs[i]);
 		if(s_aAircraftSpecs[i].nModelId == -1){
@@ -1531,7 +1531,7 @@ CVehicle::ReloadAircraftSpecs(void)
 	s_bAircraftSpecsInitialised = true;
 
 	CFileMgr::SetDir("DATA");
-	int fd = CFileMgr::OpenFile("aircraft.cfg", "r");
+	int fd = CFileMgr::OpenFile("aircraft.ini", "r");
 	CFileMgr::SetDir("");
 	if(fd <= 0){
 		RebuildAircraftSpecLookupTable();
@@ -1931,7 +1931,7 @@ CVehicle::ReloadHeliSpecs(void)
 	s_bHeliSpecsInitialised = true;
 
 	CFileMgr::SetDir("DATA");
-	int fd = CFileMgr::OpenFile("heli.cfg", "r");
+	int fd = CFileMgr::OpenFile("heli.ini", "r");
 	CFileMgr::SetDir("");
 	if(fd <= 0){
 		RebuildHeliSpecLookupTable();

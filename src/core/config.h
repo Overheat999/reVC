@@ -489,7 +489,7 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #define ACE_COMBAT_FLIGHT_MODEL
 #ifdef ACE_COMBAT_FLIGHT_MODEL
 #define INVERT_FLIGHT_PITCH
-// Global cross-aircraft flight & camera rule constants (per-aircraft physics/specs live in CAircraftSpec & DATA\AIRCRAFT.CFG)
+// Global cross-aircraft flight & camera rule constants (per-aircraft physics/specs live in CAircraftSpec & DATA\AIRCRAFT.INI)
 #define ACE_STALL_PITCH_TORQUE  0.0085f
 #define ACE_CAM_POS_DAMPING     0.82f
 #define ACE_CAM_UP_DAMPING      0.86f

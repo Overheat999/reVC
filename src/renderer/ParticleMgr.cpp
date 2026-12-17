@@ -6,7 +6,7 @@
 
 cParticleSystemMgr mod_ParticleSystemManager;
 
-const char *ParticleFilename = "PARTICLE.CFG";
+const char *ParticleFilename = "PARTICLE.INI";
 
 cParticleSystemMgr::cParticleSystemMgr()
 {

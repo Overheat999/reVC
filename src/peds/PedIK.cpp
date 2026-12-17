@@ -517,7 +517,7 @@ const SupportProfile *FindSupportProfile(eWeaponType type)
 struct PoseSettings {
 	int8 npcSupport = 1;
 	float npcRange = 25.0f;
-	float bodyLimit = 0.040f;
+	float bodyLimit = 0.0f;
 	float pumpTravel = 0.065f;
 };
 PoseSettings settings, publishedSettings;

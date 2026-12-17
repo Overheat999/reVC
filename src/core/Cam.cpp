@@ -1613,6 +1613,24 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 	}
 	CWorld::pIgnoreEntity = nil;
 
+	const auto applyPedNearClip = [&](float camDistToTarget) {
+		float clip = camDistToTarget - fRangePlayerRadius;
+#ifdef MODERN_TPS_COMBAT
+		if(tps) {
+			const float pedDepth = DotProduct(player->GetPosition() - Source, Front);
+			const float tpsClip = pedDepth - (0.45f + 0.30f * Max(0.0f, Sin(renderAlpha)));
+			clip = Min(clip, tpsClip);
+		}
+#endif
+		clip = Max(clip, fCloseNearClipLimit);
+		if(clip < RwCameraGetNearClipPlane(Scene.camera))
+			RwCameraSetNearClipPlane(Scene.camera, clip);
+	};
+#ifdef MODERN_TPS_COMBAT
+	if(tps)
+		applyPedNearClip((TargetCoors - Source).Magnitude());
+#endif
+
 	float ViewPlaneHeight = Tan(DEGTORAD(FOV) / 2.0f);
 	float ViewPlaneWidth = ViewPlaneHeight * CDraw::CalculateAspectRatio() * fTweakFOV;
 	float Near = RwCameraGetNearClipPlane(Scene.camera);
@@ -1656,10 +1674,8 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 		Distance = (1.0f - f)*TargetDist + f*Distance;
 		if(TargetDist > 0.05f)
 			Source = TargetCoors + (Source-TargetCoors)*Distance/TargetDist;
-		float clip = Distance-fRangePlayerRadius;
-		if(clip < RwCameraGetNearClipPlane(Scene.camera))
-			RwCameraSetNearClipPlane(Scene.camera, Max(clip, fCloseNearClipLimit));
 	}
+	applyPedNearClip(Distance);
 
 	TheCamera.m_bCamDirectlyInFront = false;
 	TheCamera.m_bCamDirectlyBehind = false;

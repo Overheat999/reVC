@@ -1664,7 +1664,7 @@ CAutomobile::ProcessControl(void)
 			if(GetStatus() == STATUS_PLAYER && m_nWheelsOnGround == 0 && !bIsInWater)
 				CPlane::TestFighterCollision(this);
 #endif
-			// Optional aircraft autocannon, unguided rocket pods & flare countermeasures (enabled per aircraft in aircraft.cfg)
+			// Optional aircraft autocannon, unguided rocket pods & flare countermeasures (enabled per aircraft in aircraft.ini)
 			ProcessPlayerAircraftManualReload(pFlySpec);
 			ProcessPlayerAircraftGun(pFlySpec);
 			ProcessPlayerAircraftRockets(pFlySpec);

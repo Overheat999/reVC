@@ -32,10 +32,10 @@ FIXEDWING_MODELS = (
 COMPANION_FILES = (
     os.path.join('models', 'coll', 'vehicles.col'),
     os.path.join('data', 'default.ide'),
-    os.path.join('data', 'handling.cfg'),
+    os.path.join('data', 'handling.ini'),
     os.path.join('data', 'carcols.dat'),
-    os.path.join('data', 'aircraft.cfg'),
-    os.path.join('data', 'heli.cfg'),
+    os.path.join('data', 'aircraft.ini'),
+    os.path.join('data', 'heli.ini'),
     os.path.join('models', 'particle.txd'),
     os.path.join('TEXT', 'american.gxt'),
 )
