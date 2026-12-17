@@ -1002,178 +1002,274 @@ bool IsAnyTreeEntity(CEntity *e)
 	return name && (strncasecmp(name, "veg_palm", 8) == 0 || strncasecmp(name, "veg_tree", 8) == 0);
 }
 
-void SteerAroundBuildings(CAutomobile *heli, const CVector &playerPos, CVector &goal)
-{
-	const CVector heliPos = heli->GetPosition();
-	CVector2D vel2D(heli->m_vecMoveSpeed.x, heli->m_vecMoveSpeed.y);
-	const CVector2D toGoal2D(goal.x - heliPos.x, goal.y - heliPos.y);
-	const float goalDist2D = toGoal2D.Magnitude();
+struct PolMavHit {
+	float distance = -1.0f;
+	CVector point = CVector(0.0f, 0.0f, 0.0f);
+	CVector2D dir = CVector2D(0.0f, 0.0f);
+	CVector2D normal = CVector2D(0.0f, 0.0f);
+	float treeTop = -1000.0f;
+};
 
-	// 1) Pure velocity air-cushion against close building walls/roofs (no matrix Translate, no tree/lamp jitter)
-	if (CWorld::TestSphereAgainstWorld(heliPos, 3.2f, heli, true, false, false, false, false, false)) {
-		const CColPoint &cp = gaTempSphereColPoints[0];
-		CVector pushDir = cp.normal;
-		if (pushDir.MagnitudeSqr() < 0.01f)
-			pushDir = heliPos - cp.point;
-		if (pushDir.MagnitudeSqr() > 0.001f) {
-			pushDir.Normalise();
-			if (DotProduct(pushDir, heliPos - cp.point) < 0.0f)
-				pushDir = -pushDir;
-			if (pushDir.z > 0.6f && heli->m_vecMoveSpeed.z < 0.16f)
-				heli->m_vecMoveSpeed.z += 0.01f * CTimer::GetTimeStep();
-			CVector2D s2D(pushDir.x, pushDir.y);
-			if (s2D.MagnitudeSqr() > 0.04f) {
-				s2D.Normalise();
-				const float vn = DotProduct2D(vel2D, s2D);
-				if (vn < 0.0f) {
-					heli->m_vecMoveSpeed.x -= s2D.x * vn;
-					heli->m_vecMoveSpeed.y -= s2D.y * vn;
+struct PolMavNav {
+	CVector pos, goal;
+	CVector2D velocity;
+	float playerZ, baseZ, dt, ground, cap, horizon;
+	bool leaving, covered, selected = false, slow = false;
+	bool lift = false;
+	CVector2D wall = CVector2D(0.0f, 0.0f);
+	CVector2D repel = CVector2D(0.0f, 0.0f);
+	CVector2D preferred = CVector2D(0.0f, 0.0f);
+	CVector canopy[128];
+	int count = 0;
+	PolMavHit motion, blocked;
+
+	PolMavNav(CAutomobile *heli, float refZ, float wantedZ, bool retreat)
+		: pos(heli->GetPosition()), goal(pos), velocity(heli->m_vecMoveSpeed),
+		  playerZ(refZ), baseZ(wantedZ), dt(CTimer::GetTimeStep()), leaving(retreat)
+	{
+		const float here = SampleGroundBelowZ(pos.x, pos.y, pos.z);
+		const float ahead = SampleGroundBelowZ(pos.x + velocity.x * 32.0f,
+		                                      pos.y + velocity.y * 32.0f, pos.z);
+		ground = Max(here, ahead);
+		const float ceiling = SampleCeilingAboveZ(pos.x, pos.y, pos.z, 35.0f);
+		covered = ceiling < 1e8f;
+		cap = covered ? ceiling - 3.5f : 1e9f;
+
+		if (CWorld::TestSphereAgainstWorld(pos, 3.2f, heli, true, false, false, false, false, false)) {
+			const CColPoint &cp = gaTempSphereColPoints[0];
+			CVector n = cp.normal;
+			if (n.MagnitudeSqr() < 0.01f)
+				n = pos - cp.point;
+			if (n.MagnitudeSqr() > 0.001f) {
+				n.Normalise();
+				if (DotProduct(n, pos - cp.point) < 0.0f)
+					n = -n;
+				lift = n.z > 0.6f;
+				if (n.x * n.x + n.y * n.y > 0.04f) {
+					wall = CVector2D(n);
+					wall.Normalise();
 				}
-				heli->m_vecMoveSpeed.x += s2D.x * 0.02f * CTimer::GetTimeStep();
-				heli->m_vecMoveSpeed.y += s2D.y * 0.02f * CTimer::GetTimeStep();
 			}
-			vel2D = CVector2D(heli->m_vecMoveSpeed.x, heli->m_vecMoveSpeed.y);
 		}
+
+		CEntity *entities[128];
+		int16 found = 0;
+		CWorld::FindObjectsInRange(pos, 26.0f, true, &found, 128, entities,
+		                           true, false, false, true, true);
+		for (int i = 0; i < found; ++i) {
+			CEntity *e = entities[i];
+			if (!IsAnyTreeEntity(e))
+				continue;
+			CColModel *col = e->GetColModel();
+			if (!col)
+				continue;
+			const CVector p = e->GetPosition();
+			const float bottom = p.z + col->boundingBox.min.z;
+			const float top = p.z + col->boundingBox.max.z + 3.5f;
+			if (pos.z < bottom - 2.0f)
+				continue;
+			canopy[count++] = CVector(p.x, p.y, top);
+			CVector2D away(pos.x - p.x, pos.y - p.y);
+			if (away.MagnitudeSqr() < 5.5f * 5.5f && pos.z < top + 1.5f && pos.z > bottom - 1.0f) {
+				lift = true;
+				if (away.MagnitudeSqr() > 0.001f) {
+					away.Normalise();
+					repel += away;
+				}
+			}
+		}
+
+		const float speed = velocity.Magnitude();
+		const float look = Max(24.0f + 30.0f * speed, 8.0f + speed * dt + speed * speed / 0.004f);
+		horizon = Clamp(look, 24.0f, 128.0f);
+		if (speed > 0.05f)
+			motion = Sweep(velocity / speed, horizon, pos.z);
 	}
 
-	// 2) Single forward building ray along flight vector (24-38 m): climb low roofs or glide tangentially past towers
-	const float speed2D = vel2D.Magnitude();
-	CVector2D probeDir = (speed2D > 0.05f) ? (vel2D * (1.0f / speed2D))
-	                                       : (goalDist2D > 1.0f ? (toGoal2D * (1.0f / goalDist2D)) : CVector2D(0.0f, 0.0f));
-	if (probeDir.MagnitudeSqr() < 0.01f)
-		return;
-	probeDir.Normalise();
-
-	const float probeDist = Clamp(24.0f + speed2D * 30.0f, 24.0f, 38.0f);
-	CColPoint cp;
-	CEntity *hitEnt = nil;
-	CEntity *prevIgnore = CWorld::pIgnoreEntity;
-	CWorld::pIgnoreEntity = heli;
-	const bool hit = CWorld::ProcessLineOfSight(heliPos, heliPos + CVector(probeDir.x * probeDist, probeDir.y * probeDist, 0.0f),
-		cp, hitEnt, true, false, false, false, false, false);
-	CWorld::pIgnoreEntity = prevIgnore;
-	if (!hit)
-		return;
-
-	CVector2D n2D(cp.normal.x, cp.normal.y);
-	if (n2D.MagnitudeSqr() < 0.04f)
-		n2D = CVector2D(heliPos.x - cp.point.x, heliPos.y - cp.point.y);
-	if (n2D.MagnitudeSqr() < 0.001f)
-		n2D = -probeDir;
-	n2D.Normalise();
-	if (DotProduct2D(n2D, CVector2D(heliPos.x - cp.point.x, heliPos.y - cp.point.y)) < 0.0f)
-		n2D = -n2D;
-
-	float roofZ = SampleRoofZ(cp.point.x - n2D.x * 1.5f, cp.point.y - n2D.y * 1.5f);
-	if (IsAnyTreeEntity(hitEnt)) {
-		if (CColModel *col = hitEnt->GetColModel())
-			roofZ = Max(roofZ, hitEnt->GetPosition().z + col->boundingBox.max.z);
-	}
-	roofZ = Max(roofZ, cp.point.z);
-	if (roofZ <= playerPos.z + 28.0f) {
-		goal.z = Max(goal.z, roofZ + 10.0f); // Smoothly climb over mid/low buildings/trees without abrupt Z velocity spikes
-		return;
+	PolMavHit Sweep(const CVector2D &dir, float length, float endZ) const
+	{
+		const CVector side(-dir.y * 3.2f, dir.x * 3.2f, 0.0f);
+		const CVector lanes[] = { CVector(0.0f, 0.0f, 0.0f), side, -side, CVector(0.0f, 0.0f, -1.5f) };
+		const CVector end(pos.x + dir.x * length, pos.y + dir.y * length, endZ);
+		PolMavHit hit;
+		hit.dir = dir;
+		for (const CVector &offset : lanes) {
+			const CVector from = pos + offset;
+			CColPoint cp;
+			CEntity *ent = nil;
+			if (!CWorld::ProcessLineOfSight(from, end + offset, cp, ent,
+			                               true, false, false, false, false, false))
+				continue;
+			const float along = DotProduct2D(CVector2D(cp.point - from), dir);
+			const float d = Clamp(along, 0.0f, length);
+			if (hit.distance >= 0.0f && d >= hit.distance)
+				continue;
+			hit.distance = d;
+			hit.point = cp.point;
+			hit.normal = CVector2D(cp.normal);
+			if (hit.normal.MagnitudeSqr() < 0.04f)
+				hit.normal = -dir;
+			hit.normal.Normalise();
+			if (DotProduct2D(hit.normal, dir) > 0.0f)
+				hit.normal = -hit.normal;
+			hit.treeTop = -1000.0f;
+			if (IsAnyTreeEntity(ent)) {
+				if (CColModel *col = ent->GetColModel())
+					hit.treeTop = ent->GetPosition().z + col->boundingBox.max.z + 3.5f;
+			}
+		}
+		return hit;
 	}
 
-	// Tall building: deflect goal smoothly to the open tangent side while keeping full cruise speed
-	const CVector2D tanL(-n2D.y, n2D.x);
-	const CVector2D tanR(n2D.y, -n2D.x);
-	const CVector candL(heliPos.x + tanL.x * 22.0f + n2D.x * 6.0f, heliPos.y + tanL.y * 22.0f + n2D.y * 6.0f, heliPos.z);
-	const CVector candR(heliPos.x + tanR.x * 22.0f + n2D.x * 6.0f, heliPos.y + tanR.y * 22.0f + n2D.y * 6.0f, heliPos.z);
-	const bool clearL = CWorld::GetIsLineOfSightClear(heliPos, candL, true, false, false, false, false, false);
-	const bool clearR = CWorld::GetIsLineOfSightClear(heliPos, candR, true, false, false, false, false, false);
-	if (clearL || clearR) {
-		const uint32 nowMs = CTimer::GetTimeInMilliseconds();
-		const CVector2D preferDir = (goalDist2D > 1.0f) ? (toGoal2D * (1.0f / goalDist2D)) : probeDir;
-		const bool keep = g_gunship.turn.side != 0 &&
-		                  (uint32)(nowMs - g_gunship.turn.lastBlockedMs) <= 250u &&
-		                  DotProduct2D(g_gunship.turn.wallNormal, n2D) >= 0.85f &&
-		                  (g_gunship.turn.side < 0 ? clearL : clearR);
-		const bool pickL = keep ? (g_gunship.turn.side < 0)
-		                        : (clearL && (!clearR || DotProduct2D(tanL, preferDir) >= DotProduct2D(tanR, preferDir)));
-		g_gunship.turn.side = pickL ? -1 : 1;
-		g_gunship.turn.wallNormal = n2D;
-		g_gunship.turn.lastBlockedMs = nowMs;
-		const CVector &chosen = pickL ? candL : candR;
-		goal.x = chosen.x;
-		goal.y = chosen.y;
-	} else {
-		g_gunship.turn = PolMavTurn{};
-		const CVector backCand(heliPos.x + n2D.x * 14.0f, heliPos.y + n2D.y * 14.0f, heliPos.z);
-		if (CWorld::GetIsLineOfSightClear(heliPos, backCand, true, false, false, false, false, false)) {
-			goal.x = backCand.x;
-			goal.y = backCand.y;
+	bool TryPoint(const CVector2D &xy, bool lowOnly = false, float requiredZ = -1000.0f)
+	{
+		const CVector2D delta = xy - CVector2D(pos);
+		const float length = delta.Magnitude();
+		if (length < 0.1f)
+			return false;
+		const CVector2D dir = delta / length;
+		if (preferred.MagnitudeSqr() < 0.01f)
+			preferred = dir;
+		if (DotProduct2D(dir, wall) < -0.001f)
+			return false;
+
+		// A bridge deck is not the floor of the passage below it.
+		const float roof = covered ? SampleGroundBelowZ(xy.x, xy.y, pos.z) : SampleRoofZ(xy.x, xy.y);
+		if (lowOnly && roof > playerZ + 24.0f)
+			return false;
+		const float floor = Max(ground, roof);
+		const float stopZ = leaving && covered ? Min(pos.z, cap) : cap;
+		float need = Max(requiredZ, floor + (covered ? 3.5f : 10.0f));
+		for (int i = 0; i < count; ++i) {
+			const CVector2D rel = CVector2D(canopy[i]) - CVector2D(pos);
+			const float along = DotProduct2D(rel, dir);
+			if (along >= 0.0f && along <= Min(length + 2.0f, 24.0f) &&
+			    Abs(CrossProduct2D(rel, dir)) <= 5.5f)
+				need = Max(need, canopy[i].z + 2.5f);
+		}
+		if (need > stopZ)
+			return false;
+		const float wanted = Max(baseZ, floor + 10.0f);
+		const float z = Clamp(wanted, need, stopZ);
+
+		const bool sameRay = (length <= horizon || motion.distance >= 0.0f) &&
+		                     motion.dir.x == dir.x && motion.dir.y == dir.y;
+		const PolMavHit hit = sameRay ? motion : Sweep(dir, length, pos.z);
+		if (hit.distance >= 0.0f && hit.distance <= length) {
+			if (blocked.distance < 0.0f)
+				blocked = hit;
+			return false;
+		}
+		if (z != pos.z && Sweep(dir, length, z).distance >= 0.0f)
+			return false;
+		goal = CVector(xy.x, xy.y, z);
+		selected = true;
+		return true;
+	}
+
+	void Divert(CAutomobile *heli, uint32 now)
+	{
+		const PolMavHit hit = blocked.distance >= 0.0f ? blocked : motion;
+		const CVector2D origin(pos);
+		CVector2D n = hit.distance >= 0.0f ? hit.normal : -preferred;
+		if (wall.MagnitudeSqr() > 0.01f)
+			n = wall;
+		if (n.MagnitudeSqr() < 0.01f)
+			return;
+
+		if (hit.distance > horizon + 8.0f && TryPoint(origin + hit.dir * horizon))
+			return;
+		slow = true;
+		if (hit.distance > 9.0f && !covered) {
+			const float sampled = SampleRoofZ(hit.point.x - hit.normal.x * 1.5f,
+			                                 hit.point.y - hit.normal.y * 1.5f);
+			const float top = Max(sampled, hit.treeTop);
+			const float run = hit.distance - 8.0f;
+			const float speed = velocity.Magnitude();
+			const float t = run / Max(speed, 0.12f);
+			const float reachable = pos.z + heli->m_vecMoveSpeed.z * t + 0.00075f * t * (t + dt);
+			// An optimistic bound can reject a climb, never authorize crossing a wall.
+			if (top >= hit.point.z && top <= playerZ + 28.0f && reachable >= top + 3.5f &&
+			    TryPoint(origin + hit.dir * Min(run, 32.0f), false, top + 10.0f))
+				return;
+		}
+
+		const CVector2D left(-n.y, n.x);
+		PolMavTurn &turn = g_gunship.turn;
+		const bool keep = turn.side != 0 && (uint32)(now - turn.lastBlockedMs) <= 250u &&
+		                  DotProduct2D(turn.wallNormal, n) >= 0.85f;
+		const bool leftFirst = keep ? turn.side < 0 : DotProduct2D(left, preferred) >= 0.0f;
+		for (int i = 0; i < 2; ++i) {
+			const bool useLeft = i == 0 ? leftFirst : !leftFirst;
+			if (TryPoint(origin + n * 6.0f + left * (useLeft ? 22.0f : -22.0f))) {
+				turn.side = useLeft ? -1 : 1;
+				turn.wallNormal = n;
+				turn.lastBlockedMs = now;
+				return;
+			}
+		}
+		turn = PolMavTurn{};
+		if (!TryPoint(origin + n * 14.0f))
+			TryPoint(origin + n * 6.0f);
+	}
+
+	bool Resolve(CAutomobile *heli, uint32 now)
+	{
+		const bool diverted = !selected;
+		if (diverted)
+			Divert(heli, now);
+		CVector &v = heli->m_vecMoveSpeed;
+		const bool pinched = covered && ground + 3.5f > cap;
+		if (!selected) {
+			goal = pos;
+			if (!pinched)
+				goal.z = Min(pos.z, cap);
+			velocity = CVector2D(0.0f, 0.0f);
 		} else {
-			goal.x = heliPos.x;
-			goal.y = heliPos.y;
+			if (repel.MagnitudeSqr() > 0.01f) {
+				repel.Normalise();
+				const float inward = DotProduct2D(velocity, repel);
+				velocity += repel * (0.015f * dt - Min(inward, 0.0f));
+			}
+			if (motion.distance >= 0.0f) {
+				const float closing = -DotProduct2D(velocity, motion.normal);
+				const float cosine = -DotProduct2D(motion.dir, motion.normal);
+				const float gap = motion.distance * cosine - 6.0f - Max(0.0f, closing) * dt;
+				const float allowed = Sqrt(0.004f * Max(0.0f, gap));
+				if (closing > allowed) {
+					velocity += motion.normal * (closing - allowed);
+					slow = true;
+				}
+			}
+			if (wall.MagnitudeSqr() > 0.01f) {
+				const float vn = DotProduct2D(velocity, wall);
+				velocity += wall * Max(0.0f, 0.02f * dt - vn);
+				slow = true;
+			}
 		}
-		goal.z = Max(goal.z, heliPos.z + 8.0f);
-	}
-}
-
-void AvoidNearbyTrees(CAutomobile *heli, const CVector &playerPos, CVector &goal)
-{
-	const CVector heliPos = heli->GetPosition();
-	const CVector2D vel2D(heli->m_vecMoveSpeed.x, heli->m_vecMoveSpeed.y);
-	const CVector2D toGoal2D(goal.x - heliPos.x, goal.y - heliPos.y);
-	const float speed2D = vel2D.Magnitude();
-	CVector2D fwd = (speed2D > 0.05f) ? (vel2D * (1.0f / speed2D))
-	                                  : (toGoal2D.MagnitudeSqr() > 1.0f ? (toGoal2D * (1.0f / toGoal2D.Magnitude())) : CVector2D(1.0f, 0.0f));
-	fwd.Normalise();
-
-	const CVector scanCenter(heliPos.x + fwd.x * 10.0f, heliPos.y + fwd.y * 10.0f, heliPos.z);
-	CEntity *ents[128];
-	int16 numEnts = 0;
-	CWorld::FindObjectsInRange(scanCenter, 16.0f, true, &numEnts, 128, ents,
-		true, false, false, true, true);
-
-	CVector2D repelSum(0.0f, 0.0f);
-	bool nearTree = false;
-	for (int16 i = 0; i < numEnts; ++i) {
-		CEntity *e = ents[i];
-		if (!IsAnyTreeEntity(e))
-			continue;
-		CColModel *col = e->GetColModel();
-		if (!col)
-			continue;
-
-		const CVector treePos = e->GetPosition();
-		const float treeMinZ = treePos.z + col->boundingBox.min.z;
-		const float treeTopZ = treePos.z + col->boundingBox.max.z + 3.5f; // Pad visual palm canopy above trunk col
-		if (heliPos.z < treeMinZ - 2.0f)
-			continue;
-
-		const CVector2D rel(treePos.x - heliPos.x, treePos.y - heliPos.y);
-		const float along = DotProduct2D(rel, fwd);
-		const float lateral = Abs(CrossProduct2D(rel, fwd));
-		if (along >= -2.0f && along <= 24.0f && lateral <= 5.5f && heliPos.z < treeTopZ + 4.0f)
-			goal.z = Max(goal.z, Min(treeTopZ + 2.5f, Max(playerPos.z + 28.0f, heliPos.z + 8.0f)));
-
-		if (rel.MagnitudeSqr() < (5.5f * 5.5f) && heliPos.z < treeTopZ + 1.5f && heliPos.z > treeMinZ - 1.0f) {
-			CVector2D outDir(-rel.x, -rel.y);
-			if (outDir.MagnitudeSqr() < 0.01f)
-				outDir = CVector2D(-fwd.y, fwd.x);
-			outDir.Normalise();
-			repelSum.x += outDir.x;
-			repelSum.y += outDir.y;
-			nearTree = true;
-		}
+		v.x = velocity.x;
+		v.y = velocity.y;
+		if (pinched)
+			v.z = 0.0f;
+		else if (lift && v.z < 0.16f && !(leaving && covered))
+			v.z += 0.01f * dt;
+		if (covered && v.z > 0.0f && (leaving || pos.z + v.z * dt >= cap))
+			v.z = 0.0f;
+		return diverted || slow;
 	}
 
-	if (nearTree) {
-		CVector2D outDir = (repelSum.MagnitudeSqr() > 0.01f) ? repelSum : CVector2D(-fwd.y, fwd.x);
-		outDir.Normalise();
-		const float vn = DotProduct2D(CVector2D(heli->m_vecMoveSpeed.x, heli->m_vecMoveSpeed.y), outDir);
-		if (vn < 0.0f) {
-			heli->m_vecMoveSpeed.x -= outDir.x * vn;
-			heli->m_vecMoveSpeed.y -= outDir.y * vn;
+	void Send(CAutomobile *heli, float wantedSpeed) const
+	{
+		uint8 raw = 0;
+		if (selected) {
+			const float d = (goal - pos).Magnitude2D();
+			raw = leaving ? 55 : ComputeCompensatedHeliSpeed(wantedSpeed, d);
+			if (slow)
+				raw = Min(raw, 28);
 		}
-		heli->m_vecMoveSpeed.x += outDir.x * 0.015f * CTimer::GetTimeStep();
-		heli->m_vecMoveSpeed.y += outDir.y * 0.015f * CTimer::GetTimeStep();
-		if (heli->m_vecMoveSpeed.z < 0.16f)
-			heli->m_vecMoveSpeed.z += 0.01f * CTimer::GetTimeStep();
+		heli->TellHeliToGoToCoors(goal.x, goal.y, goal.z, raw);
 	}
-}
+};
 
 void FinishWreckGunner(CAutomobile *heli)
 {
@@ -1508,109 +1604,37 @@ bool SpawnPolMavGunship()
 	return true;
 }
 
-void PickClearOrbitGoal(CAutomobile *heli, const CVector &playerPos, float &angle, float &dir, bool preferDefaultDir, uint32 now, CVector &outGoal)
+void PickClearOrbitGoal(PolMavNav &nav, const CVector &playerPos, float &angle, float &dir,
+                        bool preferDefaultDir, uint32 now)
 {
-	const CVector heliPos = heli->GetPosition();
-	const float curAng = CGeneral::GetATanOfXY(heliPos.x - playerPos.x, heliPos.y - playerPos.y);
-	const float preferredRoofMax = playerPos.z + 24.0f;
-	static const float kRadii[] = { 40.0f, 30.0f, 50.0f, 24.0f };
-
-	auto normalizeAng = [](float a) -> float {
-		while (a >= TWOPI) a -= TWOPI;
-		while (a < 0.0f)   a += TWOPI;
-		return a;
-	};
-
-	auto tryOrbitArc = [&](float candAng, float radius, CVector &outCand) -> bool {
-		const float cx = playerPos.x + Cos(candAng) * radius;
-		const float cy = playerPos.y + Sin(candAng) * radius;
-		const float roof = SampleRoofZ(cx, cy);
-		if (roof > preferredRoofMax)
+	const float cur = CGeneral::GetATanOfXY(nav.pos.x - playerPos.x, nav.pos.y - playerPos.y);
+	const float natural = kGunnerSide == 3 ? -1.0f : 1.0f;
+	const bool ready = !g_gunship.orbitFlipCooldownUntil ||
+	                   (int32)(now - g_gunship.orbitFlipCooldownUntil) >= 0;
+	const float first = preferDefaultDir && ready ? natural : dir;
+	const float dirs[] = { first, -first };
+	const int n = ready ? 2 : 1;
+	const float radii[] = { kOrbitRadius, 30.0f, 50.0f, 24.0f };
+	auto accept = [&](float sign, float step, float radius) {
+		float a = cur + sign * step;
+		if (a >= TWOPI) a -= TWOPI;
+		if (a < 0.0f) a += TWOPI;
+		const CVector2D xy(playerPos.x + Cos(a) * radius, playerPos.y + Sin(a) * radius);
+		if (!nav.TryPoint(xy, true))
 			return false;
-		const float baseCandZ = playerPos.z + kOrbitHeight;
-		const float candZ = (roof > -500.0f) ? Max(baseCandZ, roof + 10.0f) : baseCandZ;
-		const CVector cand(cx, cy, candZ);
-		CEntity *prevIgnore = CWorld::pIgnoreEntity;
-		CWorld::pIgnoreEntity = heli;
-		const bool clear = CWorld::GetIsLineOfSightClear(heliPos, CVector(cx, cy, heliPos.z),
-			                   true, false, false, false, false, false) &&
-			               CWorld::GetIsLineOfSightClear(heliPos, cand,
-			                   true, false, false, false, false, false);
-		CWorld::pIgnoreEntity = prevIgnore;
-		if (!clear)
-			return false;
-		outCand = cand;
+		if (dir != sign)
+			g_gunship.orbitFlipCooldownUntil = now + 3000u;
+		dir = sign;
+		angle = a;
 		return true;
 	};
-
-	const float defaultDir = (kGunnerSide == 3) ? -1.0f : 1.0f;
-	const bool flipReady = (g_gunship.orbitFlipCooldownUntil == 0) ||
-	                       ((int32)(now - g_gunship.orbitFlipCooldownUntil) >= 0);
-
-	// 0) After a temporary pendulum reversal, smoothly return to natural nose-forward orbit once clear
-	if (preferDefaultDir && dir != defaultDir && flipReady) {
-		const float natAng = normalizeAng(curAng + defaultDir * 0.42f);
-		for (float r : kRadii) {
-			CVector cand;
-			if (tryOrbitArc(natAng, r, cand)) {
-				dir = defaultDir;
-				g_gunship.orbitFlipCooldownUntil = now + 3000u;
-				angle = natAng;
-				outGoal.x = cand.x;
-				outGoal.y = cand.y;
+	for (int i = 0; i < n; ++i)
+		for (float r : radii)
+			if (accept(dirs[i], 0.42f, r))
 				return;
-			}
-		}
-	}
-
-	// 1) Pure-pursuit lead anchored to heli's true polar angle: breathe radius around nearby buildings
-	const float fwdAng = normalizeAng(curAng + dir * 0.42f);
-	for (float r : kRadii) {
-		CVector cand;
-		if (tryOrbitArc(fwdAng, r, cand)) {
-			angle = fwdAng;
-			outGoal.x = cand.x;
-			outGoal.y = cand.y;
+	for (int i = 0; i < n; ++i)
+		if (accept(dirs[i], 0.24f, 30.0f))
 			return;
-		}
-	}
-
-	// 2) Entire forward arc blocked by skyscraper: smoothly sweep back across open sky (pendulum pass)
-	if (flipReady) {
-		const float revAng = normalizeAng(curAng - dir * 0.42f);
-		for (float r : kRadii) {
-			CVector cand;
-			if (tryOrbitArc(revAng, r, cand)) {
-				dir = -dir;
-				g_gunship.orbitFlipCooldownUntil = now + 3000u;
-				angle = revAng;
-				outGoal.x = cand.x;
-				outGoal.y = cand.y;
-				return;
-			}
-		}
-	}
-
-	// 3) Tight canyon fallback: pick lowest-roof nearby arc point (never stall at zero speed)
-	static const float kFallbackOffsets[] = { 0.24f, 0.42f, -0.24f, -0.42f };
-	float bestAng = fwdAng;
-	float bestRoof = 1e9f;
-	CVector bestGoal(playerPos.x + Cos(fwdAng) * 30.0f, playerPos.y + Sin(fwdAng) * 30.0f, playerPos.z);
-	for (float off : kFallbackOffsets) {
-		const float candAng = normalizeAng(curAng + off * dir);
-		const float cx = playerPos.x + Cos(candAng) * 30.0f;
-		const float cy = playerPos.y + Sin(candAng) * 30.0f;
-		const float roof = SampleRoofZ(cx, cy);
-		if (roof < bestRoof) {
-			bestRoof = roof;
-			bestAng = candAng;
-			bestGoal.x = cx;
-			bestGoal.y = cy;
-		}
-	}
-	angle = bestAng;
-	outGoal.x = bestGoal.x;
-	outGoal.y = bestGoal.y;
 }
 
 float FindOrbitLosDirection(const CVector &playerPos, float radius, float height, float curAngle, float defaultDir)
@@ -1809,15 +1833,10 @@ void UpdatePolMavGunship(int numHelisRequired)
 				awayDir = CVector2D(0.0f, 0.0f);
 		}
 		CVector flyGoal(heliPos.x + awayDir.x * 40.0f, heliPos.y + awayDir.y * 40.0f, 175.0f);
-		SteerAroundBuildings(heli, playerPos, flyGoal);
-		const float flyCeilZ = SampleCeilingAboveZ(heliPos.x, heliPos.y, heliPos.z, 35.0f);
-		if (flyCeilZ < 1e8f) {
-			const float flyCapZ = flyCeilZ - 3.5f;
-			flyGoal.z = Min(heliPos.z, flyCapZ);
-			if (heliPos.z >= flyCapZ && heli->m_vecMoveSpeed.z > 0.0f)
-				heli->m_vecMoveSpeed.z = 0.0f;
-		}
-		heli->TellHeliToGoToCoors(flyGoal.x, flyGoal.y, flyGoal.z, 55);
+		PolMavNav exitNav(heli, playerPos.z, flyGoal.z, true);
+		exitNav.TryPoint(CVector2D(flyGoal));
+		exitNav.Resolve(heli, now);
+		exitNav.Send(heli, 0.0f);
 		if (heliPos.z > 145.0f || dist2D > 240.0f || (int32)(now - g_gunship.stateTimer) >= 0) {
 			const bool wasGunnerLost = g_gunship.gunnerLost;
 			DestroyGunship(true);
@@ -1894,81 +1913,36 @@ void UpdatePolMavGunship(int numHelisRequired)
 		g_gunship.state = GUNSHIP_CHASE;
 	}
 
-	// Goal selection, building avoidance, altitude clearance & speed compensation
-	CVector goal = playerPos;
-	float desiredZ = playerPos.z + kOrbitHeight;
-	float wantSpeed = 0.42f;
-	bool faceBroadside = (dist2D < 68.0f);
-
-	if (g_gunship.state == GUNSHIP_ESCORT_CAR) {
+	const bool escort = g_gunship.state == GUNSHIP_ESCORT_CAR;
+	const bool orbit = g_gunship.state == GUNSHIP_ORBIT;
+	const float desiredZ = playerPos.z + (escort ? 19.0f : (orbit ? kOrbitHeight : 24.0f));
+	PolMavNav nav(heli, playerPos.z, desiredZ, false);
+	float wantSpeed = 0.65f;
+	bool faceBroadside = false;
+	if (escort) {
 		CVector2D fwd = playerVel2D;
 		fwd.Normalise();
-		const CVector2D side = (kGunnerSide == 3) ? CVector2D(-fwd.y, fwd.x) : CVector2D(fwd.y, -fwd.x);
-		const float leadDist = Clamp(playerSpeed2D * 70.0f, 22.0f, 58.0f);
-		static const float kSideDists[] = { 30.0f, 18.0f, 0.0f };
-		goal.x = playerPos.x + fwd.x * leadDist;
-		goal.y = playerPos.y + fwd.y * leadDist;
-		for (float sd : kSideDists) {
-			const float cx = playerPos.x + fwd.x * leadDist + side.x * sd;
-			const float cy = playerPos.y + fwd.y * leadDist + side.y * sd;
-			if (SampleRoofZ(cx, cy) <= playerPos.z + 24.0f) {
-				goal.x = cx;
-				goal.y = cy;
+		const CVector2D left(-fwd.y, fwd.x);
+		const CVector2D side = kGunnerSide == 3 ? left : -left;
+		const float lead = Clamp(playerSpeed2D * 70.0f, 22.0f, 58.0f);
+		const CVector2D center = CVector2D(playerPos) + fwd * lead;
+		const float offsets[] = { 30.0f, 18.0f, 0.0f };
+		for (float offset : offsets)
+			if (nav.TryPoint(center + side * offset, true))
 				break;
-			}
-		}
-		desiredZ = playerPos.z + 19.0f;
-		wantSpeed = playerSpeed2D + Clamp((goal - heliPos).Magnitude2D() * 0.005f, 0.10f, 0.38f);
-		faceBroadside = (dist2D < 78.0f);
-	} else if (g_gunship.state == GUNSHIP_ORBIT) {
-		const bool searchingAngle = !g_gunship.hasShotWindow && blockedMs < kGunshipFlankSearchMs;
-		const bool loiteringOverhead = !g_gunship.hasShotWindow && blockedMs >= kGunshipFlankSearchMs;
-		const float defaultDir = (kGunnerSide == 3) ? -1.0f : 1.0f;
-		float &activeDir = searchingAngle ? g_gunship.flankDir : g_gunship.orbitDir;
-		PickClearOrbitGoal(heli, playerPos, g_gunship.orbitAngle, activeDir, !searchingAngle, now, goal);
-		desiredZ = playerPos.z + kOrbitHeight;
-		wantSpeed = searchingAngle ? 0.44f : (loiteringOverhead ? 0.30f : 0.34f);
-		if (activeDir != defaultDir)
-			faceBroadside = false;
-	} else { // GUNSHIP_CHASE
-		desiredZ = playerPos.z + 24.0f;
-		wantSpeed = 0.65f;
-		faceBroadside = false;
+		const float distance = (nav.goal - heliPos).Magnitude2D();
+		wantSpeed = playerSpeed2D + Clamp(distance * 0.005f, 0.10f, 0.38f);
+		faceBroadside = dist2D < 78.0f;
+	} else if (orbit) {
+		const bool search = !g_gunship.hasShotWindow && blockedMs < kGunshipFlankSearchMs;
+		float &active = search ? g_gunship.flankDir : g_gunship.orbitDir;
+		PickClearOrbitGoal(nav, playerPos, g_gunship.orbitAngle, active, !search, now);
+		wantSpeed = search ? 0.44f : (g_gunship.hasShotWindow ? 0.34f : 0.30f);
+		faceBroadside = dist2D < 68.0f && active == (kGunnerSide == 3 ? -1.0f : 1.0f);
+	} else {
+		nav.TryPoint(CVector2D(playerPos));
 	}
-
-	// Probe below heli/ahead (never catch overhead bridges) and goal roof using locals to avoid Max() double-eval
-	const CVector aheadPos = heliPos + heli->GetMoveSpeed() * 32.0f;
-	const float underHeliZ = SampleGroundBelowZ(heliPos.x, heliPos.y, heliPos.z);
-	const float underAheadZ = SampleGroundBelowZ(aheadPos.x, aheadPos.y, heliPos.z + 4.0f);
-	const float initGoalZ = SampleRoofZ(goal.x, goal.y);
-	float floorZ = Max(underHeliZ, underAheadZ);
-	floorZ = Max(floorZ, initGoalZ);
-	const float baseZ = Clamp(desiredZ, playerPos.z + 12.0f, playerPos.z + 34.0f);
-	goal.z = (floorZ > -500.0f) ? Max(baseZ, floorZ + 10.0f) : baseZ;
-
-	const float origGoalX = goal.x;
-	const float origGoalY = goal.y;
-	SteerAroundBuildings(heli, playerPos, goal);
-	AvoidNearbyTrees(heli, playerPos, goal);
-	const bool deflectedByWall = Abs(goal.x - origGoalX) > 0.5f || Abs(goal.y - origGoalY) > 0.5f;
-
-	// A06: If detour/backoff changed target XY, re-sample final endpoint roof so low platforms are never clipped
-	if (deflectedByWall) {
-		const float finalGoalRoofZ = SampleRoofZ(goal.x, goal.y);
-		if (finalGoalRoofZ > -500.0f) {
-			const float minGoalZ = finalGoalRoofZ + 10.0f;
-			goal.z = Max(goal.z, minGoalZ);
-		}
-	}
-
-	// A05: Respect overhead bridges/overhangs so goal & vertical velocity never slam upward into a ceiling
-	const float overheadCeilZ = SampleCeilingAboveZ(heliPos.x, heliPos.y, heliPos.z, 12.0f);
-	if (overheadCeilZ < 1e8f) {
-		const float ceilCapZ = overheadCeilZ - 3.5f;
-		goal.z = Min(goal.z, ceilCapZ);
-		if (heliPos.z >= ceilCapZ && heli->m_vecMoveSpeed.z > 0.0f)
-			heli->m_vecMoveSpeed.z = 0.0f;
-	}
+	const bool deflectedByWall = nav.Resolve(heli, now);
 
 	// Release broadside lock whenever detouring or nose points within 15 m of a building so nose turns cleanly away
 	bool noseNearWall = deflectedByWall;
@@ -1994,9 +1968,7 @@ void UpdatePolMavGunship(int numHelisRequired)
 		heli->ClearHeliOrientation();
 	}
 
-	const float distToGoal = (goal - heliPos).Magnitude2D();
-	const uint8 cruiseSpeed = ComputeCompensatedHeliSpeed(wantSpeed, distToGoal);
-	heli->TellHeliToGoToCoors(goal.x, goal.y, goal.z, cruiseSpeed);
+	nav.Send(heli, wantSpeed);
 
 	// Searchlight & police radio callouts (lock light onto lastSeenPos while occluded; snap back on peek)
 	const CVector lightTarget = g_gunship.hasShotWindow ? playerPos : g_gunship.lastSeenPos;

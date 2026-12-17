@@ -12,6 +12,7 @@
 #include "Frontend.h"
 #include "General.h"
 #include "HandlingMgr.h"
+#include "ModelInfo.h"
 #include "Messages.h"
 #include "Pad.h"
 #include "PathFind.h"
@@ -37,6 +38,19 @@
 #include "GameLogic.h"
 
 CVector lastPlayerPos;
+
+static CVector
+GetAircraftEntryAnchor(CVehicle *veh, const CVector &fallbackPos, const CVector &pedPos)
+{
+	CVehicleModelInfo *vmi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(veh->GetModelIndex());
+	if (!vmi)
+		return fallbackPos;
+	const CVector &seatLocal = vmi->GetFrontSeatPosn();
+	if (seatLocal.MagnitudeSqr() <= 0.01f)
+		return fallbackPos;
+	CVector seatWorld = veh->GetMatrix() * seatLocal;
+	return ((pedPos - seatWorld).MagnitudeSqr() < (pedPos - fallbackPos).MagnitudeSqr()) ? seatWorld : fallbackPos;
+}
 
 void
 CPlayerInfo::Clear(void)
@@ -366,12 +380,12 @@ CPlayerInfo::Process(void)
 							m_pPed->SetSeekBoatPosition(carBelow);
 					}
 				}
-				// Find closest car
+				// Find closest car (slightly wider sector bounds so long-fuselage jets like F-15E are still scanned from the cockpit/nose)
 				if (!weAreOnBoat) {
-					float minX = m_pPed->GetPosition().x - 10.0f;
-					float maxX = 10.0f + m_pPed->GetPosition().x;
-					float minY = m_pPed->GetPosition().y - 10.0f;
-					float maxY = 10.0f + m_pPed->GetPosition().y;
+					float minX = m_pPed->GetPosition().x - 12.0f;
+					float maxX = 12.0f + m_pPed->GetPosition().x;
+					float minY = m_pPed->GetPosition().y - 12.0f;
+					float maxY = 12.0f + m_pPed->GetPosition().y;
 
 					int minXSector = CWorld::GetSectorIndexX(minX);
 					if (minXSector < 0) minXSector = 0;
@@ -404,11 +418,12 @@ CPlayerInfo::Process(void)
 							m_pPed->SetEnterCar(carBelow, m_pPed->m_vehDoor);
 						}
 					} else if (CVehicle::GetAircraftSpec(carBelow) && CVehicle::GetAircraftSpec(carBelow)->bInstantEntry) {
+						CVector entryTarget = GetAircraftEntryAnchor(carBelow, carBelow->GetPosition(), m_pPed->GetPosition());
 						bool bCloseAndClear = !carBelow->pDriver &&
 							carBelow->CanPedOpenLocks(m_pPed) &&
 							carBelow->CanPedEnterCar() &&
-							(m_pPed->GetPosition() - carBelow->GetPosition()).MagnitudeSqr() <= SQR(7.5f) &&
-							CWorld::GetIsLineOfSightClear(m_pPed->GetPosition() + CVector(0.0f, 0.0f, 0.6f), carBelow->GetPosition() + CVector(0.0f, 0.0f, 0.6f), true, false, false, true, false, false, false);
+							(m_pPed->GetPosition() - entryTarget).MagnitudeSqr() <= SQR(8.5f) &&
+							CWorld::GetIsLineOfSightClear(m_pPed->GetPosition() + CVector(0.0f, 0.0f, 0.6f), entryTarget + CVector(0.0f, 0.0f, 0.6f), true, false, false, true, false, false, false);
 						if (bCloseAndClear) {
 							m_pPed->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, carBelow);
 							m_pPed->m_vehDoor = CAR_DOOR_LF;
@@ -650,9 +665,14 @@ CPlayerInfo::FindClosestCarSectorList(CPtrList& carList, CPed* ped, float unk1, 
 			if (car->GetStatus() != STATUS_WRECKED && car->GetStatus() != STATUS_TRAIN_MOVING
 				&& (car->GetUp().z > 0.3f || (car->IsVehicle() && ((CVehicle*)car)->m_vehType == VEHICLE_TYPE_BIKE))) {
 				CVector carCentre = car->GetBoundCentre();
+				const bool isAircraft = (CVehicle::GetAircraftSpec(car) != nil);
+				// High-gear jets (e.g. F-15E with fGearGroundZ = -3.052m) sit ~3.04m above ground vs ~1.04m ped centre
+				const float maxAbovePed = isAircraft ? 3.5f : 2.0f;
+				const float dz = carCentre.z - ped->GetPosition().z;
 
-				if (Abs(ped->GetPosition().z - carCentre.z) < 2.0f || car->IsCar() && carCentre.z < ped->GetPosition().z && ped->GetPosition().z - 4.f < carCentre.z) {
-					float dist = (ped->GetPosition() - carCentre).Magnitude2D();
+				if ((dz >= 0.0f && dz < maxAbovePed) || (dz < 0.0f && (dz > -2.0f || (car->IsCar() && dz > -4.0f)))) {
+					CVector checkPos = isAircraft ? GetAircraftEntryAnchor(car, carCentre, ped->GetPosition()) : carCentre;
+					float dist = (ped->GetPosition() - checkPos).Magnitude2D();
 					if (dist <= 10.0f && !CCranes::IsThisCarBeingCarriedByAnyCrane(car)) {
 						EvaluateCarPosition(car, ped, dist, lastCloseness, closestCarOutput);
 					}
