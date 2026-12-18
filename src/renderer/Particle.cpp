@@ -253,6 +253,8 @@ TWEAKFUNC(CParticle::ReloadConfig);
 
 void CParticle::ReloadConfig()
 {
+	numWaterDropOnScreen = 0;
+	clearWaterDrop = false;
 	debug("Initialising CParticleMgr...");
 	
 	mod_ParticleSystemManager.Initialise();

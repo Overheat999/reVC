@@ -3,6 +3,7 @@
 #include "VehicleConfig.h"
 #include "TpsCombat.h"
 #include "main.h"
+#include "debugmenu.h"
 
 #include "General.h"
 #include "Timer.h"
@@ -248,7 +249,11 @@ CVehicle::~CVehicle()
 		DMAudio.DestroyEntity(m_audioEntityId);
 		m_audioEntityId = -5;
 	}
-	CRadar::ClearBlipForEntity(BLIP_CAR, CPools::GetVehiclePool()->GetIndex(this));
+	const int32 ref = CPools::GetVehicleRef(this);
+#ifdef DEBUGMENU
+	DebugMenuResetVehicleColours(ref);
+#endif
+	CRadar::ClearBlipForEntity(BLIP_CAR, ref);
 	if (pDriver)
 		pDriver->FlagToDestroyWhenNextProcessed();
 	for (int i = 0; i < m_nNumMaxPassengers; i++){

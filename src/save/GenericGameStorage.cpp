@@ -1607,6 +1607,6 @@ bool SaveGameForPause(int type)
 	PcSaveHelper.PopulateSlotInfo();
 	IsQuickSave = 0;
 	DisplaySaveResult(res, CStats::LastMissionPassedName);
-	return true;
+	return res == 0;
 }
 #endif

@@ -14,8 +14,8 @@
 struct sTimeBar
 {
 	char name[20];
-	float startTime;
-	float endTime;
+	uint32 startTime;
+	uint32 endTime;
 	int32 unk;
 };
 
@@ -29,49 +29,70 @@ float MaxFrameTime;
 
 uint32 curMS;
 uint32 msCollected[MAX_MS_COLLECTED];
+static uint32 sampleCount, lastDisplayFrame;
 #ifdef FRAMETIME
-float FrameInitTime;
+uint32 FrameInitTime;
 #endif
+
+static float Milliseconds(uint32 start, uint32 end)
+{
+	return float(end - start) / CTimer::GetCyclesPerMillisecond();
+}
 
 void tbInit()
 {
 	TimerBar.count = 0;
-	uint32 i = CTimer::GetFrameCounter() & 0x7F;
-	if (i == 0) {
-		do
-			MaxTimes[i++] = 0.0f;
-		while (i != MAX_TIMERS);
+	const uint32 frame = CTimer::GetFrameCounter();
+	const bool interrupted = sampleCount && frame - lastDisplayFrame != 1;
+	if (interrupted)
+		curMS = sampleCount = 0;
+	if ((frame & 0x7F) == 0 || interrupted) {
+		memset(MaxTimes, 0, sizeof(MaxTimes));
 #ifdef FRAMETIME
 		MaxFrameTime = 0.0f;
 #endif
 	}
 #ifdef FRAMETIME
-	FrameInitTime = (float)CTimer::GetCurrentTimeInCycles() / (float)CTimer::GetCyclesPerFrame();
+	FrameInitTime = CTimer::GetCurrentTimeInCycles();
 #endif
 }
 
 void tbStartTimer(int32 unk, Const char *name)
 {
-	strcpy(TimerBar.Timers[TimerBar.count].name, name);
-	TimerBar.Timers[TimerBar.count].unk = unk;
-	TimerBar.Timers[TimerBar.count].startTime = (float)CTimer::GetCurrentTimeInCycles() / (float)CTimer::GetCyclesPerFrame();
-	TimerBar.count++;
+	if (TimerBar.count >= MAX_TIMERS || strlen(name) >= sizeof(TimerBar.Timers[0].name)) {
+		Error("Timebars: cannot record %s\n", name);
+		return;
+	}
+	sTimeBar &timer = TimerBar.Timers[TimerBar.count];
+	if (strcmp(timer.name, name) != 0) {
+		MaxTimes[TimerBar.count] = 0.0f;
+		strcpy(timer.name, name);
+	}
+	timer.unk = unk;
+	timer.endTime = timer.startTime = CTimer::GetCurrentTimeInCycles();
+	++TimerBar.count;
 }
 
 void tbEndTimer(Const char* name)
 {
-	uint32 n = 1500;
-	for (uint32 i = 0; i < TimerBar.count; i++) {
-		if (strcmp(name, TimerBar.Timers[i].name) == 0)
-			n = i;
+	for (uint32 i = TimerBar.count; i > 0; --i) {
+		sTimeBar &timer = TimerBar.Timers[i - 1];
+		if (strcmp(name, timer.name) == 0) {
+			timer.endTime = CTimer::GetCurrentTimeInCycles();
+			return;
+		}
 	}
-	assert(n != 1500);
-	TimerBar.Timers[n].endTime = (float)CTimer::GetCurrentTimeInCycles() / (float)CTimer::GetCyclesPerFrame();
+	Error("Timebars: no start for %s\n", name);
 }
 
 float Diag_GetFPS()
 {
-	return 39000.0f / (msCollected[(curMS - 1) % MAX_MS_COLLECTED] - msCollected[curMS % MAX_MS_COLLECTED]);
+	if (sampleCount < 2)
+		return 0.0f;
+	const uint32 newest = (curMS + MAX_MS_COLLECTED - 1) % MAX_MS_COLLECTED;
+	const uint32 oldest = (curMS + MAX_MS_COLLECTED - sampleCount) % MAX_MS_COLLECTED;
+	const uint32 span = msCollected[newest] - msCollected[oldest];
+	return span ? 1000.0f * (sampleCount - 1) / span : 0.0f;
 }
 
 void tbDisplay()
@@ -80,10 +101,14 @@ void tbDisplay()
 	wchar wtemp[200];
 
 #ifdef FRAMETIME
-	float FrameEndTime = (float)CTimer::GetCurrentTimeInCycles() / (float)CTimer::GetCyclesPerFrame();
+	const uint32 FrameEndTime = CTimer::GetCurrentTimeInCycles();
 #endif
 
-	msCollected[(curMS++) % MAX_MS_COLLECTED] = RsTimer();
+	lastDisplayFrame = CTimer::GetFrameCounter();
+	msCollected[curMS] = RsTimer();
+	curMS = (curMS + 1) % MAX_MS_COLLECTED;
+	if (sampleCount < MAX_MS_COLLECTED)
+		++sampleCount;
 	CFont::SetBackgroundOff();
 	CFont::SetBackgroundColor(CRGBA(0, 0, 0, 128));
 	CFont::SetScale(0.48f, 1.12f);
@@ -93,7 +118,11 @@ void tbDisplay()
 	CFont::SetRightJustifyOff();
 	CFont::SetPropOn();
 	CFont::SetFontStyle(FONT_STANDARD);
-	sprintf(temp, "FPS: %.2f", Diag_GetFPS());
+	const float fps = Diag_GetFPS();
+	if (fps > 0.0f)
+		sprintf(temp, "FPS: %.2f", fps);
+	else
+		strcpy(temp, "FPS: --");
 	AsciiToUnicode(temp, wtemp);
 	CFont::SetColor(CRGBA(255, 255, 255, 255));
 	if (!CMenuManager::m_PrefsMarketing || !CMenuManager::m_PrefsDisableTutorials) {
@@ -102,15 +131,18 @@ void tbDisplay()
 #ifndef FINAL
 		// Timers output (my own implementation)
 		for (uint32 i = 0; i < TimerBar.count; i++) {
-			MaxTimes[i] = Max(MaxTimes[i], TimerBar.Timers[i].endTime - TimerBar.Timers[i].startTime);
-			sprintf(temp, "%s: %.2f", &TimerBar.Timers[i].name[0], MaxTimes[i]);
+			const sTimeBar &timer = TimerBar.Timers[i];
+			if (timer.endTime >= timer.startTime) // A nested timer update can reset the cycle origin.
+				MaxTimes[i] = Max(MaxTimes[i], Milliseconds(timer.startTime, timer.endTime));
+			sprintf(temp, "%s: %.2f ms", timer.name, MaxTimes[i]);
 			AsciiToUnicode(temp, wtemp);
 			CFont::PrintString(RsGlobal.maximumWidth * (4.0f / DEFAULT_SCREEN_WIDTH), RsGlobal.maximumHeight * ((8.0f * (i + 2)) / DEFAULT_SCREEN_HEIGHT), wtemp);
 		}
 
 #ifdef FRAMETIME
-		MaxFrameTime = Max(MaxFrameTime, FrameEndTime - FrameInitTime);
-		sprintf(temp, "Frame Time: %.2f", MaxFrameTime);
+		if (FrameEndTime >= FrameInitTime)
+			MaxFrameTime = Max(MaxFrameTime, Milliseconds(FrameInitTime, FrameEndTime));
+		sprintf(temp, "Frame Time: %.2f ms", MaxFrameTime);
 		AsciiToUnicode(temp, wtemp);
 
 		CFont::PrintString(RsGlobal.maximumWidth * (4.0f / DEFAULT_SCREEN_WIDTH), RsGlobal.maximumHeight * ((8.0f * (TimerBar.count + 4)) / DEFAULT_SCREEN_HEIGHT), wtemp);

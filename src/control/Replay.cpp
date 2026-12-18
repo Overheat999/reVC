@@ -283,7 +283,10 @@ void CReplay::EnableReplays(void)
 void PlayReplayFromHD(void);
 void CReplay::Update(void)
 {
-	if (CCutsceneMgr::IsCutsceneProcessing() || CPad::GetPad(0)->ArePlayerControlsDisabled() || CScriptPaths::IsOneActive() || FrontEndMenuManager.GetIsMenuActive()) {
+	CPad *pad = CPad::GetPad(0);
+	const bool menuOnly = Mode == MODE_RECORD && pad->DisablePlayerControls == PLAYERCONTROL_DEBUGMENU;
+	if (CCutsceneMgr::IsCutsceneProcessing() || (pad->ArePlayerControlsDisabled() && !menuOnly) ||
+	    CScriptPaths::IsOneActive() || FrontEndMenuManager.GetIsMenuActive()) {
 		if (Mode == MODE_PLAYBACK)
 			FinishPlayback();
 		Init();
@@ -297,7 +300,7 @@ void CReplay::Update(void)
 		PlaybackThisFrame();
 		break;
 	}
-	if (CDraw::FadeValue || !bReplayEnabled)
+	if (menuOnly || CDraw::FadeValue || !bReplayEnabled)
 		return;
 	if (Mode == MODE_PLAYBACK){
 		if (CPad::GetPad(0)->GetFJustDown(0))

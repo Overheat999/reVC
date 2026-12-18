@@ -128,6 +128,7 @@ struct MenuEntry
 	MenuEntry *next;
 	RwRect r;
 	Menu *menu;
+	const char *(*disabledReason)() = nil;
 
 	MenuEntry(const char *name);
 	virtual ~MenuEntry(void) { free((void*)name); }
@@ -148,7 +149,8 @@ MenuEntry *DebugMenuAddFloat64(const char *path, const char *name, double *ptr, 
 MenuEntry *DebugMenuAddCmd(const char *path, const char *name, TriggerFunc triggerFunc);
 void DebugMenuEntrySetWrap(MenuEntry *e, bool wrap);
 void DebugMenuEntrySetStrings(MenuEntry *e, const char **strings);
-void DebugMenuEntrySetAddress(MenuEntry *e, void *addr);
+void DebugMenuResetVehicleColours(int32 removedRef = -1);
+void DebugMenuSyncValues(void);
 void DebugMenuInit(void);
 void DebugMenuShutdown(void);
 void DebugMenuSetEnterAction(const char *path, void (*action)(int), int value);

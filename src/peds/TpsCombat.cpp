@@ -61,7 +61,7 @@ GetTpsWeaponTuning(eWeaponType weapon)
 	}
 }
 
-static bool
+bool
 IsTpsGameplay()
 {
 	return !CTimer::GetIsPaused() && !CReplay::IsPlayingBack() && !CCutsceneMgr::IsRunning()

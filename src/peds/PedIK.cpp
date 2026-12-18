@@ -25,6 +25,7 @@
 #include "RpAnimBlend.h"
 #include "TpsCombat.h"
 #include "Timer.h"
+#include "World.h"
 #include "debugmenu.h"
 #endif
 
@@ -525,6 +526,7 @@ int8 supportPoseEnabled = 1;
 int8 carryClearanceEnabled = 1;
 int8 rightGripPilotEnabled = 1;
 bool supportPreviewAimHeld = false;
+bool supportPreviewFireHeld = false;
 bool supportPreviewTps = false;
 bool supportPreviewAimPose = false;
 
@@ -1208,7 +1210,8 @@ bool BuildWeaponSupportPose(CPed &ped, WeaponSupportFit &fit, const GripPilotPro
 	const bool aimingOrAttacking = state == PED_AIM_GUN || state == PED_ATTACK;
 	if (profile->mode == SUPPORT_MELEE_READY) {
 		const bool fightIdle = state == PED_FIGHT && ped.m_curFightMove == FIGHTMOVE_IDLE;
-		if (!(fightIdle || (idle && ped.m_nMoveState <= PEDMOVE_STILL)) || ped.bIsAttacking || (player && (!pad || pad->GetWeapon())))
+		const bool firing = player && (!pad || (preview ? supportPreviewFireHeld : pad->GetWeapon() != 0));
+		if (!(fightIdle || (idle && ped.m_nMoveState <= PEDMOVE_STILL)) || ped.bIsAttacking || firing)
 			return false;
 	} else if (!idle && !aimingOrAttacking) {
 		return false;
@@ -1857,13 +1860,24 @@ void
 CPedIK::BeginWeaponSupportPreview()
 {
 	CPlayerPed *player = FindPlayerPed();
-	if (!player || CTimer::GetIsPaused() || !player->m_pWeaponModel
-		|| !CPad::GetPad(0)
-		|| CPad::GetPad(0)->ArePlayerControlsDisabled())
+	CPad *pad = CPad::GetPad(0);
+	if (!player || CTimer::GetIsPaused() || !player->m_pWeaponModel || !pad ||
+	    pad->ArePlayerControlsDisabled() || player->m_currentWeapon >= TOTAL_WEAPON_SLOTS)
 		return;
-	// A TPS pose can be frozen even without a support-hand profile (Uzi).
-	supportPreviewTps = IsModernTpsActive(player);
-	if (!supportPreviewTps) {
+	const eWeaponType type = player->GetWeapon()->m_eWeaponType;
+	const bool melee = type >= WEAPONTYPE_BRASSKNUCKLE && type <= WEAPONTYPE_CHAINSAW;
+	supportPreviewTps = !melee && IsModernTpsActive(player);
+	if (melee) {
+		// Freeze the actual animation. Mesh and pose eligibility still gate IK at draw time.
+		const CCam &cam = TheCamera.Cams[TheCamera.ActiveCam];
+		const CWeaponInfo *info = CWeaponInfo::GetWeaponInfo(type);
+		if (!IsTpsGameplay() || cam.CamTargetEntity != player || cam.Mode == CCam::MODE_1STPERSON ||
+		    TheCamera.Using1stPersonWeaponMode() || CWorld::Players[CWorld::PlayerInFocus].IsPlayerInRemoteMode() ||
+		    !player->IsPedInControl() || player->InVehicle() || player->EnteringCar() || player->m_attachedTo ||
+		    player->m_nSelectedWepSlot != player->m_currentWeapon || !FindSupportProfile(type) ||
+		    info->m_nModelId < 0 || info->m_nModelId >= MODELINFOSIZE || info->m_nModelId != player->m_wepModelID)
+			return;
+	} else if (!supportPreviewTps) {
 		WeaponSupportFit fit{};
 		if (TheCamera.Cams[TheCamera.ActiveCam].CamTargetEntity != player
 			|| !BuildWeaponSupportPose(*player, fit, nil))
@@ -1871,7 +1885,8 @@ CPedIK::BeginWeaponSupportPreview()
 	}
 
 	// Capture the gameplay input before the debug menu disables it.
-	supportPreviewAimHeld = CPad::GetPad(0)->GetTarget();
+	supportPreviewAimHeld = pad->GetTarget();
+	supportPreviewFireHeld = pad->GetWeapon() != 0;
 	supportPreviewAimPose = supportPreviewAimHeld && (supportPreviewTps ||
 		player->GetPedState() == PED_AIM_GUN || player->GetPedState() == PED_ATTACK);
 	CTimer::SetWeaponPosePreviewPaused(true);

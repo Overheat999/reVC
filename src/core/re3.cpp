@@ -901,7 +901,6 @@ void WeaponCheat3();
 void HealthCheat();
 void VehicleCheat(int model);
 void BlowUpCarsCheat();
-void ChangePlayerCheat();
 void MayhemCheat();
 void EverybodyAttacksPlayerCheat();
 void WeaponsForAllCheat();
@@ -922,8 +921,62 @@ void StrongGripCheat();
 void SpecialCarCheats();
 void PickUpChicksCheat();
 
-DebugMenuEntry *carCol1;
-DebugMenuEntry *carCol2;
+static int32 colourVehicleRef = -1;
+static uint8 carCol1, carCol2;
+static float menuTimeScale;
+static char slowMoAltName[16] = "Left Alt";
+static int16 menuCamera;
+
+void
+DebugMenuResetVehicleColours(int32 removedRef)
+{
+	if (removedRef == -1 || removedRef == colourVehicleRef) {
+		colourVehicleRef = -1;
+		carCol1 = carCol2 = 0;
+	}
+}
+
+static CVehicle *
+ColourVehicle()
+{
+	return colourVehicleRef >= 0 && CPools::GetVehiclePool() && !CReplay::IsPlayingBack()
+		? CPools::GetVehicle(colourVehicleRef) : nil;
+}
+
+static void
+ApplyVehicleColour(bool first)
+{
+	CVehicle *vehicle = ColourVehicle();
+	if (!vehicle) {
+		DebugMenuResetVehicleColours();
+		DebugMenuNotice("Spawn a vehicle before editing its colours");
+		return;
+	}
+	if (first)
+		vehicle->m_currentColour1 = carCol1;
+	else
+		vehicle->m_currentColour2 = carCol2;
+}
+
+void
+DebugMenuSyncValues()
+{
+	if (colourVehicleRef >= 0) {
+		if (CVehicle *vehicle = ColourVehicle()) {
+			carCol1 = vehicle->m_currentColour1;
+			carCol2 = vehicle->m_currentColour2;
+		} else
+			DebugMenuResetVehicleColours();
+	}
+	menuTimeScale = CTimer::GetTimeScale();
+	menuCamera = DebugCamMode == CCam::MODE_DEBUG ? 1 : 0;
+	const int32 key = gSlowMoPrefs.customKeyCode;
+	if (key >= 'A' && key <= 'Z') {
+		slowMoAltName[0] = char(key);
+		slowMoAltName[1] = '\0';
+	} else
+		strcpy(slowMoAltName, key == rsRALT ? "Right Alt" : "Left Alt");
+}
 
 static void
 GiveExtendedWeapon(eWeaponType weapon, uint32 ammo)
@@ -939,11 +992,16 @@ GiveExtendedWeapon(eWeaponType weapon, uint32 ammo)
 void
 SpawnCar(int id)
 {
-	if(id < 0 || id >= MODELINFOSIZE)
+	CBaseModelInfo *pMi = id >= 0 && id < MODELINFOSIZE ? CModelInfo::GetModelInfo(id) : nil;
+	if (!pMi || pMi->GetModelType() != MITYPE_VEHICLE || !FindPlayerPed() ||
+	    CTimer::GetIsPaused() || CReplay::IsPlayingBack()) {
+		DebugMenuNotice("Vehicle spawn unavailable");
 		return;
-	CBaseModelInfo *pMi = CModelInfo::GetModelInfo(id);
-	if(!pMi || pMi->GetModelType() != MITYPE_VEHICLE)
+	}
+	if (!CPools::GetVehiclePool() || CPools::GetVehiclePool()->GetNoOfFreeSpaces() == 0) {
+		DebugMenuNotice("Vehicle pool full");
 		return;
+	}
 
 	CVector playerpos;
 	CStreaming::RequestModel(id, 0);
@@ -953,8 +1011,10 @@ SpawnCar(int id)
 		int node;
 		if(!CModelInfo::IsBoatModel(id)){
 			node = ThePaths.FindNodeClosestToCoors(playerpos, 0, 100.0f, false, false);
-			if(node < 0)
+			if(node < 0) {
+				DebugMenuNotice("No road node nearby");
 				return;
+			}
 		}
 
 		CVehicle *v;
@@ -965,11 +1025,11 @@ SpawnCar(int id)
 		else
 			v = new CAutomobile(id, RANDOM_VEHICLE);
 
+		if (!v) {
+			DebugMenuNotice("Vehicle allocation failed");
+			return;
+		}
 		v->bHasBeenOwnedByPlayer = true;
-		if(carCol1)
-			DebugMenuEntrySetAddress(carCol1, &v->m_currentColour1);
-		if(carCol2)
-			DebugMenuEntrySetAddress(carCol2, &v->m_currentColour2);
 
 		if(CModelInfo::IsBoatModel(id))
 			v->SetPosition(TheCamera.GetPosition() + TheCamera.GetForward()*15.0f);
@@ -981,7 +1041,9 @@ SpawnCar(int id)
 		v->SetStatus(STATUS_ABANDONED);
 		v->m_nDoorLock = CARLOCK_UNLOCKED;
 		CWorld::Add(v);
-	}
+		colourVehicleRef = CPools::GetVehicleRef(v);
+	} else
+		DebugMenuNotice("Vehicle model failed to load");
 }
 
 static void
@@ -1068,14 +1130,34 @@ FixCar(void)
 static void
 TeleportToWaypoint(void)
 {
-	if (CRadar::TargetMarkerId == -1)
+	const int index = CRadar::GetActualBlipArrayIndex(CRadar::TargetMarkerId);
+	const CVector &marker = CRadar::TargetMarkerPos;
+	if (index < 0 || !CRadar::ms_RadarTrace[index].m_bInUse ||
+	    CRadar::ms_RadarTrace[index].m_eRadarSprite != RADAR_SPRITE_WAYPOINT ||
+	    !(marker.x >= WORLD_MIN_X && marker.x < WORLD_MAX_X && marker.y >= WORLD_MIN_Y && marker.y < WORLD_MAX_Y)) {
+		DebugMenuNotice("Set a valid map waypoint first");
 		return;
-	CEntity* pEntityToTeleport = FindPlayerEntity();
-	CVector vNewPos = CRadar::TargetMarkerPos;
-	CStreaming::LoadScene(vNewPos);
-	CStreaming::LoadSceneCollision(vNewPos);
-	vNewPos.z = CWorld::FindGroundZForCoord(vNewPos.x, vNewPos.y) + pEntityToTeleport->GetDistanceFromCentreOfMassToBaseOfModel();
-	pEntityToTeleport->Teleport(vNewPos);
+	}
+	if (!FindPlayerPed() || CWorld::Players[CWorld::PlayerInFocus].IsPlayerInRemoteMode() ||
+	    !FindPlayerEntity() || CReplay::IsPlayingBack() || CTimer::GetIsPaused()) {
+		DebugMenuNotice("Teleport unavailable");
+		return;
+	}
+	const CVector origin = FindPlayerEntity()->GetPosition();
+	CVector pos(marker.x, marker.y, 0.0f);
+	CStreaming::LoadScene(pos);
+	CStreaming::LoadSceneCollision(pos);
+	bool found = false;
+	const float ground = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, 1000.0f, &found);
+	CEntity *entity = FindPlayerPed() ? FindPlayerEntity() : nil;
+	if (!found || !std::isfinite(ground) || !entity) {
+		CStreaming::LoadScene(origin);
+		CStreaming::LoadSceneCollision(origin);
+		DebugMenuNotice("No valid ground - teleport cancelled");
+		return;
+	}
+	pos.z = ground + entity->GetDistanceFromCentreOfMassToBaseOfModel();
+	entity->Teleport(pos);
 }
 #endif
 
@@ -1227,7 +1309,7 @@ DebugMenuPopulate(void)
 	DebugMenuAddCmd("Gameplay", "Save Health Regen to reVC.ini", SaveINISettings);
 #endif
 	{
-		static const char *kSlowMoKeyNames[] = { "Left Alt", "G", "Middle Mouse", "B", "T" };
+		static const char *kSlowMoKeyNames[] = { slowMoAltName, "G", "Middle Mouse", "B", "T" };
 		DebugMenuAddVarBool8("Gameplay", "Slow-Mo Enabled", &gSlowMoPrefs.enabled, nil);
 		DebugMenuEntry *eKey = DebugMenuAddVar("Gameplay", "Slow-Mo Trigger Key", &gSlowMoPrefs.triggerKeyPreset,
 			[]() { gSlowMoPrefs.customKeyCode = 0; }, 1, 0, (int32)SLOWMO_KEY_COUNT - 1, kSlowMoKeyNames);
@@ -1294,7 +1376,10 @@ DebugMenuPopulate(void)
 		DebugMenuEntrySetWrap(e, true);
 		DebugMenuAddVarBool32("Time & Weather", "Extracolours On", &CTimeCycle::m_bExtraColourOn, nil);
 		DebugMenuAddVar("Time & Weather", "Extracolour", &CTimeCycle::m_ExtraColour, nil, 1, 0, 23, extracols);
-		DebugMenuAddVar("Time & Weather", "Time scale", (float*)&CTimer::GetTimeScale(), nil, 0.1f, 0.0f, 10.0f);
+		DebugMenuAddVar("Time & Weather", "Time scale", &menuTimeScale, []() {
+			CTimer::SetTimeScale(Abs(menuTimeScale - 1.0f) <= 0.00001f ? 1.0f : menuTimeScale);
+		}, 0.1f, 0.0f, 10.0f);
+		DebugMenuAddCmd("Time & Weather", "Normal speed", []() { CTimer::SetTimeScale(1.0f); });
 
 		DebugMenuAddCmd("Cheats", "Weapon set 1", WeaponCheat1);
 		DebugMenuAddCmd("Cheats", "Weapon set 2", WeaponCheat2);
@@ -1305,9 +1390,8 @@ DebugMenuPopulate(void)
 		DebugMenuAddCmd("Cheats", "Health", HealthCheat);
 		DebugMenuAddCmd("Cheats", "Wanted level up", WantedLevelUpCheat);
 		DebugMenuAddCmd("Cheats", "Wanted level down", WantedLevelDownCheat);
-		DebugMenuAddCmd("Cheats", "Tank", []() { VehicleCheat(MI_TAXI); });
+		DebugMenuAddCmd("Cheats", "Tank", []() { VehicleCheat(MI_RHINO); });
 		DebugMenuAddCmd("Cheats", "Blow up cars", BlowUpCarsCheat);
-		DebugMenuAddCmd("Cheats", "Change player", ChangePlayerCheat);
 		DebugMenuAddCmd("Cheats", "Mayhem", MayhemCheat);
 		DebugMenuAddCmd("Cheats", "Everybody attacks player", EverybodyAttacksPlayerCheat);
 		DebugMenuAddCmd("Cheats", "Weapons for all", WeaponsForAllCheat);
@@ -1335,9 +1419,8 @@ DebugMenuPopulate(void)
 				return;
 			SpawnCar(spawnCarId);
 		});
-		static uint8 dummy;
-		carCol1 = DebugMenuAddVar("Spawn", "First colour", &dummy, nil, 1, 0, 255, nil);
-		carCol2 = DebugMenuAddVar("Spawn", "Second colour", &dummy, nil, 1, 0, 255, nil);
+		DebugMenuAddVar("Spawn", "First colour", &carCol1, []() { ApplyVehicleColour(true); }, 1, 0, 255, nil);
+		DebugMenuAddVar("Spawn", "Second colour", &carCol2, []() { ApplyVehicleColour(false); }, 1, 0, 255, nil);
 		DebugMenuAddCmd("Spawn", "Spawn Stinger", [](){ SpawnCar(MI_STINGER); });
 		DebugMenuAddCmd("Spawn", "Spawn Infernus", [](){ SpawnCar(MI_INFERNUS); });
 		DebugMenuAddCmd("Spawn", "Spawn Cheetah", [](){ SpawnCar(MI_CHEETAH); });
@@ -1395,7 +1478,9 @@ DebugMenuPopulate(void)
 		DebugMenuAddVarBool8("Render", "Backface Culling", &gBackfaceCulling, nil);
 		DebugMenuAddVarBool8("Render", "PS2 Alpha test Emu", &gPS2alphaTest, nil);
 		DebugMenuAddVarBool8("Render", "Frame limiter", &FrontEndMenuManager.m_PrefsFrameLimiter, nil);
-		DebugMenuAddVarBool8("Render", "VSynch", &FrontEndMenuManager.m_PrefsVsync, nil);
+		DebugMenuAddVarBool8("Render", "VSynch", &FrontEndMenuManager.m_PrefsVsync, []() {
+			FrontEndMenuManager.m_PrefsVsyncDisp = FrontEndMenuManager.m_PrefsVsync;
+		});
 		DebugMenuAddVar("Render", "Max FPS", &RsGlobal.maxFPS, nil, 1, 1, 1000, nil);
 #ifdef NEW_RENDERER
 		DebugMenuAddVarBool8("Render", "New Renderer", &gbNewRenderer, nil);
@@ -1535,17 +1620,23 @@ extern bool gbRenderWorld2;
 
 		missionEntry = DebugMenuAddVar("Game", "Select mission", &nextMissionToSwitch, nil, 1, 0, ARRAY_SIZE(missions) - 1, missions);
 		DebugMenuEntrySetWrap(missionEntry, true);
-		DebugMenuAddCmd("Game", "Start selected mission ", SwitchToMission);
+		DebugMenuEntry *startMission = DebugMenuAddCmd("Game", "Start selected mission", SwitchToMission);
+		if (missionEntry)
+			missionEntry->disabledReason = CTheScripts::DebugMissionListError;
+		if (startMission)
+			startMission->disabledReason = CTheScripts::DebugMissionListError;
 #endif
 		extern bool PrintDebugCode;
-		extern int16 DebugCamMode;
 		DebugMenuAddVarBool8("Cam", "Use mouse Cam", &CCamera::m_bUseMouse3rdPerson, nil);
 #ifdef FREE_CAM
 		DebugMenuAddVarBool8("Cam", "Free Cam", &CCamera::bFreeCam, nil);
 #endif
 		DebugMenuAddVarBool8("Cam", "Print Debug Code", &PrintDebugCode, nil);
-		DebugMenuAddVar("Cam", "Cam Mode", &DebugCamMode, nil, 1, 0, CCam::MODE_EDITOR, nil);
-		DebugMenuAddCmd("Cam", "Normal", []() { DebugCamMode = 0; });
+		static const char *cameraModes[] = { "Normal", "Debug" };
+		DebugMenuAddVar("Cam", "Cam Mode", &menuCamera, []() {
+			DebugCamMode = menuCamera ? CCam::MODE_DEBUG : CCam::MODE_NONE;
+		}, 1, 0, 1, cameraModes);
+		DebugMenuAddCmd("Cam", "Normal", []() { DebugCamMode = CCam::MODE_NONE; });
 		DebugMenuAddCmd("Cam", "Reset Statics", ResetCamStatics);
 
 		CTweakVars::AddDBG("Debug");

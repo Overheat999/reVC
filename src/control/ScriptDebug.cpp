@@ -4,6 +4,7 @@
 #include "ScriptCommands.h"
 
 #include "Debug.h"
+#include "debugmenu.h"
 #include "FileMgr.h"
 #include "GameLogic.h"
 #ifdef MISSION_REPLAY
@@ -1713,53 +1714,89 @@ void CRunningScript::LogAfterProcessingCommand(int32 command)
 #endif
 
 #ifdef MISSION_SWITCHER
+static bool ReadSelectedMission(int32 offset, int32 size, uint8 *data)
+{
+	CFileMgr::SetDir("");
+	const int file = CFileMgr::OpenFile("data\\main.scm", "rb");
+	if (!file)
+		return false;
+	uint8 header[12 + 4 * MAX_NUM_MISSION_SCRIPTS];
+	const size_t bytes = 12 + 4 * CTheScripts::NumberOfMissionScripts;
+	const uint32 pos = CTheScripts::DebugMissionHeader;
+	// CFileMgr::Seek follows fseek: false means success.
+	const bool read = CFileMgr::GetFileSize(file) == CTheScripts::DebugMainFileSize &&
+		pos <= SIZE_MAIN_SCRIPT - bytes && !CFileMgr::Seek(file, pos, SEEK_SET) &&
+		CFileMgr::Read(file, (char *)header, bytes) == bytes &&
+		!memcmp(header, &CTheScripts::ScriptSpace[pos], bytes) && !CFileMgr::Seek(file, offset, SEEK_SET) &&
+		CFileMgr::Read(file, (char *)data, size) == size_t(size);
+	return CFileMgr::CloseFile(file) == 0 && read;
+}
+
+const char *
+CTheScripts::DebugMissionListError()
+{
+#ifdef USE_DEBUG_SCRIPT_LOADER
+	if (ScriptToLoad != 0)
+		return "Mission list requires main.scm";
+#endif
+	if (DebugMainFileSize <= 0 || !bUsingAMultiScriptFile || NumberOfExclusiveMissionScripts ||
+	    !NumberOfMissionScripts || NumberOfMissionScripts > MAX_NUM_MISSION_SCRIPTS ||
+	    MainScriptSize < 8 || MainScriptSize > SIZE_MAIN_SCRIPT || !LargestMissionScriptSize ||
+	    LargestMissionScriptSize > SIZE_MISSION_SCRIPT)
+		return "No compatible mission list in this script";
+	return nil;
+}
+
 void
 CTheScripts::SwitchToMission(int32 mission)
 {
-	for (CRunningScript* pScript = CTheScripts::pActiveScripts; pScript != nil; pScript = pScript->GetNext()) {
-		if (!pScript->m_bIsMissionScript || !pScript->m_bDeatharrestEnabled) {
-			continue;
-		}
-		while (pScript->m_nStackPointer > 0)
-			--pScript->m_nStackPointer;
+	if (const char *reason = DebugMissionListError())
+		return DebugMenuNotice(reason);
+	if (mission < 0 || mission >= NumberOfMissionScripts)
+		return DebugMenuNotice("Mission unavailable in this script");
+	if (OnAMissionFlag && (OnAMissionFlag < 8 || OnAMissionFlag > MainScriptSize - 4))
+		return DebugMenuNotice("Invalid mission flag");
+	if (!pIdleScripts || bAlreadyRunningAMissionScript || IsPlayerOnAMission())
+		return DebugMenuNotice("Finish the active mission or free a script slot first");
+	for (CRunningScript *script = pActiveScripts; script; script = script->GetNext())
+		if (script->m_bIsMissionScript || script->m_bMissionFlag || script->m_nIp >= SIZE_MAIN_SCRIPT)
+			return DebugMenuNotice("Mission script still active");
 
-		pScript->m_nIp = pScript->m_anStack[pScript->m_nStackPointer];
-		*(int32*)&CTheScripts::ScriptSpace[CTheScripts::OnAMissionFlag] = 0;
-		pScript->m_nWakeTime = 0;
-		pScript->m_bDeatharrestExecuted = true;
+	const int32 offset = MultiScriptArray[mission];
+	const int32 end = mission + 1 < NumberOfMissionScripts ? MultiScriptArray[mission + 1] : DebugMainFileSize;
+	if (offset < int32(MainScriptSize) || end <= offset || end > DebugMainFileSize ||
+	    end - offset < 2 || end - offset > int32(LargestMissionScriptSize) ||
+	    (mission > 0 && MultiScriptArray[mission - 1] >= offset))
+		return DebugMenuNotice("Invalid mission offsets or length");
 
-		while (!pScript->ProcessOneCommand());
-
-		CMessages::ClearMessages();
-	}
-
-	if (CTheScripts::NumberOfExclusiveMissionScripts > 0 && mission <= UINT16_MAX - 2)
-		return;
-
+	uint8 staged[SIZE_MISSION_SCRIPT] = {};
+	CTimer::Suspend();
+	const bool loaded = ReadSelectedMission(offset, end - offset, staged);
+	CTimer::Resume();
+	if (!loaded)
+		return DebugMenuNotice("Cannot read mission or main.scm changed");
 #ifdef MISSION_REPLAY
+	const int previousRetry = missionRetryScriptIndex;
 	missionRetryScriptIndex = mission;
 #ifdef USE_MISSION_REPLAY_OVERRIDE_FOR_NON_MOBILE_SCRIPT
-	if (CTheScripts::MissionSupportsMissionReplay(missionRetryScriptIndex)) {
-		SaveGameForPause(SAVE_TYPE_QUICKSAVE_FOR_SCRIPT);
+	if (!UsingMobileScript && MissionSupportsMissionReplay(mission) && !SaveGameForPause(SAVE_TYPE_QUICKSAVE_FOR_SCRIPT)) {
+		missionRetryScriptIndex = previousRetry;
+		return DebugMenuNotice("Quick save failed - mission not started");
 	}
 #endif
 #endif
-	CTimer::Suspend();
-	int offset = CTheScripts::MultiScriptArray[mission];
-#ifdef USE_DEBUG_SCRIPT_LOADER
-	int handle = OpenScript();
-#else
-	CFileMgr::ChangeDir("\\");
-	int handle = CFileMgr::OpenFile("data\\main.scm", "rb");
+	if (!pIdleScripts) {
+#ifdef MISSION_REPLAY
+		missionRetryScriptIndex = previousRetry;
 #endif
-	CFileMgr::Seek(handle, offset, 0);
-	CFileMgr::Read(handle, (char*)&CTheScripts::ScriptSpace[SIZE_MAIN_SCRIPT], SIZE_MISSION_SCRIPT);
-	CFileMgr::CloseFile(handle);
-	CRunningScript* pMissionScript = CTheScripts::StartNewScript(SIZE_MAIN_SCRIPT);
-	CTimer::Resume();
+		return DebugMenuNotice("No free script slot");
+	}
+	memcpy(&ScriptSpace[SIZE_MAIN_SCRIPT], staged, sizeof(staged));
+	CRunningScript *pMissionScript = StartNewScript(SIZE_MAIN_SCRIPT);
 	pMissionScript->m_bIsMissionScript = true;
 	pMissionScript->m_bMissionFlag = true;
 	CTheScripts::bAlreadyRunningAMissionScript = true;
 	CGameLogic::ClearShortCut();
+	DebugMenuClose();
 }
 #endif

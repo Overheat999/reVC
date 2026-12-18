@@ -184,11 +184,6 @@ CPlayerPed::SetupPlayerPed(int32 index)
 
 	CWorld::Add(player);
 	player->m_wepAccuracy = 100;
-
-#ifndef MASTER
-	VarConsole.Add("Debug PlayerPed", &CPlayerPed::bDebugPlayerInfo, true);
-	VarConsole.Add("Tweak Vehicle Handling", &CVehicle::m_bDisplayHandlingInfo, true);
-#endif
 }
 
 void

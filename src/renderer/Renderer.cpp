@@ -415,6 +415,17 @@ CRenderer::RenderOneBuilding(CEntity *ent, float camdist)
 {
 	if(ent->m_rwObject == nil)
 		return;
+#ifndef FINAL
+	if (ent->bIsBIGBuilding ? gbDontRenderBigBuildings : gbDontRenderBuildings)
+		return;
+#endif
+#ifndef MASTER
+	if (gbShowCollisionPolys || gbShowCollisionPolysReflections || gbShowCollisionPolysNoShadows) {
+		if (CColModel *col = CModelInfo::GetColModel(ent->GetModelIndex()))
+			CCollision::DrawColModel_Coloured(ent->GetMatrix(), *col, ent->GetModelIndex());
+		return;
+	}
+#endif
 
 	ent->bImBeingRendered = true;	// TODO: this seems wrong, but do we even need it?
 

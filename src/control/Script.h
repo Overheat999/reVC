@@ -562,6 +562,9 @@ public:
 
 	static uint32& GetLastMissionPassedTime() { return LastMissionPassedTime; }
 #ifdef MISSION_SWITCHER
+	static int32 DebugMainFileSize;
+	static uint32 DebugMissionHeader;
+	static const char *DebugMissionListError();
 	static void SwitchToMission(int32 mission);
 #endif
 

@@ -1541,7 +1541,10 @@ CWaterLevel::RenderTransparentWater(void)
 	bool bUseCamEndY   = false;
 	
 	_bSeaLife = false;
-	
+#ifndef MASTER
+	if (gbDontRenderWater)
+		return;
+#endif
 	if ( !CGame::CanSeeWaterFromCurrArea() )
 		return;
 	

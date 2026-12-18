@@ -4,12 +4,15 @@
 #include "Pad.h"
 #include "ControllerConfig.h"
 #include "Timer.h"
+#include "CutsceneMgr.h"
+#include "Frontend.h"
+#include "Replay.h"
 #include "rtcharse.h"
 #include "re3_inttypes.h"
 #include "debugmenu.h"
+#include "Camera.h"
 #ifdef MODERN_TPS_COMBAT
 #include "PedIK.h"
-#include "Camera.h"
 #endif
 #include <new>
 
@@ -284,6 +287,7 @@ static int buttondown[3];
 static int lastbuttondown;
 static int *buttonptr;
 static int button1justdown, button2justdown, button3justdown;
+static bool commandKeyPressed, leftClicked;
 static float mouseX, mouseY;
 
 static int menuOn;
@@ -310,8 +314,10 @@ void drawMouse(void);
 void drawArrow(RwRect r, int direction, int style);
 
 Menu toplevel;
+static Menu *menuRoot = &toplevel;
 Menu *activeMenu = &toplevel;
 static Menu *pendingEntry;
+static TriggerFunc pendingCommand;
 
 void
 DebugMenuSetEnterAction(const char *path, void (*action)(int), int value)
@@ -397,6 +403,8 @@ MenuEntry_##NAME::findStringLen(void){				     \
 void								     \
 MenuEntry_##NAME::processInput(bool mouseOver, bool selected)				     \
 {								     \
+	if (!(selected && (leftjustdown || rightjustdown)) && !(mouseOver && (button1justdown || button3justdown))) \
+		return; \
 	TYPE v, oldv;						     \
 	int overflow = 0;					     \
 	int underflow = 0;					     \
@@ -488,7 +496,9 @@ MenuEntry_##NAME::getValStr(char *str, int len)												     \
 void																	     \
 MenuEntry_##NAME::processInput(bool mouseOver, bool selected)													     \
 {																	     \
-	float v, oldv;															     \
+	if (!(selected && (leftjustdown || rightjustdown)) && !(mouseOver && (button1justdown || button3justdown))) \
+		return; \
+	TYPE v, oldv; \
 	int overflow = 0;					     \
 	int underflow = 0;					     \
 																	     \
@@ -530,9 +540,8 @@ FLOATTYPES
 void
 MenuEntry_Cmd::processInput(bool mouseOver, bool selected)
 {
-	// Don't execute on button3
-	if(this->triggerFunc && (selected && (leftjustdown || rightjustdown) || (mouseOver && button1justdown)))
-		this->triggerFunc();
+	if ((selected && commandKeyPressed) || (mouseOver && leftClicked))
+		pendingCommand = triggerFunc;
 }
 
 void
@@ -557,16 +566,22 @@ MenuEntry_Cmd::MenuEntry_Cmd(const char *name, TriggerFunc triggerFunc)
 
 void
 Menu::scroll(int off) {
+	if (numVisible == 0)
+		return;
 	if(isScrollingUp && off < 0)
 		scrollStart += off;
 	if(isScrollingDown && off > 0)
 		scrollStart += off;
 	if(scrollStart < 0) scrollStart = 0;
 	if(scrollStart > numEntries-numVisible) scrollStart = numEntries-numVisible;
+	selection = Clamp(selection, scrollStart, scrollStart + numVisible - 1);
+	selectedEntry = nil;
 }
 
 void
 Menu::changeSelection(int newsel){
+	if (numVisible == 0)
+		return;
 	selection = newsel;
 	if(selection < 0) selection = 0;
 	if(selection >= numEntries) selection = numEntries-1;
@@ -653,15 +668,13 @@ Menu::update(void)
 	this->isScrollingUp = this->scrollStart > 0;
 	this->isScrollingDown = false;
 	this->selectedEntry = nil;
+	MenuEntry *firstVisible = nil, *lastVisible = nil;
 	for(e = this->entries; e; e = e->next){
 		sz = fontGetStringSize(e->name);
 		e->r.x = x;
 		e->r.y = y;
 		e->r.w = sz.x;
 		e->r.h = sz.y;
-
-		if(i == this->selection)
-			this->selectedEntry = e;
 
 		if(i >= this->scrollStart)
 			y += sz.y + leading*fontscale;
@@ -670,8 +683,14 @@ Menu::update(void)
 			onscreen = 0;
 		}else
 			bottomy = y;
-		if(i >= this->scrollStart && onscreen)
+		if(i >= this->scrollStart && onscreen){
+			if (!firstVisible)
+				firstVisible = e;
+			lastVisible = e;
+			if (i == selection)
+				selectedEntry = e;
 			this->numVisible++;
+		}
 
 		if(e->type == MENUVAR){
 			int valwidth = fontGetLen(((MenuEntry_Var*)e)->getValWidth());
@@ -681,6 +700,10 @@ Menu::update(void)
 		if(e->r.w > maxNameWidth)
 			maxNameWidth = e->r.w;
 		i++;
+	}
+	if (!selectedEntry && numVisible) {
+		selection = Clamp(selection, scrollStart, scrollStart + numVisible - 1);
+		selectedEntry = selection == scrollStart ? firstVisible : lastVisible;
 	}
 	if(this->r.w < maxNameWidth + maxValWidth + gap*fontscale)
 		this->r.w = maxNameWidth + maxValWidth + gap*fontscale;
@@ -720,7 +743,10 @@ Menu::draw(void)
 			fontPrint(e->name, e->r.x, e->r.y, style);
 			if(e->type == MENUVAR){
 				int valw = fontGetLen(((MenuEntry_Var*)e)->getValWidth());
-				((MenuEntry_Var*)e)->getValStr(val, 100);
+				if (e->disabledReason && e->disabledReason())
+					strcpy(val, "-");
+				else
+					((MenuEntry_Var*)e)->getValStr(val, sizeof(val));
 				fontPrint(val, e->r.x+this->r.w-valw, e->r.y, style);
 			}
 		}
@@ -840,7 +866,7 @@ DebugMenuInit(void)
 void
 DebugMenuShutdown(void)
 {
-	DebugMenuClose();
+	DebugMenuResetSession();
 	if(menuInitialized){
 		destroyMenuFont();
 		RwRasterDestroy(cursor);
@@ -866,6 +892,8 @@ processInput(void)
 #define X(var, keycode) var = KEYJUSTDOWN(keycode);
 	MUHKEYS
 #undef X
+	commandKeyPressed = leftjustdown || rightjustdown;
+	leftClicked = button1justdown;
 
 	// Implement auto-repeat
 #define X(var, keycode) \
@@ -917,11 +945,15 @@ processInput(void)
 	mouseOverMenu = nil;
 	mouseOverEntry = nil;
 	Menu *menu;
-	for(menu = deepestMenu; menu; menu = menu->parent)
-		if(isMouseInRect(menu->r)){
+	bool activeVisible = false;
+	for(menu = deepestMenu; menu; menu = menu == menuRoot ? nil : menu->parent) {
+		if (menu == activeMenu)
+			activeVisible = true;
+		if(!mouseOverMenu && isMouseInRect(menu->r))
 			mouseOverMenu = menu;
-			break;
-		}
+	}
+	if (!activeVisible)
+		activeMenu = menuRoot;
 	if(mouseOverMenu){
 		// Walk all visibile entries and figure out which one the mouse is over
 		MenuEntry *e;
@@ -986,13 +1018,26 @@ processInput(void)
 		}
 	}
 
+	// Selection and hit rectangles must come from the same visible layout.
+	if (pgupjustdown || pgdnjustdown || upjustdown || downjustdown ||
+	    CPad::NewMouseControllerState.WHEELUP || CPad::NewMouseControllerState.WHEELDN ||
+	    (button1justdown && mouseOverEntry && mouseOverEntry->type == MENUSCROLL))
+		return;
+
 	// Have to call this before processInput below because menu entry can change
 	if((button1justdown || button3justdown) && mouseOverEntry){
 		activeMenu = mouseOverEntry->menu;
 		activeMenu->changeSelection(mouseOverEntry);
 	}
+	MenuEntry *entry = activeMenu->selectedEntry;
+	if (entry && entry->disabledReason && (leftjustdown || rightjustdown || button1justdown || button3justdown || KEYJUSTDOWN(rsENTER))) {
+		if (const char *reason = entry->disabledReason()) {
+			DebugMenuNotice(reason);
+			return;
+		}
+	}
 	// Highlighting a submenu also draws its children. Only explicit activation may run an action.
-	if (button1justdown && mouseOverEntry && mouseOverEntry->type == MENUSUB) {
+	if (leftClicked && mouseOverEntry && mouseOverEntry->type == MENUSUB) {
 		Menu *child = ((MenuEntry_Sub*)mouseOverEntry)->submenu;
 		if (child->enterAction) {
 			activeMenu = pendingEntry = child;
@@ -1006,7 +1051,7 @@ processInput(void)
 				pendingEntry = activeMenu;
 		}
 	}else if(KEYJUSTDOWN(rsBACKSP)){
-		if(activeMenu->parent)
+		if(activeMenu != menuRoot && activeMenu->parent)
 			activeMenu = activeMenu->parent;
 	}else{
 		if(mouseOverEntry && mouseOverEntry->type == MENUVAR)
@@ -1107,6 +1152,12 @@ void
 DebugMenuClose(void)
 {
 	pendingEntry = nil;
+	pendingCommand = nil;
+	lastkeydown = lastbuttondown = 0;
+	mouseOverEntry = nil;
+	mouseOverMenu = nil;
+	if (menuRoot != &toplevel)
+		activeMenu = menuRoot = &toplevel;
 	if (menuOn) {
 #ifdef MODERN_TPS_COMBAT
 		StopPreviewCamera();
@@ -1125,7 +1176,18 @@ DebugMenuResetSession(void)
 	previewFlying = previewHidden = consumedCameraKey = false;
 #endif
 	DebugMenuClose();
+	menuNotice = nil;
+	activeMenu = deepestMenu = &toplevel;
+	DebugCamMode = CCam::MODE_NONE;
+	DebugMenuResetVehicleColours();
 	CTimer::SetWeaponPosePreviewPaused(false);
+}
+
+static bool
+MenuBlocked()
+{
+	return CTimer::GetIsUserPaused() || CTimer::GetIsCodePaused() || FrontEndMenuManager.GetIsMenuActive() ||
+		CReplay::IsPlayingBack() || CCutsceneMgr::IsRunning() || CCutsceneMgr::IsCutsceneProcessing();
 }
 
 void
@@ -1134,37 +1196,33 @@ DebugMenuProcess(void)
 #ifdef MODERN_TPS_COMBAT
 	consumedCameraKey = false;
 #endif
-	if (CTimer::GetIsWeaponPosePreviewPaused() && (CTimer::GetIsUserPaused() || CTimer::GetIsCodePaused())) {
-		DebugMenuClose();
+	if (MenuBlocked()) {
+		if (menuOn)
+			DebugMenuClose();
 		return;
 	}
 
 #ifdef MODERN_TPS_COMBAT
-	if (CTRLJUSTDOWN('B') && !TheCamera.WorldViewerBeingUsed) {
-		// Use the same preview eligibility as Ctrl+M, including carry and ready poses.
-		if (!menuOn) {
-			CPedIK::BeginWeaponSupportPreview();
-			if (CTimer::GetIsWeaponPosePreviewPaused())
-				menuOn = previewHidden = true;
+	if (CTRLJUSTDOWN('B') && menuOn) {
+		consumedCameraKey = true;
+		if (previewFlying) {
+			DebugMenuClose();
+			return;
 		}
+	} else if (CTRLJUSTDOWN('B') && !TheCamera.WorldViewerBeingUsed) {
+		CPedIK::BeginWeaponSupportPreview();
 		if (CTimer::GetIsWeaponPosePreviewPaused()) {
-			consumedCameraKey = true;
-			if (previewHidden && previewFlying) {
-				DebugMenuClose();
-				return;
-			}
-			if (previewFlying)
-				StopPreviewCamera();
-			else {
-				previewOrigin = TheCamera.GetMatrix();
-				previewTick = CTimer::GetTimeInMillisecondsPauseMode();
-				previewFlying = true;
-				previewHidden = true;
-			}
+			menuRoot = activeMenu = findMenu("Weapon Support");
+			previewOrigin = TheCamera.GetMatrix();
+			previewTick = CTimer::GetTimeInMillisecondsPauseMode();
+			menuOn = previewFlying = previewHidden = consumedCameraKey = true;
 		}
 	}
 	if (previewFlying && CTRLJUSTDOWN('M')) {
 		previewHidden = !previewHidden;
+		pendingEntry = nil;
+		pendingCommand = nil;
+		lastkeydown = lastbuttondown = 0;
 		previewTick = CTimer::GetTimeInMillisecondsPauseMode();
 	} else
 #endif
@@ -1173,9 +1231,6 @@ DebugMenuProcess(void)
 			DebugMenuClose();
 			return;
 		}
-#ifdef MODERN_TPS_COMBAT
-		CPedIK::BeginWeaponSupportPreview();
-#endif
 		menuOn = 1;
 	}
 	if (!menuOn)
@@ -1186,9 +1241,13 @@ DebugMenuProcess(void)
 		Menu *entered = pendingEntry;
 		pendingEntry = nil;
 		entered->enterAction(entered->enterValue);
-		if (!menuOn)
-			return;
+	} else if (pendingCommand) {
+		TriggerFunc command = pendingCommand;
+		pendingCommand = nil;
+		command();
 	}
+	if (!menuOn)
+		return;
 	CPad::GetPad(0)->SetDisablePlayerControls(PLAYERCONTROL_DEBUGMENU);
 	// TODO: this could happen earlier
 	if(!menuInitialized)
@@ -1209,7 +1268,7 @@ DebugMenuRender(void)
 	if (previewHidden)
 		return;
 #endif
-	if(!menuOn)
+	if(!menuOn || MenuBlocked())
 		return;
 
 	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, 0);
@@ -1230,17 +1289,18 @@ DebugMenuRender(void)
 		fontscale = 1;
 
 	Pt sz;
-	sz = fontPrint("Debug Menu", firstBorder*fontscale+30, topBorder, 0);
+	sz = fontPrint(menuRoot == &toplevel ? "Debug Menu" : "Weapon Support", firstBorder*fontscale+30, topBorder, 0);
 
 	if (menuNotice && CTimer::GetTimeInMillisecondsPauseMode() - menuNoticeStart < 4500u)
 		fontPrint(menuNotice, firstBorder*fontscale + 30 + sz.x + 20, topBorder, 0);
 
-	toplevel.r.x = firstBorder*fontscale;
-	toplevel.r.y = topBorder + sz.y + 10;
-	toplevel.r.w = minwidth;	// update menu will expand
-	toplevel.r.h = screenHeight - 10 - toplevel.r.y;
-	toplevel.update();
-	toplevel.draw();
+	DebugMenuSyncValues();
+	menuRoot->r.x = firstBorder*fontscale;
+	menuRoot->r.y = topBorder + sz.y + 10;
+	menuRoot->r.w = minwidth;
+	menuRoot->r.h = screenHeight - 10 - menuRoot->r.y;
+	menuRoot->update();
+	menuRoot->draw();
 	processInput();
 	RtCharsetBufferFlush();
 
@@ -1473,21 +1533,7 @@ DebugMenuEntrySetWrap(MenuEntry *e, bool wrap)
 void
 DebugMenuEntrySetStrings(MenuEntry *e, const char **strings)
 {
-	if(e && e->type == MENUVAR_INT)
-		((MenuEntry_Int*)e)->setStrings(strings);
-}
-
-void
-DebugMenuEntrySetAddress(MenuEntry *e, void *addr)
-{
-	if(e && e->type == MENUVAR){
-		MenuEntry_Var *ev = (MenuEntry_Var*)e;
-		// HACK - we know the variable field is at the same address
-		// for all int/float classes. let's hope it stays that way.
-		if(ev->vartype = MENUVAR_INT)
-			((MenuEntry_Int32*)e)->variable = (int32*)addr;
-		else if(ev->vartype = MENUVAR_FLOAT)
-			((MenuEntry_Float32*)e)->variable = (float*)addr;
-	}
+	if (e && e->type == MENUVAR && static_cast<MenuEntry_Var *>(e)->vartype == MENUVAR_INT)
+		static_cast<MenuEntry_Int *>(e)->setStrings(strings);
 }
 #endif

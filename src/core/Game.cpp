@@ -652,6 +652,10 @@ bool CGame::Initialise(const char* datFile)
 
 bool CGame::ShutDown(void)
 {
+	CPad::ResetSpecialCarCheat();
+#ifdef DEBUGMENU
+	DebugMenuResetSession();
+#endif
 #ifdef USE_TEXTURE_POOL
 	_TexturePoolsUnknown(false);
 #endif
@@ -958,6 +962,8 @@ void CGame::InitialiseWhenRestarting(void)
 
 void CGame::Process(void) 
 {
+	// The timer has already produced a paused step, even if input closes the preview now.
+	const bool previewAtFrameStart = CTimer::GetIsWeaponPosePreviewPaused();
 	CPad::UpdatePads();
 #ifdef USE_CUSTOM_ALLOCATOR
 	ProcessTidyUpMemory();
@@ -986,7 +992,7 @@ void CGame::Process(void)
 	const bool slowMoFocused = s_windowFocused && !s_lostFocus;
 	s_lostFocus = false;
 	CWorld::Players[CWorld::PlayerInFocus].ProcessSlowMo(slowMoFocused);
-	if (!CTimer::GetIsPaused())
+	if (!previewAtFrameStart && !CTimer::GetIsPaused())
 	{
 #ifndef MASTER
 		if (VarUpdatePlayerCoords) {
@@ -1110,7 +1116,7 @@ void CGame::Process(void)
 #endif
 	}
 #ifdef MODERN_TPS_COMBAT
-	else if (!CTimer::GetIsWeaponPosePreviewPaused()) {
+	else if (!previewAtFrameStart && !CTimer::GetIsWeaponPosePreviewPaused()) {
 		UpdateTpsPlayer(FindPlayerPed(), false);
 		ClearTpsHitMarkers();
 	}

@@ -1,4 +1,5 @@
 #include "common.h"
+#include <cstdlib>
 
 #include "Script.h"
 #include "ScriptCommands.h"
@@ -739,9 +740,47 @@ int CTheScripts::OpenScript()
 	case 1: return CFileMgr::OpenFile("data\\freeroam_miami.scm", "rb");
 	case 2: return CFileMgr::OpenFile("data\\main_d.scm", "rb");
 	}
-	return CFileMgr::OpenFile("data\\main.scm", "rb");
+	Error("Unknown script selector %d\n", ScriptToLoad);
+	return 0;
 }
 #endif
+
+#ifdef MISSION_SWITCHER
+int32 CTheScripts::DebugMainFileSize = -1;
+uint32 CTheScripts::DebugMissionHeader;
+#endif
+
+static int32 ReadInitialScript(int file)
+{
+	if (!file)
+		return -1;
+	const int32 length = CFileMgr::GetFileSize(file);
+	const int32 bytes = Min(length, int32(SIZE_MAIN_SCRIPT));
+	const bool read = bytes >= 40 && CFileMgr::Read(file, (char *)CTheScripts::ScriptSpace, bytes) == size_t(bytes);
+	if (CFileMgr::CloseFile(file) != 0 || !read)
+		return -1;
+
+	// Check both jump targets and counts before either fixed-size table is populated.
+	const int32 vars = CTheScripts::GetSizeOfVariableSpace();
+	if (vars < 8 || vars > bytes - 12)
+		return -1;
+	uint32 ip = vars + 3;
+	const int32 header = CTheScripts::Read4BytesFromScript(&ip);
+	ip = vars + 8;
+	const uint16 objects = CTheScripts::Read2BytesFromScript(&ip);
+	if (objects > MAX_NUM_USED_OBJECTS || header < vars + 12 + objects * USED_OBJECT_NAME_LENGTH || header > bytes - 20)
+		return -1;
+	ip = header + 8;
+	const int32 mainBytes = CTheScripts::Read4BytesFromScript(&ip);
+	ip += 4;
+	const uint16 missions = CTheScripts::Read2BytesFromScript(&ip);
+	if (missions > MAX_NUM_MISSION_SCRIPTS || mainBytes < header + 20 + missions * 4 || mainBytes > bytes)
+		return -1;
+#ifdef MISSION_SWITCHER
+	CTheScripts::DebugMissionHeader = header + 8;
+#endif
+	return length;
+}
 
 void CTheScripts::Init()
 {
@@ -762,14 +801,37 @@ void CTheScripts::Init()
 	if(CPad::GetPad(0)->GetChar('R')) ScriptToLoad = 1;
 	if(CPad::GetPad(0)->GetChar('D')) ScriptToLoad = 2;
 
-	int mainf = OpenScript();
+	int32 scriptBytes = ReadInitialScript(OpenScript());
+	if (scriptBytes < 0 && ScriptToLoad == 2) {
+		Error("main_d.scm missing or invalid; retrying main.scm\n");
+		fprintf(stderr, "main_d.scm missing or invalid; retrying main.scm\n");
+		ScriptToLoad = 0;
+		memset(ScriptSpace, 0, SIZE_MAIN_SCRIPT);
+		scriptBytes = ReadInitialScript(OpenScript());
+	}
 #else
 	CFileMgr::SetDir("data");
-	int mainf = CFileMgr::OpenFile("main.scm", "rb");
+	const int32 scriptBytes = ReadInitialScript(CFileMgr::OpenFile("main.scm", "rb"));
 #endif
-	CFileMgr::Read(mainf, (char*)ScriptSpace, SIZE_MAIN_SCRIPT);
-	CFileMgr::CloseFile(mainf);
 	CFileMgr::SetDir("");
+	if (scriptBytes < 0) {
+		const char *message = "Missing, unreadable or invalid main.scm";
+#ifdef USE_DEBUG_SCRIPT_LOADER
+		if (ScriptToLoad == 1)
+			message = "Missing, unreadable or invalid freeroam_miami.scm";
+#endif
+		Error("%s\n", message);
+		fprintf(stderr, "%s\n", message);
+		USERERROR("%s", message);
+		std::exit(EXIT_FAILURE);
+	}
+#ifdef MISSION_SWITCHER
+	DebugMainFileSize = scriptBytes;
+#ifdef USE_DEBUG_SCRIPT_LOADER
+	if (ScriptToLoad != 0)
+		DebugMainFileSize = -1;
+#endif
+#endif
 	StoreVehicleIndex = -1;
 	StoreVehicleWasRandom = true;
 	OnAMissionFlag = 0;

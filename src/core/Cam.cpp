@@ -26,6 +26,7 @@
 #include "WaterLevel.h"
 #include "MBlur.h"
 #include "SceneEdit.h"
+#include "Replay.h"
 #include "Debug.h"
 #include "Camera.h"
 #include "DMAudio.h"
@@ -4331,6 +4332,10 @@ CCam::Process_Debug(const CVector&, float, float, float)
 	static float PanSpeedY = 0.0f;
 	CVector TargetCoors;
 
+	if (CPad::GetPad(0)->IsPlayerControlsDisabledBy(PLAYERCONTROL_DEBUGMENU) || CReplay::IsPlayingBack()) {
+		Speed = PanSpeedX = PanSpeedY = 0.0f;
+		return;
+	}
 	RwCameraSetNearClipPlane(Scene.camera, DEFAULT_NEAR);
 	FOV = DefaultFOV;
 	Alpha += DEGTORAD(CPad::GetPad(1)->GetLeftStickY()) / 50.0f;
@@ -4389,22 +4394,19 @@ CCam::Process_Debug(const CVector&, float, float, float)
 	if(Source.z < -450.0f)
 		Source.z = -450.0f;
 
-	if(CPad::GetPad(1)->GetRightShoulder2JustDown() || KEYJUSTDOWN(rsENTER)){
-		if(FindPlayerVehicle())
-			FindPlayerVehicle()->Teleport(Source);
-		else
-			CWorld::Players[CWorld::PlayerInFocus].m_pPed->SetPosition(Source);
-	}
-
 	// stay inside sectors
 	while(CWorld::GetSectorX(Source.x) > NUMSECTORS_X-5.0f)
 		Source.x -= 1.0f;
 	while(CWorld::GetSectorX(Source.x) < 5.0f)
 		Source.x += 1.0f;
-	while(CWorld::GetSectorY(Source.y) > NUMSECTORS_X-5.0f)
+	while(CWorld::GetSectorY(Source.y) > NUMSECTORS_Y-5.0f)
 		Source.y -= 1.0f;
 	while(CWorld::GetSectorY(Source.y) < 5.0f)
 		Source.y += 1.0f;
+	if ((CPad::GetPad(1)->GetRightShoulder2JustDown() || KEYJUSTDOWN(rsENTER)) && FindPlayerPed() &&
+	    !CWorld::Players[CWorld::PlayerInFocus].IsPlayerInRemoteMode())
+		if (CEntity *entity = FindPlayerEntity())
+			entity->Teleport(Source);
 	GetVectorsReadyForRW();
 
 #ifdef FIX_BUGS
@@ -4432,6 +4434,10 @@ CCam::Process_Debug(const CVector&, float, float, float)
 	static float Speed = 0.0f;
 	CVector TargetCoors;
 
+	if (CPad::GetPad(0)->IsPlayerControlsDisabledBy(PLAYERCONTROL_DEBUGMENU) || CReplay::IsPlayingBack()) {
+		Speed = 0.0f;
+		return;
+	}
 	RwCameraSetNearClipPlane(Scene.camera, DEFAULT_NEAR);
 	FOV = DefaultFOV;
 	Alpha += DEGTORAD(CPad::GetPad(1)->GetLeftStickY()) / 50.0f;
@@ -4467,22 +4473,19 @@ CCam::Process_Debug(const CVector&, float, float, float)
 	if(Source.z < -450.0f)
 		Source.z = -450.0f;
 
-	if(CPad::GetPad(1)->GetRightShoulder2JustDown()){
-		if(FindPlayerVehicle())
-			FindPlayerVehicle()->Teleport(Source);
-		else
-			CWorld::Players[CWorld::PlayerInFocus].m_pPed->SetPosition(Source);
-	}
-
 	// stay inside sectors
 	while(CWorld::GetSectorX(Source.x) > NUMSECTORS_X-5.0f)
 		Source.x -= 1.0f;
 	while(CWorld::GetSectorX(Source.x) < 5.0f)
 		Source.x += 1.0f;
-	while(CWorld::GetSectorY(Source.y) > NUMSECTORS_X-5.0f)
+	while(CWorld::GetSectorY(Source.y) > NUMSECTORS_Y-5.0f)
 		Source.y -= 1.0f;
 	while(CWorld::GetSectorY(Source.y) < 5.0f)
 		Source.y += 1.0f;
+	if (CPad::GetPad(1)->GetRightShoulder2JustDown() && FindPlayerPed() &&
+	    !CWorld::Players[CWorld::PlayerInFocus].IsPlayerInRemoteMode())
+		if (CEntity *entity = FindPlayerEntity())
+			entity->Teleport(Source);
 	GetVectorsReadyForRW();
 
 	if(CPad::GetPad(1)->GetLeftShockJustDown() && gbBigWhiteDebugLightSwitchedOn)

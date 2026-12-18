@@ -179,6 +179,8 @@ Dodo and Skimmer stay fixed-gear. The gear visibility code does not add a physic
   - **Confirm / Deploy**: `Enter` or Gamepad `Cross`
   - **Exit**: `Backspace`, `F`, **Right Mouse Button**, or Gamepad `Triangle`
 - **Debug Menu**: `Ctrl+M` (**Spawn** fighters, free-roam RC helis — `F`/`Enter` exits cleanly — & **Extended Vehicles: Prev / Next / Spawn Selected**; **Gameplay** for Auto Health Regen & Slow-Mo settings; **Debug → Reload Ground Vehicle Specs** for eligible car handling and specs; **Render → Ace Ocean Shader** toggle. Restart the process after changes to stock handling, bike/aircraft/boat physics, aviation profiles, bindings or vehicle structure)
+  - In non-MASTER builds the menu runs live. Tap Left/Right or click once for a command; hold only to navigate or adjust values. Use **Peds & Outfits** for player changes, **Time & Weather → Normal speed** to explicitly restore 1x and **Cam → Normal** to release the debug camera override. Legacy Scene Edit is disabled.
+  - **Game → Start selected mission** requires an idle, compatible `main.scm` session. Free roam and `main_d.scm` show a dash instead of mission values. Missing or malformed optional `main_d.scm` is reported before retrying `main.scm`. A mission in progress is never forcibly ended.
 
 ---
 
@@ -250,9 +252,9 @@ save containing the new items is **not** safe to load in v39.
 
 ### Preview and edit
 
-1. Set up the pose you want to inspect. Press **Ctrl+B** to freeze a supported pose and move the camera. Carry and Ready do not require the aim button. For Aim, hold the right mouse button until the animation settles before freezing.
+1. With the regular menu closed, press **Ctrl+B** to freeze a supported pose and move the camera. All 11 equipped melee weapons can freeze on foot in the normal player camera, including during a swing. Freezing does not enable IK on incompatible animations or replacement meshes. Use a stationary Carry or Ready pose for tuning. For Aim, hold the right mouse button until the animation settles before freezing.
 2. Drag the left mouse button to look around. Use **W/S** to move forward/back, **A/D** to strafe, **E/Q** to rise/lower and **Left Shift** for slow movement.
-3. Press **Ctrl+M** to lock the camera and open **Weapon Support**. Press it again to resume camera movement, then **Ctrl+B** to exit preview. You can also open **Ctrl+M** directly to edit from the current view.
+3. Press **Ctrl+M** to lock the camera and show only **Weapon Support**. Press it again to fly, or **Ctrl+B** to exit either preview state. Outside preview, **Ctrl+M** opens the live, non-pausing debug menu, including **Peds & Outfits** and **Weapon Support**.
 4. Click an item name or press **Enter** on it to equip it. This changes the player inventory and can replace an item in the same slot. Highlighting a name does not equip it. Aim/Carry stays latched when switching items in preview. Select the pose matching the frozen animation; selecting a parameter group does not play that animation.
 5. Use **Up/Down** to select, **Left/Right** to adjust and **Backspace** to go back. Click **Save tuning** and check the message at the top. Export is optional.
 

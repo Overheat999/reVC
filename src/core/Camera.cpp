@@ -288,7 +288,8 @@ CCamera::Process(void)
 #ifndef MASTER
 #ifdef IMPROVED_CAMERA
 	#if defined(DEBUGMENU) && defined(MODERN_TPS_COMBAT)
-	if(CPad::GetPad(1)->GetCircleJustDown() || (CTRLJUSTDOWN('B') && !DebugMenuConsumedCameraKey())){
+	if(!CPad::GetPad(0)->IsPlayerControlsDisabledBy(PLAYERCONTROL_DEBUGMENU) && !CReplay::IsPlayingBack() &&
+	   (CPad::GetPad(1)->GetCircleJustDown() || (CTRLJUSTDOWN('B') && !DebugMenuConsumedCameraKey()))){
 #else
 	if(CPad::GetPad(1)->GetCircleJustDown() || CTRLJUSTDOWN('B')){
 #endif
@@ -1364,7 +1365,8 @@ CCamera::CamControl(void)
 		}
 	}
 
-	if(DebugCamMode)
+	if(DebugCamMode == CCam::MODE_DEBUG && WhoIsInControlOfTheCamera == CAMCONTROL_GAME &&
+	   !CReplay::IsPlayingBack() && !WorldViewerBeingUsed)
 		ReqMode = DebugCamMode;
 
 
@@ -3567,14 +3569,6 @@ CCamera::Process_Train_Camera_Control(void)
 		if(node >= m_uiNumberOfTrainCamNodes)
 			node = 0;
 	}
-#ifdef FIX_BUGS
-	// Not really a bug but be nice and respect the debug mode
-	if(DebugCamMode){
-		TakeControl(target, DebugCamMode, JUMP_CUT, CAMCONTROL_SCRIPT);
-		return;
-	}
-#endif
-
 	if(found){
 		SetWideScreenOn();
 		if(DotProduct(((CTrain*)pTargetEntity)->GetMoveSpeed(), pTargetEntity->GetForward()) < 0.001f){

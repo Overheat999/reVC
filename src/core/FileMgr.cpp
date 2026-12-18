@@ -528,6 +528,21 @@ CFileMgr::Seek(int fd, int offset, int whence)
 	return !!myfseek(fd, offset, whence);
 }
 
+int32
+CFileMgr::GetFileSize(int fd)
+{
+	if (fd <= 0 || fd >= NUMFILES || !myfiles[fd].file)
+		return -1;
+	FILE *file = myfiles[fd].file;
+	const long pos = ftell(file);
+	if (pos < 0 || fseek(file, 0, SEEK_END) != 0)
+		return -1;
+	const long size = ftell(file);
+	if (fseek(file, pos, SEEK_SET) != 0 || size < 0 || size > INT32_MAX)
+		return -1;
+	return int32(size);
+}
+
 bool
 CFileMgr::ReadLine(int fd, char *buf, int len)
 {

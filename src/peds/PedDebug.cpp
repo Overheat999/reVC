@@ -280,8 +280,7 @@ int nDisplayDebugInfo = 0;
 void
 CPed::SwitchDebugDisplay(void)
 {
-	if (++nDisplayDebugInfo > 2)
-		nDisplayDebugInfo = 0;
+	nDisplayDebugInfo = !nDisplayDebugInfo;
 }
 
 int

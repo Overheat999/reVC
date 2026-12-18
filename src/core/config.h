@@ -232,7 +232,8 @@ enum Config {
 #		define PC_PLAYER_CONTROLS	// mouse player/cam mode
 #	endif
 #	define GTA_REPLAY
-#	define GTA_SCENE_EDIT
+// Legacy Scene Edit has unchecked movie, actor and weapon indices. Keep all hooks disabled.
+#	undef GTA_SCENE_EDIT
 #	define PC_MENU
 #	define PC_WATER
 #	define GTA_PC_CONTROLS	// enables keyboard and mouse. currently GTA_PC and a few other defines will not work without this
@@ -434,7 +435,7 @@ enum Config {
 #endif
 
 // Script
-#define USE_DEBUG_SCRIPT_LOADER	// Loads main.scm by default. Hold R for main_freeroam.scm and D for main_d.scm
+#define USE_DEBUG_SCRIPT_LOADER	// main.scm by default; R: freeroam_miami.scm, D: main_d.scm
 #define USE_MEASUREMENTS_IN_METERS // makes game use meters instead of feet in script
 #define USE_PRECISE_MEASUREMENT_CONVERTION // makes game convert feet to meeters more precisely
 #define SUPPORT_JAPANESE_SCRIPT

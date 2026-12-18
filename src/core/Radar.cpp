@@ -1154,7 +1154,7 @@ void CRadar::DrawRotatingRadarSprite(CSprite2d* sprite, float x, float y, float 
 
 int32 CRadar::GetActualBlipArrayIndex(int32 i)
 {
-	if (i == -1)
+	if (i == -1 || (uint16)i >= NUMRADARBLIPS)
 		return -1;
 	else if ((i & 0xFFFF0000) >> 16 != ms_RadarTrace[(uint16)i].m_BlipIndex)
 		return -1;
@@ -1815,8 +1815,10 @@ CRadar::ToggleTargetMarker(float x, float y)
 				break;
 		}
 		
-		if (nextBlip == 0)
+		if (nextBlip < 0) {
+			Error("Radar: no free waypoint slot\n");
 			return;
+		}
 			
 		ms_RadarTrace[nextBlip].m_eBlipType = BLIP_COORD;
 		ms_RadarTrace[nextBlip].m_nColor = RADAR_TRACE_GRAY;

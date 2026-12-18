@@ -26,6 +26,8 @@
 #include "World.h"
 #include "Vehicle.h"
 #include "Ped.h"
+#include "PedConfig.h"
+#include "debugmenu.h"
 #include "Population.h"
 #include "Record.h"
 #include "Replay.h"
@@ -92,53 +94,71 @@ extern bool gbFastTime;
 extern bool gGravityCheat;
 #endif
 
-void SpecialCarCheats()
+static void SetSpecialCarTuning(bool apply)
 {
-	if ( !CVehicle::bCheat9 )
-	{
-		((CVehicleModelInfo*)CModelInfo::GetModelInfo(MI_INFERNUS))->m_wheelScale *= 1.3f;
-		((CVehicleModelInfo*)CModelInfo::GetModelInfo(MI_CHEETAH))->m_wheelScale *= 1.3f;
-		((CVehicleModelInfo*)CModelInfo::GetModelInfo(MI_PHEONIX))->m_wheelScale *= 1.3f;
-		((CVehicleModelInfo*)CModelInfo::GetModelInfo(MI_DELUXO))->m_wheelScale *= 1.3f;
-		mod_HandlingManager.GetHandlingData(HANDLING_LANDSTAL)->Transmission.fEngineAcceleration *= 2.0f;
-		mod_HandlingManager.GetHandlingData(HANDLING_PATRIOT)->Transmission.fEngineAcceleration *= 2.0f;
-		mod_HandlingManager.GetHandlingData(HANDLING_BOBCAT)->Transmission.fEngineAcceleration *= 2.0f;
-		mod_HandlingManager.GetHandlingData(HANDLING_BFINJECT)->Transmission.fEngineAcceleration *= 2.0f;
-		mod_HandlingManager.GetHandlingData(HANDLING_RANCHER)->Transmission.fEngineAcceleration *= 2.0f;
-		mod_HandlingManager.GetHandlingData(HANDLING_DESPERAD)->Transmission.fEngineAcceleration *= 2.0f;
-		mod_HandlingManager.GetHandlingData(HANDLING_DELUXO)->Transmission.fEngineAcceleration *= 2.0f;
-
-		mod_HandlingManager.GetHandlingData(HANDLING_BAGGAGE)->Transmission.fEngineAcceleration *= 2.0f;
-		mod_HandlingManager.GetHandlingData(HANDLING_BAGGAGE)->Transmission.fMaxVelocity *= 2.0f;
-		mod_HandlingManager.GetHandlingData(HANDLING_BAGGAGE)->Transmission.InitGearRatios();
-
-		mod_HandlingManager.GetHandlingData(HANDLING_GOLFCART)->Transmission.fEngineAcceleration *= 2.0f;
-		mod_HandlingManager.GetHandlingData(HANDLING_GOLFCART)->Transmission.fMaxVelocity *= 2.0f;
-		mod_HandlingManager.GetHandlingData(HANDLING_GOLFCART)->Transmission.InitGearRatios();
-
-		mod_HandlingManager.GetHandlingData(HANDLING_STINGER)->fCollisionDamageMultiplier *= 0.25f;
-		mod_HandlingManager.GetHandlingData(HANDLING_STINGER)->fMass *= 2.5f;
-		mod_HandlingManager.GetHandlingData(HANDLING_STINGER)->fTurnMass *= 4.0f;
-
-		mod_HandlingManager.GetHandlingData(HANDLING_BANSHEE)->fCollisionDamageMultiplier *= 0.25f;
-		mod_HandlingManager.GetHandlingData(HANDLING_BANSHEE)->fMass *= 2.5f;
-		mod_HandlingManager.GetHandlingData(HANDLING_BANSHEE)->fTurnMass *= 4.0f;
-
-		mod_HandlingManager.GetHandlingData(HANDLING_SABRETUR)->fCollisionDamageMultiplier *= 0.25f;
-		mod_HandlingManager.GetHandlingData(HANDLING_SABRETUR)->fMass *= 2.5f;
-		mod_HandlingManager.GetHandlingData(HANDLING_SABRETUR)->fTurnMass *= 4.0f;
-
-		mod_HandlingManager.GetHandlingData(HANDLING_COMET)->fCollisionDamageMultiplier *= 0.25f;
-		mod_HandlingManager.GetHandlingData(HANDLING_COMET)->fMass *= 2.5f;
-		mod_HandlingManager.GetHandlingData(HANDLING_COMET)->fTurnMass *= 4.0f;
-
-		mod_HandlingManager.GetHandlingData(HANDLING_DELUXO)->fCollisionDamageMultiplier *= 0.25f;
-		mod_HandlingManager.GetHandlingData(HANDLING_DELUXO)->fMass *= 2.5f;
-		mod_HandlingManager.GetHandlingData(HANDLING_DELUXO)->fTurnMass *= 4.0f;
+	if (CVehicle::bCheat9 == apply)
+		return;
+	const int wheels[] = { MI_INFERNUS, MI_CHEETAH, MI_PHEONIX, MI_DELUXO };
+	const tVehicleType engines[] = { HANDLING_LANDSTAL, HANDLING_PATRIOT, HANDLING_BOBCAT, HANDLING_BFINJECT,
+		HANDLING_RANCHER, HANDLING_DESPERAD, HANDLING_DELUXO, HANDLING_BAGGAGE, HANDLING_GOLFCART };
+	const tVehicleType fast[] = { HANDLING_BAGGAGE, HANDLING_GOLFCART };
+	const tVehicleType strong[] = { HANDLING_STINGER, HANDLING_BANSHEE, HANDLING_SABRETUR, HANDLING_COMET, HANDLING_DELUXO };
+	static float scales[ARRAY_SIZE(wheels)], accelerations[ARRAY_SIZE(engines)];
+	static cTransmission speeds[ARRAY_SIZE(fast)];
+	static struct { float damage, mass, turn; } body[ARRAY_SIZE(strong)];
+	CVehicleModelInfo *models[ARRAY_SIZE(wheels)] = {};
+	for (size_t i = 0; i < ARRAY_SIZE(wheels); ++i) {
+		CBaseModelInfo *model = CModelInfo::GetModelInfo(wheels[i]);
+		if (model && model->GetModelType() == MITYPE_VEHICLE)
+			models[i] = static_cast<CVehicleModelInfo *>(model);
+		else {
+			Error("Special car: missing vehicle model %d\n", wheels[i]);
+			if (apply)
+				return;
+		}
+	}
+	const auto scale = [apply](float &value, float &original, float factor) {
+		if (apply) {
+			original = value;
+			value *= factor;
+		} else
+			value = original;
+	};
+	for (size_t i = 0; i < ARRAY_SIZE(wheels); ++i)
+		if (models[i])
+			scale(models[i]->m_wheelScale, scales[i], 1.3f);
+	for (size_t i = 0; i < ARRAY_SIZE(engines); ++i)
+		scale(mod_HandlingManager.GetHandlingData(engines[i])->Transmission.fEngineAcceleration, accelerations[i], 2.0f);
+	for (size_t i = 0; i < ARRAY_SIZE(fast); ++i) {
+		cTransmission &tx = mod_HandlingManager.GetHandlingData(fast[i])->Transmission;
+		scale(tx.fMaxVelocity, speeds[i].fMaxVelocity, 2.0f);
+		if (apply) {
+			memcpy(speeds[i].Gears, tx.Gears, sizeof(tx.Gears));
+			tx.InitGearRatios();
+		} else
+			memcpy(tx.Gears, speeds[i].Gears, sizeof(tx.Gears));
+	}
+	for (size_t i = 0; i < ARRAY_SIZE(strong); ++i) {
+		tHandlingData &data = *mod_HandlingManager.GetHandlingData(strong[i]);
+		scale(data.fCollisionDamageMultiplier, body[i].damage, 0.25f);
+		scale(data.fMass, body[i].mass, 2.5f);
+		scale(data.fTurnMass, body[i].turn, 4.0f);
+	}
+	CVehicle::bCheat9 = apply;
+	if (apply) {
 		CHud::SetHelpMessage(TheText.Get("CHEAT1"), true);
-		CVehicle::bCheat9 = true;
 		CPad::bHasPlayerCheated = true;
 	}
+}
+
+void SpecialCarCheats()
+{
+	SetSpecialCarTuning(true);
+}
+
+void CPad::ResetSpecialCarCheat()
+{
+	SetSpecialCarTuning(false);
 }
 
 void PickUpChicksCheat()
@@ -307,36 +327,50 @@ void HealthCheat()
 // TODO(Miami): this is HELLA different on mobile, although it mostly has debug oriented things like player exiting it's current car and enters spawned one etc.
 void VehicleCheat(int model)
 {
-	CHud::SetHelpMessage(TheText.Get("CHEAT1"), true);
+	const auto fail = [](const char *message) {
+		Error("VehicleCheat: %s\n", message);
+#ifdef DEBUGMENU
+		DebugMenuNotice(message);
+#endif
+	};
+	CBaseModelInfo *mi = model >= 0 && model < MODELINFOSIZE ? CModelInfo::GetModelInfo(model) : nil;
+	if (!mi || mi->GetModelType() != MITYPE_VEHICLE || mi->GetTxdSlot() < 0 || mi->GetTxdSlot() >= TXDSTORESIZE)
+		return fail("Invalid vehicle model or texture slot");
+	if (!CPools::GetVehiclePool() || CPools::GetVehiclePool()->GetNoOfFreeSpaces() == 0)
+		return fail("Vehicle pool full");
+	const int32 node = ThePaths.FindNodeClosestToCoors(FindPlayerCoors(), PATH_CAR, 100.0f);
+	if (node < 0)
+		return fail("No road node nearby");
+
+	const auto &info = CStreaming::ms_aInfoForModel[model];
+	const auto &txd = CStreaming::ms_aInfoForModel[STREAM_OFFSET_TXD + mi->GetTxdSlot()];
+	const bool pinnedModel = (info.m_flags & STREAMFLAGS_DONT_REMOVE) != 0;
+	const bool requestsTxd = info.m_loadState == STREAMSTATE_NOTLOADED && !(txd.m_flags & STREAMFLAGS_DONT_REMOVE);
 	CStreaming::RequestModel(model, STREAMFLAGS_DONT_REMOVE);
 	CStreaming::LoadAllRequestedModels(false);
-	if (CStreaming::ms_aInfoForModel[model].m_loadState == STREAMSTATE_LOADED) {
-		CHud::SetHelpMessage(TheText.Get("CHEAT1"), true);
-
-		if (!(CStreaming::ms_aInfoForModel[model].m_loadState & STREAMFLAGS_DONT_REMOVE)) {
-			CStreaming::SetModelIsDeletable(model);
-			CStreaming::SetModelTxdIsDeletable(model);
-		}
-
-		int32 node = ThePaths.FindNodeClosestToCoors(FindPlayerCoors(), PATH_CAR, 100.0f);
-		if (node < 0) return;
-
+	CAutomobile *vehicle = nil;
+	if (info.m_loadState == STREAMSTATE_LOADED) {
 #ifdef FIX_BUGS
-		CAutomobile* vehicle = new CAutomobile(model, RANDOM_VEHICLE);
+		vehicle = new CAutomobile(model, RANDOM_VEHICLE);
 #else
-		CAutomobile* vehicle = new CAutomobile(model, MISSION_VEHICLE);
+		vehicle = new CAutomobile(model, MISSION_VEHICLE);
 #endif
-		if (vehicle != nil) {
-			CVector pos = ThePaths.m_pathNodes[node].GetPosition();
-			pos.z += 4.0f;
-			vehicle->SetPosition(pos);
-			vehicle->SetOrientation(0.0f, 0.0f, DEGTORAD(200.0f));
-
-			vehicle->SetStatus(STATUS_ABANDONED);
-			vehicle->m_nDoorLock = CARLOCK_UNLOCKED;
-			CWorld::Add(vehicle);
-		}
 	}
+	if (!pinnedModel && (info.m_flags & STREAMFLAGS_DONT_REMOVE))
+		CStreaming::SetModelIsDeletable(model);
+	if (requestsTxd && (txd.m_flags & STREAMFLAGS_DONT_REMOVE))
+		CStreaming::SetModelTxdIsDeletable(model);
+	if (!vehicle)
+		return fail("Vehicle load or allocation failed");
+
+	CVector pos = ThePaths.m_pathNodes[node].GetPosition();
+	pos.z += 4.0f;
+	vehicle->SetPosition(pos);
+	vehicle->SetOrientation(0.0f, 0.0f, DEGTORAD(200.0f));
+	vehicle->SetStatus(STATUS_ABANDONED);
+	vehicle->m_nDoorLock = CARLOCK_UNLOCKED;
+	CWorld::Add(vehicle);
+	CHud::SetHelpMessage(TheText.Get("CHEAT1"), true);
 	CStats::CheatedCount += 1000;
 	CPad::bHasPlayerCheated = true;
 }
@@ -355,33 +389,11 @@ void BlowUpCarsCheat()
 
 void ChangePlayerCheat()
 {
-	// I don't know wtf is going on in here...
-	int modelId, anotherModelId;
-
-	if (FindPlayerPed()->IsPedInControl() && CModelInfo::GetModelInfo("player", nil)) {
-		CHud::SetHelpMessage(TheText.Get("CHEAT1"), true);
-		CPlayerPed *ped = FindPlayerPed();
-		AssocGroupId AnimGrp = ped->m_animGroup;
-		do
-		{
-			do {
-				modelId = CGeneral::GetRandomNumberInRange(0, MI_PGA);
-				anotherModelId = modelId+1;
-			} while (!CModelInfo::GetModelInfo(anotherModelId));
-		} while (anotherModelId >= MI_SPECIAL01 && anotherModelId <= MI_SPECIAL04 || modelId == MI_TAXI_D);
-
-		uint8 flags = CStreaming::ms_aInfoForModel[anotherModelId].m_flags;
-		ped->DeleteRwObject();
-		CStreaming::RequestModel(anotherModelId, STREAMFLAGS_DEPENDENCY| STREAMFLAGS_DONT_REMOVE);
-		CStreaming::LoadAllRequestedModels(false);
-		ped->m_modelIndex = -1;
-		ped->SetModelIndex(anotherModelId);
-		ped->m_animGroup = AnimGrp;
-		if (modelId != -1) {
-			if (!(flags & STREAMFLAGS_DONT_REMOVE))
-				CStreaming::SetModelIsDeletable(anotherModelId);
-		}
-	}
+	const int count = PedConfig::GetAvailableOutfitCount();
+	if (count > 0)
+		PedConfig::ApplyPlayerOutfitByIndex(CGeneral::GetRandomNumberInRange(0, count));
+	else
+		PedConfig::ResetPlayerToDefaultOutfit();
 }
 
 void ChangePlayerModel(const char* name) {
@@ -1296,9 +1308,10 @@ int Cheat_strncmp(char* sourceStr, char* origCheatStr)
 // TODO(Miami): Mobile has changed some of the cheats to include debugging things
 void CPad::AddToPCCheatString(char c)
 {
-	for (int32 i = ARRAY_SIZE(KeyBoardCheatString) - 2; i >= 0; i--)
+	for (int32 i = ARRAY_SIZE(KeyBoardCheatString) - 3; i >= 0; i--)
 		KeyBoardCheatString[i + 1] = KeyBoardCheatString[i];
 
+	KeyBoardCheatString[ARRAY_SIZE(KeyBoardCheatString) - 1] = '\0';
 	KeyBoardCheatString[0] = c;
 
 #define _CHEATCMP(str) strncmp(str, KeyBoardCheatString, sizeof(str)-1)
@@ -3537,7 +3550,7 @@ void CPad::ResetCheats(void)
 	CVehicle::bAllTaxisHaveNitro = false;
 	CVehicle::bHoverCheat = false;
 	CVehicle::bCheat8 = false;
-	CVehicle::bCheat9 = false;
+	ResetSpecialCarCheat();
 	CVehicle::bCheat10 = false;
 #ifdef RESTORE_ALLCARSHELI_CHEAT
 	bAllCarCheat = false;

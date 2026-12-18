@@ -149,7 +149,6 @@ bool gbNewRenderer;
 #define CLEARMODE (rwCAMERACLEARZ)
 #endif
 
-bool bDisplayNumOfAtomicsRendered = false;
 bool bDisplayPosn = false;
 
 #ifdef __MWERKS__
@@ -527,7 +526,6 @@ Initialise3D(void *param)
 	PUSH_MEMID(MEMID_RENDER);
 
 #ifndef MASTER
-	VarConsole.Add("Display number of atomics rendered", &bDisplayNumOfAtomicsRendered, true);
 	VarConsole.Add("Display posn and framerate", &bDisplayPosn, true);
 #endif
 
@@ -1249,7 +1247,8 @@ MattRenderScene(void)
 	/// CRenderer::ClearForFrame();		// before ConstructRenderList
 	// CClock::CalcEnvMapTimeMultiplicator
 	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
-	CWaterLevel::RenderWater();	// actually CMattRenderer::RenderWater
+	if (gbRenderWater)
+		CWaterLevel::RenderWater();
 	// CClock::ms_EnvMapTimeMultiplicator = 1.0f;
 	// cWorldStream::ClearDynamics
 	/// CRenderer::ConstructRenderList();	// before PreRender

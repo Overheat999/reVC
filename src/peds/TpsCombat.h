@@ -42,6 +42,7 @@ extern CTpsCombatState gTpsCombat;
 extern CTpsCombatPrefs gTpsPrefs;
 
 const CTpsWeaponTuning *GetTpsWeaponTuning(eWeaponType weapon);
+bool IsTpsGameplay();
 bool IsModernTpsActive(CPlayerPed *player);
 bool IsInTpsCombatStrafe(CPlayerPed *player);
 bool IsTpsHeavyFireStance(CPlayerPed *player);
