@@ -3884,10 +3884,10 @@ bool8 InitSlowMoAudio(void)
 {
 	if (s_bSlowMoTriedInit)
 		return s_bSlowMoReady;
-	s_bSlowMoTriedInit = TRUE;
-
-	if (!_bSampmanInitialised || !ALDevice || !ALContext)
+	if (!_bSampmanInitialised || !ALDevice || !ALContext ||
+	    alcGetCurrentContext() != ALContext || s_bDigitalHandleReleased)
 		return FALSE;
+	s_bSlowMoTriedInit = TRUE;
 
 	if (!SynthesizeSlowMoPcmBuffer(true, &s_alSlowMoEnterBuf) ||
 	    !SynthesizeSlowMoPcmBuffer(false, &s_alSlowMoExitBuf)) {
@@ -3951,11 +3951,9 @@ cSampleManager::StopSlowMoAudio(void)
 void
 cSampleManager::PlaySlowMoAudio(bool entering)
 {
-	if (!_bSampmanInitialised || !InitSlowMoAudio())
+	if (!_bSampmanInitialised || !ALContext || alcGetCurrentContext() != ALContext || s_bDigitalHandleReleased)
 		return;
-	if (s_alSlowMoSrc == AL_NONE)
-		return;
-	if (ALContext && alcGetCurrentContext() != ALContext)
+	if (!InitSlowMoAudio() || s_alSlowMoSrc == AL_NONE)
 		return;
 
 	const ALuint buf = entering ? s_alSlowMoEnterBuf : s_alSlowMoExitBuf;
