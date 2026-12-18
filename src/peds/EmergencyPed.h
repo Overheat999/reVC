@@ -30,7 +30,7 @@ public:
 	bool m_bStartedToCPR; // set but unused
 	int32 field_1360; // set to 0 but unused
 
-	CEmergencyPed(uint32);
+	CEmergencyPed(uint32, int32 variant = -1);
 	~CEmergencyPed() { }
 	bool InRange(CPed*);
 	void ProcessControl(void);

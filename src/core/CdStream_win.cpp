@@ -499,26 +499,30 @@ bool
 CdStreamAddImage(char const *path)
 {
 	ASSERT(path != nil);
-	ASSERT(gNumImages < MAX_CDIMAGES);
-	
-	SetLastError(0);
-	
-	gImgFiles[gNumImages] = CreateFile(path,
-	                                   GENERIC_READ,
-	                                   FILE_SHARE_READ,
-	                                   nil,
-	                                   OPEN_EXISTING,
-	                                   _gdwCdStreamFlags | FILE_FLAG_RANDOM_ACCESS | FILE_ATTRIBUTE_READONLY,
-	                                   nil);
-	
-	ASSERT( gImgFiles[gNumImages] != nil );
-	if ( gImgFiles[gNumImages] == NULL )
+	if (!path || !*path || gNumImages >= MAX_CDIMAGES || strlen(path) >= sizeof(gCdImageNames[0]))
 		return false;
-	
-	strcpy(gCdImageNames[gNumImages], path);
-	
+
+	SetLastError(0);
+
+	HANDLE hFile = CreateFile(path,
+	                          GENERIC_READ,
+	                          FILE_SHARE_READ,
+	                          nil,
+	                          OPEN_EXISTING,
+	                          _gdwCdStreamFlags | FILE_FLAG_RANDOM_ACCESS | FILE_ATTRIBUTE_READONLY,
+	                          nil);
+
+	if ( hFile == INVALID_HANDLE_VALUE || hFile == NULL ) {
+		gImgFiles[gNumImages] = NULL;
+		return false;
+	}
+
+	gImgFiles[gNumImages] = hFile;
+	strncpy(gCdImageNames[gNumImages], path, sizeof(gCdImageNames[gNumImages]) - 1);
+	gCdImageNames[gNumImages][sizeof(gCdImageNames[gNumImages]) - 1] = '\0';
+
 	gNumImages++;
-	
+
 	return true;
 }
 

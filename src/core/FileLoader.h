@@ -15,7 +15,7 @@ public:
 	static void LoadModelFile(const char *filename);
 	static RpAtomic *FindRelatedModelInfoCB(RpAtomic *atomic, void *data);
 	static void LoadClumpFile(const char *filename);
-	static bool LoadClumpFile(RwStream *stream, uint32 id);
+	static bool LoadClumpFile(RwStream *stream, uint32 id, class CClumpModelInfo *destination = nil);
 	static bool StartLoadClumpFile(RwStream *stream, uint32 id);
 	static bool FinishLoadClumpFile(RwStream *stream, uint32 id);
 	static bool LoadAtomicFile(RwStream *stream, uint32 id);

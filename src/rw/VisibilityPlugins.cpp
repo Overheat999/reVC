@@ -11,6 +11,8 @@
 #include "Camera.h"
 #include "VisibilityPlugins.h"
 #include "World.h"
+#include "PedConfig.h"
+#include "ModelIndices.h"
 #include "custompipes.h"
 #include "MemoryHeap.h"
 #include "Timer.h"
@@ -731,8 +733,15 @@ CVisibilityPlugins::RenderVehicleTailRotorAlphaCB(RpAtomic *atomic)
 RpAtomic*
 CVisibilityPlugins::RenderPlayerCB(RpAtomic *atomic)
 {
-	if(CWorld::Players[0].m_pSkinTexture)
-		RpGeometryForAllMaterials(RpAtomicGetGeometry(atomic), SetTextureCB, CWorld::Players[0].m_pSkinTexture);
+	if(CWorld::Players[0].m_pSkinTexture){
+		RpGeometry *geom = RpAtomicGetGeometry(atomic);
+		CBaseModelInfo *playerMi = CModelInfo::GetModelInfo(MI_PLAYER);
+		RpClump *clump = RpAtomicGetClump(atomic);
+		const bool singleMaterial = geom && RpGeometryGetNumMaterials(geom) == 1 &&
+		                            (!clump || RpClumpGetNumAtomics(clump) == 1);
+		if(singleMaterial && (!playerMi || !PedConfig::ShouldSuppressBmpSkin(playerMi->GetModelName())))
+			RpGeometryForAllMaterials(geom, SetTextureCB, CWorld::Players[0].m_pSkinTexture);
+	}
 	RENDERCALLBACK(atomic);
 	return atomic;
 }

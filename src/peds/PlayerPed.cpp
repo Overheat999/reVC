@@ -1,5 +1,6 @@
 #include "common.h"
 #include "TpsCombat.h"
+#include "PedConfig.h"
 
 #include "RwHelper.h"
 #include "PlayerPed.h"
@@ -261,8 +262,14 @@ CPlayerPed::ReApplyMoveAnims(void)
 	for(int i = 0; i < ARRAY_SIZE(moveAnims); i++) {
 		CAnimBlendAssociation *curMoveAssoc = RpAnimBlendClumpGetAssociation(GetClump(), moveAnims[i]);
 		if (curMoveAssoc) {
-			if (CGeneral::faststrcmp(CAnimManager::GetAnimAssociation(m_animGroup, moveAnims[i])->hierarchy->name, curMoveAssoc->hierarchy->name)) {
-				CAnimBlendAssociation *newMoveAssoc = CAnimManager::AddAnimation(GetClump(), m_animGroup, moveAnims[i]);
+			const AssocGroupId group = PedConfig::GetPlayerMoveGroup(m_animGroup, moveAnims[i]);
+			CAnimBlendAssociation *target = CAnimManager::GetAnimAssociation(group, moveAnims[i]);
+			if (!target || !target->hierarchy || !curMoveAssoc->hierarchy) {
+				Error("PlayerPed: missing movement animation %d in group %d\n", (int)moveAnims[i], (int)group);
+				continue;
+			}
+			if (CGeneral::faststrcmp(target->hierarchy->name, curMoveAssoc->hierarchy->name)) {
+				CAnimBlendAssociation *newMoveAssoc = CAnimManager::AddAnimation(GetClump(), group, moveAnims[i]);
 #ifdef MODERN_TPS_COMBAT
 				if (IsInTpsCombatStrafe(this) && curMoveAssoc->IsRunning() &&
 					(curMoveAssoc->IsMovement() || moveAnims[i] == ANIM_STD_STARTWALK) &&
@@ -413,7 +420,8 @@ CPlayerPed::SetRealMoveAnim(void)
 					curWalkStartAssoc->blendAmount = 1.0f;
 					curWalkStartAssoc->blendDelta = 0.0f;
 				} else {
-					curWalkStartAssoc = CAnimManager::AddAnimation(GetClump(), m_animGroup, ANIM_STD_STARTWALK);
+					const AssocGroupId startGroup = PedConfig::GetPlayerMoveGroup(m_animGroup, ANIM_STD_STARTWALK);
+					curWalkStartAssoc = CAnimManager::AddAnimation(GetClump(), startGroup, ANIM_STD_STARTWALK);
 				}
 				if (curWalkAssoc)
 					curWalkAssoc->SetCurrentTime(0.0f);
@@ -1264,6 +1272,8 @@ CPlayerPed::ProcessAnimGroups(void)
 		}
 	}
 
+	if (groupToSet == ASSOCGRP_PLAYER && GetWeapon()->m_eWeaponType == WEAPONTYPE_UNARMED)
+		groupToSet = PedConfig::GetPlayerLocomotion(groupToSet);
 	if (m_animGroup != groupToSet) {
 		m_animGroup = groupToSet;
 		ReApplyMoveAnims();

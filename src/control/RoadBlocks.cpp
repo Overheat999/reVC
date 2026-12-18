@@ -8,6 +8,7 @@
 #include "PedPlacement.h"
 #include "Automobile.h"
 #include "CopPed.h"
+#include "PedConfig.h"
 #include "VisibilityPlugins.h"
 #include "PlayerPed.h"
 #include "Wanted.h"
@@ -96,13 +97,16 @@ CRoadBlocks::GenerateRoadBlockCopsForCar(CVehicle* pVehicle, int32 roadBlockType
 			copType = COP_STREET;
 		if (copType == COP_STREET && !CStreaming::HasModelLoaded(MI_COP))
 			return false;
-		CCopPed* pCopPed = new CCopPed(copType);
+		const bool ambient = pVehicle->bCreatedAsPoliceVehicle && pVehicle->VehicleCreatedBy == RANDOM_VEHICLE;
+		const int variant = ambient ? PedConfig::PickCopModel(copType, -1) : -1;
+		CCopPed* pCopPed = new CCopPed(copType, 0, variant);
 		if (!pCopPed)
 			return false;
-		if (copType == COP_ARMY && pVehicle->bCreatedAsPoliceVehicle && pVehicle->VehicleCreatedBy == RANDOM_VEHICLE)
-			pCopPed->EquipPatrolWeapon();
 		if (copType == COP_STREET)
 			pCopPed->SetCurrentWeapon(WEAPONTYPE_COLT45);
+		PedConfig::ApplyRuntimeProfile(pCopPed);
+		if (copType == COP_ARMY && ambient)
+			pCopPed->EquipPatrolWeapon();
 		CPedPlacement::FindZCoorForPed(&posForZ);
 		pCopPed->SetPosition(posForZ);
 		pCopPed->SetOrientation(0.0f, 0.0f, -HALFPI);

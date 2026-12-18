@@ -973,7 +973,8 @@ public:
 	void SetNewAttraction(CPedAttractor* pAttractor, const CVector& pos, float, float, int);
 	void ClearWaitState(void);
 	void Undress(const char*);
-	void Dress(void);
+	void InitialisePedClump(void);
+	void Dress(RwObject *prepared = nil);
 	int32 KillCharOnFootMelee(CVector&, CVector&, CVector&);
 	int32 KillCharOnFootArmed(CVector&, CVector&, CVector&);
 	void SetLook(CEntity* to);

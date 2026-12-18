@@ -2,6 +2,7 @@
 
 #include "ModelIndices.h"
 #include "Gangs.h"
+#include "PedConfig.h"
 #include "General.h"
 #include "Streaming.h"
 #include "Weapon.h"
@@ -72,10 +73,7 @@ bool CGangs::GetWillAttackPlayerWithCops(ePedType type)
 int32 CGangs::ChooseGangPedModel(int16 gang)
 {
 	CGangInfo* pGangInfo = GetGangInfo(gang);
-	if (pGangInfo->m_nPedModelOverride != -1 || CGeneral::GetRandomTrueFalse())
-		return pGangInfo->m_nPedModel1MI;
-	else
-		return pGangInfo->m_nPedModel2MI;
+	return PedConfig::PickGangModel(gang, pGangInfo->m_nPedModel1MI, pGangInfo->m_nPedModel2MI, pGangInfo->m_nPedModelOverride);
 }
 
 void CGangs::SetGangVehicleModel(int16 gang, int32 model)

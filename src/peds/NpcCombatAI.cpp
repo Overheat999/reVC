@@ -1,5 +1,6 @@
 #include "common.h"
 #include "NpcCombatAI.h"
+#include "PedConfig.h"
 
 #ifdef TACTICAL_NPC_COMBAT
 #include "CopPed.h"
@@ -23,6 +24,8 @@ const Profile profiles[] = {
 
 int Tier(CPed *p)
 {
+	if (PedConfig::IsEventMercenary(p))
+		return 1;
 	if (p->m_nPedType == PEDTYPE_COP)
 		return ((CCopPed*)p)->m_nCopType == COP_STREET ? 2 : 3;
 	// Gangs.h: GANG_STREET is GANG3; GANG_DIAZ is GANG4.

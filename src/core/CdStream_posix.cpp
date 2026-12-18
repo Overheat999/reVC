@@ -611,7 +611,8 @@ bool
 CdStreamAddImage(char const *path)
 {
 	ASSERT(path != nil);
-	ASSERT(gNumImages < MAX_CDIMAGES);
+	if (!path || !*path || gNumImages >= MAX_CDIMAGES || strlen(path) >= sizeof(gCdImageNames[0]))
+		return false;
 
 	gImgFiles[gNumImages] = open(path, _gdwCdStreamFlags);
 
@@ -626,7 +627,7 @@ CdStreamAddImage(char const *path)
 	}
 
 	if ( gImgFiles[gNumImages] == -1 ) {
-		assert(false);
+		gImgFiles[gNumImages] = 0;
 		return false;
 	}
 

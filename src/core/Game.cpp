@@ -1,6 +1,7 @@
 #include "common.h"
 #include "GroundVehicleMgr.h"
 #include "VehicleConfig.h"
+#include "PedConfig.h"
 #include "NpcCombatAI.h"
 #ifdef MODERN_TPS_COMBAT
 #include "PedIK.h"
@@ -486,14 +487,21 @@ bool CGame::Initialise(const char* datFile)
 	CPickups::Init();
 	CTheCarGenerators::Init();
 
-	CdStreamAddImage("MODELS\\GTA3.IMG");
-
+	if (!CdStreamAddImage("MODELS\\GTA3.IMG") || !PedConfig::Begin()) {
+		POP_MEMID();
+		PedConfig::RequiredAssetFailure("Check GTA3.IMG and DATA\\ped_models.ini.");
+	}
+	PedConfig::MountExtraImages();
 	VehicleConfig::Begin();
 	CFileLoader::LoadLevel("DATA\\DEFAULT.DAT");
 	CFileLoader::LoadLevel(datFile);
 	if (!VehicleConfig::Finish()) {
 		POP_MEMID();
 		VehicleConfig::StartupFailure("Check loaded IDE files, aircraft.ini, heli.ini and the log.");
+	}
+	if (!PedConfig::Finish()) {
+		POP_MEMID();
+		PedConfig::RequiredAssetFailure("Ped registration failed. Check IDE, ped_models.ini, model IDs and the log.");
 	}
 
 	LoadingScreen("Loading the Game", "Add Particles", nil);
@@ -545,6 +553,8 @@ bool CGame::Initialise(const char* datFile)
 	CRadar::Initialise();
 	CRadar::LoadTextures();
 	CWeapon::InitialiseWeapons();
+	if (!PedConfig::ValidateLoadouts())
+		PedConfig::RequiredAssetFailure("Check the configured weapon and its inventory slot in ped_models.ini.");
 
 	LoadingScreen("Loading the Game", "Setup traffic lights", nil);
 	CTrafficLights::ScanForLightsOnMap();
@@ -752,6 +762,8 @@ void CGame::ReInitGameObjectVariables(void)
 	ScreenDroplets::Initialise();
 #endif
 	CWeapon::InitialiseWeapons();
+	if (!PedConfig::ValidateLoadouts())
+		PedConfig::RequiredAssetFailure("Check the configured weapon and its inventory slot in ped_models.ini.");
 	CPopulation::Initialise();
 	
 	for (int i = 0; i < NUMPLAYERS; i++)
@@ -845,6 +857,7 @@ void CGame::ShutDownForRestart(void)
 	CHeli::ShutdownGunship();
 	CVehicle::ResetAceCombatState();
 	CWorld::ClearForRestart();
+	PedConfig::ResetEventPeds();
 	CGameLogic::ClearShortCut();
 	CTimer::Shutdown();
 	CStreaming::ReInit();
@@ -987,6 +1000,8 @@ void CGame::Process(void)
 		CRecordDataForGame::SaveOrRetrieveDataForThisFrame();
 		CRecordDataForChase::SaveOrRetrieveDataForThisFrame();
 		CPad::DoCheats();
+		if (slowMoFocused && !FrontEndMenuManager.m_bMenuActive)
+			PedConfig::Process();
 		CClock::Update();
 		CWeather::Update();
 

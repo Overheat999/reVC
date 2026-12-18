@@ -1,5 +1,6 @@
 #include "common.h"
 #include "NpcCombatAI.h"
+#include "PedConfig.h"
 #include "TpsCombat.h"
 
 #include "main.h"
@@ -382,6 +383,7 @@ ReleaseLawEnforcerDriverSlot(CPed *ped)
 
 CPed::~CPed(void)
 {
+	PedConfig::ForgetEventPed(this);
 #ifdef TACTICAL_NPC_COMBAT
 	CNpcCombatAI::Forget(this);
 #endif
@@ -459,6 +461,14 @@ void
 CPed::SetModelIndex(uint32 mi)
 {
 	CEntity::SetModelIndex(mi);
+	if (!m_rwObject || RwObjectGetType(m_rwObject) != rpCLUMP)
+		PedConfig::RequiredAssetFailure("Unable to create a ped instance.");
+	InitialisePedClump();
+}
+
+void
+CPed::InitialisePedClump(void)
+{
 	RpAnimBlendClumpInit(GetClump());
 	RpAnimBlendClumpFillFrameArray(GetClump(), m_pFrames);
 	CPedModelInfo *modelInfo = (CPedModelInfo *)CModelInfo::GetModelInfo(GetModelIndex());
@@ -489,7 +499,7 @@ CPed::SetModelIndex(uint32 mi)
 void
 CPed::SetPedStats(ePedStats pedStat)
 {
-	m_pedStats = CPedStats::ms_apPedStats[pedStat];
+	m_pedStats = CPedStats::GetStats((int32)pedStat);
 }
 
 void
@@ -9824,11 +9834,21 @@ CPed::Undress(const char* name)
 }
 
 void
-CPed::Dress(void)
+CPed::Dress(RwObject *prepared)
 {
-	int mi = GetModelIndex();
-	m_modelIndex = -1;
-	SetModelIndex(mi);
+	const int mi = IsPlayer() ? MI_PLAYER : GetModelIndex();
+	if (prepared) {
+		assert(mi == MI_PLAYER && !m_rwObject && RwObjectGetType(prepared) == rpCLUMP);
+		m_rwObject = prepared;
+		GetMatrix().AttachRW(RwFrameGetMatrix(RpClumpGetFrame(GetClump())), false);
+		CModelInfo::GetModelInfo(mi)->AddRef();
+		InitialisePedClump();
+	} else {
+		if (IsPlayer() && !CStreaming::IsPedReady(MI_PLAYER) && !PedConfig::LoadSavedPlayerModel("player"))
+			PedConfig::RequiredAssetFailure("Cannot restore player.dff / player.txd after a scripted clothes change.");
+		m_modelIndex = -1;
+		SetModelIndex(mi);
+	}
 	m_nPedState = PED_IDLE;
 	m_nLastPedState = PED_NONE;
 	m_objective = OBJECTIVE_NONE;

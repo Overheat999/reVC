@@ -78,8 +78,8 @@ public:
 	static void Initialise(void);
 	static void Shutdown(void);
 	static void LoadPedData(void);
-	static ePedType FindPedType(char *type);
-	static uint32 FindPedFlag(char *type);
+	static ePedType FindPedType(const char *type);
+	static uint32 FindPedFlag(const char *type);
 	static void Save(uint8 *buf, uint32 *size);
 	static void Load(uint8 *buf, uint32 size);
 
@@ -137,7 +137,9 @@ enum ePedStats
 	PEDSTAT_STD_MISSION,
 	PEDSTAT_COWARD,
 
-	NUM_PEDSTATS
+	NUM_PEDSTATS,
+	MAX_EXT_PEDSTATS = 64,
+	TOTAL_PEDSTATS = NUM_PEDSTATS + MAX_EXT_PEDSTATS
 };
 
 // flags
@@ -168,12 +170,17 @@ public:
 	float m_defendWeakness;
 	int16 m_flags;
 
-	static CPedStats *ms_apPedStats[NUM_PEDSTATS];
+	static CPedStats *ms_apPedStats[TOTAL_PEDSTATS];
+	static int32 ms_numPedStats;
 
 	static void Initialise(void);
 	static void Shutdown(void);
 	static void LoadPedStats(void);
-	static ePedStats GetPedStatType(char *name);
+	static ePedStats GetPedStatType(const char *name);
+	static ePedStats RegisterExtendedStats(const char *name, const CPedStats &tmpl);
+	static void ResetExtendedStats(void);
+	static int32 GetCount(void) { return ms_numPedStats; }
+	static CPedStats *GetStats(int32 index);
 };
 
 VALIDATE_SIZE(CPedStats, 0x34);

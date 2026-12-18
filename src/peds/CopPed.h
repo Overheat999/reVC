@@ -35,7 +35,7 @@ public:
 	int32 field_624;
 	int8 field_628;
 
-	CCopPed(eCopType, int32 modifier = 0);
+	CCopPed(eCopType, int32 modifier = 0, int32 variant = -1);
 	~CCopPed();
 
 	void EquipPatrolWeapon(void);

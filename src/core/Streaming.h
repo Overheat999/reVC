@@ -3,6 +3,14 @@
 
 #include "Game.h"
 
+class CPedModelInfo;
+struct CPlayerModelSource
+{
+	char name[20];
+	uint32 pos, size;
+	int32 txd;
+};
+
 enum {
 	STREAM_OFFSET_TXD = MODELINFOSIZE,
 	STREAM_OFFSET_COL = STREAM_OFFSET_TXD+TXDSTORESIZE,
@@ -145,6 +153,12 @@ public:
 	static void InstanceLoadedModelsInSectorList(CPtrList &list);
 	static void InstanceLoadedModels(const CVector &pos);
 	static void RequestIslands(eLevelName level);
+	static bool HasTxdSource(int32 slot);
+	static bool HasPedResources(int32 id);
+	static bool IsPedReady(int32 id);
+	static bool ResolvePlayerModel(const char *name, const char *txd, CPlayerModelSource &source);
+	static bool StagePlayerModel(const CPlayerModelSource &source, CPedModelInfo &staged);
+	static void InstallPlayerModel(const CPlayerModelSource &source, CPedModelInfo &staged, RwObject *instance);
 	static void RequestSpecialModel(int32 modelId, const char *modelName, int32 flags);
 	static void RequestSpecialChar(int32 charId, const char *modelName, int32 flags);
 	static bool HasSpecialCharLoaded(int32 id);

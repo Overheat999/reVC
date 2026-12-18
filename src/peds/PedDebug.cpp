@@ -327,7 +327,12 @@ CPed::DebugRenderOnePedText(void)
 			CFont::PrintString(screenCoords.x, screenCoords.y, gUString);
 			AsciiToUnicode(ObjectiveText[m_objective], gUString);
 			CFont::PrintString(screenCoords.x, screenCoords.y + lineHeight, gUString);
-			AsciiToUnicode(PersonalityTypeText[m_pedStats->m_type], gUString);
+			const int stat = m_pedStats ? int(m_pedStats->m_type) : -1;
+			char unknown[] = "Unknown";
+			char *personality = m_pedStats && m_pedStats->m_name[0] ? m_pedStats->m_name : unknown;
+			if (stat >= 0 && stat < int(ARRAY_SIZE(PersonalityTypeText)))
+				personality = PersonalityTypeText[stat];
+			AsciiToUnicode(personality, gUString);
 			CFont::PrintString(screenCoords.x, screenCoords.y + 2 * lineHeight, gUString);
 			AsciiToUnicode(WaitStateText[m_nWaitState], gUString);
 			CFont::PrintString(screenCoords.x, screenCoords.y + 3 * lineHeight, gUString);

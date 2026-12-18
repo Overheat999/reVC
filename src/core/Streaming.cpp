@@ -1,5 +1,7 @@
 #include "common.h"
 #include "VehicleConfig.h"
+#include "PedConfig.h"
+#include "VisibilityPlugins.h"
 
 #include "General.h"
 #include "Pad.h"
@@ -401,9 +403,12 @@ CStreaming::Update(void)
 	}
 }
 
+static CPlayerModelSource s_basePlayer;
+
 void
 CStreaming::LoadCdDirectory(void)
 {
+	s_basePlayer = CPlayerModelSource{};
 	char dirname[132];
 	int i;
 
@@ -425,6 +430,11 @@ CStreaming::LoadCdDirectory(void)
 		LoadCdDirectory(dirname, i);
 	}
 
+	if(!s_basePlayer.size && ms_pExtraObjectsDir->FindItem("player", s_basePlayer.pos, s_basePlayer.size)){
+		strcpy(s_basePlayer.name, "player");
+		s_basePlayer.txd = CTxdStore::FindTxdSlot("player");
+	}
+
 	ms_lastImageRead = 0;
 }
 
@@ -438,23 +448,39 @@ CStreaming::LoadCdDirectory(const char *dirname, int n)
 
 	lastID = -1;
 	fd = CFileMgr::OpenFile(dirname, "rb");
-	assert(fd > 0);
+	if(fd <= 0){
+		Error("Streaming: cannot open %s\n", dirname);
+		if(n == 0)
+			PedConfig::RequiredAssetFailure("Missing main game directory (GTA3.DIR).");
+		return;
+	}
 
 	imgSelector = n<<24;
 	assert(sizeof(direntry) == 32);
-	while(CFileMgr::Read(fd, (char*)&direntry, sizeof(direntry))){
+	size_t bytes;
+	while((bytes = CFileMgr::Read(fd, (char*)&direntry, sizeof(direntry))) != 0){
+		if(bytes != sizeof(direntry)){
+			Error("Streaming: truncated entry in %s\n", dirname);
+			break;
+		}
 		bool bAddToStreaming = false;
 
-		if(direntry.size > (uint32)ms_streamingBufferSize)
-			ms_streamingBufferSize = direntry.size;
-		direntry.name[23] = '\0';
+		if(!memchr(direntry.name, '\0', sizeof(direntry.name)) ||
+		   !direntry.size || direntry.size > (uint32)(INT32_MAX / CDSTREAM_SECTOR_SIZE) ||
+		   (direntry.offset >> 24) != 0){
+			Error("Streaming: invalid directory record in %s\n", dirname);
+			lastID = -1;
+			continue;
+		}
 		dot = strchr(direntry.name, '.');
-		if(dot == nil || dot-direntry.name > 20){
-			debug("%s is too long\n", direntry.name);
+		if(dot == nil || dot == direntry.name || dot-direntry.name > 19 || strlen(dot + 1) != 3){
+			Error("Streaming: invalid or overlong resource in %s: %s\n", dirname, direntry.name);
 			lastID = -1;
 			continue;
 		}
 
+		if(direntry.size > (uint32)ms_streamingBufferSize)
+			ms_streamingBufferSize = direntry.size;
 		*dot = '\0';
 
 		if(strncasecmp(dot+1, "DFF", 3) == 0){
@@ -497,7 +523,13 @@ CStreaming::LoadCdDirectory(const char *dirname, int n)
 			}else{
 				direntry.offset |= imgSelector;
 				ms_aInfoForModel[modelId].SetCdPosnAndSize(direntry.offset, direntry.size);
-				if(lastID != -1)
+				if(modelId == MI_PLAYER && !CGeneral::faststricmp(direntry.name, "player")){
+					strcpy(s_basePlayer.name, "player");
+					s_basePlayer.pos = direntry.offset;
+					s_basePlayer.size = direntry.size;
+					s_basePlayer.txd = CModelInfo::GetModelInfo(MI_PLAYER)->GetTxdSlot();
+				}
+				if(lastID != -1 && lastID != MI_PLAYER && modelId != MI_PLAYER)
 					ms_aInfoForModel[lastID].m_nextID = modelId;
 				lastID = modelId;
 			}
@@ -609,7 +641,10 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 		if(!success){
 			debug("Failed to load %s\n", CModelInfo::GetModelInfo(streamId)->GetModelName());
 			RemoveModel(streamId);
-			ReRequestModel(streamId);
+			if(streamId != MI_PLAYER && !(PedConfig::IsCandidateId(streamId) && mi->GetModelType() == MITYPE_PED))
+				ReRequestModel(streamId);
+			else
+				Error("Streaming: failed to decode ped %d (%s)\n", streamId, mi->GetModelName());
 			RwStreamClose(stream, &mem);
 			return false;
 		}
@@ -1017,6 +1052,170 @@ static char *CSnames[] = {
 	""
 };
 
+bool
+CStreaming::HasTxdSource(int32 slot)
+{
+	if(slot < 0 || slot >= TXDSTORESIZE)
+		return false;
+	TxdDef *def = CTxdStore::GetSlot(slot);
+	return def && (ms_aInfoForModel[STREAM_OFFSET_TXD + slot].GetCdSize() > 0 ||
+	               (HasTxdLoaded(slot) && def->texDict));
+}
+
+bool
+CStreaming::HasPedResources(int32 id)
+{
+	if(id < 0 || id >= MODELINFOSIZE)
+		return false;
+	CBaseModelInfo *mi = CModelInfo::GetModelInfo(id);
+	return mi && mi->GetModelType() == MITYPE_PED && ms_aInfoForModel[id].GetCdSize() > 0 &&
+	       HasTxdSource(mi->GetTxdSlot());
+}
+
+bool
+CStreaming::IsPedReady(int32 id)
+{
+	if(!HasPedResources(id) || !HasModelLoaded(id))
+		return false;
+	CBaseModelInfo *mi = CModelInfo::GetModelInfo(id);
+	const int slot = mi->GetTxdSlot();
+	RwObject *obj = mi->GetRwObject();
+	if(!obj || RwObjectGetType(obj) != rpCLUMP || !HasTxdLoaded(slot) || !CTxdStore::GetSlot(slot)->texDict)
+		return false;
+	RpClump *clump = (RpClump*)obj;
+	return GetFirstAtomic(clump) && IsClumpSkinned(clump) && GetAnimHierarchyFromSkinClump(clump);
+}
+
+bool
+CStreaming::ResolvePlayerModel(const char *name, const char *txd, CPlayerModelSource &source)
+{
+	if(!VehicleConfig::Identifier(name, sizeof(source.name)) ||
+	   (txd && *txd && !VehicleConfig::Identifier(txd, 20)))
+		return false;
+	CPlayerModelSource next = {};
+	strcpy(next.name, name);
+	next.txd = -1;
+	if(!CGeneral::faststricmp(name, "player")){
+		if(!s_basePlayer.size)
+			return false;
+		next = s_basePlayer;
+	}else{
+		// Never use a mutable player/special alias as a registered source.
+		for(int id = MI_PLAYER + 1; id < MODELINFOSIZE; ++id){
+			if(id >= MI_SPECIAL01 && id <= MI_SPECIAL21)
+				continue;
+			CBaseModelInfo *mi = CModelInfo::GetModelInfo(id);
+			if(!mi || CGeneral::faststricmp(mi->GetModelName(), name))
+				continue;
+			if(mi->GetModelType() != MITYPE_PED ||
+			   !ms_aInfoForModel[id].GetCdPosnAndSize(next.pos, next.size))
+				return false;
+			next.txd = mi->GetTxdSlot();
+			break;
+		}
+		if(!next.size){
+			if(!ms_pExtraObjectsDir || !ms_pExtraObjectsDir->FindItem(name, next.pos, next.size) || !next.size)
+				return false;
+			next.txd = CTxdStore::FindTxdSlot(name);
+		}
+	}
+	if(txd && *txd)
+		next.txd = CTxdStore::FindTxdSlot(txd);
+	if(!HasTxdSource(next.txd))
+		return false;
+	source = next;
+	return true;
+}
+
+bool
+CStreaming::StagePlayerModel(const CPlayerModelSource &source, CPedModelInfo &staged)
+{
+	CBaseModelInfo *player = CModelInfo::GetModelInfo(MI_PLAYER);
+	if(!IsPedReady(MI_PLAYER) || player->GetNumRefs() != 1 || ms_disableStreaming ||
+	   !HasTxdSource(source.txd) || !source.size || ms_streamingBufferSize <= 0 ||
+	   source.size > 2u * (uint32)ms_streamingBufferSize ||
+	   source.size > (uint32)(INT32_MAX / CDSTREAM_SECTOR_SIZE) || !ms_pStreamingBuffer[0])
+		return false;
+	const int anim = player->GetAnimFileIndex();
+	if(anim != -1 && !HasAnimLoaded(anim))
+		return false;
+	FlushChannels();
+	const int slot = source.txd;
+	if(!HasTxdLoaded(slot)){
+		const bool cold = ms_aInfoForModel[STREAM_OFFSET_TXD + slot].m_loadState == STREAMSTATE_NOTLOADED;
+		RequestTxd(slot, STREAMFLAGS_DEPENDENCY);
+		LoadAllRequestedModels(false);
+		if(!HasTxdLoaded(slot) || !CTxdStore::GetSlot(slot)->texDict){
+			if(cold && !CTxdStore::GetNumRefs(slot) && CanRemoveTxd(slot) && !IsTxdUsedByRequestedModels(slot))
+				RemoveTxd(slot);
+			return false;
+		}
+	}
+	if(!CTxdStore::GetSlot(slot)->texDict || ms_channelError != -1 || ms_bLoadingBigModel ||
+	   ms_channel[0].state != CHANNELSTATE_IDLE || ms_channel[1].state != CHANNELSTATE_IDLE)
+		return false;
+
+	// Reuse the contiguous channel buffers only after both channels are idle.
+	CTxdStore::AddRef(slot);
+	const int bytes = source.size * CDSTREAM_SECTOR_SIZE;
+	MakeSpaceFor(bytes);
+	const uint32 pos = GetCdImageOffset(CdStreamGetLastPosn()) + source.pos;
+	bool ok = false;
+	if(CdStreamRead(0, ms_pStreamingBuffer[0], pos, source.size) == STREAM_SUCCESS && CdStreamSync(0) == STREAM_NONE){
+		RwMemory mem;
+		mem.start = (uint8*)ms_pStreamingBuffer[0];
+		mem.length = bytes;
+		RwStream *stream = RwStreamOpen(rwSTREAMMEMORY, rwSTREAMREAD, &mem);
+		if(stream){
+			staged.m_clump = nil;
+			staged.m_animFileIndex = anim;
+			staged.SetModelName(source.name);
+			staged.SetTexDictionary(CTxdStore::GetTxdName(slot));
+			CTxdStore::PushCurrentTxd();
+			CTxdStore::SetCurrentTxd(slot);
+			PUSH_MEMID(MEMID_STREAM_MODELS);
+			ok = CFileLoader::LoadClumpFile(stream, MI_PLAYER, &staged);
+#ifdef USE_CUSTOM_ALLOCATOR
+			if(ok)
+				RpClumpForAllAtomics(staged.m_clump, RegisterAtomicMemPtrsCB, nil);
+#endif
+			POP_MEMID();
+			CTxdStore::PopCurrentTxd();
+			RwStreamClose(stream, &mem);
+		}
+	}
+	CTxdStore::RemoveRefWithoutDelete(slot);
+	return ok;
+}
+
+void
+CStreaming::InstallPlayerModel(const CPlayerModelSource &source, CPedModelInfo &staged, RwObject *instance)
+{
+	CPedModelInfo *mi = (CPedModelInfo*)CModelInfo::GetModelInfo(MI_PLAYER);
+	assert(mi->GetNumRefs() == 0 && staged.m_clump && instance);
+	CStreamingInfo &info = ms_aInfoForModel[MI_PLAYER];
+	const uint8 flags = info.m_flags;
+	RemoveModel(MI_PLAYER);
+	mi->SetModelName(source.name);
+	mi->SetTexDictionary(CTxdStore::GetTxdName(source.txd));
+	// Transfer SetClump's TXD / animation refs and collision ownership exactly once.
+	mi->m_clump = staged.m_clump;
+	mi->m_hitColModel = staged.m_hitColModel;
+	staged.m_clump = nil;
+	staged.m_hitColModel = nil;
+	CVisibilityPlugins::SetClumpModelInfo(mi->m_clump, mi);
+	CVisibilityPlugins::SetClumpModelInfo((RpClump*)instance, mi);
+	info.SetCdPosnAndSize(source.pos, source.size);
+	info.m_nextID = -1;
+	info.m_flags = (flags & STREAMFLAGS_CANT_REMOVE) | STREAMFLAGS_DEPENDENCY;
+	info.m_loadState = STREAMSTATE_LOADED;
+#ifdef USE_CUSTOM_ALLOCATOR
+	UpdateMemoryUsed();
+#else
+	ms_memoryUsed += source.size * CDSTREAM_SECTOR_SIZE;
+#endif
+}
+
 void
 CStreaming::RequestSpecialModel(int32 modelId, const char *modelName, int32 flags)
 {
@@ -1026,8 +1225,12 @@ CStreaming::RequestSpecialModel(int32 modelId, const char *modelName, int32 flag
 	uint32 pos, size;
 	int i, n;
 
-	mi = CModelInfo::GetModelInfo(modelId);
-	if(strncasecmp("CSPlay", modelName, 6) == 0){
+	if(!modelName || !*modelName || strlen(modelName) > 19 || modelId < 0 || modelId >= MODELINFOSIZE ||
+	   !(mi = CModelInfo::GetModelInfo(modelId))){
+		Error("RequestSpecialModel: invalid request (slot %d)\n", modelId);
+		return;
+	}
+	if(modelId != MI_PLAYER && strncasecmp("CSPlay", modelName, 6) == 0){
 		char *curname = CModelInfo::GetModelInfo(MI_PLAYER)->GetModelName();
 		for(int i = 0; CSnames[i][0]; i++){
 			if(strcasecmp(curname, IGnames[i]) == 0){
@@ -1036,10 +1239,35 @@ CStreaming::RequestSpecialModel(int32 modelId, const char *modelName, int32 flag
 			}
 		}
 	}
-	if(!CGeneral::faststrcmp(mi->GetModelName(), modelName)){
-		// Already have the correct name, just request it
-		RequestModel(modelId, flags);
-		return;
+	CPlayerModelSource source = {};
+	if(modelId == MI_PLAYER){
+		if(!ResolvePlayerModel(modelName, PedConfig::GetOutfitTxdOverride(modelName), source)){
+			Error("RequestSpecialModel: missing player source or TXD: %s\n", modelName);
+			return;
+		}
+		modelName = source.name;
+		pos = source.pos;
+		size = source.size;
+		CStreamingInfo &info = ms_aInfoForModel[modelId];
+		if(!CGeneral::faststricmp(mi->GetModelName(), modelName) &&
+		   info.m_position == pos && info.m_size == size && mi->GetTxdSlot() == source.txd){
+			RequestModel(modelId, flags);
+			return;
+		}
+		if(mi->GetNumRefs()){
+			Error("RequestSpecialModel: player still in use; change refused\n");
+			return;
+		}
+	}else{
+		if(!CGeneral::faststrcmp(mi->GetModelName(), modelName) &&
+		   ms_aInfoForModel[modelId].GetCdSize()){
+			RequestModel(modelId, flags);
+			return;
+		}
+		if(!ms_pExtraObjectsDir || !ms_pExtraObjectsDir->FindItem(modelName, pos, size) || !size){
+			Error("RequestSpecialModel: missing special DFF %s, slot %d unchanged\n", modelName, modelId);
+			return;
+		}
 	}
 
 	if(mi->GetNumRefs() > 0){
@@ -1076,14 +1304,13 @@ CStreaming::RequestSpecialModel(int32 modelId, const char *modelName, int32 flag
 	}else
 		RemoveModel(modelId);
 
-	bool found = ms_pExtraObjectsDir->FindItem(modelName, pos, size);
-	assert(found);
 	mi->ClearTexDictionary();
-	if(CTxdStore::FindTxdSlot(modelName) == -1)
-		mi->SetTexDictionary("generic");
+	if(modelId == MI_PLAYER)
+		mi->SetTexDictionary(CTxdStore::GetTxdName(source.txd));
 	else
-		mi->SetTexDictionary(modelName);
+		mi->SetTexDictionary(CTxdStore::FindTxdSlot(modelName) == -1 ? "generic" : modelName);
 	ms_aInfoForModel[modelId].SetCdPosnAndSize(pos, size);
+	ms_aInfoForModel[modelId].m_nextID = -1;
 	RequestModel(modelId, flags);
 }
 
@@ -1469,9 +1696,13 @@ CStreaming::RemoveLoadedZoneModel(void)
 		if(mi != -1 && ms_bIsPedFromPedGroupLoaded[i] &&
 		   HasModelLoaded(mi) &&  CanRemoveModel(mi) &&
 		   CModelInfo::GetModelInfo(mi)->GetNumRefs() == 0){
-			RemoveModel(CPopulation::ms_pPedGroups[ms_currentPedGrp].models[i]);
-			ms_numPedsLoaded--;
-			ms_bIsPedFromPedGroupLoaded[i] = false;
+			RemoveModel(mi);
+			for(int k = 0; k < NUMMODELSPERPEDGROUP; ++k){
+				if(ms_bIsPedFromPedGroupLoaded[k] && CPopulation::ms_pPedGroups[ms_currentPedGrp].models[k] == mi){
+					ms_bIsPedFromPedGroupLoaded[k] = false;
+					--ms_numPedsLoaded;
+				}
+			}
 			return true;
 		}
 	}
@@ -1691,6 +1922,11 @@ CStreaming::StreamVehiclesAndPeds(void)
 	const bool helisRequired = !playerInAir && wanted->NumOfHelisRequired() > 0;
 	const int32 gunshipWeaponModel = CWeaponInfo::IsExtendedModelAvailable(MI_M16A1) ? MI_M16A1 : MI_RUGER;
 
+	PedConfig::StreamCopModels(COP_STREET, wanted->GetWantedLevel() >= 1);
+	PedConfig::StreamCopModels(COP_SWAT, wanted->AreSwatRequired());
+	PedConfig::StreamCopModels(COP_FBI, wanted->AreFbiRequired());
+	PedConfig::StreamCopModels(COP_ARMY, wanted->AreArmyRequired());
+
 	if(wanted->AreSwatRequired()){
 		RequestModel(MI_ENFORCER, STREAMFLAGS_DONT_REMOVE);
 		RequestModel(MI_SWAT, STREAMFLAGS_DONT_REMOVE);
@@ -1820,9 +2056,25 @@ CStreaming::StreamZoneModels(const CVector &pos)
 
 	CTheZones::GetZoneInfoForTimeOfDay(&pos, &info);
 
+	if((uint32)info.pedGroup >= NUMPEDGROUPS){
+		Error("Streaming: bad ped group %d\n", (int)info.pedGroup);
+		return;
+	}
+	const int32 grpCount = Clamp(CPopulation::ms_pPedGroups[info.pedGroup].numModels, 0, (int32)NUMMODELSPERPEDGROUP);
+	const int32 targetLoaded = Min(grpCount, grpCount > 16 ? (int32)MAXZONEPEDSLOADED : 8);
+	auto pickUnloaded = [&]() -> int {
+		if(!grpCount) return -1;
+		for(int attempt = 0; attempt < grpCount; ++attempt){
+			const int k = CGeneral::GetRandomNumberInRange(0, grpCount);
+			if(!ms_bIsPedFromPedGroupLoaded[k]) return k;
+		}
+		for(int k = 0; k < grpCount; ++k)
+			if(!ms_bIsPedFromPedGroupLoaded[k]) return k;
+		return -1;
+	};
 	if(info.pedGroup != ms_currentPedGrp){
 
-		// unload pevious group
+		// unload previous group
 		if(ms_currentPedGrp != -1)
 			for(i = 0; i < NUMMODELSPERPEDGROUP; i++){
 				ms_bIsPedFromPedGroupLoaded[i] = false;
@@ -1834,48 +2086,57 @@ CStreaming::StreamZoneModels(const CVector &pos)
 
 		ms_currentPedGrp = info.pedGroup;
 
-		for(i = 0; i < MAXZONEPEDSLOADED; i++){
-			do
-				j = CGeneral::GetRandomNumberInRange(0, NUMMODELSPERPEDGROUP);
-			while(ms_bIsPedFromPedGroupLoaded[j]);
+		for(i = 0; i < targetLoaded; i++){
+			j = pickUnloaded();
+			if(j < 0) break;
 			ms_bIsPedFromPedGroupLoaded[j] = true;
 			if(CPopulation::ms_pPedGroups[ms_currentPedGrp].models[j] != -1)
 				RequestModel(CPopulation::ms_pPedGroups[ms_currentPedGrp].models[j], STREAMFLAGS_DEPENDENCY);
 		}
-		ms_numPedsLoaded = MAXZONEPEDSLOADED;
+		ms_numPedsLoaded = i;
 		timeBeforeNextLoad = 300;
 	}
 
 	if(timeBeforeNextLoad >= 0)
 		timeBeforeNextLoad--;
-	else{
-		// Switch a ped
-		int oldMI;
-		// Find a ped to unload
-		for(i = 0; i < NUMMODELSPERPEDGROUP; i++)
-			if(ms_bIsPedFromPedGroupLoaded[i]){
-				oldMI = CPopulation::ms_pPedGroups[ms_currentPedGrp].models[i];
-				if(oldMI != -1 && CModelInfo::GetModelInfo(oldMI)->GetNumRefs() == 0)
-					break;
-			}
-		// And load a new one
-		if(i != NUMMODELSPERPEDGROUP || ms_numPedsLoaded < MAXZONEPEDSLOADED){
-			do
-				j = CGeneral::GetRandomNumberInRange(0, NUMMODELSPERPEDGROUP);
-			while(ms_bIsPedFromPedGroupLoaded[j]);
-			if(ms_numPedsLoaded == MAXZONEPEDSLOADED)
-				ms_bIsPedFromPedGroupLoaded[i] = false;
-			ms_bIsPedFromPedGroupLoaded[j] = true;
-			int newMI = CPopulation::ms_pPedGroups[ms_currentPedGrp].models[j];
-			if(newMI != oldMI){
-				RequestModel(newMI, STREAMFLAGS_DEPENDENCY);
-				debug("Request Ped %s\n", CModelInfo::GetModelInfo(newMI)->GetModelName());
-				if(ms_numPedsLoaded == MAXZONEPEDSLOADED){
-					SetModelIsDeletable(oldMI);
-					SetModelTxdIsDeletable(oldMI);
-					debug("Remove Ped %s\n", CModelInfo::GetModelInfo(oldMI)->GetModelName());
-				}else
-					ms_numPedsLoaded++;
+	else if(ms_currentPedGrp != -1){
+		if(grpCount > targetLoaded || ms_numPedsLoaded < targetLoaded){
+			// Switch a ped
+			int oldMI = -1;
+			// Find a ped to unload
+			for(i = 0; i < grpCount; i++)
+				if(ms_bIsPedFromPedGroupLoaded[i]){
+					oldMI = CPopulation::ms_pPedGroups[ms_currentPedGrp].models[i];
+					if(oldMI != -1 && CModelInfo::GetModelInfo(oldMI) && CModelInfo::GetModelInfo(oldMI)->GetNumRefs() == 0)
+						break;
+				}
+			// And load a new one (only if an unloaded slot exists)
+			int unloadedCount = 0;
+			for(int k = 0; k < grpCount; k++)
+				if(!ms_bIsPedFromPedGroupLoaded[k])
+					unloadedCount++;
+			if(unloadedCount > 0 && (i != grpCount || ms_numPedsLoaded < targetLoaded)){
+				j = pickUnloaded();
+				if(j < 0) return;
+				const bool replacing = (ms_numPedsLoaded >= targetLoaded && i != grpCount);
+				if(replacing)
+					ms_bIsPedFromPedGroupLoaded[i] = false;
+				ms_bIsPedFromPedGroupLoaded[j] = true;
+				int newMI = CPopulation::ms_pPedGroups[ms_currentPedGrp].models[j];
+				if(newMI != -1 && (!replacing || newMI != oldMI)){
+					RequestModel(newMI, STREAMFLAGS_DEPENDENCY);
+					debug("Request Ped %s\n", CModelInfo::GetModelInfo(newMI)->GetModelName());
+					bool stillUsed = false;
+					for(int k = 0; replacing && k < grpCount; ++k)
+						if(ms_bIsPedFromPedGroupLoaded[k] && CPopulation::ms_pPedGroups[ms_currentPedGrp].models[k] == oldMI)
+							stillUsed = true;
+					if(replacing && oldMI != -1 && !stillUsed){
+						SetModelIsDeletable(oldMI);
+						SetModelTxdIsDeletable(oldMI);
+						debug("Remove Ped %s\n", CModelInfo::GetModelInfo(oldMI)->GetModelName());
+					}else if(!replacing)
+						ms_numPedsLoaded++;
+				}
 				timeBeforeNextLoad = 300;
 			}
 		}
@@ -1909,12 +2170,14 @@ CStreaming::StreamZoneModels(const CVector &pos)
 			if(gangModelsToload & bit && (ms_loadedGangs & bit) == 0){
 				RequestModel(CGangs::GetGangPedModel1(i), STREAMFLAGS_DEPENDENCY);
 				RequestModel(CGangs::GetGangPedModel2(i), STREAMFLAGS_DEPENDENCY);
+				PedConfig::StreamGangExtraModels(i, true);
 				ms_loadedGangs |= bit;
 			}else if((gangModelsToload & bit) == 0 && ms_loadedGangs & bit){
 				SetModelIsDeletable(CGangs::GetGangPedModel1(i));
 				SetModelIsDeletable(CGangs::GetGangPedModel2(i));
 				SetModelTxdIsDeletable(CGangs::GetGangPedModel1(i));
 				SetModelTxdIsDeletable(CGangs::GetGangPedModel2(i));
+				PedConfig::StreamGangExtraModels(i, false);
 				ms_loadedGangs &= ~bit;
 			}
 
@@ -1957,6 +2220,7 @@ CStreaming::RemoveCurrentZonesModels(void)
 			SetModelIsDeletable(CGangs::GetGangPedModel2(i));
 			SetModelTxdIsDeletable(CGangs::GetGangPedModel2(i));
 		}
+		PedConfig::StreamGangExtraModels(i, false);
 		if (CGangs::GetGangVehicleModel(i) != -1) {
 			SetModelIsDeletable(CGangs::GetGangVehicleModel(i));
 			SetModelTxdIsDeletable(CGangs::GetGangVehicleModel(i));

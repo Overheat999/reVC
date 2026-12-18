@@ -159,6 +159,11 @@ CModelInfo::AddClumpModel(int id)
 CPedModelInfo*
 CModelInfo::AddPedModel(int id)
 {
+	if (id < 0 || id >= MODELINFOSIZE || id == 4850 || id == 4851 ||
+	    ms_modelInfoPtrs[id] || ms_pedModelStore.allocPtr >= PEDMODELSIZE) {
+		Error("ModelInfo: invalid, occupied or over-capacity ped id %d\n", id);
+		return nil;
+	}
 	CPedModelInfo *modelinfo;
 	modelinfo = CModelInfo::ms_pedModelStore.Alloc();
 	CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
@@ -189,16 +194,22 @@ CModelInfo::AddVehicleModel(int id)
 CBaseModelInfo*
 CModelInfo::GetModelInfo(const char *name, int *id)
 {
-	CBaseModelInfo *modelinfo;
+	CBaseModelInfo *modelinfo, *playerAlias = nil;
 	for(int i = 0; i < MODELINFOSIZE; i++){
 		modelinfo = CModelInfo::ms_modelInfoPtrs[i];
 	 	if(modelinfo && !CGeneral::faststricmp(modelinfo->GetModelName(), name)){
+			if(i == MI_PLAYER && CGeneral::faststricmp(name, "player")){
+				playerAlias = modelinfo;
+				continue;
+			}
 			if(id)
 				*id = i;
 			return modelinfo;
 		}
 	}
-	return nil;
+	if(playerAlias && id)
+		*id = MI_PLAYER;
+	return playerAlias;
 }
 
 CBaseModelInfo*

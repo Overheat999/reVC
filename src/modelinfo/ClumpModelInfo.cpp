@@ -32,15 +32,31 @@ CClumpModelInfo::CreateInstance(void)
 	if(m_clump == nil)
 		return nil;
 	RpClump *clone = RpClumpClone(m_clump);
+	if(!clone) return nil;
+	if(!RpClumpGetFrame(clone)){
+		RpClumpDestroy(clone);
+		return nil;
+	}
 	if(IsClumpSkinned(clone)){
 		RpHAnimHierarchy *hier;
 		RpHAnimAnimation *anim;
 
 		hier = GetAnimHierarchyFromClump(clone);
-		assert(hier);
+		bool canAnimate = hier != nil;
+#ifdef LIBRW
+		canAnimate = canAnimate && hier->interpolator != nil;
+#endif
+		if(!canAnimate){
+			RpClumpDestroy(clone);
+			return nil;
+		}
 		RpClumpForAllAtomics(clone, SetHierarchyForSkinAtomic, hier);
 		anim = HAnimAnimationCreateForHierarchy(hier);
-		RpHAnimHierarchySetCurrentAnim(hier, anim);
+		if(!anim || !RpHAnimHierarchySetCurrentAnim(hier, anim)){
+			if(anim) RpHAnimAnimationDestroy(anim);
+			RpClumpDestroy(clone);
+			return nil;
+		}
 		RpHAnimHierarchySetFlags(hier, (RpHAnimHierarchyFlag)(rpHANIMHIERARCHYUPDATEMODELLINGMATRICES|rpHANIMHIERARCHYUPDATELTMS));
 	}
 	return (RwObject*)clone;
@@ -51,6 +67,7 @@ CClumpModelInfo::CreateInstance(RwMatrix *m)
 {
 	if(m_clump){
 		RpClump *clump = (RpClump*)CreateInstance();
+		if(!clump) return nil;
 		*RwFrameGetMatrix(RpClumpGetFrame(clump)) = *m;
 		return (RwObject*)clump;
 	}

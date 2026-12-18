@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "Pools.h"
+#include "PedConfig.h"
 
 #include "Bike.h"
 #include "Boat.h"
@@ -594,11 +595,31 @@ VALIDATESAVEBUF(*size);
 #undef CopyToBuf
 }
 
-void CPools::LoadPedPool(uint8* buf, uint32 size)
+bool CPools::LoadPedPool(uint8* buf, uint32 size)
 {
 INITSAVEBUF
 	int nPeds;
+	if (size < sizeof(nPeds)) {
+		Error("LoadPedPool: missing player count\n");
+		return false;
+	}
 	CopyFromBuf(buf, nPeds);
+#ifdef FORK_VERSIONED_SAVES
+	// The packed v58 block omits padding and serializes exactly ten weapons.
+	const uint32 weaponBytes = sizeof(CWeapon::m_eWeaponType) + sizeof(CWeapon::m_eWeaponState) +
+		sizeof(CWeapon::m_nAmmoInClip) + sizeof(CWeapon::m_nAmmoTotal) +
+		sizeof(CWeapon::m_nTimer) + sizeof(CWeapon::m_bAddRotOffset);
+	const uint32 playerBytes = 5 * sizeof(float) + sizeof(CPed::CharCreatedBy) + 10 * weaponBytes +
+		sizeof(CPlayerPed::m_fMaxStamina) + sizeof(CPlayerPed::m_nTargettableObjects);
+#else
+	const uint32 playerBytes = CPlayerPed::nSaveStructSize;
+#endif
+	const uint32 expected = sizeof(nPeds) + sizeof(uint32) + sizeof(int16) + sizeof(int) + MAX_MODEL_NAME +
+		playerBytes + sizeof(CWanted::MaximumWantedLevel) + sizeof(CWanted::nMaximumWantedLevel);
+	if (nPeds != 1 || size != expected) {
+		Error("LoadPedPool: unexpected player count or block length (%d, %u; expected 1, %u)\n", nPeds, size, expected);
+		return false;
+	}
 	for (int i = 0; i < nPeds; i++) {
 		uint32 pedtype;
 		int16 model;
@@ -607,13 +628,21 @@ INITSAVEBUF
 		CopyFromBuf(buf, pedtype);
 		CopyFromBuf(buf, model);
 		CopyFromBuf(buf, ref);
+		if (pedtype != PEDTYPE_PLAYER1 || ref < 0 || (ref & POOLFLAG_ISFREE) || (ref >> 8) >= GetPedPool()->GetSize()) {
+			Error("LoadPedPool: invalid type or player handle\n");
+			return false;
+		}
+		if (model != MI_PLAYER)
+			Error("LoadPedPool: ignoring unexpected player model id %d\n", (int)model);
 #ifdef FORK_VERSIONED_SAVES
 		CPed* pPed;
 		char name[MAX_MODEL_NAME];
 		memcpy(name, buf, MAX_MODEL_NAME);
 		SkipSaveBuf(buf, MAX_MODEL_NAME);
-		CStreaming::RequestSpecialModel(model, name, STREAMFLAGS_DONT_REMOVE);
-		CStreaming::LoadAllRequestedModels(false);
+		name[MAX_MODEL_NAME - 1] = '\0';
+		if (!PedConfig::LoadSavedPlayerModel(name)) {
+			return false;
+		}
 
 		if (pedtype == PEDTYPE_PLAYER1)
 			pPed = new(ref) CPlayerPed();
@@ -638,8 +667,10 @@ INITSAVEBUF
 		// Unfortunate hack: player model is stored after ped structure.
 		// It could be avoided by just using "player" because in practice it is always true.
 		memcpy(name, buf + CPlayerPed::nSaveStructSize + 2 * sizeof(int32), MAX_MODEL_NAME);
-		CStreaming::RequestSpecialModel(model, name, STREAMFLAGS_DONT_REMOVE);
-		CStreaming::LoadAllRequestedModels(false);
+		name[MAX_MODEL_NAME - 1] = '\0';
+		if (!PedConfig::LoadSavedPlayerModel(name)) {
+			return false;
+		}
 
 		if (pedtype == PEDTYPE_PLAYER1)
 			pPed = new(ref) CPlayerPed();
@@ -671,8 +702,11 @@ INITSAVEBUF
 			CopyFromBuf(buf, CWanted::nMaximumWantedLevel);
 			CopyFromBuf(buf, name);
 		}
-		CStreaming::RequestSpecialModel(model, name, STREAMFLAGS_DONT_REMOVE);
-		CStreaming::LoadAllRequestedModels(false);
+		name[MAX_MODEL_NAME - 1] = '\0';
+		if (!PedConfig::LoadSavedPlayerModel(name)) {
+			delete[] pbuf;
+			return false;
+		}
 		if (pedtype == PEDTYPE_PLAYER1) {
 			CPlayerPed* pPlayerPed = new(ref) CPlayerPed();
 			for (int i = 0; i < ARRAY_SIZE(pPlayerPed->m_nTargettableObjects); i++)
@@ -713,6 +747,7 @@ INITSAVEBUF
 #endif
 	}
 VALIDATESAVEBUF(size)
+	return true;
 }
 
 #undef CopyFromBuf

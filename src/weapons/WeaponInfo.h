@@ -67,6 +67,7 @@ public:
 	static CWeaponInfo *GetWeaponInfo(eWeaponType weaponType);
 	static eWeaponFire FindWeaponFireType(char *name);
 	static eWeaponType FindWeaponType(const char *name);
+	static eWeaponType FindWeaponTypeNoCase(const char *name);
 	static uint16 GetReloadSampleTime(eWeaponType weapon);
 	static int32 GetMaxAmmo(eWeaponType weapon);
 	static bool IsExtendedModelAvailable(int32 model);

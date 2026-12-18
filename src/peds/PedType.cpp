@@ -6,7 +6,8 @@
 #include "SaveBuf.h"
 
 CPedType *CPedType::ms_apPedType[NUM_PEDTYPES];
-CPedStats *CPedStats::ms_apPedStats[NUM_PEDSTATS];
+CPedStats *CPedStats::ms_apPedStats[TOTAL_PEDSTATS];
+int32 CPedStats::ms_numPedStats = NUM_PEDSTATS;
 
 void
 CPedType::Initialise(void)
@@ -124,7 +125,7 @@ CPedType::LoadPedData(void)
 }
 
 ePedType
-CPedType::FindPedType(char *type)
+CPedType::FindPedType(const char *type)
 {
 	if(strcmp(type, "PLAYER1") == 0) return PEDTYPE_PLAYER1;
 	if(strcmp(type, "PLAYER2") == 0) return PEDTYPE_PLAYER2;
@@ -152,7 +153,7 @@ CPedType::FindPedType(char *type)
 }
 
 uint32
-CPedType::FindPedFlag(char *type)
+CPedType::FindPedFlag(const char *type)
 {
 	if(strcmp(type, "PLAYER1") == 0) return PED_FLAG_PLAYER1;
 	if(strcmp(type, "PLAYER2") == 0) return PED_FLAG_PLAYER2;
@@ -212,10 +213,13 @@ CPedStats::Initialise(void)
 	int i;
 
 	debug("Initialising CPedStats...\n");
+	for(i = 0; i < TOTAL_PEDSTATS; i++)
+		ms_apPedStats[i] = nil;
+	ms_numPedStats = NUM_PEDSTATS;
 	for(i = 0; i < NUM_PEDSTATS; i++){
 		ms_apPedStats[i] = new CPedStats;
+		memset(ms_apPedStats[i]->m_name, 0, sizeof(ms_apPedStats[i]->m_name));
 		ms_apPedStats[i]->m_type = PEDSTAT_PLAYER;
-		ms_apPedStats[i]->m_name[8] = 'R';	// WHAT?
 		ms_apPedStats[i]->m_fleeDistance = 20.0f;
 		ms_apPedStats[i]->m_headingChangeRate = 15.0f;
 		ms_apPedStats[i]->m_fear = 50;
@@ -236,8 +240,11 @@ CPedStats::Shutdown(void)
 {
 	int i;
 	debug("Shutting down CPedStats...\n");
-	for(i = 0; i < NUM_PEDSTATS; i++)
+	for(i = 0; i < TOTAL_PEDSTATS; i++){
 		delete ms_apPedStats[i];
+		ms_apPedStats[i] = nil;
+	}
+	ms_numPedStats = NUM_PEDSTATS;
 	debug("CPedStats shut down\n");
 }
 
@@ -262,7 +269,12 @@ CPedStats::LoadPedStats(void)
 
 	for(bp = 0; bp < buflen; ){
 		// read file line by line
-		for(linelen = 0; buf[bp] != '\n' && bp < buflen; bp++){
+		for(linelen = 0; bp < buflen && buf[bp] != '\n'; bp++){
+			if(linelen == int(sizeof(line)) - 1){
+				Error("PEDSTATS.DAT: oversized line before index %d\n", type);
+				delete[] buf;
+				return;
+			}
 			if(buf[bp] == '\r' || buf[bp] == ',' || buf[bp] == '\t')
 				line[linelen++] = ' ';
 			else
@@ -272,13 +284,13 @@ CPedStats::LoadPedStats(void)
 		line[linelen] = '\0';
 
 		// skip white space
-		for(lp = 0; line[lp] <= ' '; lp++);
+		for(lp = 0; lp < linelen && line[lp] <= ' '; lp++);
 
 		if(lp >= linelen ||		// FIX: game uses == here, but this is safer if we have empty lines
 		   line[lp] == '#')
 			continue;
 
-		sscanf(&line[lp], "%s %f %f %d %d %d %d %f %f %d",
+		if(type >= NUM_PEDSTATS || sscanf(&line[lp], "%31s %f %f %d %d %d %d %f %f %d",
 			name,
 			&fleeDist,
 			&headingChangeRate,
@@ -288,9 +300,12 @@ CPedStats::LoadPedStats(void)
 			&sexiness,
 			&attackStrength,
 			&defendWeakness,
-			&flags);
+			&flags) != 10 || strlen(name) >= sizeof(ms_apPedStats[0]->m_name)){
+			Error("PEDSTATS.DAT: invalid or extra row at index %d; extension stats belong in ped_models.ini\n", type);
+			break;
+		}
 		ms_apPedStats[type]->m_type = (ePedStats)type;
-		strncpy(ms_apPedStats[type]->m_name, name, 24);	// FIX: game uses strcpy
+		strcpy(ms_apPedStats[type]->m_name, name);
 		ms_apPedStats[type]->m_fleeDistance = fleeDist;
 		ms_apPedStats[type]->m_headingChangeRate = headingChangeRate;
 		ms_apPedStats[type]->m_fear = fear;
@@ -307,11 +322,61 @@ CPedStats::LoadPedStats(void)
 }
 
 ePedStats
-CPedStats::GetPedStatType(char *name)
+CPedStats::GetPedStatType(const char *name)
 {
-	for(uint16 type = 0; type < NUM_PEDSTATS; type++)
-		if(!CGeneral::faststrcmp(ms_apPedStats[type]->m_name, name))
-			return (ePedStats) type;
+	if(!name || !*name)
+		return TOTAL_PEDSTATS;
+	for(int32 type = 0; type < ms_numPedStats; type++)
+		if(ms_apPedStats[type] && !CGeneral::faststricmp(ms_apPedStats[type]->m_name, name))
+			return (ePedStats)type;
 
-	return NUM_PEDSTATS;
+	return TOTAL_PEDSTATS;
+}
+
+CPedStats *
+CPedStats::GetStats(int32 index)
+{
+	if(index >= 0 && index < ms_numPedStats && ms_apPedStats[index])
+		return ms_apPedStats[index];
+	return ms_apPedStats[PEDSTAT_SENSIBLE_GUY];
+}
+
+void
+CPedStats::ResetExtendedStats(void)
+{
+	for(int32 i = NUM_PEDSTATS; i < TOTAL_PEDSTATS; i++){
+		delete ms_apPedStats[i];
+		ms_apPedStats[i] = nil;
+	}
+	ms_numPedStats = NUM_PEDSTATS;
+}
+
+ePedStats
+CPedStats::RegisterExtendedStats(const char *name, const CPedStats &tmpl)
+{
+	if(!name || !*name || strlen(name) >= sizeof(tmpl.m_name))
+		return TOTAL_PEDSTATS;
+	for(int32 i = 0; i < ms_numPedStats; i++){
+		if(ms_apPedStats[i] && !CGeneral::faststricmp(ms_apPedStats[i]->m_name, name)){
+			if(i < NUM_PEDSTATS)
+				return TOTAL_PEDSTATS;
+			{
+				*ms_apPedStats[i] = tmpl;
+				ms_apPedStats[i]->m_type = (ePedStats)i;
+				strncpy(ms_apPedStats[i]->m_name, name, sizeof(ms_apPedStats[i]->m_name) - 1);
+				ms_apPedStats[i]->m_name[sizeof(ms_apPedStats[i]->m_name) - 1] = '\0';
+			}
+			return (ePedStats)i;
+		}
+	}
+	if(ms_numPedStats >= TOTAL_PEDSTATS){
+		Error("CPedStats: extended stats capacity (%d) exceeded for '%s'\n", (int)MAX_EXT_PEDSTATS, name);
+		return TOTAL_PEDSTATS;
+	}
+	const int32 slot = ms_numPedStats++;
+	ms_apPedStats[slot] = new CPedStats(tmpl);
+	ms_apPedStats[slot]->m_type = (ePedStats)slot;
+	strncpy(ms_apPedStats[slot]->m_name, name, sizeof(ms_apPedStats[slot]->m_name) - 1);
+	ms_apPedStats[slot]->m_name[sizeof(ms_apPedStats[slot]->m_name) - 1] = '\0';
+	return (ePedStats)slot;
 }

@@ -12,6 +12,7 @@ class CObject;
 struct PedGroup
 {
 	int32 models[NUMMODELSPERPEDGROUP];
+	int32 numModels;
 };
 
 class CPopulation
@@ -52,7 +53,7 @@ public:
 	static void LoadPedGroups();
 	static void UpdatePedCount(ePedType, bool);
 	static void DealWithZoneChange(eLevelName oldLevel, eLevelName newLevel, bool);
-	static CPed *AddPedInCar(CVehicle *car, bool isDriver);
+	static CPed *AddPedInCar(CVehicle *car, bool isDriver, bool ambient = false);
 	static void RemovePed(CPed *ent);
 	static int32 ChooseCivilianOccupation(int32);
 	static int32 ChooseNextCivilianOccupation(int32);
@@ -61,7 +62,7 @@ public:
 	static int32 ChooseGangOccupation(int);
 	static void GeneratePedsAtStartOfGame();
 	static float PedCreationDistMultiplier();
-	static CPed *AddPed(ePedType pedType, uint32 mi, CVector const &coors, int32 modifier = 0);
+	static CPed *AddPed(ePedType pedType, uint32 mi, CVector const &coors, int32 modifier = 0, bool ambientCop = false);
 	static void AddToPopulation(float, float, float, float);
 	static void ManagePopulation(void);
 	static void MoveCarsAndPedsOutOfAbandonedZones(void);

@@ -32,6 +32,7 @@
 #include "SceneEdit.h"
 #include "Pad.h"
 #include "PlayerPed.h"
+#include "PedConfig.h"
 #include "Radar.h"
 #include "debugmenu.h"
 #include "Frontend.h"
@@ -1255,6 +1256,7 @@ DebugMenuPopulate(void)
 #endif
 #ifdef DEBUGMENU
 	CGroundVehicleMgr::RegisterDebugMenu();
+	PedConfig::RegisterDebugMenu();
 #endif
 	if(1){
 		static const char *weathers[] = {

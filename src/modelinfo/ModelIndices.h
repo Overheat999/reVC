@@ -581,10 +581,15 @@ IsBodyPart(int16 id)
 	return id == MI_BODYPARTA || id == MI_BODYPARTB;
 }
 
+namespace PedConfig {
+	bool IsExtendedPed(int modelId);
+	bool IsExtendedPolice(int modelId);
+}
+
 inline bool
 IsPedModel(int16 id)
 {
-	return id >= MI_PLAYER && id <= MI_LAST_PED;
+	return (id >= MI_PLAYER && id <= MI_LAST_PED) || PedConfig::IsExtendedPed(id);
 }
 inline bool
 IsPalmTreeModel(int16 id)
@@ -615,7 +620,7 @@ IsPolicePedModel(int16 id)
 	return id == MI_COP ||
 		id == MI_SWAT ||
 		id == MI_FBI ||
-		id == MI_ARMY;
+		id == MI_ARMY || PedConfig::IsExtendedPolice(id);
 }
 
 inline bool

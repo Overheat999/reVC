@@ -3,6 +3,7 @@
 #include "VehicleConfig.h"
 
 #include "AudioManager.h"
+#include "PedConfig.h"
 #include "audio_enums.h"
 
 #include "Automobile.h"
@@ -6052,8 +6053,18 @@ cAudioManager::GetPedCommentSfx(CPed *ped, uint16 sound)
 		if(ped->m_getUpTimer == UINT32_MAX || ped->m_getUpTimer > CTimer::GetTimeInMilliseconds()) {
 			if(sound != SOUND_PED_DAMAGE && sound != SOUND_PED_HIT && sound != SOUND_PED_LAND) return NO_SAMPLE;
 		}
-		if(ped->IsPlayer()) return GetPlayerTalkSfx(ped, sound);
-		switch(ped->GetModelIndex()) {
+		int32 voiceModel = ped->GetModelIndex();
+		if(ped->IsPlayer()){
+			const int32 playerVoice = PedConfig::GetActivePlayerVoiceOverride();
+			if(playerVoice < 0 || playerVoice == MI_PLAYER)
+				return GetPlayerTalkSfx(ped, sound);
+			voiceModel = playerVoice;
+		}else{
+			const int32 mapped = PedConfig::GetVoiceTemplateModel(voiceModel);
+			if(mapped >= 0)
+				voiceModel = mapped;
+		}
+		switch(voiceModel) {
 		case MI_PLAYER: return GetPlayerTalkSfx(ped, sound);
 		case MI_COP: return GetCopTalkSfx(ped, sound);
 		case MI_SWAT: return GetSwatTalkSfx(ped, sound);

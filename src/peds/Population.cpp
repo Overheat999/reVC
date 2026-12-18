@@ -5,6 +5,7 @@
 #include "General.h"
 #include "World.h"
 #include "Population.h"
+#include "PedConfig.h"
 #include "CopPed.h"
 #include "Wanted.h"
 #include "FileMgr.h"
@@ -127,44 +128,52 @@ CPopulation::RemovePed(CPed *ent)
 int32
 CPopulation::ChooseCivilianOccupation(int32 group)
 {
+	if ((uint32)group >= NUMPEDGROUPS)
+		return MI_MALE01;
+	const int32 count = Clamp(ms_pPedGroups[group].numModels, 1, (int32)NUMMODELSPERPEDGROUP);
 	if (CWeather::Rain > 0.1f) {
-		int32 lastModel;
+		int32 lastModel = MI_MALE01;
 		for (int i = 0; i < 8; i++) {
-			gLastSelectedCivilianIndex = CGeneral::GetRandomNumberInRange(0, NUMMODELSPERPEDGROUP);
+			gLastSelectedCivilianIndex = CGeneral::GetRandomNumberInRange(0, count);
 			lastModel = ms_pPedGroups[group].models[gLastSelectedCivilianIndex];
 
-			if (!CPopulation::IsSunbather(lastModel))
+			if (lastModel != -1 && !CPopulation::IsSunbather(lastModel))
 				break;
 		}
-		return lastModel;
+		return lastModel != -1 ? lastModel : MI_MALE01;
 
 	} else {
-		gLastSelectedCivilianIndex = CGeneral::GetRandomNumberInRange(0, NUMMODELSPERPEDGROUP);
-		return ms_pPedGroups[group].models[gLastSelectedCivilianIndex];
+		gLastSelectedCivilianIndex = CGeneral::GetRandomNumberInRange(0, count);
+		const int32 m = ms_pPedGroups[group].models[gLastSelectedCivilianIndex];
+		return m != -1 ? m : MI_MALE01;
 	}
 }
 
 int32
 CPopulation::ChooseNextCivilianOccupation(int32 group)
 {
+	if ((uint32)group >= NUMPEDGROUPS)
+		return MI_MALE01;
+	const int32 count = Clamp(ms_pPedGroups[group].numModels, 1, (int32)NUMMODELSPERPEDGROUP);
 	if (CWeather::Rain > 0.1f) {
-		int32 lastModel;
-		for (int i = 0; i < NUMMODELSPERPEDGROUP; i++) {
+		int32 lastModel = MI_MALE01;
+		for (int i = 0; i < count; i++) {
 			++gLastSelectedCivilianIndex;
-			if (gLastSelectedCivilianIndex >= NUMMODELSPERPEDGROUP)
+			if (gLastSelectedCivilianIndex >= count)
 				gLastSelectedCivilianIndex = 0;
 			lastModel = ms_pPedGroups[group].models[gLastSelectedCivilianIndex];
 
-			if (!CPopulation::IsSunbather(ms_pPedGroups[group].models[gLastSelectedCivilianIndex]))
+			if (lastModel != -1 && !CPopulation::IsSunbather(lastModel))
 				break;
 		}
-		return lastModel;
+		return lastModel != -1 ? lastModel : MI_MALE01;
 
 	} else {
 		++gLastSelectedCivilianIndex;
-		if (gLastSelectedCivilianIndex >= NUMMODELSPERPEDGROUP)
+		if (gLastSelectedCivilianIndex >= count)
 			gLastSelectedCivilianIndex = 0;
-		return ms_pPedGroups[group].models[gLastSelectedCivilianIndex];
+		const int32 m = ms_pPedGroups[group].models[gLastSelectedCivilianIndex];
+		return m != -1 ? m : MI_MALE01;
 	}
 }
 
@@ -182,29 +191,35 @@ CPopulation::LoadPedGroups()
 	int fd;
 	char line[1024];
 	int nextPedGroup = 0;
-	// char unused[16]; // non-existence of that in mobile kinda verifies that
 	char modelName[256];
+
+	for (int g = 0; g < NUMPEDGROUPS; g++) {
+		ms_pPedGroups[g].numModels = 0;
+		for (int m = 0; m < NUMMODELSPERPEDGROUP; m++)
+			ms_pPedGroups[g].models[m] = -1;
+	}
 
 	CFileMgr::ChangeDir("\\DATA\\");
 	fd = CFileMgr::OpenFile("PEDGRP.DAT", "r");
 	CFileMgr::ChangeDir("\\");
-	while (CFileMgr::ReadLine(fd, line, sizeof(line))) {
+	while (fd > 0 && nextPedGroup < NUMPEDGROUPS && CFileMgr::ReadLine(fd, line, sizeof(line))) {
 		int end;
 		// find end of line
-		for (end = 0; ; end++) {
-			if (line[end] == '\n')
+		for (end = 0; end < (int)sizeof(line) - 1; end++) {
+			if (line[end] == '\n' || line[end] == '\0')
 				break;
 			if (line[end] == ',' || line[end] == '\r')
 				line[end] = ' ';
 		}
 		line[end] = '\0';
 		int cursor = 0;
-		int i;
-		for (i = 0; i < NUMMODELSPERPEDGROUP; i++) {
+		int count = 0;
+		bool hasTokens = false;
+		for (int i = 0; i < NUMMODELSPERPEDGROUP; i++) {
 			while (line[cursor] <= ' ' && line[cursor] != '\0')
 				++cursor;
 
-			if (line[cursor] == '#')
+			if (line[cursor] == '#' || line[cursor] == ';' || line[cursor] == '\0')
 				break;
 
 			// find next whitespace
@@ -214,17 +229,30 @@ CPopulation::LoadPedGroups()
 
 			if (cursor == nextWhitespace)
 				break;
-			
-			// read until next whitespace
-			strncpy(modelName, &line[cursor], nextWhitespace - cursor);
-			modelName[nextWhitespace - cursor] = '\0';
-			CModelInfo::GetModelInfo(modelName, &ms_pPedGroups[nextPedGroup].models[i]);
+
+			const int len = Min(nextWhitespace - cursor, (int)sizeof(modelName) - 1);
+			strncpy(modelName, &line[cursor], len);
+			modelName[len] = '\0';
+			hasTokens = true;
+			int id = -1;
+			CBaseModelInfo *mi = CModelInfo::GetModelInfo(modelName, &id);
+			if (mi && id > MI_PLAYER && mi->GetModelType() == MITYPE_PED &&
+			    (!PedConfig::IsCandidateId(id) || PedConfig::CanJoinPedGroup(id)))
+				ms_pPedGroups[nextPedGroup].models[count++] = id;
+			else
+				Error("Population: invalid group %d member %.24s\n", nextPedGroup, modelName);
 			cursor = nextWhitespace;
 		}
-		if (i == NUMMODELSPERPEDGROUP)
+		if (hasTokens) {
+			ms_pPedGroups[nextPedGroup].numModels = count;
 			nextPedGroup++;
+		}
 	}
-	CFileMgr::CloseFile(fd);
+	if (fd > 0)
+		CFileMgr::CloseFile(fd);
+	else
+		Error("Population: unable to read PEDGRP.DAT\n");
+	PedConfig::InjectPedGroups();
 }
 
 void
@@ -490,10 +518,15 @@ CPopulation::PedCreationDistMultiplier()
 }
 
 CPed*
-CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, int32 modifier)
+CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, int32 modifier, bool ambientCop)
 {
 	if (CPools::GetPedPool()->GetNoOfFreeSpaces() == 0)
 		return nil;
+	if (pedType != PEDTYPE_COP && PedConfig::IsCandidateId((int)miOrCopType) &&
+	    (!PedConfig::IsExtendedPed((int)miOrCopType) || !CStreaming::IsPedReady(miOrCopType))) {
+		Error("Population: unavailable extended ped %u\n", miOrCopType);
+		return nil;
+	}
 	switch (pedType) {
 		case PEDTYPE_CIVMALE:
 		case PEDTYPE_CIVFEMALE:
@@ -528,16 +561,20 @@ CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, 
 					ped->SetCurrentWeapon(CWeaponInfo::GetWeaponInfo(weapon)->m_nWeaponSlot);
 				}
 			}
+			PedConfig::ApplyRuntimeProfile(ped);
 			return ped;
 		}
 		case PEDTYPE_COP:
 		{
-			CCopPed *ped = new CCopPed((eCopType)miOrCopType, modifier);
+			const eCopType role = (eCopType)miOrCopType;
+			const int variant = ambientCop ? PedConfig::PickCopModel(role, -1) : -1;
+			CCopPed *ped = new CCopPed(role, modifier, variant);
 			if (!ped)
 				return nil;
 			ped->SetPosition(coors);
 			ped->SetOrientation(0.0f, 0.0f, 0.0f);
 			CWorld::Add(ped);
+			PedConfig::ApplyRuntimeProfile(ped);
 			return ped;
 		}
 		case PEDTYPE_GANG1:
@@ -565,6 +602,7 @@ CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, 
 
 			ped->GiveDelayedWeapon(weapon, 25001);
 			ped->SetCurrentWeapon(CWeaponInfo::GetWeaponInfo(weapon)->m_nWeaponSlot);
+			PedConfig::ApplyRuntimeProfile(ped);
 			return ped;
 		}
 		case PEDTYPE_EMERGENCY:
@@ -589,6 +627,7 @@ CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, 
 		}
 		case PEDTYPE_CRIMINAL:
 		case PEDTYPE_PROSTITUTE:
+		case PEDTYPE_SPECIAL:
 		{
 			CCivilianPed *ped = new CCivilianPed(pedType, miOrCopType);
 			if (!ped)
@@ -596,6 +635,7 @@ CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, 
 			ped->SetPosition(coors);
 			ped->SetOrientation(0.0f, 0.0f, 0.0f);
 			CWorld::Add(ped);
+			PedConfig::ApplyRuntimeProfile(ped);
 			return ped;
 		}
 		default:
@@ -858,7 +898,7 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 			}
 			if (!surfaceAndDistIsOk)
 				break;
-			CPed *newPed = AddPed((ePedType)pedTypeToAdd, modelToAdd, generatedCoors);
+			CPed *newPed = AddPed((ePedType)pedTypeToAdd, modelToAdd, generatedCoors, 0, pedTypeToAdd == PEDTYPE_COP);
 			if (!newPed)
 				break;
 #ifdef TACTICAL_NPC_COMBAT
@@ -931,7 +971,7 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 }
 
 CPed*
-CPopulation::AddPedInCar(CVehicle* car, bool isDriver)
+CPopulation::AddPedInCar(CVehicle* car, bool isDriver, bool ambient)
 {
 	const int defaultModel = MI_MALE01;
 	int miamiViceIndex = 0;
@@ -1030,7 +1070,9 @@ CPopulation::AddPedInCar(CVehicle* car, bool isDriver)
 		pedType = ((CPedModelInfo*)CModelInfo::GetModelInfo(defaultModel))->m_pedType;
 	}
 
-	CPed *newPed = CPopulation::AddPed((ePedType)pedType, preferredModel, car->GetPosition(), miamiViceIndex);
+	const bool pursuit = ambient && pedType == PEDTYPE_COP && car->VehicleCreatedBy == RANDOM_VEHICLE &&
+	                     car->bCreatedAsPoliceVehicle && car->bIsLawEnforcer && !car->IsBoat();
+	CPed *newPed = CPopulation::AddPed((ePedType)pedType, preferredModel, car->GetPosition(), miamiViceIndex, pursuit);
 	if (!newPed)
 		return nil;
 	newPed->bUsesCollision = false;
@@ -1474,7 +1516,7 @@ CPopulation::IsMale(int32 model)
 		// BUG? Why no JMOTO?
 			return true;
 		default:
-			return false;
+			return PedConfig::IsExtendedPed(model) && PedConfig::IsMaleModel(model);
 	}
 }
 
@@ -1519,7 +1561,7 @@ CPopulation::IsFemale(int32 model)
 		case MI_JFOTO:
 			return true;
 		default:
-			return false;
+			return PedConfig::IsExtendedPed(model) && PedConfig::IsFemaleModel(model);
 	}
 }
 
@@ -1575,39 +1617,38 @@ CPopulation::ChooseCivilianCoupleOccupations(int32 group, int32& man, int32& wom
 	man = -1;
 	woman = -1;
 	
+	if ((uint32)group >= NUMPEDGROUPS)
+		return;
+	const int32 grpCount = Clamp(ms_pPedGroups[group].numModels, 0, (int32)NUMMODELSPERPEDGROUP);
+	if (grpCount <= 0)
+		return;
 	for (int i = 0; i < 8; i++) {
 		if (man > -1)
 			break;
 
-		int32 model = ms_pPedGroups[group].models[CGeneral::GetRandomNumberInRange(0, NUMMODELSPERPEDGROUP)];
-		if (man == -1 && IsMale(model) && ((CPedModelInfo*)CModelInfo::GetModelInfo(model))->m_pedType == PEDTYPE_CIVMALE) {
+		int32 model = ms_pPedGroups[group].models[CGeneral::GetRandomNumberInRange(0, grpCount)];
+		if (man == -1 && model != -1 && IsMale(model) &&
+		    CModelInfo::GetModelInfo(model) &&
+		    ((CPedModelInfo*)CModelInfo::GetModelInfo(model))->m_pedType == PEDTYPE_CIVMALE) {
 			man = model;
 		}
 	}
 
 	if (man != -1) {
-		int32 model;
-		for (int i = 0; i < NUMMODELSPERPEDGROUP; i++) {
+		int32 model = -1;
+		for (int i = 0; i < grpCount; i++) {
 			model = ms_pPedGroups[group].models[i];
-			if (IsFemale(model)) {
-				CPedModelInfo* womanModelInfo = (CPedModelInfo*)CModelInfo::GetModelInfo(model);
-				if (womanModelInfo->m_pedType == PEDTYPE_CIVFEMALE) {
-					CPedModelInfo* manModelInfo = (CPedModelInfo*)CModelInfo::GetModelInfo(man);
-
-					// If both are skater or not, finalize the decision
-					if (manModelInfo && womanModelInfo) {
-						if (manModelInfo->m_animGroup == womanModelInfo->m_animGroup) {
-							if (manModelInfo->m_pedStatType != PEDSTAT_SKATER && womanModelInfo->m_pedStatType != PEDSTAT_SKATER)
-								break;
-
-							if (manModelInfo->m_pedStatType == PEDSTAT_SKATER && womanModelInfo->m_pedStatType == PEDSTAT_SKATER)
-								break;
-						}
-					}
+			if (model != -1 && IsFemale(model)) {
+				CPedModelInfo *female = (CPedModelInfo*)CModelInfo::GetModelInfo(model);
+				CPedModelInfo *male = (CPedModelInfo*)CModelInfo::GetModelInfo(man);
+				if (female && female->m_pedType == PEDTYPE_CIVFEMALE && male &&
+				    male->m_animGroup == female->m_animGroup &&
+				    (male->m_pedStatType == PEDSTAT_SKATER) == (female->m_pedStatType == PEDSTAT_SKATER)) {
+					woman = model;
+					break;
 				}
 			}
 		}
-		woman = model;
 	}
 }
 

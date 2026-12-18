@@ -5037,7 +5037,7 @@ CVehicle::SetUpDriver(void)
 	if(VehicleCreatedBy != RANDOM_VEHICLE)
 		return nil;
 
-	pDriver = CPopulation::AddPedInCar(this, true);
+	pDriver = CPopulation::AddPedInCar(this, true, true);
 	if(!pDriver)
 		return nil;
 	pDriver->m_pMyVehicle = this;
@@ -5060,7 +5060,7 @@ CVehicle::SetupPassenger(int n)
 	if((IsTaxi() || IsLimo()) && n == 0)
 		pPassengers[0] = nil;
 	else{
-		CPed *passenger = CPopulation::AddPedInCar(this, false);
+		CPed *passenger = CPopulation::AddPedInCar(this, false, true);
 		if(!passenger)
 			return nil;
 		pPassengers[n] = passenger;

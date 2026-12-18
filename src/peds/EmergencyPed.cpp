@@ -9,16 +9,16 @@
 #include "CarCtrl.h"
 #include "Accident.h"
 
-CEmergencyPed::CEmergencyPed(uint32 type) : CPed(type)
+CEmergencyPed::CEmergencyPed(uint32 type, int32 variant) : CPed(type)
 {
 	switch (type){
 		case PEDTYPE_EMERGENCY:
-			SetModelIndex(MI_MEDIC);
+			SetModelIndex(variant >= 0 ? variant : MI_MEDIC);
 			m_pRevivedPed = nil;
 			field_1360 = 0;
 			break;
 		case PEDTYPE_FIREMAN:
-			SetModelIndex(MI_FIREMAN);
+			SetModelIndex(variant >= 0 ? variant : MI_FIREMAN);
 			m_pRevivedPed = nil;
 			break;
 		default:

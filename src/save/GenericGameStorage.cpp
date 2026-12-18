@@ -616,7 +616,15 @@ GenericLoad()
 
 	// Load the rest
 	LoadSaveDataBlock();
-	ReadDataFromBlock("Loading PedPool \n", CPools::LoadPedPool);
+	bool pedPoolLoaded = false;
+	auto readPedPool = [&](uint8 *data, uint32 length) {
+		pedPoolLoaded = CPools::LoadPedPool(data, length);
+	};
+	ReadDataFromBlock("Loading PedPool \n", readPedPool);
+	if (!pedPoolLoaded) {
+		CloseFile(file);
+		return false;
+	}
 	LoadSaveDataBlock();
 	ReadDataFromBlock("Loading Garages \n", CGarages::Load);
 	LoadSaveDataBlock();

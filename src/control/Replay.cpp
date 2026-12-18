@@ -1,5 +1,6 @@
 #include "common.h"
 #include "VehicleConfig.h"
+#include "PedConfig.h"
 #ifdef GTA_REPLAY
 #ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
@@ -1089,11 +1090,11 @@ bool CReplay::PlayBackThisFrameInterpolation(CAddressInReplayBuffer *buffer, flo
 		case REPLAYPACKET_PED_HEADER:
 		{
 			tPedHeaderPacket* ph = (tPedHeaderPacket*)&ptr[offset];
-			if (!CPools::GetPedPool()->GetSlot(ph->index)) {
-				if (!CStreaming::HasModelLoaded(ph->mi) || (ph->mi >= MI_SPECIAL01 && ph->mi < MI_LAST_PED)) {
+			if (PedConfig::CanReplayPed(ph->mi, ph->pedtype, ph->index) && !CPools::GetPedPool()->GetSlot(ph->index)) {
+				if (!CStreaming::HasModelLoaded(ph->mi)) {
 					CStreaming::RequestModel(ph->mi, 0);
 				}
-				else {
+				else if (CStreaming::IsPedReady(ph->mi)) {
 					CPed* new_p;
 					if (ph->pedtype != PEDTYPE_PLAYER1)
 						new_p = new(ph->index << 8) CCivilianPed((ePedType)ph->pedtype, ph->mi);
@@ -1110,6 +1111,11 @@ bool CReplay::PlayBackThisFrameInterpolation(CAddressInReplayBuffer *buffer, flo
 		case REPLAYPACKET_PED_UPDATE:
 		{
 			tPedUpdatePacket* pu = (tPedUpdatePacket*)&ptr[offset];
+			if (pu->index >= CPools::GetPedPool()->GetSize()) {
+				Error("Replay: invalid ped update slot %d\n", (int)pu->index);
+				buffer->m_nOffset += sizeof(tPedUpdatePacket);
+				break;
+			}
 			for (int i = ped_min_index; i < pu->index; i++) {
 				CPed* p = CPools::GetPedPool()->GetSlot(i);
 				if (!p)
@@ -1855,9 +1861,14 @@ void CReplay::StreamAllNecessaryCarsAndPeds(void)
 			case REPLAYPACKET_BIKE:
 				CStreaming::RequestModel(((tBikeUpdatePacket*)&Buffers[slot][offset])->mi, 0);
 				break;
-			case REPLAYPACKET_PED_HEADER:
-				CStreaming::RequestModel(((tPedHeaderPacket*)&Buffers[slot][offset])->mi, 0);
+			case REPLAYPACKET_PED_HEADER: {
+				const tPedHeaderPacket *ph = (const tPedHeaderPacket*)&Buffers[slot][offset];
+				if (PedConfig::CanReplayPed(ph->mi, ph->pedtype, ph->index))
+					CStreaming::RequestModel(ph->mi, 0);
+				else
+					Error("Replay: skipping unavailable ped id %d, slot %d\n", (int)ph->mi, (int)ph->index);
 				break;
+			}
 			default:
 				break;
 			}

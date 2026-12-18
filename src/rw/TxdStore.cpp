@@ -1,4 +1,5 @@
 #include "common.h"
+#include <cstdlib>
 
 #include "templates.h"
 #include "General.h"
@@ -38,8 +39,16 @@ CTxdStore::GameShutdown(void)
 int
 CTxdStore::AddTxdSlot(const char *name)
 {
+	if(!name || strlen(name) >= sizeof(TxdDef::name) || !ms_pTxdPool || ms_pTxdPool->GetNoOfFreeSpaces() == 0){
+		Error("TxdStore: invalid TXD name or exhausted pool (%d): %.32s\n", TXDSTORESIZE, name ? name : "(null)");
+		USERERROR("Invalid texture dictionary name or no free TXD slots. Check the log.");
+		std::exit(EXIT_FAILURE);
+	}
 	TxdDef *def = ms_pTxdPool->New();
-	assert(def);
+	if(!def){
+		Error("TxdStore: allocation failed for %s\n", name);
+		std::exit(EXIT_FAILURE);
+	}
 	def->texDict = nil;
 	def->refCount = 0;
 	strcpy(def->name, name);

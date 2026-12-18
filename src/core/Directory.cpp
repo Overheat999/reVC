@@ -41,13 +41,16 @@ CDirectory::WriteDirFile(const char *filename)
 void
 CDirectory::AddItem(const DirectoryInfo &dirinfo)
 {
-	assert(numEntries < maxEntries);
 #ifdef FIX_BUGS
 	// don't add if already exists
 	uint32 offset, size;
 	if(FindItem(dirinfo.name, offset, size))
 		return;
 #endif
+	if(numEntries >= maxEntries){
+		Error("CDirectory: capacity %d reached, skipping %s\n", maxEntries, dirinfo.name);
+		return;
+	}
 	entries[numEntries++] = dirinfo;
 }
 

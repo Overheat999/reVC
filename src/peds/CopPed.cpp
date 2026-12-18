@@ -3,6 +3,7 @@
 #include "World.h"
 #include "PlayerPed.h"
 #include "CopPed.h"
+#include "PedConfig.h"
 #include "Wanted.h"
 #include "DMAudio.h"
 #include "ModelIndices.h"
@@ -370,12 +371,13 @@ bool CCopPed::SeekElevatedPlayer()
 }
 #endif
 
-CCopPed::CCopPed(eCopType copType, int32 modifier) : CPed(PEDTYPE_COP)
+CCopPed::CCopPed(eCopType copType, int32 modifier, int32 variant) : CPed(PEDTYPE_COP)
 {
 	m_nCopType = copType;
+	const bool custom = variant >= 0 && PedConfig::IsCopVariant(variant, copType);
 	switch (copType) {
 	case COP_STREET:
-		SetModelIndex(MI_COP);
+		SetModelIndex(custom ? variant : MI_COP);
 		GiveWeapon(WEAPONTYPE_NIGHTSTICK, 1000, true);
 		GiveDelayedWeapon(WEAPONTYPE_COLT45, 1000);
 		m_currentWeapon = WEAPONTYPE_UNARMED;
@@ -384,7 +386,7 @@ CCopPed::CCopPed(eCopType copType, int32 modifier) : CPed(PEDTYPE_COP)
 		m_wepAccuracy = 60;
 		break;
 	case COP_FBI:
-		SetModelIndex(MI_FBI);
+		SetModelIndex(custom ? variant : MI_FBI);
 		GiveDelayedWeapon(WEAPONTYPE_MP5, 1000);
 		SetCurrentWeapon(WEAPONTYPE_MP5);
 		m_fArmour = 100.0f;
@@ -393,7 +395,7 @@ CCopPed::CCopPed(eCopType copType, int32 modifier) : CPed(PEDTYPE_COP)
 		break;
 	case COP_SWAT:
 	case COP_HELI_SWAT:
-		SetModelIndex(MI_SWAT);
+		SetModelIndex(custom ? variant : MI_SWAT);
 		GiveDelayedWeapon(WEAPONTYPE_UZI, 1000);
 		SetCurrentWeapon(WEAPONTYPE_UZI);
 		m_fArmour = 50.0f;
@@ -401,7 +403,7 @@ CCopPed::CCopPed(eCopType copType, int32 modifier) : CPed(PEDTYPE_COP)
 		m_wepAccuracy = 68;
 		break;
 	case COP_ARMY:
-		SetModelIndex(MI_ARMY);
+		SetModelIndex(custom ? variant : MI_ARMY);
 		GiveDelayedWeapon(WEAPONTYPE_MP5, 1000);
 		SetCurrentWeapon(WEAPONTYPE_MP5);
 		m_fArmour = 100.0f;
@@ -470,7 +472,8 @@ CCopPed::~CCopPed()
 void
 CCopPed::EquipPatrolWeapon(void)
 {
-	if (CharCreatedBy != RANDOM_CHAR || (m_nCopType != COP_ARMY && m_nCopType != COP_STREET))
+	if (CharCreatedBy != RANDOM_CHAR || (m_nCopType != COP_ARMY && m_nCopType != COP_STREET) ||
+	    PedConfig::HoldPatrolWeapon(this))
 		return;
 
 	const bool army = m_nCopType == COP_ARMY;
@@ -478,7 +481,8 @@ CCopPed::EquipPatrolWeapon(void)
 		return; // Keep the constructor's MP5, including any pending load.
 
 	const eWeaponType primary = army ? WEAPONTYPE_M16A1 : WEAPONTYPE_SHOTGUN;
-	if (army)
+	const PedConfig::PedProfile *profile = PedConfig::FindProfile(GetModelIndex());
+	if (army && (!profile || profile->accuracy < 0))
 		m_wepAccuracy = 80;
 	GiveDelayedWeapon(primary, army ? 1000 : 40);
 }

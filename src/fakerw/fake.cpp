@@ -700,7 +700,10 @@ RpGeometry  *RpGeometryTriangleSetMaterial(RpGeometry *geometry, RpTriangle *tri
 }
 const RpGeometry  *RpGeometryTriangleGetVertexIndices(const RpGeometry *geometry, const RpTriangle *triangle, RwUInt16 *vert1, RwUInt16 *vert2, RwUInt16 *vert3);
 RpMaterial   *RpGeometryTriangleGetMaterial(const RpGeometry *geometry, const RpTriangle *triangle);
-RwInt32 RpGeometryGetNumMaterials(const RpGeometry *geometry);
+RwInt32 RpGeometryGetNumMaterials(const RpGeometry *geometry)
+{
+	return geometry ? geometry->matList.numMaterials : 0;
+}
 RpGeometry  *RpGeometryForAllMaterials(RpGeometry *geometry, RpMaterialCallBack fpCallBack, void *pData) {
 	int i;
 	for(i = 0; i < geometry->matList.numMaterials; i++)

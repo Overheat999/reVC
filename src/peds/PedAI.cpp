@@ -1,6 +1,7 @@
 #include "common.h"
 #include "VehicleConfig.h"
 #include "NpcCombatAI.h"
+#include "PedConfig.h"
 
 #include "main.h"
 #include "Particle.h"
@@ -6626,7 +6627,8 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 		LeaveTemporaryCover(0);
 		bNotAllowedToDuck = false;
 #ifdef TACTICAL_NPC_COMBAT
-	} else if (bDuckAndCover || ((bNotAllowedToDuck || IsGangMember()) && CNpcCombatAI::UsesCover(this))) {
+	} else if (bDuckAndCover || ((bNotAllowedToDuck || IsGangMember() || PedConfig::IsEventMercenary(this)) &&
+	                             CNpcCombatAI::UsesCover(this))) {
 #else
 	} else if (bDuckAndCover || bNotAllowedToDuck) {
 #endif
@@ -6653,7 +6655,7 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 		}
 	}
 	if (m_pedInObjective->IsPlayer() && m_nPedType != PEDTYPE_COP
-		&& CharCreatedBy != MISSION_CHAR && FindPlayerPed()->m_pWanted->m_CurrentCops != 0) {
+		&& CharCreatedBy != MISSION_CHAR && !PedConfig::IsEventMercenary(this) && FindPlayerPed()->m_pWanted->m_CurrentCops != 0) {
 		SetObjective(OBJECTIVE_FLEE_ON_FOOT_TILL_SAFE);
 
 		return CANT_ATTACK;

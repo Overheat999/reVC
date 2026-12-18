@@ -1,5 +1,6 @@
 #include "common.h"
 #include "VehicleConfig.h"
+#include "PedConfig.h"
 #include <ctype.h>
 #include "main.h"
 
@@ -96,6 +97,7 @@ CFileLoader::LoadLevel(const char *filename)
 			LoadObjectTypes(line + 4);
 		}else if(strncmp(line, "IPL", 3) == 0){
 			if(!objectsLoaded){
+				PedConfig::RegisterIniModels();
 				LoadingScreenLoadingFile("Collision");
 				PUSH_MEMID(MEMID_WORLD);
 				CObjectData::Initialise("DATA\\OBJECT.DAT");
@@ -512,7 +514,7 @@ CFileLoader::LoadClumpFile(const char *filename)
 }
 
 bool
-CFileLoader::LoadClumpFile(RwStream *stream, uint32 id)
+CFileLoader::LoadClumpFile(RwStream *stream, uint32 id, CClumpModelInfo *destination)
 {
 	RpClump *clump;
 	CClumpModelInfo *mi;
@@ -522,8 +524,27 @@ CFileLoader::LoadClumpFile(RwStream *stream, uint32 id)
 	clump = RpClumpStreamRead(stream);
 	if(clump == nil)
 		return false;
+	mi = destination ? destination : (CClumpModelInfo*)CModelInfo::GetModelInfo(id);
+	const bool checkPed = id == MI_PLAYER || (PedConfig::IsCandidateId(id) && mi->GetModelType() == MITYPE_PED);
+	if(checkPed){
+		bool geometryOK = true;
+		RpClumpForAllAtomics(clump, [](RpAtomic *atomic, void *data) -> RpAtomic* {
+			if(RpAtomicGetGeometry(atomic)) return atomic;
+			*(bool*)data = false;
+			return nil;
+		}, &geometryOK);
+		if(!geometryOK){
+			Error("FileLoader: missing geometry: %s (%u)\n", mi->GetModelName(), id);
+			RpClumpDestroy(clump);
+			return false;
+		}
+	}
 	InitClump(clump);
-	mi = (CClumpModelInfo*)CModelInfo::GetModelInfo(id);
+	if(checkPed && !PedConfig::ValidateSkin(clump)){
+		Error("FileLoader: invalid ped skin or skeleton: %s (%u)\n", mi->GetModelName(), id);
+		RpClumpDestroy(clump);
+		return false;
+	}
 	mi->SetClump(clump);
 	return true;
 }
@@ -663,16 +684,23 @@ CFileLoader::LoadObjectTypes(const char *filename)
 		if(*line == '\0' || *line == '#')
 			continue;
 
-		if (section == OBJS || section == TOBJ || section == HIER || section == WEAP || section == PEDS) {
+		if (section == OBJS || section == TOBJ || section == HIER || section == WEAP || section == PEDS || section == CARS) {
 			char *endp = nil;
 			const long candidate = strtol(line, &endp, 10);
 			if (endp != line && (*endp == '\0' || *endp == ' ' || *endp == '\t') &&
 			    candidate >= 0 && candidate < MODELINFOSIZE &&
-			    CModelInfo::GetModelInfo((int)candidate) &&
-			    CModelInfo::GetModelInfo((int)candidate)->GetModelType() == MITYPE_VEHICLE) {
-				Error("IDE: %s conflicts with vehicle %ld\n", filename, candidate);
-				VehicleConfig::Reject();
-				continue;
+			    CModelInfo::GetModelInfo((int)candidate)) {
+				const uint8 existingType = CModelInfo::GetModelInfo((int)candidate)->GetModelType();
+				if (section != CARS && existingType == MITYPE_VEHICLE) {
+					Error("IDE: %s conflicts with vehicle %ld\n", filename, candidate);
+					VehicleConfig::Reject();
+					continue;
+				}
+				if (section != PEDS && existingType == MITYPE_PED && PedConfig::IsCandidateId((int)candidate)) {
+					Error("IDE: %s conflicts with extended ped %ld\n", filename, candidate);
+					PedConfig::Reject();
+					continue;
+				}
 			}
 		}
 		if(section == NONE){
@@ -1018,31 +1046,56 @@ CFileLoader::LoadPedObject(const char *line)
 	int id;
 	char model[24], txd[24];
 	char pedType[24], pedStats[24], animGroup[24], animFile[16];
-	int carsCanDrive;
+	unsigned int carsCanDrive;
 	CPedModelInfo *mi;
 	int animGroupId;
 	int radio1, radio2;
 
-	sscanf(line, "%d %s %s %s %s %s %x %s %d %d",
+	if(sscanf(line, "%d %23s %23s %23s %23s %23s %x %15s %d %d",
 	          &id, model, txd,
 	          pedType, pedStats, animGroup, &carsCanDrive,
-		  animFile, &radio1, &radio2);
+		  animFile, &radio1, &radio2) != 10 ||
+	   !VehicleConfig::Identifier(model, 20) || !VehicleConfig::Identifier(txd, 20) ||
+	   id < 0 || id >= MODELINFOSIZE || (id > MI_LAST_PED && !PedConfig::IsCandidateId(id))){
+		Error("LoadPedObject: invalid ped ID or resource name: %.128s\n", line);
+		PedConfig::Reject();
+		return;
+	}
+	const ePedType type = CPedType::FindPedType(pedType);
+	if(type >= NUM_PEDTYPES || (PedConfig::IsCandidateId(id) &&
+	   (type < PEDTYPE_CIVMALE || !CGeneral::faststricmp(model, "player") ||
+	    CModelInfo::GetModelInfo(model, nil)))){
+		Error("LoadPedObject: invalid type or duplicate model for ped %d (%s)\n", id, model);
+		PedConfig::Reject();
+		return;
+	}
 
 	mi = CModelInfo::AddPedModel(id);
+	if(!mi){
+		PedConfig::Reject();
+		return;
+	}
 	mi->SetModelName(model);
 	mi->SetTexDictionary(txd);
 	mi->SetAnimFile(animFile);
 	mi->SetColModel(&CTempColModels::ms_colModelPed1);
-	mi->m_pedType = CPedType::FindPedType(pedType);
-	mi->m_pedStatType = CPedStats::GetPedStatType(pedStats);
+	mi->m_pedType = type;
+	ePedStats statType = CPedStats::GetPedStatType(pedStats);
+	if(statType >= CPedStats::GetCount())
+		Error("LoadPedObject: unknown stats '%s' for %d; using sensible guy\n", pedStats, id);
+	mi->m_pedStatType = (statType < CPedStats::GetCount()) ? statType : PEDSTAT_SENSIBLE_GUY;
 	for(animGroupId = 0; animGroupId < NUM_ANIM_ASSOC_GROUPS; animGroupId++)
 		if(strcmp(animGroup, CAnimManager::GetAnimGroupName((AssocGroupId)animGroupId)) == 0)
 			break;
-	assert(animGroupId < NUM_ANIM_ASSOC_GROUPS);
+	if(animGroupId >= NUM_ANIM_ASSOC_GROUPS || (PedConfig::IsCandidateId(id) && !PedConfig::IsLocomotion((AssocGroupId)animGroupId))){
+		Error("LoadPedObject: unknown animGroup '%s' for ped %d (%s), falling back to man\n", animGroup, id, model);
+		animGroupId = ASSOCGRP_STD;
+	}
 	mi->m_animGroup = animGroupId;
 	mi->m_carsCanDrive = carsCanDrive;
 	mi->radio1 = radio1;
 	mi->radio2 = radio2;
+	PedConfig::OnIdePedRegistered(id, model, txd, mi->m_pedType, mi->m_pedStatType, (AssocGroupId)animGroupId, (uint32)carsCanDrive, (int8)radio1, (int8)radio2);
 }
 
 int

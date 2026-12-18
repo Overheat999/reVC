@@ -401,6 +401,16 @@ CWeaponInfo::FindWeaponType(const char *name)
 	return WEAPONTYPE_UNIDENTIFIED;
 }
 
+eWeaponType
+CWeaponInfo::FindWeaponTypeNoCase(const char *name)
+{
+	if (name && *name)
+		for (int i = 0; i < WEAPONTYPE_NUM_VALID; ++i)
+			if (strcasecmp(ms_aWeaponNames[i], name) == 0)
+				return IndexToWeaponType(i);
+	return WEAPONTYPE_UNIDENTIFIED;
+}
+
 eWeaponFire
 CWeaponInfo::FindWeaponFireType(char *name)
 {
