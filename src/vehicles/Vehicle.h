@@ -493,11 +493,13 @@ public:
 	bool IsJetAircraft(void) const { return IsJetAircraft(this); }
 	static bool IsFixedWingAircraft(const CVehicle *pVeh);
 	void FlyingControl(eFlightModel flightModel);
+	bool UsePlayerHeliStep(void);
 	static void InitAircraftSpecs(void);
 	static bool ReloadAircraftSpecs(void);
 	static const CAircraftSpec *GetAircraftSpec(const CVehicle *pVeh);
 	static const CAircraftSpec *GetAircraftSpecByModel(int32 modelId);
 	static bool IsAirborneAceCombatVehicle(const CVehicle *pVeh);
+	bool IsPlayerRCBaron(void) const;
 	bool CanPlayerEjectFromAircraft(void) const;
 	static float GetAceCombatThrottle(const CVehicle *pVeh);
 	static void SetAceCombatThrottle(CVehicle *pVeh, float throttle, float airbrake = 0.0f);

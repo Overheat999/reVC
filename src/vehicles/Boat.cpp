@@ -385,7 +385,10 @@ CBoat::ProcessControl(void)
 
 	CVector buoyanceImpulse(0.0f, 0.0f, 0.0f);
 	CVector buoyancePoint(0.0f, 0.0f, 0.0f);
-	if(mod_Buoyancy.ProcessBuoyancyBoat(this, pHandling->fBuoyancy, &buoyancePoint, &buoyanceImpulse, bSeparateTurnForce)){
+	const bool waterPlane = VehicleConfig::IsWaterPlane(GetModelIndex());
+	const float boatStep = CTimer::GetTimeStep();
+	if(mod_Buoyancy.ProcessBuoyancyBoat(this, pHandling->fBuoyancy, &buoyancePoint, &buoyanceImpulse, bSeparateTurnForce) &&
+	   (!waterPlane || mod_Buoyancy.m_volumeUnderWater > 0.0f)){
 		// Process boat in water
 		if(0.1f * m_fMass * GRAVITY*CTimer::GetTimeStep() < buoyanceImpulse.z){
 			bBoatInWater = true;
@@ -414,26 +417,30 @@ CBoat::ProcessControl(void)
 		if(bSeparateTurnForce)
 			ApplyTurnForce(0.4f*buoyanceImpulse, buoyancePoint);
 
-		// TODO: what is this?
-		if(VehicleConfig::IsWaterPlane(GetModelIndex()))
-			if(m_skimmerThingTimer != 0.0f ||
-			   GetForward().z < -0.5f && GetUp().z > -0.5f && m_vecMoveSpeed.z < -0.15f &&
-			   buoyanceImpulse.z > 0.01f*m_fMass * GRAVITY*CTimer::GetTimeStep() &&
-			   buoyanceImpulse.z < 0.4f*m_fMass * GRAVITY*CTimer::GetTimeStep()){
-				float turnImpulse = -0.00017f*GetForward().z*buoyanceImpulse.z * m_fMass*CTimer::GetTimeStep();
-				ApplyTurnForce(turnImpulse*GetForward(), GetUp());
-				bBoatInWater = false;
-				//BUG? aren't we forgetting the timestep here?
-				float moveImpulse = -0.5f*DotProduct(m_vecMoveSpeed, GetForward()) * m_fMass;
-				ApplyMoveForce(moveImpulse*GetForward());
-				if(m_skimmerThingTimer == 0.0f)
-					m_skimmerThingTimer = CTimer::GetTimeInMilliseconds() + 300.0f;
-				else if(m_skimmerThingTimer < CTimer::GetTimeInMilliseconds())
-					m_skimmerThingTimer = 0.0f;
-			}
+		if(waterPlane && boatStep > 0.0f && m_skimmerThingTimer <= 0.0f &&
+		   GetForward().z < -0.5f && GetUp().z > -0.5f && m_vecMoveSpeed.z < -0.15f){
+			const float weightStep = m_fMass * GRAVITY * boatStep;
+			if(buoyanceImpulse.z > 0.01f * weightStep && buoyanceImpulse.z < 0.4f * weightStep)
+				m_skimmerThingTimer = 15.0f;
+		}
+		const bool skimmerBraking = waterPlane && m_skimmerThingTimer > 0.0f;
+		if(skimmerBraking && boatStep > 0.0f){
+			const float activeStep = Min(boatStep, m_skimmerThingTimer);
+			const float turnImpulse = -0.00017f * GetForward().z * buoyanceImpulse.z *
+			                          m_fMass * (activeStep / boatStep);
+			ApplyTurnForce(turnImpulse * GetForward(), GetUp());
+			bBoatInWater = false;
+			const float forwardSpeed = DotProduct(m_vecMoveSpeed, GetForward());
+			const float moveImpulse = (Pow(0.5f, activeStep) - 1.0f) * forwardSpeed * m_fMass;
+			ApplyMoveForce(moveImpulse * GetForward());
+			m_skimmerThingTimer -= activeStep;
+			if(m_skimmerThingTimer < 0.001f)
+				m_skimmerThingTimer = 0.0f;
+		}
 
 		if(!onLand && bBoatInWater && GetUp().z > 0.0f){
-			float impulse = m_vecMoveSpeed.MagnitudeSqr()*pBoatHandling->fAqPlaneForce*buoyanceImpulse.z*CTimer::GetTimeStep()*0.5f;
+			float impulse = m_vecMoveSpeed.MagnitudeSqr() * pBoatHandling->fAqPlaneForce *
+			                buoyanceImpulse.z * (waterPlane ? 1.0f : boatStep) * 0.5f;
 			if(VehicleConfig::IsWaterPlane(GetModelIndex()))
 				impulse *= 1.0f + m_fGasPedal;
 			else if(m_fGasPedal > 0.05f)
@@ -446,9 +453,9 @@ CBoat::ProcessControl(void)
 		}
 
 		// Handle boat moving forward
-		float fwdSpeed = 1.0f;
-		if(Abs(m_fGasPedal) > 0.05f || (fwdSpeed = m_vecMoveSpeed.Magnitude2D()) > 0.01f){
-			if(bBoatInWater && fwdSpeed > 0.05f)
+		const float planarSpeed = m_vecMoveSpeed.Magnitude2D();
+		if(Abs(m_fGasPedal) > 0.05f || planarSpeed > 0.01f){
+			if(bBoatInWater && planarSpeed > 0.05f)
 				AddWakePoint(GetPosition());
 
 			float steerFactor = 1.0f;
@@ -550,7 +557,7 @@ CBoat::ProcessControl(void)
 			}else
 				bPropellerInWater = false;
 
-			if(pHandling->fSuspensionBias != 0.0f){
+			if(!skimmerBraking && pHandling->fSuspensionBias != 0.0f){
 				CVector right = CrossProduct(GetForward(), CVector(0.0f, 0.0f, 1.0f));
 				float rightSpeed = DotProduct(m_vecMoveSpeed, right);
 				float impulse = 0.1f*pHandling->fSuspensionBias * m_fMass * m_fVolumeUnderWater * rightSpeed * CTimer::GetTimeStep();
@@ -582,7 +589,7 @@ CBoat::ProcessControl(void)
 		if(!onLand && bBoatInWater && !bSeparateTurnForce)
 			ApplyWaterResistance();
 
-		if((!VehicleConfig::IsWaterPlane(GetModelIndex()) || m_skimmerThingTimer == 0.0f) && !bSeparateTurnForce){
+		if(!skimmerBraking && !bSeparateTurnForce){
 			// No idea what exactly is going on here besides drag in YZ
 			float fx = Pow(pBoatHandling->vecTurnRes.x, CTimer::GetTimeStep());
 			float fy = Pow(pBoatHandling->vecTurnRes.y, CTimer::GetTimeStep());
@@ -807,6 +814,17 @@ CBoat::ProcessControl(void)
 #ifdef FIX_BUGS
 		bIsDrowning = false;
 #endif
+		if(waterPlane){
+#ifndef FIX_BUGS
+			bIsDrowning = false;
+#endif
+			bPropellerInWater = false;
+			m_fVolumeUnderWater = 0.0f;
+			m_fPrevVolumeUnderWater = 0.0f;
+			m_nDeltaVolumeUnderWater = 0;
+			m_vecBuoyancePoint = CVector(0.0f, 0.0f, 0.0f);
+			m_skimmerThingTimer = 0.0f;
+		}
 	}
 
 	if(VehicleConfig::IsWaterPlane(m_modelIndex) && CTimer::GetTimeStep() > 0.0f){
@@ -1354,6 +1372,7 @@ void
 CBoat::Teleport(CVector v)
 {
 	CWorld::Remove(this);
+	m_nNumWakePoints = 0;
 	SetPosition(v);
 	SetOrientation(0.0f, 0.0f, 0.0f);
 	SetMoveSpeed(0.0f, 0.0f, 0.0f);
@@ -1431,35 +1450,32 @@ CBoat::FillBoatList()
 	apFrameWakeGeneratingBoats[2] = nil;
 	apFrameWakeGeneratingBoats[3] = nil;
 	CVector2D camPos = TheCamera.GetPosition();
-	CVector2D camFwd = TheCamera.GetForward();
-	float camDist = camFwd.Magnitude();
-	if(camDist > 0.0f)
-		camFwd /= camDist;
 	for (int i = CPools::GetVehiclePool()->GetSize() - 1; i >= 0; i--) {
 		CBoat *boat = (CBoat *)(CPools::GetVehiclePool()->GetSlot(i));
 		if (boat && boat->m_vehType == VEHICLE_TYPE_BOAT) {
-			if (boat->m_nNumWakePoints != 0) {
-				CVector2D camToBoat = CVector2D(boat->GetPosition()) - camPos;
-				float distToCam = DotProduct2D(camFwd, camToBoat);
-				if(distToCam > 100.0f || distToCam < -15.0f)
+			if (boat->GetWakeAlpha(0) > 0.0f) {
+				const CVector camToBoat = boat->GetPosition() - TheCamera.GetPosition();
+				if(DotProduct(TheCamera.GetForward(), camToBoat) < -15.0f)
 					continue;
-				float distSq = camToBoat.MagnitudeSqr();
+				float distSq = CVector2D(camToBoat).MagnitudeSqr();
 				if(distSq > SQR(70.0f))
 					continue;
 				if (frameId >= ARRAY_SIZE(apFrameWakeGeneratingBoats)) {
-					float nearest = 999999.88f;
-					int16 frameId2 = -1;
+					float farthest = -1.0f;
+					int16 replace = -1;
 					for (int16 j = 0; j < ARRAY_SIZE(apFrameWakeGeneratingBoats); j++) {
+						if(apFrameWakeGeneratingBoats[j]->GetStatus() == STATUS_PLAYER)
+							continue;
 						float tmpDistSq = (CVector2D(apFrameWakeGeneratingBoats[j]->GetPosition()) - camPos).MagnitudeSqr();
-						if (tmpDistSq < nearest) {
-							nearest = tmpDistSq;
-							frameId2 = j;
+						if (tmpDistSq > farthest) {
+							farthest = tmpDistSq;
+							replace = j;
 						}
 					}
 
-					if (frameId2 != -1 &&
-					    (distSq < nearest || boat->GetStatus() == STATUS_PLAYER))
-						apFrameWakeGeneratingBoats[frameId2] = boat;
+					if (replace != -1 &&
+					    (distSq < farthest || boat->GetStatus() == STATUS_PLAYER))
+						apFrameWakeGeneratingBoats[replace] = boat;
 				} else {
 					apFrameWakeGeneratingBoats[frameId++] = boat;
 				}
@@ -1473,7 +1489,7 @@ CBoat::PruneWakeTrail(void)
 {
 	int i;
 
-	for(i = 0; i < ARRAY_SIZE(m_afWakePointLifeTime); i++){
+	for(i = 0; i < m_nNumWakePoints && i < ARRAY_SIZE(m_afWakePointLifeTime); i++){
 		if(m_afWakePointLifeTime[i] <= 0.0f)
 			break;
 		if(m_afWakePointLifeTime[i] <= CTimer::GetTimeStep()){
@@ -1488,33 +1504,36 @@ CBoat::PruneWakeTrail(void)
 void
 CBoat::AddWakePoint(CVector point)
 {
-	int i;
-	if(m_afWakePointLifeTime[0] > 0.0f){
-		if((CVector2D(GetPosition()) - m_avec2dWakePoints[0]).MagnitudeSqr() < SQR(2.0f)) {
-			if(GetStatus() == STATUS_PLAYER){
-				if(m_nNumWakePoints >= 31)
-					m_nNumWakePoints = 31;
-			}else if(VehicleCreatedBy == MISSION_VEHICLE){
-				if(m_nNumWakePoints >= 20)
-					m_nNumWakePoints = 20;
-			}else{
-				if(m_nNumWakePoints >= 15)
-					m_nNumWakePoints = 15;
-			}
-			for(i = m_nNumWakePoints; i != 0; i--){
-				m_avec2dWakePoints[i] = m_avec2dWakePoints[i-1];
-				m_afWakePointLifeTime[i] = m_afWakePointLifeTime[i-1];
-			}
-			m_avec2dWakePoints[0] = point;
-			m_afWakePointLifeTime[0] = 150.0f;
-			if(m_nNumWakePoints < ARRAY_SIZE(m_afWakePointLifeTime))
-				m_nNumWakePoints++;
-		}
-	}else{
-		m_avec2dWakePoints[0] = point;
-		m_afWakePointLifeTime[0] = 150.0f;
-		m_nNumWakePoints = 1;
+	if(m_nNumWakePoints){
+		const float gapSq = (CVector2D(point) - m_avec2dWakePoints[0]).MagnitudeSqr();
+		if(gapSq < SQR(MIN_WAKE_INTERVAL))
+			return;
+		if(gapSq > SQR(MAX_WAKE_GAP))
+			m_nNumWakePoints = 0;
 	}
+
+	const int capacity = GetStatus() == STATUS_PLAYER ? ARRAY_SIZE(m_avec2dWakePoints) :
+	                     (VehicleCreatedBy == MISSION_VEHICLE ? 21 : 16);
+	const int last = Min(m_nNumWakePoints, capacity - 1);
+	for(int i = last; i > 0; i--){
+		m_avec2dWakePoints[i] = m_avec2dWakePoints[i-1];
+		m_afWakePointLifeTime[i] = m_afWakePointLifeTime[i-1];
+	}
+	m_avec2dWakePoints[0] = point;
+	m_afWakePointLifeTime[0] = WAKE_LIFETIME;
+	m_nNumWakePoints = last + 1;
+}
+
+float
+CBoat::GetWakeAlpha(uint16 i) const
+{
+	if(i + 1 >= m_nNumWakePoints)
+		return 0.0f;
+	// Fade to zero before the next point expires and this point becomes the tail.
+	const float scale = 600.0f / WAKE_LIFETIME;
+	const float alpha = m_afWakePointLifeTime[i] * scale - 100.0f;
+	const float next = m_afWakePointLifeTime[i + 1] * scale;
+	return Clamp(Min(alpha, next), 0.0f, 255.0f);
 }
 
 void

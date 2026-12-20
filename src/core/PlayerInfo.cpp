@@ -499,8 +499,11 @@ CPlayerInfo::Process(void)
 	}
 	if (!(CTimer::GetFrameCounter() & 31)) {
 		CVehicle *veh = FindPlayerVehicle();
-		if (veh && m_pPed->bInVehicle && veh->GetUp().z < 0.0f
-			&& veh->m_vecMoveSpeed.Magnitude() < 0.05f && (veh->IsCar() || veh->IsBoat()) && !veh->bIsInWater) {
+		if (veh && m_pPed->bInVehicle && veh->GetUp().z < 0.0f &&
+		    veh->m_vecMoveSpeed.Magnitude() < 0.05f && (veh->IsCar() || veh->IsBoat()) &&
+		    !veh->bIsInWater &&
+		    (veh->bHasContacted || veh->bHasHitWall || veh->m_nCollisionRecords != 0 ||
+		     !CVehicle::GetAircraftSpec(veh) || !CVehicle::IsAirborneAceCombatVehicle(veh))) {
 
 			if (veh->GetUp().z < -0.5f) {
 				m_nUpsideDownCounter += 2;

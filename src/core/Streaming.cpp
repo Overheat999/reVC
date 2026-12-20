@@ -2398,7 +2398,7 @@ CStreaming::RequestModelStream(int32 ch)
 {
 	int lastPosn, imgOffset, streamId;
 	int totalSize;
-	uint32 posn, size, unused;
+	uint32 posn, size, nextPosn;
 	int i;
 	int haveBigFile, havePed;
 
@@ -2428,7 +2428,8 @@ CStreaming::RequestModelStream(int32 ch)
 	if(streamId == -1)
 		return;
 
-	ms_aInfoForModel[streamId].GetCdPosnAndSize(posn, size);
+	if(!ms_aInfoForModel[streamId].GetCdPosnAndSize(posn, size))
+		return;
 	if(size > (uint32)ms_streamingBufferSize){
 		// Can only load big models on channel 0, and 1 has to be idle
 		if(ch == 1 || ms_channel[1].state != CHANNELSTATE_IDLE)
@@ -2445,8 +2446,13 @@ CStreaming::RequestModelStream(int32 ch)
 		if(streamId == -1 || ms_aInfoForModel[streamId].m_loadState != STREAMSTATE_INQUEUE)
 			break;
 
+		// DIR neighbours may have been relocated. A single read cannot skip
+		// sectors or cross images (the upper byte selects the image).
+		if(!ms_aInfoForModel[streamId].GetCdPosnAndSize(nextPosn, size) ||
+		   nextPosn != posn + totalSize || (nextPosn >> 24) != (posn >> 24))
+			break;
+
 		// also stop at non-priority files
-		ms_aInfoForModel[streamId].GetCdPosnAndSize(unused, size);
 		if(ms_numPriorityRequests != 0 && !ms_aInfoForModel[streamId].IsPriority())
 			break;
 

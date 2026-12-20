@@ -195,8 +195,8 @@ CSpecialFX::Update(void)
 	CBulletTraces::Update();
 	if (!CReplay::IsPlayingBack()) {
 #ifdef FIGHTER_MISSILES
-		CFighterMissiles::Update();
 		CFighterFlares::Update();
+		CFighterMissiles::Update();
 		CFighterRWR::Update();
 #endif
 		CFighterVulcanTracers::Update();
@@ -1850,6 +1850,68 @@ RebindReplayVehRef(CVehicle *&slotPtr, int32 ref)
 
 #ifdef FIGHTER_MISSILES
 CFighterMissile CFighterMissiles::aMissiles[MAX_FIGHTER_MISSILES];
+struct CAirFuseSample
+{
+	int32 ref;
+	CVector pos;
+};
+static CAirFuseSample s_airFuseHistory[NUMVEHICLES];
+static uint32 s_airFuseFrame;
+static bool s_airFuseValid;
+
+static void
+SaveAirFuseHistory(bool active)
+{
+	CVehiclePool *pool = CPools::GetVehiclePool();
+	s_airFuseValid = false;
+	if(!active || !pool)
+		return;
+	for(int32 i = 0; i < NUMVEHICLES; ++i){
+		CVehicle *v = i < pool->GetSize() ? pool->GetSlot(i) : nil;
+		s_airFuseHistory[i].ref = v ? CPools::GetVehicleRef(v) : -1;
+		if(v)
+			s_airFuseHistory[i].pos = v->GetPosition();
+	}
+	s_airFuseFrame = CTimer::GetFrameCounter();
+	s_airFuseValid = true;
+}
+
+static CVector
+AirStepStart(CVehicle *v)
+{
+	const CVector end = v->GetPosition();
+	CVehiclePool *pool = CPools::GetVehiclePool();
+	if(!pool || !s_airFuseValid || CTimer::GetFrameCounter() - s_airFuseFrame != 1u)
+		return end;
+	const int32 i = pool->GetJustIndex_NoFreeAssert(v);
+	if(i < 0 || i >= NUMVEHICLES || i >= pool->GetSize() || pool->GetSlot(i) != v)
+		return end;
+	const CAirFuseSample &old = s_airFuseHistory[i];
+	const float limit = 1.0f + 400.0f * CTimer::GetTimeStepInSeconds();
+	if(old.ref != CPools::GetVehicleRef(v) || (old.pos - end).MagnitudeSqr() > SQR(limit))
+		return end;
+	return old.pos;
+}
+
+static bool
+SweptAirFuse(const CVector &p0, const CVector &p1, const CVector &q0, const CVector &q1,
+	float radius, float &fraction)
+{
+	const CVector r0 = p0 - q0;
+	const CVector dr = (p1 - p0) - (q1 - q0);
+	const float d2 = dr.MagnitudeSqr();
+	fraction = d2 > 1.0e-8f ? Clamp(-DotProduct(r0, dr) / d2, 0.0f, 1.0f) : 0.0f;
+	return (r0 + dr * fraction).MagnitudeSqr() <= SQR(radius);
+}
+
+bool
+CFighterMissiles::TestVehicleFuse(CVehicle *v, const CVector &p0, const CVector &p1,
+	float radius, float &fraction)
+{
+	if(!v || !IsVehiclePointerValid(v))
+		return false;
+	return SweptAirFuse(p0, p1, AirStepStart(v), v->GetPosition(), radius, fraction);
+}
 static struct FighterHitState {
 	int32 vehicleRef = -1;
 	eFighterHitFeedback type = FIGHTER_HIT_NONE;
@@ -2021,6 +2083,8 @@ DestroyFighterMissileSlot(CFighterMissile &m)
 	m.m_fMinDistToTarget = 100000.0f;
 	m.m_nBreakLockMs = 0;
 	m.m_bDecoyed = false;
+	m.m_nDecoySlot = -1;
+	m.m_nDecoyGeneration = 0u;
 	m.m_vecDecoyPos = CVector(0.0f, 0.0f, 0.0f);
 	m.m_nNextFlareCheckMs = 0;
 	m.m_bAllowPlayerTarget = false;
@@ -2032,6 +2096,7 @@ DestroyFighterMissileSlot(CFighterMissile &m)
 void
 CFighterMissiles::Init(void)
 {
+	s_airFuseValid = false;
 	s_fighterHit = {};
 	memset(aLaunchers, 0, sizeof(aLaunchers));
 	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++)
@@ -2058,6 +2123,8 @@ CFighterMissiles::Init(void)
 		aMissiles[i].m_fMaxTurnRateDegS = 58.0f;
 		aMissiles[i].m_nBreakLockMs = 0;
 		aMissiles[i].m_bDecoyed = false;
+		aMissiles[i].m_nDecoySlot = -1;
+		aMissiles[i].m_nDecoyGeneration = 0u;
 		aMissiles[i].m_vecDecoyPos = CVector(0.0f, 0.0f, 0.0f);
 		aMissiles[i].m_nNextFlareCheckMs = 0;
 		aMissiles[i].m_bAllowPlayerTarget = false;
@@ -2070,6 +2137,7 @@ CFighterMissiles::Init(void)
 void
 CFighterMissiles::Shutdown(void)
 {
+	s_airFuseValid = false;
 	s_fighterHit = {};
 	for(int32 i = 0; i < MAX_FIGHTER_LAUNCHERS; i++)
 		ResetLauncherSlot(aLaunchers[i], nil, 0);
@@ -2270,6 +2338,10 @@ CFighterMissiles::IsValidAirTarget(CVehicle *pTarget, bool bAllowPlayer)
 #ifdef AIR_UNIT_MANAGER
 	if(CAirUnitMgr::IsTargetableVehicle(pTarget))
 		return true;
+#ifdef AIR_VIGILANTE_MISSION
+	if(CAirUnitMgr::IsVigilanteCorridorVehicle(pTarget) && pTarget->IsCar() && pTarget->IsRealHeli())
+		return false;
+#endif
 #endif
 
 	// 3. Vanilla wanted/script police CHeli units
@@ -2392,11 +2464,17 @@ static bool CanSelectFcsContact(bool hostile, bool vigilanteActive)
 	return !vigilanteActive || hostile;
 }
 
+static CVector
+FireControlVelocityMps(CVehicle *v)
+{
+	return v->IsPlane() ? static_cast<CPlane *>(v)->GetFireControlVelocityMps() : v->m_vecMoveSpeed * 50.0f;
+}
+
 static float
 UpdateTargetLateralG(const CVector &targetVelMps, const CVector &refDir, float dtSec,
 	bool bHasPrevVel, CVector &prevVel, float &smoothLatG)
 {
-	if(!bHasPrevVel || dtSec <= 0.001f){
+	if(!bHasPrevVel || dtSec <= 0.0f){
 		prevVel = targetVelMps;
 		smoothLatG = 0.0f;
 		return 0.0f;
@@ -2504,7 +2582,7 @@ CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded, bool switch
 	if(s_fcs.m_pTarget){
 		const float distanceSquared = (s_fcs.m_pTarget->GetPosition() - fighterPos).MagnitudeSqr();
 		if(distanceSquared > SQR(fDetectRange)){
-			s_fcs.m_fOutOfDetectMs += CTimer::GetTimeStepInMilliseconds();
+			s_fcs.m_fOutOfDetectMs += CTimer::GetGameFrameMs();
 			if(s_fcs.m_fOutOfDetectMs >= focusDetectGraceMs)
 				ClearFcsTargetState(s_fcs);
 		}else{
@@ -2580,13 +2658,13 @@ CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded, bool switch
 	float dtSec = CTimer::GetTimeStepInSeconds();
 
 	// Estimate smoothed target lateral G with debounce so brief path-node bends do not break lock
-	CVector targetVelMps = pBest->m_vecMoveSpeed * 50.0f;
+	const CVector targetVelMps = FireControlVelocityMps(pBest);
 	float targetLatG = UpdateTargetLateralG(targetVelMps, bestDir, dtSec,
 		s_fcs.m_bHasPrevTargetVel, s_fcs.m_vecPrevTargetVel, s_fcs.m_fSmoothLatG);
 	s_fcs.m_bHasPrevTargetVel = true;
 
 	if(bestDist < ACE_MISSILE_HIGH_G_RANGE && targetLatG > ACE_FCS_HIGH_G_THRESH)
-		s_fcs.m_nHighGMs += (uint32)(dtSec * 1000.0f + 0.5f);
+		s_fcs.m_nHighGMs += CTimer::GetGameFrameMs();
 	else
 		s_fcs.m_nHighGMs = 0;
 	bool bTargetHighG = (s_fcs.m_nHighGMs >= ACE_MISSILE_BREAK_GRACE_MS);
@@ -3057,6 +3135,8 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 	m.m_fSmoothLatG = 0.0f;
 	m.m_nBreakLockMs = 0;
 	m.m_bDecoyed = false;
+	m.m_nDecoySlot = -1;
+	m.m_nDecoyGeneration = 0u;
 	m.m_vecDecoyPos = CVector(0.0f, 0.0f, 0.0f);
 	m.m_nNextFlareCheckMs = 0;
 	m.m_bAiFlareResponseUsed = false;
@@ -3102,6 +3182,81 @@ SteerMissileTowardPoint(CFighterMissile &m, const CVector &aimPos, float dtSec)
 }
 #endif
 
+static bool
+AirWaterLevel(const CVector &p, float &z)
+{
+	if(CWaterLevel::GetWaterLevelNoWaves(p.x, p.y, p.z, &z))
+		return true;
+#ifdef EXTENDED_AIRSPACE
+	return CWaterLevel::GetOpenSeaLevelNoWaves(p.x, p.y, p.z, &z);
+#else
+	return false;
+#endif
+}
+
+static bool
+TraceAirStep(const CVector &from, const CVector &to, CVehicle *owner,
+	bool flare, bool skipManagedAir, CVector &hit, CEntity *&entity, bool &water)
+{
+	entity = nil;
+	water = false;
+	hit = to;
+	bool solid = false;
+	bool queryWorld = true;
+#ifndef EXTENDED_AIRSPACE
+	const auto inMap = [](const CVector &p) {
+		return p.x >= WORLD_MIN_X && p.x < WORLD_MAX_X && p.y >= WORLD_MIN_Y && p.y < WORLD_MAX_Y;
+	};
+	queryWorld = inMap(from) && inMap(to);
+#endif
+	if(queryWorld){
+		CColPoint point;
+		CEntity *saved = CWorld::pIgnoreEntity;
+		CWorld::pIgnoreEntity = owner;
+		solid = CWorld::ProcessLineOfSight(from, to, point, entity,
+			true, !flare, !flare, true, flare, false, false, false, skipManagedAir);
+		CWorld::pIgnoreEntity = saved;
+		if(solid)
+			hit = point.point;
+	}
+	float z;
+	if(!AirWaterLevel(to, z) || to.z > z)
+		return solid;
+	CVector wet = to;
+	if(from.z > z){
+		const CVector cross = from + (to - from) * ((from.z - z) / (from.z - to.z));
+		float level;
+		if(AirWaterLevel(cross, level) && Abs(level - z) < 0.01f)
+			wet = cross;
+	}
+	wet.z = z;
+	if(solid && (hit - from).MagnitudeSqr() <= (wet - from).MagnitudeSqr())
+		return true;
+	entity = nil;
+	hit = wet;
+	water = true;
+	return true;
+}
+
+static bool
+AirStepArmed(const CFighterMissile &m, uint32 elapsed, bool solidOrWater, const CVector &hit)
+{
+	if(elapsed < 80u)
+		return false;
+	if(!m.m_pOwnerVeh)
+		return true;
+	const float radius = m.m_bNoDrop ? 4.5f : 14.0f;
+	const CVector owner = m.m_pOwnerVeh->GetPosition();
+	CVector test = hit;
+	if(!solidOrWater){
+		const CVector step = m.m_pos - m.m_prevPos;
+		const float d2 = step.MagnitudeSqr();
+		const float t = d2 > 1.0e-8f ? Clamp(DotProduct(owner - m.m_prevPos, step) / d2, 0.0f, 1.0f) : 0.0f;
+		test = m.m_prevPos + step * t;
+	}
+	return (test - owner).MagnitudeSqr() >= SQR(radius);
+}
+
 void
 CFighterMissiles::Update(void)
 {
@@ -3110,17 +3265,21 @@ CFighterMissiles::Update(void)
 		s_fighterHit.vehicleRef != CPools::GetVehicleRef(playerVehicle)))
 		s_fighterHit = {};
 	float dt = CTimer::GetTimeStep();
-	if(dt <= 0.0f)
+	if(dt <= 0.0f){
+		s_airFuseValid = false;
 		return;
+	}
 #ifdef ACE_COMBAT_MISSILE_FCS
 	float dtSec = CTimer::GetTimeStepInSeconds();
 #endif
 
 	uint32 now = CTimer::GetTimeInMilliseconds();
+	bool active = false;
 	for(int32 i = 0; i < MAX_FIGHTER_MISSILES; i++){
 		CFighterMissile &m = aMissiles[i];
 		if(!m.m_bActive)
 			continue;
+		active = true;
 
 		if(now >= m.m_nExpireTimeMs){
 			DestroyFighterMissileSlot(m);
@@ -3143,8 +3302,13 @@ CFighterMissiles::Update(void)
 #ifdef ACE_COMBAT_MISSILE_FCS
 		// Autonomous post-launch homing, flare decoy seduction & high-maneuver break-lock
 		if(m.m_bHoming && m.m_bDecoyed){
-			if(elapsed >= FIGHTER_MISSILE_GUIDANCE_DELAY_MS){
-				CFighterFlares::UpdateTrackedDecoy(m.m_vecDecoyPos);
+			if(!CFighterFlares::UpdateTrackedDecoy(m)){
+				m.m_bHoming = false;
+				m.m_nDecoySlot = -1;
+				m.m_nDecoyGeneration = 0u;
+				m.m_vecDecoyPos = CVector(0.0f, 0.0f, 0.0f);
+				SetFighterEntityRef(m.m_pDecoyOwnerVeh, (CVehicle *)nil);
+			}else if(elapsed >= FIGHTER_MISSILE_GUIDANCE_DELAY_MS){
 				SteerMissileTowardPoint(m, m.m_vecDecoyPos, dtSec);
 			}
 		}else if(m.m_bHoming){
@@ -3155,14 +3319,8 @@ CFighterMissiles::Update(void)
 				if(now >= m.m_nNextFlareCheckMs){
 					m.m_nNextFlareCheckMs = now + 90;
 					float ab01 = Clamp((CVehicle::GetAceCombatThrottle(m.m_pTarget) - 0.55f) / 0.45f, 0.0f, 1.0f);
-					CVector decoyPos(0.0f, 0.0f, 0.0f);
-					if(CFighterFlares::TrySeduceMissile(m.m_pTarget, m.m_pos, m.m_fwd, m.m_fSeekerFovDeg, ab01, m.m_fSmoothLatG, &decoyPos)){
-						m.m_bDecoyed = true;
-						m.m_vecDecoyPos = decoyPos;
-						SetFighterEntityRef(m.m_pDecoyOwnerVeh, m.m_pTarget);
-						SetFighterEntityRef(m.m_pTarget, (CVehicle*)nil);
+					if(CFighterFlares::TrySeduceMissile(m, ab01))
 						SteerMissileTowardPoint(m, m.m_vecDecoyPos, dtSec);
-					}
 				}
 				if(m.m_bHoming && !m.m_bDecoyed){
 					CVector targetPos = m.m_pTarget->GetPosition();
@@ -3188,19 +3346,21 @@ CFighterMissiles::Update(void)
 						}
 
 						// 3. High LOS angular rate (mid-course only) & smoothed high-G lateral maneuver break-lock
-						CVector targetVelMps = m.m_bHoming ? (m.m_pTarget->m_vecMoveSpeed * 50.0f) : CVector(0.0f, 0.0f, 0.0f);
-						if(m.m_bHoming && dtSec > 0.001f){
+						const CVector targetVelMps = m.m_bHoming
+							? FireControlVelocityMps(m.m_pTarget) : CVector(0.0f, 0.0f, 0.0f);
+						if(m.m_bHoming && dtSec > 0.0f){
 							float latG = UpdateTargetLateralG(targetVelMps, losDir, dtSec,
 								m.m_bHasPrevSeeker, m.m_vecPrevTargetVel, m.m_fSmoothLatG);
 							if(m.m_bHasPrevSeeker){
 								float losDot = Clamp(DotProduct(m.m_vecPrevLosDir, losDir), -1.0f, 1.0f);
-								float losRateDeg = RADTODEG(Acos(losDot)) / dtSec;
+								const float losSin = CrossProduct(m.m_vecPrevLosDir, losDir).Magnitude();
+								const float losRateDeg = RADTODEG(Atan2(losSin, losDot)) / dtSec;
 
 								// Exempt terminal endgame from 1/R LOS-rate singularity near impact
 								bool bLosOver = (dist > ACE_MISSILE_LOS_MIN_RANGE && losRateDeg > ACE_MISSILE_MAX_LOS_RATE_DEG);
 								bool bHighG = (dist < ACE_MISSILE_HIGH_G_RANGE && latG > ACE_MISSILE_HIGH_G_THRESH);
 								if(bLosOver || bHighG){
-									m.m_nBreakLockMs += (uint32)(dtSec * 1000.0f + 0.5f);
+									m.m_nBreakLockMs += CTimer::GetGameFrameMs();
 									if(m.m_nBreakLockMs >= ACE_MISSILE_BREAK_GRACE_MS){
 										m.m_bHoming = false;
 										SetFighterEntityRef(m.m_pTarget, (CVehicle*)nil);
@@ -3272,52 +3432,26 @@ CFighterMissiles::Update(void)
 			curTail, 0.85f, 800.0f, CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
 			CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
 
-		// Continuous segment collision check after clearing launcher wing
-		bool canCollide = (elapsed >= 80);
-		if(canCollide && m.m_pOwnerVeh){
-			float clearRadius = m.m_bNoDrop ? 4.5f : 14.0f;
-			if((m.m_pos - m.m_pOwnerVeh->GetPosition()).MagnitudeSqr() < SQR(clearRadius))
-				canCollide = false;
-		}
-
-		if(canCollide){
+		{
 #ifdef ACE_COMBAT_MISSILE_FCS
 			const bool bIsAiMissile = m.m_bAllowPlayerTarget;
 #else
 			const bool bIsAiMissile = false;
 #endif
-			bool bHit = false;
 			bool hitFlare = false;
 			eFighterHitFeedback outcome = FIGHTER_HIT_NONE;
-			CVector hitPos = m.m_pos;
-			CColPoint colPoint;
+			CVector hitPos;
 			CEntity *pHitEntity = nil;
-
-			CWorld::pIgnoreEntity = m.m_pOwnerVeh;
-			if(CWorld::ProcessLineOfSight(m.m_prevPos, m.m_pos, colPoint, pHitEntity,
-			   true, true, true, true, false, false, false)){
-#ifdef AIR_UNIT_MANAGER
-				if(!(bIsAiMissile && pHitEntity && pHitEntity->IsVehicle() && CAirUnitMgr::IsManagedVehicle((CVehicle*)pHitEntity)))
-#endif
-				{
-					hitPos = colPoint.point;
-					bHit = true;
+			bool water = false;
+			bool bHit = TraceAirStep(m.m_prevPos, m.m_pos, m.m_pOwnerVeh,
+				false, bIsAiMissile, hitPos, pHitEntity, water);
+			if(!AirStepArmed(m, elapsed, bHit, hitPos)){
+				if(bHit){
+					CParticle::AddParticle(water ? PARTICLE_BOAT_SPLASH : PARTICLE_SPARK,
+						hitPos, CVector(0.0f, 0.0f, 0.12f));
+					DestroyFighterMissileSlot(m);
 				}
-			}
-			CWorld::pIgnoreEntity = nil;
-
-			if(!bHit){
-				float waterZ = 0.0f;
-				if(CWaterLevel::GetWaterLevelNoWaves(m.m_pos.x, m.m_pos.y, m.m_pos.z, &waterZ) && m.m_pos.z <= waterZ){
-					hitPos.z = waterZ;
-					bHit = true;
-				}
-#ifdef EXTENDED_AIRSPACE
-				else if(CWaterLevel::GetOpenSeaLevelNoWaves(m.m_pos.x, m.m_pos.y, m.m_pos.z, &waterZ) && m.m_pos.z <= waterZ){
-					hitPos.z = waterZ;
-					bHit = true;
-				}
-#endif
+				continue;
 			}
 
 			if(bHit && !bIsAiMissile && pHitEntity && pHitEntity->IsVehicle()){
@@ -3372,44 +3506,38 @@ CFighterMissiles::Update(void)
 #endif
 			}
 
+			if(!bHit){
+				CVector candidate = m.m_pos;
+				bool found = false;
 #ifdef AIR_UNIT_MANAGER
+				if(!bIsAiMissile
 #ifdef ACE_COMBAT_MISSILE_FCS
-			if(!bHit && !bIsAiMissile && !m.m_bDecoyed){
-#else
-			if(!bHit && !bIsAiMissile){
+				   && !m.m_bDecoyed
 #endif
-				CVector airUnitHit = m.m_pos;
-				if(CAirUnitMgr::TestRocketSegmentCollision(m.m_prevPos, m.m_pos, FIGHTER_MISSILE_PROX_RADIUS, &airUnitHit, m.m_pOwnerVeh)){
-					hitPos = airUnitHit;
-					bHit = true;
-				}
-			}
+				)
+					found = CAirUnitMgr::TestRocketSegmentCollision(m.m_prevPos, m.m_pos,
+						FIGHTER_MISSILE_PROX_RADIUS, &candidate, m.m_pOwnerVeh);
 #endif
 #ifdef ACE_COMBAT_MISSILE_FCS
-			// Mid-air proximity fuse against decoyed IR flare (clear 14m safety zone around decoy owner)
-			if(!bHit && m.m_bHoming && m.m_bDecoyed){
-				bool bSafeFromDecoyOwner = (!m.m_pDecoyOwnerVeh || !IsVehiclePointerValid(m.m_pDecoyOwnerVeh) ||
-					(m.m_vecDecoyPos - m.m_pDecoyOwnerVeh->GetPosition()).MagnitudeSqr() > SQR(14.0f));
-				if(bSafeFromDecoyOwner && CFighterFlares::TestMissileSegmentNearFlare(m.m_prevPos, m.m_pos, m.m_vecDecoyPos, 6.5f)){
-					hitPos = m.m_vecDecoyPos;
-					bHit = true;
-					hitFlare = true;
+				if(m.m_bHoming && m.m_bDecoyed){
+					hitFlare = CFighterFlares::TestMissileSegmentNearFlare(m, candidate);
+					found = hitFlare;
+				}else if(m.m_bHoming && !m.m_bDecoyed && IsValidAirTarget(m.m_pTarget, m.m_bAllowPlayerTarget) &&
+				         !m.m_pTarget->IsPlane() && !m.m_pTarget->IsHeli()){
+					float t;
+					if(TestVehicleFuse(m.m_pTarget, m.m_prevPos, m.m_pos, FIGHTER_MISSILE_PROX_RADIUS, t)){
+						const CVector p = m.m_prevPos + (m.m_pos - m.m_prevPos) * t;
+						if(!found || (p - m.m_prevPos).MagnitudeSqr() < (candidate - m.m_prevPos).MagnitudeSqr())
+							candidate = p;
+						found = true;
+					}
 				}
-			}
-			// Generic proximity fuse fallback for non-plane/non-CHeli locked air targets (e.g. IsRealHeli() or player fixed-wing)
-			if(!bHit && m.m_bHoming && !m.m_bDecoyed && m.m_pTarget && IsValidAirTarget(m.m_pTarget, m.m_bAllowPlayerTarget) &&
-			   !m.m_pTarget->IsPlane() && !m.m_pTarget->IsHeli()){
-				CVector seg = m.m_pos - m.m_prevPos;
-				float segSqr = seg.MagnitudeSqr();
-				CVector tPos = m.m_pTarget->GetPosition();
-				float proj = (segSqr > 0.0001f) ? Clamp(DotProduct(tPos - m.m_prevPos, seg) / segSqr, 0.0f, 1.0f) : 1.0f;
-				CVector closest = m.m_prevPos + seg * proj;
-				if((tPos - closest).MagnitudeSqr() <= SQR(FIGHTER_MISSILE_PROX_RADIUS)){
-					hitPos = closest;
-					bHit = true;
-				}
-			}
 #endif
+				if(found){
+					hitPos = candidate;
+					bHit = true;
+				}
+			}
 
 			if(bHit){
 				const bool playerMissile = !bIsAiMissile && !m.m_bNoDrop && !hitFlare && playerVehicle &&
@@ -3430,6 +3558,7 @@ CFighterMissiles::Update(void)
 			}
 		}
 	}
+	SaveAirFuseHistory(active);
 }
 
 void
@@ -3506,6 +3635,7 @@ CFighterMissiles::SaveForReplay(void)
 void
 CFighterMissiles::RestoreAfterReplay(void)
 {
+	s_airFuseValid = false;
 	if(!s_missilesReplayBackup.bValid)
 		return;
 	s_missilesReplayBackup.bValid = false;
@@ -3685,6 +3815,8 @@ CFighterFlares::EmitFlarePair(CVehicle *pVeh, bool bPlayAudio)
 		CVector ejectVelMps = vehVelMps + right * ejectLat - up * ejectDown - fwd * ejectAft;
 
 		CFighterFlarePellet &fp = aPellets[slot];
+		if(++fp.m_nGeneration == 0u)
+			++fp.m_nGeneration;
 		fp.m_bActive      = true;
 		SetFighterEntityRef(fp.m_pOwnerVeh, pVeh);
 		fp.m_pos          = worldStart;
@@ -3853,38 +3985,20 @@ CFighterFlares::Update(void)
 		fp.m_vel.y -= turb * 0.7f;
 		fp.m_pos += fp.m_vel * dtSec;
 
-		float waterZ = 0.0f;
-		bool bWaterHit = false;
-		if (CWaterLevel::GetWaterLevelNoWaves(fp.m_pos.x, fp.m_pos.y, fp.m_pos.z, &waterZ) &&
-		    fp.m_pos.z <= waterZ) {
-			bWaterHit = true;
-		}
-#ifdef EXTENDED_AIRSPACE
-		else if (CWaterLevel::GetOpenSeaLevelNoWaves(fp.m_pos.x, fp.m_pos.y, fp.m_pos.z, &waterZ) &&
-		         fp.m_pos.z <= waterZ) {
-			bWaterHit = true;
-		}
-#endif
-		if (bWaterHit) {
-			fp.m_pos.z = waterZ;
-			CParticle::AddParticle(PARTICLE_BOAT_SPLASH, fp.m_pos, CVector(0.0f, 0.0f, 0.14f), nil, 0.45f);
-			SetFighterEntityRef(fp.m_pOwnerVeh, (CVehicle*)nil);
+		CVector impact;
+		CEntity *surface = nil;
+		bool water = false;
+		if(TraceAirStep(fp.m_prevPos, fp.m_pos, nil, true, false, impact, surface, water)){
+			fp.m_pos = impact;
+			if(water)
+				CParticle::AddParticle(PARTICLE_BOAT_SPLASH, impact, CVector(0.0f, 0.0f, 0.14f), nil, 0.45f);
+			else
+				CParticle::AddParticle(PARTICLE_SPARK, impact, CVector(0.0f, 0.0f, 0.12f));
+			SetFighterEntityRef(fp.m_pOwnerVeh, (CVehicle *)nil);
 			fp.m_bActive = false;
 			continue;
 		}
-
-		bool bStepTrail = (nowMs < fp.m_nLastTrailMs || (nowMs - fp.m_nLastTrailMs) >= 24);
-		if (bStepTrail && fp.m_pos.z < 90.0f) {
-			bool bGroundHit = false;
-			float groundZ = CWorld::FindGroundZFor3DCoord(fp.m_pos.x, fp.m_pos.y, fp.m_pos.z + 2.5f, &bGroundHit);
-			if (bGroundHit && fp.m_pos.z <= groundZ + 0.15f) {
-				fp.m_pos.z = groundZ + 0.15f;
-				CParticle::AddParticle(PARTICLE_SPARK, fp.m_pos, CVector(0.0f, 0.0f, 0.12f));
-				SetFighterEntityRef(fp.m_pOwnerVeh, (CVehicle*)nil);
-				fp.m_bActive = false;
-				continue;
-			}
-		}
+		const bool bStepTrail = nowMs < fp.m_nLastTrailMs || nowMs - fp.m_nLastTrailMs >= 24u;
 		if (bStepTrail) {
 			CVector prevAnchor = (fp.m_nTrailCount >= 2) ? fp.m_trail[1] : fp.m_trail[0];
 			int32 newCnt = Min(fp.m_nTrailCount + 1, FLARE_TRAIL_PTS);
@@ -4091,89 +4205,118 @@ CFighterFlares::RestoreAfterReplay(void)
 }
 #endif
 
-bool
-CFighterFlares::TrySeduceMissile(CVehicle *pTargetVeh, const CVector &mslPos, const CVector &mslFwd,
-	float seekerFovDeg, float targetAfterburner01, float targetLatG, CVector *pOutDecoyPos)
+#ifdef ACE_COMBAT_MISSILE_FCS
+static bool
+LiveFlareIR(const CFighterFlarePellet &fp, CVehicle *owner, uint32 now)
 {
-	if (!pTargetVeh)
-		return false;
+	const uint32 age = now - fp.m_nSpawnMs;
+	return fp.m_bActive && fp.m_pOwnerVeh == owner && owner &&
+		age >= 60u && age < 1650u && age < fp.m_nLifeMs;
+}
 
-	uint32 nowMs = CTimer::GetTimeInMilliseconds();
-	float cosFov = Cos(DEGTORAD(Max(seekerFovDeg, 25.0f)));
+const CFighterFlarePellet *
+CFighterFlares::TrackedPellet(const CFighterMissile &m)
+{
+	if(!m.m_bHoming || !m.m_bDecoyed || m.m_nDecoySlot < 0 || m.m_nDecoySlot >= MAX_ACTIVE_FLARES ||
+	   !m.m_pDecoyOwnerVeh || !IsVehiclePointerValid(m.m_pDecoyOwnerVeh) ||
+	   m.m_pDecoyOwnerVeh->GetStatus() == STATUS_WRECKED)
+		return nil;
+	const CFighterFlarePellet &fp = aPellets[m.m_nDecoySlot];
+	if(m.m_nDecoyGeneration == 0u || fp.m_nGeneration != m.m_nDecoyGeneration ||
+	   !LiveFlareIR(fp, m.m_pDecoyOwnerVeh, CTimer::GetTimeInMilliseconds()))
+		return nil;
+	return &fp;
+}
+
+bool
+CFighterFlares::TrySeduceMissile(CFighterMissile &m, float targetAfterburner01)
+{
+	CVehicle *target = m.m_pTarget;
+	if(!m.m_bHoming || m.m_bDecoyed || !target || !IsVehiclePointerValid(target) ||
+	   target->GetStatus() == STATUS_WRECKED)
+		return false;
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	const float cosFov = Cos(DEGTORAD(Max(m.m_fSeekerFovDeg, 25.0f)));
 	float bestScore = 0.0f;
-	CVector bestPos(0.0f, 0.0f, 0.0f);
-
-	for (int32 i = 0; i < MAX_ACTIVE_FLARES; i++) {
+	int32 best = -1;
+	for(int32 i = 0; i < MAX_ACTIVE_FLARES; ++i){
 		const CFighterFlarePellet &fp = aPellets[i];
-		if (!fp.m_bActive || fp.m_pOwnerVeh != pTargetVeh)
+		if(!LiveFlareIR(fp, target, now))
 			continue;
-
-		uint32 ageMs = (nowMs >= fp.m_nSpawnMs) ? (nowMs - fp.m_nSpawnMs) : 99999;
-		if (ageMs < 60 || ageMs > 1650)
+		const CVector offset = fp.m_pos - m.m_pos;
+		const float d2 = offset.MagnitudeSqr();
+		if(d2 < 1.0f || d2 > SQR(950.0f))
 			continue;
-
-		CVector toFlare = fp.m_pos - mslPos;
-		float dSq = toFlare.MagnitudeSqr();
-		if (dSq > SQR(950.0f) || dSq < 1.0f)
+		const float align = DotProduct(m.m_fwd, offset) / Sqrt(d2);
+		if(align < cosFov)
 			continue;
-		float d = Sqrt(dSq);
-		float alignDot = DotProduct(mslFwd, toFlare * (1.0f / d));
-		if (alignDot < cosFov)
-			continue;
-
-		float irCurve = (ageMs < 950) ? 1.0f : (1.0f - (float)(ageMs - 950) / 700.0f);
-		float score = irCurve * (0.45f + 0.55f * alignDot);
-		if (score > bestScore) {
+		const uint32 age = now - fp.m_nSpawnMs;
+		const float ir = age < 950u ? 1.0f : 1.0f - (float)(age - 950u) / 700.0f;
+		const float score = ir * (0.45f + 0.55f * align);
+		if(score > bestScore){
 			bestScore = score;
-			bestPos = fp.m_pos;
+			best = i;
 		}
 	}
-
-	if (bestScore <= 0.15f)
+	if(best < 0 || bestScore <= 0.15f)
 		return false;
-
-	float throttlePenalty = 1.0f - 0.38f * Clamp(targetAfterburner01, 0.0f, 1.0f);
-	float maneuverBonus   = 1.0f + 0.35f * Clamp(targetLatG / 4.5f, 0.0f, 1.0f);
-	float seduceProb      = Clamp(bestScore * 0.52f * throttlePenalty * maneuverBonus, 0.08f, 0.92f);
-
-	if (CGeneral::GetRandomNumberInRange(0.0f, 1.0f) < seduceProb) {
-		if (pOutDecoyPos)
-			*pOutDecoyPos = bestPos;
-		return true;
-	}
-	return false;
-}
-
-void
-CFighterFlares::UpdateTrackedDecoy(CVector &inOutDecoyPos)
-{
-	float bestDistSq = SQR(45.0f);
-	CVector bestPos = inOutDecoyPos;
-	bool found = false;
-	for (int32 i = 0; i < MAX_ACTIVE_FLARES; i++) {
-		const CFighterFlarePellet &fp = aPellets[i];
-		if (!fp.m_bActive)
-			continue;
-		float dSq = (fp.m_pos - inOutDecoyPos).MagnitudeSqr();
-		if (dSq < bestDistSq) {
-			bestDistSq = dSq;
-			bestPos = fp.m_pos;
-			found = true;
-		}
-	}
-	if (found)
-		inOutDecoyPos = bestPos;
+	const float penalty = 1.0f - 0.38f * Clamp(targetAfterburner01, 0.0f, 1.0f);
+	const float bonus = 1.0f + 0.35f * Clamp(m.m_fSmoothLatG / 4.5f, 0.0f, 1.0f);
+	const float chance = Clamp(bestScore * 0.52f * penalty * bonus, 0.08f, 0.92f);
+	if(CGeneral::GetRandomNumberInRange(0.0f, 1.0f) >= chance)
+		return false;
+	const CFighterFlarePellet &fp = aPellets[best];
+	SetFighterEntityRef(m.m_pDecoyOwnerVeh, target);
+	SetFighterEntityRef(m.m_pTarget, (CVehicle *)nil);
+	m.m_nDecoySlot = best;
+	m.m_nDecoyGeneration = fp.m_nGeneration;
+	m.m_vecDecoyPos = fp.m_pos;
+	m.m_fMinDistToTarget = (fp.m_pos - m.m_pos).Magnitude();
+	m.m_bDecoyed = true;
+	m.m_bAiFlareFollowup = false;
+	return true;
 }
 
 bool
-CFighterFlares::TestMissileSegmentNearFlare(const CVector &p0, const CVector &p1, const CVector &decoyPos, float fuseRadius)
+CFighterFlares::UpdateTrackedDecoy(CFighterMissile &m)
 {
-	CVector seg = p1 - p0;
-	float segSqr = seg.MagnitudeSqr();
-	float proj = (segSqr > 0.0001f) ? Clamp(DotProduct(decoyPos - p0, seg) / segSqr, 0.0f, 1.0f) : 1.0f;
-	CVector closest = p0 + seg * proj;
-	return (decoyPos - closest).MagnitudeSqr() <= SQR(fuseRadius);
+	const CFighterFlarePellet *fp = TrackedPellet(m);
+	if(!fp)
+		return false;
+	const CVector offset = fp->m_pos - m.m_pos;
+	const float d = offset.Magnitude();
+	if(d > 950.0f)
+		return false;
+	if(d > 0.001f){
+		const float forward = DotProduct(m.m_fwd, offset) / d;
+		if(forward < Cos(DEGTORAD(Max(m.m_fSeekerFovDeg, 25.0f))))
+			return false;
+		if(m.m_fMinDistToTarget < ACE_MISSILE_OVERSHOOT_ARM &&
+		   (forward < 0.0f || d > m.m_fMinDistToTarget + ACE_MISSILE_OVERSHOOT_DELTA))
+			return false;
+	}
+	m.m_fMinDistToTarget = Min(m.m_fMinDistToTarget, d);
+	m.m_vecDecoyPos = fp->m_pos;
+	return true;
 }
+
+bool
+CFighterFlares::TestMissileSegmentNearFlare(const CFighterMissile &m, CVector &outHit)
+{
+	const CFighterFlarePellet *fp = TrackedPellet(m);
+	float t;
+	if(!fp || !SweptAirFuse(m.m_prevPos, m.m_pos, fp->m_prevPos, fp->m_pos, 6.5f, t))
+		return false;
+	const CVector p = fp->m_prevPos + (fp->m_pos - fp->m_prevPos) * t;
+	const CVector start = AirStepStart(m.m_pDecoyOwnerVeh);
+	const CVector end = m.m_pDecoyOwnerVeh->GetPosition();
+	if((p - (start + (end - start) * t)).MagnitudeSqr() <= SQR(14.0f) ||
+	   (p - end).MagnitudeSqr() <= SQR(14.0f))
+		return false;
+	outHit = p;
+	return true;
+}
+#endif
 
 struct CFighterRwrState
 {

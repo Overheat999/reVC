@@ -149,9 +149,11 @@ extern bool OceanShaderEnable;
 void SetOceanNormalTexture(rw::Texture *tex);
 void SetOceanShoreTexture(rw::Texture *tex);
 void DestroyOceanShaders(void);
+void BeginOceanFrame(void);
 bool IsOceanShaderActive(void);
-void AdvanceOceanPhase(void);
+bool ShouldRenderLegacySunReflection(void);
 void SetOceanNearWaveParams(float waveAngle, float windAmp, float fadeEndDist, float invFadeSpan);
+float OceanVertexOffset(float x, float y);
 bool RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int32 numIndices);
 }
 #endif

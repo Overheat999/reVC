@@ -75,6 +75,17 @@ RwTexture *gpWaterWakeTex;
 RwTexture *gpOceanNormalTex;
 RwTexture *gpOceanShoreTex;
 static bool s_bOceanShaderPass;
+static const int32 OCEAN_GRID = 8;
+static const float OCEAN_STEP = float(SMALL_SECTOR_SIZE) / OCEAN_GRID;
+static const int32 OCEAN_GRID_INDICES = OCEAN_GRID * OCEAN_GRID * 6;
+
+// Record just the displaced grids, not the flat quads sharing the same batch.
+struct OceanGrid {
+	int32 first;
+	float x, y, z;
+};
+static OceanGrid s_oceanGrids[TEMPBUFFERINDEXSIZE / OCEAN_GRID_INDICES];
+static int32 s_numOceanGrids;
 #endif
 
 RwRaster *gpWaterRaster;
@@ -310,14 +321,17 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 #if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
 	if ( gpOceanNormalTex == nil )
 		gpOceanNormalTex = RwTextureRead("ocean_normal", nil);
-	if ( gpOceanNormalTex )
+	const bool normalReady = gpOceanNormalTex && RwTextureGetRaster(gpOceanNormalTex);
+	if ( normalReady )
 	{
 		RwTextureSetAddressing(gpOceanNormalTex, rwTEXTUREADDRESSWRAP);
 		RwTextureSetFilterMode(gpOceanNormalTex, rwFILTERLINEARMIPLINEAR);
 	}
-	CustomPipes::SetOceanNormalTexture(gpOceanNormalTex);
+	else
+		debug("OceanShader: missing ocean_normal raster; using original water.\n");
+	CustomPipes::SetOceanNormalTexture(normalReady ? gpOceanNormalTex : nil);
 
-	if ( gpOceanShoreTex == nil )
+	if ( normalReady && gpOceanShoreTex == nil )
 	{
 		const int32 SHORE_SZ = 256;
 		const int32 INF_DIST = 100000;
@@ -372,7 +386,7 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 		if ( shoreRaster )
 		{
 			uint8 *locked = RwRasterLock(shoreRaster, 0, rwRASTERLOCKWRITE);
-			if ( locked )
+			if ( locked && (shoreRaster->stride == 0 || shoreRaster->stride >= SHORE_SZ * 4) )
 			{
 				const int32 stride = shoreRaster->stride > 0 ? shoreRaster->stride : (SHORE_SZ * 4);
 				for ( int32 ty = 0; ty < SHORE_SZ; ty++ )
@@ -395,16 +409,22 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 						row[tx] = (RwUInt32)g | ((RwUInt32)g << 8) | ((RwUInt32)r << 16) | 0xFF000000U;
 					}
 				}
-				RwRasterUnlock(shoreRaster);
+				if ( RwRasterUnlock(shoreRaster) )
+					gpOceanShoreTex = RwTextureCreate(shoreRaster);
 			}
-			gpOceanShoreTex = RwTextureCreate(shoreRaster);
+			else if ( locked )
+				RwRasterUnlock(shoreRaster);
 			if ( gpOceanShoreTex )
 			{
 				RwTextureSetAddressing(gpOceanShoreTex, rwTEXTUREADDRESSCLAMP);
 				RwTextureSetFilterMode(gpOceanShoreTex, rwFILTERLINEAR);
 			}
+			else
+				RwRasterDestroy(shoreRaster);
 		}
 		delete[] dist;
+		if ( !gpOceanShoreTex )
+			debug("OceanShader: cannot build shore map; using original water.\n");
 	}
 	CustomPipes::SetOceanShoreTexture(gpOceanShoreTex);
 #endif
@@ -439,6 +459,8 @@ CWaterLevel::Shutdown()
 	_DELETE_TEXTURE(gpWaterWakeTex);
 	_DELETE_TEXTURE(gpWaterEnvBaseTex);
 #if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+	s_bOceanShaderPass = false;
+	s_numOceanGrids = 0;
 	CustomPipes::SetOceanNormalTexture(nil);
 	CustomPipes::SetOceanShoreTexture(nil);
 	CustomPipes::DestroyOceanShaders();
@@ -949,10 +971,9 @@ CWaterLevel::GetWaterWavesOnly(short x, short y)
 CVector
 CWaterLevel::GetWaterNormal(float fX, float fY)
 {
-	//TODO: BUG ? no x offset
-	
-	int32 x = WATER_TO_SMALL_SECTOR_X(fX);
-	int32 y = WATER_TO_SMALL_SECTOR_Y(fY);
+	fX += WATER_X_OFFSET;
+	int32 x = (int32)Floor(WATER_TO_SMALL_SECTOR_X(fX));
+	int32 y = (int32)Floor(WATER_TO_SMALL_SECTOR_Y(fY));
 	
 	float fAngle = (CTimer::GetTimeInMilliseconds() & 4095) * (TWOPI / 4096.0f);
 	float fWindFactor = CWeather::WindClipped * 0.4f + 0.2f;
@@ -980,7 +1001,10 @@ _GetWaterDrawDist()
 		fBaseDist = 2000.0f;
 	else if ( TheCamera.GetPosition().z >= 15.0f )
 		fBaseDist = ( TheCamera.GetPosition().z - 15.0f ) * 800.0f / 45.0f + 1200.0f;
-	return Max(fBaseDist, CTimeCycle::GetFarClip());
+	// Far clip is view depth, not radial distance to the centre of a water tile.
+	const RwV2d &view = *RwCameraGetViewWindow(TheCamera.m_pRwCamera);
+	float corner = RwCameraGetFarClipPlane(TheCamera.m_pRwCamera) * Sqrt(1.0f + SQR(view.x) + SQR(view.y));
+	return Max(fBaseDist, corner + HUGE_SECTOR_SIZE);
 #else
 	if     ( TheCamera.GetPosition().z < 15.0f  ) return 1200.0f;
 	if     ( TheCamera.GetPosition().z > 60.0f  ) return 2000.0f;
@@ -997,14 +1021,30 @@ _GetWavyDrawDist()
 		return 70.0f;
 }
 
+#ifdef EXTENDED_AIRSPACE
+static CVector2D
+GetWaterViewSpread()
+{
+	const RwV2d &view = *RwCameraGetViewWindow(TheCamera.m_pRwCamera);
+	const CVector &right = TheCamera.GetRight();
+	const CVector &up = TheCamera.GetUp();
+	return CVector2D(Abs(right.x) * view.x + Abs(up.x) * view.y,
+	                 Abs(right.y) * view.x + Abs(up.y) * view.y);
+}
+#endif
+
 inline void
 _GetCamBounds(bool *bUseCamStartY, bool *bUseCamEndY, bool *bUseCamStartX, bool *bUseCamEndX)
 {
 #ifdef EXTENDED_AIRSPACE
-	// Flight cameras can see tiles behind or beside their XY position. Let the frustum cull them.
-	if ( TheCamera.GetPosition().z > 25.0f || TheCamera.GetForward().z < -0.20f )
-		return;
-#endif
+	// Discard a half-plane only when all four corner rays point away from it.
+	const CVector &forward = TheCamera.GetForward();
+	const CVector2D spread = GetWaterViewSpread();
+	*bUseCamStartX = forward.x > spread.x;
+	*bUseCamEndX = forward.x < -spread.x;
+	*bUseCamStartY = forward.y > spread.y;
+	*bUseCamEndY = forward.y < -spread.y;
+#else
 	if ( TheCamera.GetForward().z > -0.8f )
 	{
 		if ( Abs(TheCamera.GetForward().x) > Abs(TheCamera.GetForward().y) )
@@ -1022,6 +1062,7 @@ _GetCamBounds(bool *bUseCamStartY, bool *bUseCamEndY, bool *bUseCamStartX, bool 
 				*bUseCamEndY = true;
 		}
 	}
+#endif
 }
 
 
@@ -1088,10 +1129,18 @@ SectorRadius(float fSize)
 	return Sqrt(Pow(fSize, 2) + Pow(fSize, 2));
 }
 
+static bool
+IsWaterSectorVisible(const CVector &center, float radius)
+{
+	// The cached game camera can predate this pass's FOV and far clip.
+	RwSphere sphere;
+	sphere.center = center;
+	sphere.radius = radius;
+	return RwCameraFrustumTestSphere(TheCamera.m_pRwCamera, &sphere) != rwSPHEREOUTSIDE;
+}
+
 #ifdef EXTENDED_AIRSPACE
 #define OUTER_OCEAN_SUPER_SIZE 1024.0f
-#define OUTER_OCEAN_MIN_SUPER -44
-#define OUTER_OCEAN_MAX_SUPER 48
 
 static void
 _RenderOneFlatOceanTile(float fX, float fY, float fSize, float fZ, RwRGBA const &color)
@@ -1160,7 +1209,7 @@ CWaterLevel::RenderWater()
 		return;
 
 #if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
-	CustomPipes::AdvanceOceanPhase();
+	CustomPipes::BeginOceanFrame();
 #endif
 	
 	_GetCamBounds(&bUseCamStartY, &bUseCamEndY, &bUseCamStartX, &bUseCamEndX);
@@ -1180,19 +1229,17 @@ CWaterLevel::RenderWater()
 		_TEXTURE_MASK_ADDU += Sin(fAngle) 		 * 0.0005f + 1.1f * windAddUV;
 		_TEXTURE_MASK_ADDV -= Cos(fAngle * 1.3f) * 0.0005f + 1.2f * windAddUV;
 		
-		_TEXTURE_WAKE_ADDU -= Sin(fAngle) 		 * 0.0003f + windAddUV;
-		_TEXTURE_WAKE_ADDV += Cos(fAngle * 0.7f) * 0.0003f + windAddUV;
+		const float wakeStep = CTimer::GetTimeStep();
+		_TEXTURE_WAKE_ADDU -= (Sin(fAngle) * 0.0003f + windAddUV) * wakeStep;
+		_TEXTURE_WAKE_ADDV += (Cos(fAngle * 0.7f) * 0.0003f + windAddUV) * wakeStep;
+		_TEXTURE_WAKE_ADDU -= Floor(_TEXTURE_WAKE_ADDU);
+		_TEXTURE_WAKE_ADDV -= Floor(_TEXTURE_WAKE_ADDV);
 	}
 	
 	if ( _TEXTURE_MASK_ADDU >= 1.0f )
 		_TEXTURE_MASK_ADDU = 0.0f;
 	if ( _TEXTURE_MASK_ADDV >= 1.0f )
 		_TEXTURE_MASK_ADDV = 0.0f;
-	
-	if ( _TEXTURE_WAKE_ADDU >= 1.0f )
-		_TEXTURE_WAKE_ADDU = 0.0f;
-	if ( _TEXTURE_WAKE_ADDV >= 1.0f )
-		_TEXTURE_WAKE_ADDV = 0.0f;
 	
 	if ( TEXTURE_ADDU >= 1.0f )
 		TEXTURE_ADDU = 0.0f;
@@ -1277,7 +1324,7 @@ CWaterLevel::RenderWater()
 				if ( fHugeSectorMaxRenderDistSqr > fHugeSectorDistToCamSqr )
 				{
 					const float fZ = GetHugeWaterSectorHeight(x, y);
-					if ( TheCamera.IsSphereVisible(CVector(vecHugeSectorCentre.x, vecHugeSectorCentre.y, fZ), SectorRadius(HUGE_SECTOR_SIZE)) )
+					if ( IsWaterSectorVisible(CVector(vecHugeSectorCentre.x, vecHugeSectorCentre.y, fZ), SectorRadius(HUGE_SECTOR_SIZE)) )
 					{
 #ifndef PC_WATER
 						WavesCalculatedThisFrame = true;
@@ -1341,10 +1388,14 @@ CWaterLevel::RenderWater()
 #ifdef EXTENDED_AIRSPACE
 	const float fInnerOriginX = WATER_START_X - WATER_X_OFFSET;
 	const float fInnerOriginY = WATER_START_Y;
-	int32 nSuperStartX = Clamp((int32)Floor((camPos.x - fHugeSectorMaxRenderDist - fInnerOriginX) / OUTER_OCEAN_SUPER_SIZE), OUTER_OCEAN_MIN_SUPER, OUTER_OCEAN_MAX_SUPER);
-	int32 nSuperEndX   = Clamp((int32)Floor((camPos.x + fHugeSectorMaxRenderDist - fInnerOriginX) / OUTER_OCEAN_SUPER_SIZE), OUTER_OCEAN_MIN_SUPER, OUTER_OCEAN_MAX_SUPER);
-	int32 nSuperStartY = Clamp((int32)Floor((camPos.y - fHugeSectorMaxRenderDist - fInnerOriginY) / OUTER_OCEAN_SUPER_SIZE), OUTER_OCEAN_MIN_SUPER, OUTER_OCEAN_MAX_SUPER);
-	int32 nSuperEndY   = Clamp((int32)Floor((camPos.y + fHugeSectorMaxRenderDist - fInnerOriginY) / OUTER_OCEAN_SUPER_SIZE), OUTER_OCEAN_MIN_SUPER, OUTER_OCEAN_MAX_SUPER);
+	// Bound visual tiles by the projected frustum, independently of the physics grid.
+	const CVector2D spread = GetWaterViewSpread();
+	const CVector &forward = TheCamera.GetForward();
+	const float clip = RwCameraGetFarClipPlane(TheCamera.m_pRwCamera);
+	int32 nSuperStartX = (int32)Floor((camPos.x - fInnerOriginX + Min(0.0f, forward.x - spread.x) * clip) / OUTER_OCEAN_SUPER_SIZE);
+	int32 nSuperEndX   = (int32)Floor((camPos.x - fInnerOriginX + Max(0.0f, forward.x + spread.x) * clip) / OUTER_OCEAN_SUPER_SIZE);
+	int32 nSuperStartY = (int32)Floor((camPos.y - fInnerOriginY + Min(0.0f, forward.y - spread.y) * clip) / OUTER_OCEAN_SUPER_SIZE);
+	int32 nSuperEndY   = (int32)Floor((camPos.y - fInnerOriginY + Max(0.0f, forward.y + spread.y) * clip) / OUTER_OCEAN_SUPER_SIZE);
 	float fMaxTileDrawDistSqr = SQR(fHugeSectorMaxRenderDist + SectorRadius(OUTER_OCEAN_SUPER_SIZE));
 
 	for ( int32 sx = nSuperStartX; sx <= nSuperEndX; sx++ )
@@ -1361,7 +1412,7 @@ CWaterLevel::RenderWater()
 			if ( fDistSqr > fMaxTileDrawDistSqr )
 				continue;
 
-			if ( !TheCamera.IsSphereVisible(CVector(vecSuperCentre.x, vecSuperCentre.y, ms_fOpenSeaLevel), SectorRadius(OUTER_OCEAN_SUPER_SIZE)) )
+			if ( !IsWaterSectorVisible(CVector(vecSuperCentre.x, vecSuperCentre.y, ms_fOpenSeaLevel), SectorRadius(OUTER_OCEAN_SUPER_SIZE)) )
 				continue;
 
 			if ( fDistSqr > SQR(1500.0f) )
@@ -1379,7 +1430,7 @@ CWaterLevel::RenderWater()
 						CVector2D vecSubCentre(fSubX + EXTRAHUGE_SECTOR_SIZE * 0.5f, fSubY + EXTRAHUGE_SECTOR_SIZE * 0.5f);
 						float fSubDistSqr = (camPos - vecSubCentre).MagnitudeSqr();
 
-						if ( !TheCamera.IsSphereVisible(CVector(vecSubCentre.x, vecSubCentre.y, ms_fOpenSeaLevel), SectorRadius(EXTRAHUGE_SECTOR_SIZE)) )
+						if ( !IsWaterSectorVisible(CVector(vecSubCentre.x, vecSubCentre.y, ms_fOpenSeaLevel), SectorRadius(EXTRAHUGE_SECTOR_SIZE)) )
 							continue;
 
 						if ( fSubDistSqr >= SQR(700.0f) )
@@ -1398,7 +1449,7 @@ CWaterLevel::RenderWater()
 									float fHugeDistSqr = (camPos - vecHugeCentre).MagnitudeSqr();
 
 									if ( fHugeDistSqr >= SQR(500.0f) &&
-									     TheCamera.IsSphereVisible(CVector(vecHugeCentre.x, vecHugeCentre.y, ms_fOpenSeaLevel), SectorRadius(HUGE_SECTOR_SIZE)) )
+									     IsWaterSectorVisible(CVector(vecHugeCentre.x, vecHugeCentre.y, ms_fOpenSeaLevel), SectorRadius(HUGE_SECTOR_SIZE)) )
 									{
 										RenderOneFlatHugeWaterPoly(fHugeX, fHugeY, ms_fOpenSeaLevel, color);
 									}
@@ -1682,7 +1733,7 @@ CWaterLevel::RenderTransparentWater(void)
 				if ( fHugeSectorMaxRenderDistSqr > fHugeSectorDistToCamSqr )
 				{
 					const float fHugeZ = GetHugeWaterSectorHeight(x, y);
-					if ( TheCamera.IsSphereVisible(CVector(vecHugeSectorCentre.x, vecHugeSectorCentre.y, fHugeZ), SectorRadius(HUGE_SECTOR_SIZE)) )
+					if ( IsWaterSectorVisible(CVector(vecHugeSectorCentre.x, vecHugeSectorCentre.y, fHugeZ), SectorRadius(HUGE_SECTOR_SIZE)) )
 					{
 						if ( fHugeSectorDistToCamSqr >= SQR(500.0f) )
 						{
@@ -1707,7 +1758,7 @@ CWaterLevel::RenderTransparentWater(void)
 										if ( fLargeSectorDistToCamSqr < fHugeSectorMaxRenderDistSqr )
 										{
 											const float fLargeZ = ms_aWaterZs[aWaterBlockList[x2][y2]];
-											if ( TheCamera.IsSphereVisible(CVector(vecLargeSectorCentre.x, vecLargeSectorCentre.y, fLargeZ), SectorRadius(LARGE_SECTOR_SIZE)) )
+											if ( IsWaterSectorVisible(CVector(vecLargeSectorCentre.x, vecLargeSectorCentre.y, fLargeZ), SectorRadius(LARGE_SECTOR_SIZE)) )
 											{
 												// Render four small(32x32) sectors, or one large(64x64).
 
@@ -1852,9 +1903,6 @@ CWaterLevel::RenderTransparentWater(void)
 	int32 nOuterHugeEndX   = (int32)Floor((camPos.x + 500.0f - fInnerOriginX) / HUGE_SECTOR_SIZE);
 	int32 nOuterHugeStartY = (int32)Floor((camPos.y - 500.0f - fInnerOriginY) / HUGE_SECTOR_SIZE);
 	int32 nOuterHugeEndY   = (int32)Floor((camPos.y + 500.0f - fInnerOriginY) / HUGE_SECTOR_SIZE);
-	const int32 hugePerSuper = (int32)(OUTER_OCEAN_SUPER_SIZE / HUGE_SECTOR_SIZE);
-	const int32 minOuterHuge = OUTER_OCEAN_MIN_SUPER * hugePerSuper;
-	const int32 endOuterHuge = (OUTER_OCEAN_MAX_SUPER + 1) * hugePerSuper;
 
 	for ( int32 hx = nOuterHugeStartX; hx <= nOuterHugeEndX; hx++ )
 	{
@@ -1865,15 +1913,13 @@ CWaterLevel::RenderTransparentWater(void)
 
 			float fHugeX = fInnerOriginX + float(hx) * HUGE_SECTOR_SIZE;
 			float fHugeY = fInnerOriginY + float(hy) * HUGE_SECTOR_SIZE;
-			if ( hx < minOuterHuge || hx >= endOuterHuge || hy < minOuterHuge || hy >= endOuterHuge )
-				continue;
 
 			CVector2D vecHugeSectorCentre(fHugeX + HUGE_SECTOR_SIZE * 0.5f, fHugeY + HUGE_SECTOR_SIZE * 0.5f);
 			float fHugeSectorDistToCamSqr = (camPos - vecHugeSectorCentre).MagnitudeSqr();
 			if ( fHugeSectorDistToCamSqr >= SQR(500.0f) )
 				continue;
 
-			if ( !TheCamera.IsSphereVisible(CVector(vecHugeSectorCentre.x, vecHugeSectorCentre.y, ms_fOpenSeaLevel), SectorRadius(HUGE_SECTOR_SIZE)) )
+			if ( !IsWaterSectorVisible(CVector(vecHugeSectorCentre.x, vecHugeSectorCentre.y, ms_fOpenSeaLevel), SectorRadius(HUGE_SECTOR_SIZE)) )
 				continue;
 
 			for ( int32 lx = 0; lx < 2; lx++ )
@@ -1885,7 +1931,7 @@ CWaterLevel::RenderTransparentWater(void)
 					CVector2D vecLargeSectorCentre(fLargeX + LARGE_SECTOR_SIZE * 0.5f, fLargeY + LARGE_SECTOR_SIZE * 0.5f);
 					float fLargeSectorDistToCamSqr = (camPos - vecLargeSectorCentre).MagnitudeSqr();
 
-					if ( !TheCamera.IsSphereVisible(CVector(vecLargeSectorCentre.x, vecLargeSectorCentre.y, ms_fOpenSeaLevel), SectorRadius(LARGE_SECTOR_SIZE)) )
+					if ( !IsWaterSectorVisible(CVector(vecLargeSectorCentre.x, vecLargeSectorCentre.y, ms_fOpenSeaLevel), SectorRadius(LARGE_SECTOR_SIZE)) )
 						continue;
 
 					float fLargeSectorDrawDistSqr = SQR((fWaterDrawDistLarge + 16.0f));
@@ -2220,14 +2266,14 @@ CWaterLevel::RenderOneFlatExtraHugeWaterPoly(float fX, float fY, float fZ, RwRGB
 	TempBufferIndicesStored += 6;
 }
 
-#ifdef ACE_OCEAN_SHADER
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
 void
 CWaterLevel::RenderOneOceanNearSector(float fX, float fY, float fZ, RwRGBA const &color)
 {
 	if ( m_nRenderWaterLayers == 2 || m_nRenderWaterLayers == 4 || m_nRenderWaterLayers == 6 )
 		return;
 
-	CVector vecSectorPos(fX + (SMALL_SECTOR_SIZE/2), fY + (SMALL_SECTOR_SIZE/2), fZ + 2.0f);
+	CVector vecSectorPos(fX + (SMALL_SECTOR_SIZE/2), fY + (SMALL_SECTOR_SIZE/2), fZ);
 	if ( COcclusion::IsAABoxOccluded(vecSectorPos, SMALL_SECTOR_SIZE, SMALL_SECTOR_SIZE, 4.0f) )
 		return;
 
@@ -2235,17 +2281,17 @@ CWaterLevel::RenderOneOceanNearSector(float fX, float fY, float fZ, RwRGBA const
 	WavesCalculatedThisFrame = true;
 #endif
 
-	const int32 GRID = 8;
+	const int32 GRID = OCEAN_GRID;
 	const int32 VERTS_PER_SECTOR = (GRID + 1) * (GRID + 1); // 81
-	const int32 INDICES_PER_SECTOR = GRID * GRID * 6;       // 384
 
 	if ( TempBufferVerticesStored > TEMPBUFFERVERTSIZE - VERTS_PER_SECTOR
-		|| TempBufferIndicesStored > TEMPBUFFERINDEXSIZE - INDICES_PER_SECTOR )
+		|| TempBufferIndicesStored > TEMPBUFFERINDEXSIZE - OCEAN_GRID_INDICES )
 		RenderAndEmptyRenderBuffer();
 
-	const float stepXY = float(SMALL_SECTOR_SIZE) / float(GRID);
+	const float stepXY = OCEAN_STEP;
 	const float stepUV = 1.0f / float(GRID);
 	const int32 vbase = TempBufferVerticesStored;
+	s_oceanGrids[s_numOceanGrids++] = { vbase, fX, fY, fZ - _fWaterZOffset };
 	int32 vidx = vbase;
 
 	for ( int32 iy = 0; iy <= GRID; iy++ )
@@ -3207,8 +3253,7 @@ CWaterLevel::RenderBoatWakes(void)
 		if ( pBoat == nil )
 			break;
 
-		CVector2D vecDistA(pBoat->GetForward().x, pBoat->GetForward().y);
-
+		CVector2D vecDistA(0.0f, 0.0f);
 
 		float fSize = pBoat->GetColModel()->boundingBox.max.z
 				* 0.65f;
@@ -3216,55 +3261,36 @@ CWaterLevel::RenderBoatWakes(void)
 		if ( VehicleConfig::IsWaterPlane(pBoat->GetModelIndex()))
 			fSize *= 0.4f;
 		
-		float fAplhaA = 255.0f;
+		float fAlphaA = pBoat->GetWakeAlpha(0);
 		float fSizeA = fSize;
-		float fAplhaB;
 		float fSizeB;
 		
 		for ( int32 wake = 1; wake < pBoat->m_nNumWakePoints; wake++ )
 		{
-			bool bRender = true;
-			
 			float fTimeleft = CBoat::WAKE_LIFETIME - pBoat->m_afWakePointLifeTime[wake];
 
 			float fWakeSizeB = ((float)wake * 0.19f) + fSize - fWakeLifeTimeMult * Max(fTimeleft, 0.0f);
 			
-			fSizeB = fWakeSizeB / CBoat::MIN_WAKE_INTERVAL;
+			fSizeB = fWakeSizeB;
 			if ( fSizeB < 0.0f )
 				fSizeB = 1.0f;
 			
-			if ( wake == pBoat->m_nNumWakePoints - 1 )
-			{
-				// set alpha to 0 if it's last point
-				fAplhaB = 0.0f;
-			}
-			else
-			{
-				// clip (-100, 500), less lifetime - less val
-				float val = 500.0f - (CBoat::WAKE_LIFETIME - pBoat->m_afWakePointLifeTime[wake])
-						* 600.0f / CBoat::WAKE_LIFETIME;
-						
-				fAplhaB = Clamp(val, 0.0f, 255.0f);
-			}
+			float fAlphaB = pBoat->GetWakeAlpha(wake);
 
 			CVector2D vecDistB = pBoat->m_avec2dWakePoints[wake - 1] - pBoat->m_avec2dWakePoints[wake];
 
 			float fScal = vecDistB.MagnitudeSqr();
 			
-			// normalize if distance between points is greater than 3
-
-			if ( fScal > SQR(3.0f) )
-			{				
-				float fNorm = 1.0f / sqrt(fScal);
-				
-				vecDistB.x *= fNorm;
-				vecDistB.y *= fNorm;
-				
-				// disable render if distance between points too big
-				
-				if ( sqrt(fScal) > 13.0f )
-					bRender = false;
-			}
+			if ( fScal <= 0.0f )
+				continue;
+			if ( fScal > SQR(CBoat::MAX_WAKE_GAP) )
+				break;
+			vecDistB /= Sqrt(fScal);
+			// Follow the recorded track, not the bow. Keep both banks paired on reversal.
+			if ( wake == 1 )
+				vecDistA = vecDistB;
+			else if ( DotProduct2D(vecDistA, vecDistB) < 0.0f )
+				vecDistA = -vecDistA;
 			
 			CVector2D vecAA
 			(
@@ -3287,13 +3313,12 @@ CWaterLevel::RenderBoatWakes(void)
 				pBoat->m_avec2dWakePoints[wake].y     + (fSizeB * vecDistB.x)
 			);
 			
-			if ( bRender )
-				RenderWakeSegment(vecAA, vecAB, vecBA, vecBB, fSizeA, fSizeB, fAplhaA, fAplhaB, fWakeZ);
+			RenderWakeSegment(vecAA, vecAB, vecBA, vecBB, fSizeA, fSizeB, fAlphaA, fAlphaB, fWakeZ);
 			
 			vecDistA = vecDistB;
 			fSizeA = fSizeB;
 			
-			fAplhaB = fAplhaA;
+			fAlphaA = fAlphaB;
 		}
 	}
 	
@@ -3312,6 +3337,86 @@ _GetWindedWave(float fX, float fY)
 
 	return fWindFactor * fWave;
 }
+
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
+struct OceanWakeVertex {
+	CVector2D p;
+	float alpha;
+};
+
+static int32
+ClipWakeEdge(const OceanWakeVertex *in, int32 count, OceanWakeVertex *out, float nx, float ny, float d)
+{
+	int32 n = 0;
+	for ( int32 i = 0; i < count; i++ )
+	{
+		const OceanWakeVertex &a = in[i], &b = in[(i + 1) % count];
+		float da = a.p.x * nx + a.p.y * ny + d;
+		float db = b.p.x * nx + b.p.y * ny + d;
+		if ( da * db < 0.0f )
+		{
+			float t = da / (da - db);
+			out[n++] = { a.p + (b.p - a.p) * t, a.alpha + (b.alpha - a.alpha) * t };
+		}
+		if ( db >= 0.0f )
+			out[n++] = b;
+	}
+	return n;
+}
+
+// Clip to the same two triangles per cell as RenderOneOceanNearSector. Sampling
+// just the wake corners still cuts through the crest between consecutive points.
+static void
+RenderOceanWakeTriangle(OceanWakeVertex a, OceanWakeVertex b, OceanWakeVertex c, float minU, float minV)
+{
+	const int32 x0 = (int32)Floor(Min(a.p.x, Min(b.p.x, c.p.x)) / OCEAN_STEP);
+	const int32 y0 = (int32)Floor(Min(a.p.y, Min(b.p.y, c.p.y)) / OCEAN_STEP);
+	const int32 x1 = (int32)Ceil(Max(a.p.x, Max(b.p.x, c.p.x)) / OCEAN_STEP);
+	const int32 y1 = (int32)Ceil(Max(a.p.y, Max(b.p.y, c.p.y)) / OCEAN_STEP);
+	for ( int32 ix = x0; ix < x1; ix++ )
+	for ( int32 iy = y0; iy < y1; iy++ )
+	{
+		const CVector2D origin(ix * OCEAN_STEP, iy * OCEAN_STEP);
+		float base;
+		if ( !CWaterLevel::GetOpenSeaLevelNoWaves(origin.x + OCEAN_STEP * 0.5f, origin.y + OCEAN_STEP * 0.5f, 0.0f, &base) )
+			continue;
+		OceanWakeVertex tri[3] = { { a.p - origin, a.alpha }, { b.p - origin, b.alpha }, { c.p - origin, c.alpha } };
+		for ( int32 lower = 0; lower < 2; lower++ )
+		{
+			OceanWakeVertex tmp[6], poly[6];
+			const float sign = lower ? -1.0f : 1.0f;
+			int32 n = ClipWakeEdge(tri, 3, poly, sign, 0.0f, lower ? OCEAN_STEP : 0.0f);
+			n = ClipWakeEdge(poly, n, tmp, 0.0f, -sign, lower ? 0.0f : OCEAN_STEP);
+			n = ClipWakeEdge(tmp, n, poly, -sign, sign, 0.0f);
+			if ( n < 3 )
+				continue;
+			if ( TempBufferVerticesStored + n > TEMPBUFFERVERTSIZE || TempBufferIndicesStored + 3*(n-2) > TEMPBUFFERINDEXSIZE )
+				CWaterLevel::RenderAndEmptyRenderBuffer();
+			float z00 = CustomPipes::OceanVertexOffset(origin.x, origin.y);
+			float z11 = CustomPipes::OceanVertexOffset(origin.x + OCEAN_STEP, origin.y + OCEAN_STEP);
+			float side = CustomPipes::OceanVertexOffset(origin.x + (lower ? OCEAN_STEP : 0.0f), origin.y + (lower ? 0.0f : OCEAN_STEP));
+			const int32 first = TempBufferVerticesStored;
+			for ( int32 i = 0; i < n; i++ )
+			{
+				float u = poly[i].p.x / OCEAN_STEP, v = poly[i].p.y / OCEAN_STEP;
+				float z = (1.0f - Max(u,v)) * z00 + Min(u,v) * z11 + Abs(u-v) * side;
+				CVector2D p = origin + poly[i].p;
+				RwIm3DVertex *vertex = &TempBufferRenderVertices[TempBufferVerticesStored++];
+				RwIm3DVertexSetPos(vertex, p.x, p.y, base + z + 0.04f);
+				RwIm3DVertexSetU(vertex, p.x / 4.0f + _TEXTURE_WAKE_ADDU - minU);
+				RwIm3DVertexSetV(vertex, p.y / 4.0f + _TEXTURE_WAKE_ADDV - minV);
+				RwIm3DVertexSetRGBA(vertex, 255, 255, 255, (uint8)Clamp(poly[i].alpha + 0.5f, 0.0f, 255.0f));
+				if ( i >= 2 )
+				{
+					TempBufferRenderIndexList[TempBufferIndicesStored++] = (uint16)first;
+					TempBufferRenderIndexList[TempBufferIndicesStored++] = (uint16)(first + i - 1);
+					TempBufferRenderIndexList[TempBufferIndicesStored++] = (uint16)(first + i);
+				}
+			}
+		}
+	}
+}
+#endif
 
 void
 CWaterLevel::RenderWakeSegment(CVector2D &vecA, CVector2D &vecB, CVector2D &vecC, CVector2D &vecD,
@@ -3358,26 +3463,19 @@ CWaterLevel::RenderWakeSegment(CVector2D &vecA, CVector2D &vecB, CVector2D &vecC
 #undef MIN4
 
 #if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
-		const bool bOceanWakeZ = CustomPipes::IsOceanShaderActive();
-		auto calcOceanWakeZ = [&](const CVector2D &p) -> float {
-			if ( bOceanWakeZ )
-			{
-				float fLevel = fWakeZ;
-				if ( GetWaterLevel(p.x, p.y, 50.0f, &fLevel, true) || GetOpenSeaLevel(p.x, p.y, 50.0f, &fLevel, true) )
-					return fLevel + 0.04f;
-			}
-			return _GetWindedWave(p.x, p.y) + fWakeZ;
-		};
-		float fZA = calcOceanWakeZ(PosA);
-		float fZB = calcOceanWakeZ(PosB);
-		float fZC = calcOceanWakeZ(PosC);
-		float fZD = calcOceanWakeZ(PosD);
-#else
+		if ( CustomPipes::IsOceanShaderActive() )
+		{
+			OceanWakeVertex a = { PosA, float(AlphaA) }, b = { PosB, float(AlphaB) };
+			OceanWakeVertex c = { PosC, float(AlphaC) }, d = { PosD, float(AlphaD) };
+			RenderOceanWakeTriangle(a, c, b, fMinU, fMinV);
+			RenderOceanWakeTriangle(a, d, c, fMinU, fMinV);
+			continue;
+		}
+#endif
 		float fZA = _GetWindedWave(PosA.x, PosA.y) + fWakeZ;
 		float fZB = _GetWindedWave(PosB.x, PosB.y) + fWakeZ;
 		float fZC = _GetWindedWave(PosC.x, PosC.y) + fWakeZ;
 		float fZD = _GetWindedWave(PosD.x, PosD.y) + fWakeZ;
-#endif
 	
 		int32 vidx = TempBufferVerticesStored;
 	
@@ -3620,6 +3718,22 @@ CWaterLevel::RenderAndEmptyRenderBuffer()
 #if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
 		if ( s_bOceanShaderPass )
 			bHandled = CustomPipes::RenderOceanBuffer(TempBufferRenderVertices, TempBufferVerticesStored, TempBufferRenderIndexList, TempBufferIndicesStored);
+		if ( !bHandled )
+		{
+			for ( int32 g = 0; g < s_numOceanGrids; g++ )
+			{
+				const OceanGrid &grid = s_oceanGrids[g];
+				int32 v = grid.first;
+				for ( int32 iy = 0; iy <= OCEAN_GRID; iy++ )
+				for ( int32 ix = 0; ix <= OCEAN_GRID; ix++ )
+				{
+					float x = grid.x + ix * OCEAN_STEP, y = grid.y + iy * OCEAN_STEP;
+					RwIm3DVertexSetPos(&TempBufferRenderVertices[v], x, y, grid.z + CustomPipes::OceanVertexOffset(x, y));
+					v++;
+				}
+			}
+		}
+		s_numOceanGrids = 0;
 #endif
 		if ( !bHandled && RwIm3DTransform(TempBufferRenderVertices, TempBufferVerticesStored, nil, rwIM3D_VERTEXUV) )
 		{

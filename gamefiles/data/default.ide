@@ -190,7 +190,7 @@ cars
 138, 	trash,		trash,	 	car, 	TRASH, 		TRASHM,		 	null,	big,	 	10,	7,	0,		255, 1.06
 139, 	stretch,	stretch, 	car, 	STRETCH, 	STRETCH, 		null,	ignore, 	10,	7,	0,		251, 0.75
 140, 	manana, 	manana, 	car, 	MANANA, 	MANANA, 		null,	poorfamily,	10, 	7,	0,		256, 0.7
-141, 	infernus, 	infernus, 	car, 	INFERNUS, 	INFERNS, 		null,	executive, 	7, 	6,	0,		237, 0.74
+141, 	infernus, 	infernus, 	car, 	INFERNUS, 	INFERNS, 		null,	executive, 	7, 	6,	0,		250, 0.726
 142, 	voodoo, 	voodoo, 	car, 	VOODOO, 	VOODOO, 		null,	ignore,		10, 	7,	0,		253, 0.7
 143, 	pony,		pony,		car, 	PONY, 		PONY, 			van,	worker,		10, 	7,	0,		252, 0.7
 144, 	mule, 		mule, 		car, 	MULE, 		MULE, 			null,	worker, 	10, 	7,	0,		239, 0.76
@@ -297,6 +297,18 @@ cars
 4806, 	f15e, 		f15e, 		car, 	FIGHTER, 	F15E, 			null,	ignore,		10,	7,	0,		-1, 1.0
 4807, 	uh60, 		uh60, 		car, 	MAVERICK, 	UH60, 			null,	ignore,		10,	7,	0,		-1, 0.7
 4808, 	ah6, 		ah6, 		car, 	SPARROW, 	AH6, 			null,	ignore,		10,	7,	0,		-1, 0.7
+4810,   cntach,     cntach,     car,    CNTACH,     CNTACH,         null,   ignore,     10, 7,  0,      -1, 0.660
+4811,   tstar86,    tstar86,    car,    TSTAR86,    X4811,          null,   ignore,     10, 7,  0,      -1, 0.714
+4812,   starion,    starion,    car,    STARION,    X4812,          null,   ignore,     10, 7,  0,      -1, 0.670
+4813,   bmw535,     bmw535,     car,    BMW535,     X4813,          null,   ignore,     10, 7,  0,      -1, 0.692
+4814,   cherok,     cherok,     car,    CHEROK,     X4814,          null,   ignore,     10, 7,  0,      -1, 0.760
+4815,   chgstock,   chgstock,   car,    CHGSTOCK,   X4815,          null,   ignore,     10, 7,  0,      -1, 0.718
+4816,   fiat131,    fiat131,    car,    FIAT131,    X4816,          null,   ignore,     10, 7,  0,      -1, 0.684
+4817,   jalpa,      jalpa,      car,    JALPA,      X4817,          null,   ignore,     10, 7,  0,      -1, 0.658
+4818,   gt40,       gt40,       car,    GT40,       X4818,          null,   ignore,     10, 7,  0,      -1, 0.714
+4819,   roller,     roller,     car,    ROLLER,     X4819,          null,   ignore,     10, 7,  0,      253, 0.750
+4820,   chall70,    chall70,    car,    CHALL70,    X4820,          null,   ignore,     10, 7,  0,      -1, 0.780
+4821,   spy550,     spy550,     car,    SPY550,     X4821,          null,   ignore,     10, 7,  0,      -1, 0.842
 
 
 end

@@ -44,6 +44,13 @@ public:
 	static uint32 GetCyclesPerFrame();
 
 	static bool GetIsPaused() { return m_UserPause || m_CodePause || m_WeaponPosePreviewPause; }
+	static uint32 GetGameFrameMs()
+	{
+		if(GetIsPaused() || GetTimeStep() <= 0.0f)
+			return 0u;
+		const uint32 elapsed = GetTimeInMilliseconds() - GetPreviousTimeInMilliseconds();
+		return elapsed < 60u ? elapsed : 60u;
+	}
 	static bool GetIsWeaponPosePreviewPaused() { return m_WeaponPosePreviewPause; }
 	static void SetWeaponPosePreviewPaused(bool pause) { m_WeaponPosePreviewPause = pause; }
 	static bool GetIsUserPaused() { return m_UserPause; }

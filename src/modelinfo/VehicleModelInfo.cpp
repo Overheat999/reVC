@@ -1,5 +1,6 @@
 #include "common.h"
 #include "GroundVehicleMgr.h"
+#include "VehicleConfig.h"
 #include <rpmatfx.h>
 
 #include "RwHelper.h"
@@ -187,6 +188,7 @@ CVehicleModelInfo::CVehicleModelInfo(void)
 		m_positions[i].y = 0.0f;
 		m_positions[i].z = 0.0f;
 	}
+	m_modelId = -1;
 	m_numColours = 0;
 	m_animFileIndex = -1;
 }
@@ -259,6 +261,7 @@ CVehicleModelInfo::SetClump(RpClump *clump)
 	PreprocessHierarchy();
 	FindEditableMaterialList();
 	SetEnvironmentMap();
+	RefreshPaint(true);
 }
 
 void
@@ -901,6 +904,26 @@ CVehicleModelInfo::ChooseSecondComponent(void)
 	return comp;
 }
 
+namespace {
+struct PaintMaterial {
+	float diffuse, reflection;
+	bool corrected, lod;
+};
+
+// Indexed like the editable material lists; no RenderWare pointers survive streaming.
+struct PaintState {
+	PaintMaterial primary[NUM_FIRST_MATERIALS], secondary[NUM_SECOND_MATERIALS];
+	CVehiclePaintSpec spec;
+};
+PaintState paintStates[VehicleConfig::LastId - VehicleConfig::FirstId + 1];
+
+PaintState *PaintFor(int32 id)
+{
+	return VehicleConfig::Candidate(id) ? &paintStates[id - VehicleConfig::FirstId] : nil;
+}
+
+}
+
 struct editableMatCBData
 {
 	CVehicleModelInfo *vehicle;
@@ -918,9 +941,11 @@ CVehicleModelInfo::GetEditableMaterialListCB(RpMaterial *material, void *data)
 	cbdata = (editableMatCBData*)data;
 	col = RpMaterialGetColor(material);
 	if(col->red == 0x3C && col->green == 0xFF && col->blue == 0){
+		if (cbdata->numMats1 >= NUM_FIRST_MATERIALS-1) return material;
 		cbdata->vehicle->m_materials1[cbdata->numMats1++] = material;
 		RpMaterialSetColor(material, &white);
 	}else if(col->red == 0xFF && col->green == 0 && col->blue == 0xAF){
+		if (cbdata->numMats2 >= NUM_SECOND_MATERIALS-1) return material;
 		cbdata->vehicle->m_materials2[cbdata->numMats2++] = material;
 		RpMaterialSetColor(material, &white);
 	}
@@ -930,7 +955,15 @@ CVehicleModelInfo::GetEditableMaterialListCB(RpMaterial *material, void *data)
 RpAtomic*
 CVehicleModelInfo::GetEditableMaterialListCB(RpAtomic *atomic, void *data)
 {
+	editableMatCBData *cb = (editableMatCBData *)data;
+	const int first = cb->numMats1, second = cb->numMats2;
 	RpGeometryForAllMaterials(RpAtomicGetGeometry(atomic), GetEditableMaterialListCB, data);
+	// A distant body texture may also occur inside the high detail cabin.
+	if (PaintState *state = PaintFor(cb->vehicle->m_modelId)) {
+		const bool lod = RpAtomicGetRenderCallBack(atomic) == CVisibilityPlugins::RenderVehicleReallyLowDetailCB;
+		for (int i = first; i < cb->numMats1; ++i) state->primary[i].lod = lod;
+		for (int i = second; i < cb->numMats2; ++i) state->secondary[i].lod = lod;
+	}
 	return atomic;
 }
 
@@ -957,31 +990,81 @@ CVehicleModelInfo::FindEditableMaterialList(void)
 	m_currentColour2 = -1;
 }
 
+namespace {
+void RefreshMaterials(RpMaterial **materials, PaintMaterial *base, const CVehiclePaintSpec &spec, bool capture)
+{
+	for (; *materials; ++materials, ++base) {
+		RpMaterial *mat = *materials;
+		const bool env = RpMatFXMaterialGetEffects(mat) == rpMATFXEFFECTENVMAP;
+		RwSurfaceProperties props = *RpMaterialGetSurfaceProperties(mat);
+		if (capture) {
+			base->diffuse = props.diffuse;
+			base->reflection = env ? RpMatFXMaterialGetEnvMapCoefficient(mat) : 0.0f;
+			base->corrected = false;
+		}
+		RwTexture *tex = RpMaterialGetTexture(mat);
+		const bool apply = spec.enabled && tex &&
+			(!strcasecmp(RwTextureGetName(tex), spec.texture) ||
+			 (base->lod && *spec.lodTexture && !strcasecmp(RwTextureGetName(tex), spec.lodTexture)));
+		if (!apply && !base->corrected) continue;
+		base->corrected = apply;
+		props.diffuse = base->diffuse * (apply ? spec.diffuse : 1.0f);
+		RpMaterialSetSurfaceProperties(mat, &props);
+		if (env)
+			RpMatFXMaterialSetEnvMapCoefficient(mat, base->reflection * (apply ? spec.reflection : 1.0f));
+	}
+}
+
+RwRGBA PaintColour(RwRGBA col, const CVehiclePaintSpec &p)
+{
+	const float gray = 0.299f*col.red + 0.587f*col.green + 0.114f*col.blue;
+	// Map the desaturated channels into [blackLevel, brightness], not a second tint pass.
+	auto channel = [&](float c) -> uint8 {
+		const float value = gray + (c - gray) * p.saturation;
+		return (uint8)(255.0f*p.blackLevel + value*(p.brightness - p.blackLevel) + 0.5f);
+	};
+	col.red = channel(col.red);
+	col.green = channel(col.green);
+	col.blue = channel(col.blue);
+	return col;
+}
+
+void SetMaterialColours(RpMaterial **materials, RwRGBA col, const PaintMaterial *base, const PaintState *state)
+{
+	const RwRGBA paint = state && state->spec.enabled ? PaintColour(col, state->spec) : col;
+	for (int i = 0; materials[i]; ++i) {
+		const RwRGBA &rgb = base && base[i].corrected ? paint : col;
+		RwRGBA *dst = (RwRGBA *)RpMaterialGetColor(materials[i]);
+		dst->red = rgb.red;
+		dst->green = rgb.green;
+		dst->blue = rgb.blue;
+	}
+}
+}
+
+void
+CVehicleModelInfo::RefreshPaint(bool capture)
+{
+	PaintState *state = PaintFor(m_modelId);
+	if (!state) return;
+	const CGroundVehicleSpec *g = CGroundVehicleMgr::GetSpecByModelId(m_modelId);
+	state->spec = g ? g->paint : CVehiclePaintSpec{};
+	RefreshMaterials(m_materials1, state->primary, state->spec, capture);
+	RefreshMaterials(m_materials2, state->secondary, state->spec, capture);
+	m_currentColour1 = m_currentColour2 = 0xFF;
+}
+
 void
 CVehicleModelInfo::SetVehicleColour(uint8 c1, uint8 c2)
 {
-	RwRGBA col, *colp;
-	RpMaterial **matp;
-
-	if(c1 != m_currentColour1){
-		col = ms_vehicleColourTable[c1];
-		for(matp = m_materials1; *matp; matp++){
-			colp = (RwRGBA*)RpMaterialGetColor(*matp);	// get rid of const
-			colp->red = col.red;
-			colp->green = col.green;
-			colp->blue = col.blue;
-		}
+	if (c1 == m_currentColour1 && c2 == m_currentColour2) return;
+	const PaintState *state = PaintFor(m_modelId);
+	if (c1 != m_currentColour1) {
+		SetMaterialColours(m_materials1, ms_vehicleColourTable[c1], state ? state->primary : nil, state);
 		m_currentColour1 = c1;
 	}
-
-	if(c2 != m_currentColour2){
-		col = ms_vehicleColourTable[c2];
-		for(matp = m_materials2; *matp; matp++){
-			colp = (RwRGBA*)RpMaterialGetColor(*matp);	// get rid of const
-			colp->red = col.red;
-			colp->green = col.green;
-			colp->blue = col.blue;
-		}
+	if (c2 != m_currentColour2) {
+		SetMaterialColours(m_materials2, ms_vehicleColourTable[c2], state ? state->secondary : nil, state);
 		m_currentColour2 = c2;
 	}
 }

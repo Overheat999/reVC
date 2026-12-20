@@ -771,22 +771,42 @@ static rw::Texture *oceanNormalTex = nil;
 static rw::Texture *oceanShoreTex = nil;
 static float s_fOceanPhase = 0.0f;
 static uint32 s_uLastOceanFrame = 0xFFFFFFFFU;
-static bool s_bOceanBackendFailed = false;
+static bool s_bOceanRetryPending;
+static uint32 s_uOceanCreateFailureTime;
+static bool s_bOceanFrameActive;
+static bool s_bOceanFrameFailed;
+static bool s_bOceanSubmitted;
+static bool s_bOceanFailureLogged;
 static float s_fOceanWaveAngle = 0.0f;
 static float s_fOceanWindAmp = 0.0f;
 static float s_fOceanFadeEndDist = 0.0f;
 static float s_fOceanInvFadeSpan = 0.0f;
 
 static bool
+FailOceanFrame(const char *operation, HRESULT hr)
+{
+	if(!s_bOceanFailureLogged){
+		debug("OceanShader: %s failed (0x%08lX); falling back to Im3D.\n", operation, (unsigned long)hr);
+		s_bOceanFailureLogged = true;
+	}
+	s_bOceanFrameFailed = true;
+	return false;
+}
+
+static bool
 EnsureOceanResources(void)
 {
 	using namespace rw::d3d;
-	if(s_bOceanBackendFailed)
+	if(s_bOceanRetryPending && CTimer::GetTimeInMillisecondsPauseMode() - s_uOceanCreateFailureTime < 2000U)
 		return false;
+	s_bOceanRetryPending = false;
+	if(!d3ddevice)
+		return FailOceanFrame("device unavailable", D3DERR_DEVICELOST);
+	const HRESULT status = d3ddevice->TestCooperativeLevel();
+	if(FAILED(status))
+		return FailOceanFrame("TestCooperativeLevel", status);
 	if(ocean_VS && ocean_PS && oceanDecl && oceanVB && oceanIB)
 		return true;
-	if(!d3ddevice || FAILED(d3ddevice->TestCooperativeLevel()))
-		return false;
 
 	if(ocean_VS == nil){
 #include "shaders/obj/ocean_VS.inc"
@@ -807,12 +827,13 @@ EnsureOceanResources(void)
 		oceanDecl = rw::d3d9::createVertexDeclaration(elements);
 	}
 	if(ocean_VS == nil || ocean_PS == nil || oceanDecl == nil){
-		if(FAILED(d3ddevice->TestCooperativeLevel()))
-			return false;
-		debug("OceanShader: failed to create D3D9 shaders or vertex declaration.\n");
-		DestroyOceanShaders();
-		s_bOceanBackendFailed = true;
-		return false;
+		const HRESULT state = d3ddevice->TestCooperativeLevel();
+		if(FAILED(state))
+			return FailOceanFrame("TestCooperativeLevel", state);
+		// Keep valid objects and rate-limit retries on unsupported devices.
+		s_uOceanCreateFailureTime = CTimer::GetTimeInMillisecondsPauseMode();
+		s_bOceanRetryPending = true;
+		return FailOceanFrame("shader or vertex declaration creation", E_FAIL);
 	}
 
 	const UINT vertexBytes = OCEAN_MAX_VERTS * sizeof(Im3DVertex);
@@ -822,13 +843,14 @@ EnsureOceanResources(void)
 #endif
 	if(!oceanVB){
 #ifdef ACE_HAS_LIBRW_D3D_IMPL_H
-		if(FAILED(d3ddevice->CreateVertexBuffer(vertexBytes, usage, 0, D3DPOOL_DEFAULT, &oceanVB, nil)))
-			return false;
+		HRESULT hr = d3ddevice->CreateVertexBuffer(vertexBytes, usage, 0, D3DPOOL_DEFAULT, &oceanVB, nil);
+		if(FAILED(hr))
+			return FailOceanFrame("CreateVertexBuffer", hr);
 		++d3d9Globals.numVertexBuffers;
 #else
 		oceanVB = static_cast<IDirect3DVertexBuffer9*>(createVertexBuffer(vertexBytes, 0, true));
 		if(!oceanVB)
-			return false;
+			return FailOceanFrame("createVertexBuffer", E_FAIL);
 #endif
 		if(!s_bOceanVBRegistered){
 			addDynamicVB(vertexBytes, 0, &oceanVB);
@@ -837,13 +859,14 @@ EnsureOceanResources(void)
 	}
 	if(!oceanIB){
 #ifdef ACE_HAS_LIBRW_D3D_IMPL_H
-		if(FAILED(d3ddevice->CreateIndexBuffer(indexBytes, usage, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &oceanIB, nil)))
-			return false;
+		HRESULT hr = d3ddevice->CreateIndexBuffer(indexBytes, usage, D3DFMT_INDEX16, D3DPOOL_DEFAULT, &oceanIB, nil);
+		if(FAILED(hr))
+			return FailOceanFrame("CreateIndexBuffer", hr);
 		++d3d9Globals.numIndexBuffers;
 #else
 		oceanIB = static_cast<IDirect3DIndexBuffer9*>(createIndexBuffer(indexBytes, true));
 		if(!oceanIB)
-			return false;
+			return FailOceanFrame("createIndexBuffer", E_FAIL);
 #endif
 		if(!s_bOceanIBRegistered){
 			addDynamicIB(indexBytes, &oceanIB);
@@ -856,13 +879,15 @@ EnsureOceanResources(void)
 void
 DestroyOceanShaders(void)
 {
-	rw::d3d::setStreamSource(0, nil, 0, 0);
-	rw::d3d::setIndices(nil);
-	rw::d3d::setVertexDeclaration(nil);
-	rw::d3d::setVertexShader(nil);
-	rw::d3d::setPixelShader(nil);
-	rw::d3d::setTexture(1, nil);
-	rw::d3d::setTexture(2, nil);
+	if(rw::d3d::d3ddevice && (oceanVB || oceanIB || oceanDecl || ocean_VS || ocean_PS)){
+		rw::d3d::setStreamSource(0, nil, 0, 0);
+		rw::d3d::setIndices(nil);
+		rw::d3d::setVertexDeclaration(nil);
+		rw::d3d::setVertexShader(nil);
+		rw::d3d::setPixelShader(nil);
+		rw::d3d::setTexture(1, nil);
+		rw::d3d::setTexture(2, nil);
+	}
 
 	if(s_bOceanVBRegistered){
 		rw::d3d::removeDynamicVB(&oceanVB);
@@ -872,8 +897,10 @@ DestroyOceanShaders(void)
 		rw::d3d::removeDynamicIB(&oceanIB);
 		s_bOceanIBRegistered = false;
 	}
-	rw::d3d::destroyVertexBuffer(oceanVB);
-	rw::d3d::destroyIndexBuffer(oceanIB);
+	if(oceanVB)
+		rw::d3d::destroyVertexBuffer(oceanVB);
+	if(oceanIB)
+		rw::d3d::destroyIndexBuffer(oceanIB);
 	oceanVB = nil;
 	oceanIB = nil;
 	if(ocean_VS){
@@ -890,7 +917,10 @@ DestroyOceanShaders(void)
 	}
 	s_fOceanPhase = 0.0f;
 	s_uLastOceanFrame = 0xFFFFFFFFU;
-	s_bOceanBackendFailed = false;
+	s_bOceanRetryPending = false;
+	s_bOceanFrameActive = s_bOceanFrameFailed = s_bOceanSubmitted = false;
+	s_bOceanFailureLogged = false;
+	SetOceanNearWaveParams(0.0f, 0.0f, 0.0f, 0.0f);
 }
 
 void
@@ -908,9 +938,14 @@ SetOceanShoreTexture(rw::Texture *tex)
 bool
 IsOceanShaderActive(void)
 {
-	if(!OceanShaderEnable || oceanNormalTex == nil || s_bOceanBackendFailed)
-		return false;
-	return EnsureOceanResources();
+	return s_bOceanFrameActive;
+}
+
+bool
+ShouldRenderLegacySunReflection(void)
+{
+	return s_uLastOceanFrame == CTimer::GetFrameCounter() &&
+	       !s_bOceanSubmitted && (!s_bOceanFrameActive || s_bOceanFrameFailed);
 }
 
 void
@@ -922,12 +957,32 @@ SetOceanNearWaveParams(float waveAngle, float windAmp, float fadeEndDist, float 
 	s_fOceanInvFadeSpan = invFadeSpan;
 }
 
+float
+OceanVertexOffset(float x, float y)
+{
+	// Match ocean_VS at mesh vertices, including the distance and altitude fades.
+	if(s_fOceanWindAmp <= 0.0001f)
+		return 0.0f;
+	const CVector &cam = TheCamera.GetPosition();
+	float dist = Sqrt(SQR(x - cam.x) + SQR(y - cam.y));
+	float weight = Clamp((s_fOceanFadeEndDist - dist) * s_fOceanInvFadeSpan, 0.0f, 1.0f);
+	float phase = (x + y + 16.0f) * (TWOPI / 32.0f) + s_fOceanWaveAngle;
+	return Sin(phase) * s_fOceanWindAmp * weight;
+}
+
 void
-AdvanceOceanPhase(void)
+BeginOceanFrame(void)
 {
 	uint32 curFrame = CTimer::GetFrameCounter();
 	if(s_uLastOceanFrame == curFrame)
 		return;
+	// Keep both passes on one mesh even if a later submission needs Im3D.
+	if(s_bOceanSubmitted && !s_bOceanFrameFailed)
+		s_bOceanFailureLogged = false;
+	s_bOceanFrameFailed = s_bOceanSubmitted = false;
+	if(!OceanShaderEnable)
+		s_bOceanRetryPending = false;
+	s_bOceanFrameActive = OceanShaderEnable && oceanNormalTex && oceanShoreTex && EnsureOceanResources();
 	s_uLastOceanFrame = curFrame;
 	if(!CTimer::GetIsPaused()){
 		float windClamp = Clamp(CWeather::Wind, 0.0f, 1.5f);
@@ -942,23 +997,32 @@ AdvanceOceanPhase(void)
 bool
 RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int32 numIndices)
 {
-	if(numVerts <= 0 || numIndices < 3 || numVerts > OCEAN_MAX_VERTS || numIndices > OCEAN_MAX_INDICES || !IsOceanShaderActive())
+	if(!s_bOceanFrameActive || s_bOceanFrameFailed)
 		return false;
+	if(!verts || !indices || numVerts <= 0 || numIndices < 3 || numIndices % 3 ||
+	   numVerts > OCEAN_MAX_VERTS || numIndices > OCEAN_MAX_INDICES)
+		return FailOceanFrame("invalid batch", D3DERR_INVALIDCALL);
+	if(!oceanVB || !oceanIB || !rw::d3d::d3ddevice)
+		return FailOceanFrame("device unavailable", D3DERR_DEVICELOST);
 
 	const UINT vertexBytes = numVerts * sizeof(rw::d3d::Im3DVertex);
 	const UINT indexBytes = numIndices * sizeof(uint16);
 	void *locked = nil;
-	if(FAILED(oceanVB->Lock(0, vertexBytes, &locked, D3DLOCK_DISCARD)))
-		return false;
+	HRESULT hr = oceanVB->Lock(0, vertexBytes, &locked, D3DLOCK_DISCARD);
+	if(FAILED(hr))
+		return FailOceanFrame("vertex buffer lock", hr);
 	memcpy(locked, verts, vertexBytes);
-	if(FAILED(oceanVB->Unlock()))
-		return false;
+	hr = oceanVB->Unlock();
+	if(FAILED(hr))
+		return FailOceanFrame("vertex buffer unlock", hr);
 
-	if(FAILED(oceanIB->Lock(0, indexBytes, &locked, D3DLOCK_DISCARD)))
-		return false;
+	hr = oceanIB->Lock(0, indexBytes, &locked, D3DLOCK_DISCARD);
+	if(FAILED(hr))
+		return FailOceanFrame("index buffer lock", hr);
 	memcpy(locked, indices, indexBytes);
-	if(FAILED(oceanIB->Unlock()))
-		return false;
+	hr = oceanIB->Unlock();
+	if(FAILED(hr))
+		return FailOceanFrame("index buffer unlock", hr);
 
 	const CVector &camPos = TheCamera.GetPosition();
 	float windClamp = Clamp(CWeather::Wind, 0.0f, 1.5f);
@@ -1039,10 +1103,10 @@ RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int3
 	rw::d3d::setVertexShader(ocean_VS);
 	rw::d3d::setPixelShader(ocean_PS);
 	rw::d3d::setTexture(1, oceanNormalTex);
-	rw::d3d::setTexture(2, oceanShoreTex ? oceanShoreTex : gpWhiteTexture);
+	rw::d3d::setTexture(2, oceanShoreTex);
 	rw::d3d::flushCache();
 	IDirect3DDevice9 *device = rw::d3d::d3ddevice;
-	HRESULT hr = device->SetVertexShaderConstantF(41, vsC, 2);
+	hr = device->SetVertexShaderConstantF(41, vsC, 2);
 	if(SUCCEEDED(hr))
 		hr = device->SetPixelShaderConstantF(1, c, 9);
 	if(SUCCEEDED(hr))
@@ -1052,7 +1116,10 @@ RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int3
 	rw::d3d::setTexture(2, nil);
 	rw::d3d::setVertexShader(nil);
 	rw::d3d::setPixelShader(nil);
-	return SUCCEEDED(hr);
+	if(FAILED(hr))
+		return FailOceanFrame("shader constants or draw", hr);
+	s_bOceanSubmitted = true;
+	return true;
 }
 
 }

@@ -751,6 +751,21 @@ void CPad::Initialise(void)
 }
 #endif
 
+#ifdef GTA_PC_CONTROLS
+static bool s_primaryL3Down;
+static bool s_primaryL3Pressed;
+#endif
+
+bool
+CPad::GetPrimaryL3JustDown(void)
+{
+#ifdef GTA_PC_CONTROLS
+	return s_primaryL3Pressed;
+#else
+	return GetPad(0)->GetLeftShockJustDown();
+#endif
+}
+
 void CPad::Clear(bool bResetPlayerControls)
 {
 	NewState.Clear();
@@ -759,6 +774,7 @@ void CPad::Clear(bool bResetPlayerControls)
 #ifdef GTA_PC_CONTROLS
 	PCTempKeyState.Clear();
 	PCTempJoyState.Clear();
+	if(this == GetPad(0)) s_primaryL3Down = s_primaryL3Pressed = false;
 	PCTempMouseState.Clear();
 
 	NewKeyState.Clear();
@@ -2100,10 +2116,16 @@ void CPad::Update(int16 pad)
 #endif
 
 #ifdef GTA_PC_CONTROLS
+	if(pad == 0) s_primaryL3Pressed = false;
 #if (defined GTA_PS2 || defined FIX_BUGS)
 	if (!CRecordDataForGame::IsPlayingBack() && !CRecordDataForChase::ShouldThisPadBeLeftAlone(pad))
 #endif
 	{
+		if(pad == 0){
+			const bool down = PCTempJoyState.LeftShock != 0;
+			s_primaryL3Pressed = down && !s_primaryL3Down;
+			s_primaryL3Down = down;
+		}
 		NewState = ReconcileTwoControllersInput(PCTempKeyState, PCTempJoyState);
 		NewState = ReconcileTwoControllersInput(PCTempMouseState, NewState);
 	}

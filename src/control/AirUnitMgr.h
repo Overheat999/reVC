@@ -134,6 +134,7 @@ struct CAirUnitSlot
 	AirVig::Key m_vigilanteKey;
 	AirVig::Key m_vigilanteLead;
 	bool m_vigilanteArmedHeli;
+	bool m_bVigilanteHeliDefeated;
 	uint32 m_vigilanteLastBurstMs;
 #endif
 };

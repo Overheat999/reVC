@@ -181,6 +181,7 @@ CModelInfo::AddVehicleModel(int id)
 	}
 	CVehicleModelInfo *modelinfo;
 	modelinfo = CModelInfo::ms_vehicleModelStore.Alloc();
+	modelinfo->m_modelId = id;
 	CModelInfo::ms_modelInfoPtrs[id] = modelinfo;
 	modelinfo->m_clump = nil;
 	modelinfo->m_vehicleType = -1;

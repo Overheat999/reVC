@@ -2277,7 +2277,7 @@ CHeli::TestRocketCollision(CVector *rocketPos, bool *newlyDowned)
 }
 
 CHeli *
-CHeli::FindClosestBulletCollision(CVector *line0, CVector *line1, CVector *bulletPos)
+CHeli::FindClosestBulletCollision(CVector *line0, CVector *line1, CVector *bulletPos, bool clipped)
 {
 	CHeli *bestHeli = nil;
 	float bestDistToLine0 = 1e9f;
@@ -2285,6 +2285,12 @@ CHeli::FindClosestBulletCollision(CVector *line0, CVector *line1, CVector *bulle
 
 	for(int i = 0; i < NUM_HELIS; i++){
 		if(pHelis[i] && !pHelis[i]->bBulletProof && CCollision::DistToLine(line0, line1, &pHelis[i]->GetPosition()) < 5.0f){
+			if(clipped){
+				const CVector axis = *line1 - *line0;
+				const float along = DotProduct(pHelis[i]->GetPosition() - *line0, axis);
+				if(along <= 0.0f || along >= axis.MagnitudeSqr())
+					continue;
+			}
 			float distToHeli = (pHelis[i]->GetPosition() - *line0).Magnitude();
 			if(distToHeli < bestDistToLine0){
 				bestDistToLine0 = distToHeli;

@@ -358,6 +358,8 @@ struct CFighterMissile
 	float m_fMaxTurnRateDegS;
 	uint32 m_nBreakLockMs;
 	bool m_bDecoyed;
+	int32 m_nDecoySlot;
+	uint32 m_nDecoyGeneration;
 	CVehicle *m_pDecoyOwnerVeh;
 	CVector m_vecDecoyPos;
 	uint32 m_nNextFlareCheckMs;
@@ -429,6 +431,8 @@ public:
 		float overrideAccel = 0.0f, int32 atomicOwnerModelId = -1, bool bUnguidedRocket = false);
 #endif
 	static void Update(void);
+	static bool TestVehicleFuse(CVehicle *v, const CVector &p0, const CVector &p1,
+		float radius, float &fraction);
 	static void Render(void);
 #ifdef GTA_REPLAY
 	static void SaveForReplay(void);
@@ -449,6 +453,7 @@ struct CFighterFlarePellet
 	CVector   m_trail[FLARE_TRAIL_PTS];
 	int32     m_nTrailCount;
 	uint32    m_nSpawnMs;
+	uint32    m_nGeneration;
 	uint32    m_nLifeMs;
 	uint32    m_nLastTrailMs;
 	float     m_fPhaseSeed;
@@ -477,6 +482,9 @@ class CFighterFlares
 	static CFighterFlareDispenser *GetOrAllocDispenser(CVehicle *pVeh, int32 maxSalvos, uint32 reloadMs);
 	static CFighterFlareDispenser *FindDispenser(CVehicle *pVeh);
 	static void EmitFlarePair(CVehicle *pVeh, bool bPlayAudio);
+#ifdef ACE_COMBAT_MISSILE_FCS
+	static const CFighterFlarePellet *TrackedPellet(const CFighterMissile &m);
+#endif
 public:
 	static void Init(void);
 	static void Shutdown(void);
@@ -487,10 +495,11 @@ public:
 	static void SpawnAiBurst(CVehicle *pAiVeh);
 	static void GetHudStatus(CVehicle *pVeh, int32 maxSalvos, uint32 reloadMs,
 		int32 *pOutSalvos, bool *pOutReloading, float *pOutReloadProg);
-	static bool TrySeduceMissile(CVehicle *pTargetVeh, const CVector &mslPos, const CVector &mslFwd,
-		float seekerFovDeg, float targetAfterburner01, float targetLatG, CVector *pOutDecoyPos);
-	static void UpdateTrackedDecoy(CVector &inOutDecoyPos);
-	static bool TestMissileSegmentNearFlare(const CVector &p0, const CVector &p1, const CVector &decoyPos, float fuseRadius);
+#ifdef ACE_COMBAT_MISSILE_FCS
+	static bool TrySeduceMissile(CFighterMissile &m, float targetAfterburner01);
+	static bool UpdateTrackedDecoy(CFighterMissile &m);
+	static bool TestMissileSegmentNearFlare(const CFighterMissile &m, CVector &outHit);
+#endif
 #ifdef GTA_REPLAY
 	static void SaveForReplay(void);
 	static void RestoreAfterReplay(void);

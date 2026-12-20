@@ -1,7 +1,9 @@
+import argparse
 import hashlib
 import os
 import shutil
 import struct
+from pathlib import Path
 
 SECTOR_SIZE = 2048
 DIR_RECORD_SIZE = 32
@@ -273,3 +275,97 @@ def verify_img_entries(img_path, dir_path, files_by_name):
             actual = extract_rw_entry(img, by_lower[key])
             if sha256_bytes(actual) != sha256_bytes(expected_payload):
                 raise AssertionError(f'{filename} SHA-256 readback mismatch in {img_path}')
+
+
+def audit_archive(folder):
+    """Validate a VC IMG/DIR pair and measure gaps, including trailing sectors."""
+    img = folder / 'gta3.img'
+    entries = read_dir(folder / 'gta3.dir')
+    sectors, remainder = divmod(img.stat().st_size, SECTOR_SIZE)
+    if not entries or remainder:
+        raise ValueError(f'{folder}: empty DIR or unaligned IMG')
+    names = set()
+    end = gaps = breaks = used = 0
+    for e in sorted(entries, key=lambda item: item['off_sec']):
+        name = e['name'].lower()
+        start, size = e['off_sec'], e['sz_sec']
+        if not name or len(name) > 23 or name in names:
+            raise ValueError(f'Invalid or duplicate entry: {name!r}')
+        names.add(name)
+        if start < end or not size or start + size > min(sectors, 1 << 24) or size >= 1 << 20:
+            raise ValueError(f'{name}: overlapping, invalid or out-of-range sector span')
+        gaps += start > end
+        end = start + size
+        used += size
+    gaps += end < sectors
+    breaks = sum(a['off_sec'] + a['sz_sec'] != b['off_sec'] for a, b in zip(entries, entries[1:]))
+    print(f'{folder}: entries={len(entries)}, gaps={gaps}, nonadjacent={breaks}, '
+          f'unreferenced={(sectors-used)*SECTOR_SIZE} bytes, packed={used*SECTOR_SIZE} bytes')
+    return entries, gaps, breaks
+
+
+def copy_slot(source, entry, output=None):
+    """Hash the entire allocated slot, even padding and non-RenderWare data."""
+    source.seek(entry['off_sec'] * SECTOR_SIZE)
+    remaining = entry['sz_sec'] * SECTOR_SIZE
+    digest = hashlib.sha256()
+    while remaining:
+        chunk = source.read(min(remaining, 1024 * 1024))
+        if not chunk:
+            raise ValueError(f"Unexpected EOF: {entry['name']}")
+        if output is not None:
+            output.write(chunk)
+        digest.update(chunk)
+        remaining -= len(chunk)
+    return digest.digest()
+
+
+def verify_repack(source, output):
+    original, _, _ = audit_archive(source)
+    packed, gaps, breaks = audit_archive(output)
+    if gaps or breaks or len(original) != len(packed):
+        raise ValueError('Output is not contiguous or entry count changed')
+    with (source / 'gta3.img').open('rb') as src, (output / 'gta3.img').open('rb') as dst:
+        for a, b in zip(original, packed):
+            if a['name'] != b['name'] or a['sz_sec'] != b['sz_sec']:
+                raise ValueError(f"DIR mismatch at index {a['index']}")
+            if copy_slot(src, a) != copy_slot(dst, b):
+                raise ValueError(f"SHA-256 mismatch: {a['name']}")
+    print(f'Verified {len(packed)} complete slots (SHA-256)')
+
+
+def repack_archive(source, output):
+    entries, _, _ = audit_archive(source)
+    # Preserve the original record order and all bytes except the sector offsets.
+    index = bytearray((source / 'gta3.dir').read_bytes())
+    output.mkdir()  # refuse existing directories, especially the live models folder
+    with (source / 'gta3.img').open('rb') as src, (output / 'gta3.img').open('xb') as dst:
+        for e in entries:
+            struct.pack_into('<I', index, e['index'] * DIR_RECORD_SIZE, dst.tell() // SECTOR_SIZE)
+            copy_slot(src, e, dst)
+        dst.flush()
+        os.fsync(dst.fileno())
+    with (output / 'gta3.dir').open('xb') as dst:
+        dst.write(index)
+        dst.flush()
+        os.fsync(dst.fileno())
+    verify_repack(source, output)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='Inspect or compact a Vice City IMG/DIR pair offline.')
+    parser.add_argument('action', choices=('audit', 'repack', 'verify'))
+    parser.add_argument('--source', type=Path, default=Path(DEFAULT_RELEASE_DIR) / 'models')
+    parser.add_argument('--output', type=Path, help='new directory for repack; compacted directory for verify')
+    parser.add_argument('--dry-run', action='store_true', help='estimate repack size without writing')
+    args = parser.parse_args()
+    if args.dry_run and args.action != 'repack':
+        parser.error('--dry-run only applies to repack')
+    if args.action == 'audit' or args.dry_run:
+        audit_archive(args.source)
+    elif not args.output:
+        parser.error('--output is required')
+    elif args.action == 'verify':
+        verify_repack(args.source, args.output)
+    else:
+        repack_archive(args.source, args.output)

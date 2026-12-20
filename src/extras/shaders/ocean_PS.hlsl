@@ -124,7 +124,8 @@ float4 main(PS_in input) : COLOR
 	float shoreFoam = 0.0;
 	if (shoreMeters < 16.0 && fadeDet > 0.02) {
 		float surfZone = 1.0 - smoothstep(1.5, 15.5, shoreMeters);
-		float surfWave = sin(shoreMeters * 0.82 - camPosTime.w * 2.35 + s0.a * 2.4);
+		// Match the CPU's 1000-unit phase wrap with exactly 374 surf cycles.
+		float surfWave = sin(shoreMeters * 0.82 - camPosTime.w * (374.0 * 6.2831853 / 1000.0) + s0.a * 2.4);
 		shoreFoam = surfZone * smoothstep(0.25, 0.88, surfWave) * (0.45 + 0.55 * s0.b) * fadeDet;
 	}
 	float whitecap = smoothstep(0.68, 0.92, s0.b * 0.58 + s1.a * 0.42) * oceanExtra.y * fadeMid;
@@ -135,6 +136,8 @@ float4 main(PS_in input) : COLOR
 	float3 finalRGB = lerp(fogColor.rgb, seaColor, fogFactor);
 	// Keep shallow coastal water clear, while smoothly turning deeper open sea opaque at all altitudes.
 	float shoreFade = lerp(0.62, 1.0, smoothstep(0.0, 10.0, shoreMeters));
+	// A 128 m tile switches to opaque blending at 500 m from its centre.
+	shoreFade = lerp(shoreFade, 1.0, smoothstep(300.0, 400.0, length(toCam.xy)));
 	float deepOpaque = max(smoothstep(24.0, 88.0, shoreMeters), deepMix);
 	float waterAlpha = lerp(input.Color.a, 1.0, deepOpaque);
 	float outAlpha = waterAlpha * shoreFade;

@@ -70,6 +70,7 @@ public:
 	static bool FindClosestGunSegmentHit(const CVector &p0, const CVector &p1, CVector *pOutHit, int32 *pOutPlaneIdx);
 	static void ApplyGunSegmentHit(int32 planeIdx, const CVector &hitPos, float damage);
 	static bool TestGunSegmentCollision(const CVector &p0, const CVector &p1, float damage, CVector *pOutHit);
+	CVector GetFireControlVelocityMps(void);
 	static void TestFighterCollision(CVehicle *pFighter);
 	static void CreateIncomingCesna(void);
 	static void CreateDropOffCesna(void);

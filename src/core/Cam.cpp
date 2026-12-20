@@ -1809,7 +1809,13 @@ CCam::WorkOutCamHeight(const CVector &TargetCoors, float TargetOrientation, floa
 			AlphaOffset = ZmThreeAlphaOffset[index] + ExtraOffset;
 	}
 
-	if(TheCamera.CarZoomIndicator == CAM_ZOOM_1)
+	const bool bLockedHeli = isHeli && IsPlayerHeliCamTarget(CamTargetEntity);
+	const bool bRcCam = bLockedHeli && CamTargetEntity->GetStatus() == STATUS_PLAYER_REMOTE;
+	const float maxTotalAlpha = bRcCam ? DEGTORAD(13.5f) : DEGTORAD(16.5f);
+	if(bLockedHeli){
+		AlphaOffset = DEGTORAD(9.5f);
+		AlphaOffsetSpeed = 0.0f;
+	}else if(TheCamera.CarZoomIndicator == CAM_ZOOM_1)
 		WellBufferMe(ZmOneAlphaOffset[index] + ExtraOffset, &AlphaOffset, &AlphaOffsetSpeed, 0.17f, 0.08f, false);
 	else if(TheCamera.CarZoomIndicator == CAM_ZOOM_2)
 		WellBufferMe(ZmTwoAlphaOffset[index] + ExtraOffset, &AlphaOffset, &AlphaOffsetSpeed, 0.17f, 0.08f, false);
@@ -1838,19 +1844,15 @@ CCam::WorkOutCamHeight(const CVector &TargetCoors, float TargetOrientation, floa
 	if(CamTargetEntity->GetModelIndex() == MI_FIRETRUCK && CPad::GetPad(0)->GetCarGunFired()){
 		CarAlpha = DEGTORAD(10.0f);
 	}else if(isHeli){
-		if(IsPlayerHeliCamTarget(CamTargetEntity)){
-			// Clear forward-looking elevation (~9.5-16.5 deg max); ignore nose-up reverse pitch so backing up stays level
-			bool bRcCam = (CamTargetEntity->GetStatus() == STATUS_PLAYER_REMOTE);
-			float heliFwdZ = CamTargetEntity->GetForward().z;
-			float heliFwdXY = CamTargetEntity->GetForward().Magnitude2D();
-			float fwdPitchDown = (fwdSpeed > 0.0f && heliFwdZ < 0.0f) ? Min(fwdSpeed / 90.0f, 1.0f) : 0.0f;
-			float pitchMix = 0.0f;
-			float pitchMixScale = bRcCam ? 0.30f : 0.38f;
-			if(heliFwdXY > 0.001f && heliFwdZ < 0.0f)
-				pitchMix = CGeneral::GetATanOfXY(heliFwdXY, -heliFwdZ) * fwdPitchDown * pitchMixScale;
-			float maxTotalAlpha = bRcCam ? DEGTORAD(13.5f) : DEGTORAD(16.5f);
-			AlphaOffset = Clamp(AlphaOffset, DEGTORAD(2.0f), maxTotalAlpha);
-			CarAlpha = Clamp(DEGTORAD(9.5f) + pitchMix - AlphaOffset, 0.0f, Max(0.0f, maxTotalAlpha - AlphaOffset));
+		if(bLockedHeli){
+			const float heliFwdZ = CamTargetEntity->GetForward().z;
+			const float heliFwdXY = CamTargetEntity->GetForward().Magnitude2D();
+			CarAlpha = 0.0f;
+			if(fwdSpeed > 0.0f && heliFwdZ < 0.0f && heliFwdXY > 0.001f){
+				const float speedMix = Min(fwdSpeed / 90.0f, 1.0f);
+				const float pitchDown = CGeneral::GetATanOfXY(heliFwdXY, -heliFwdZ);
+				CarAlpha = Min(pitchDown * speedMix * (bRcCam ? 0.30f : 0.38f), maxTotalAlpha - AlphaOffset);
+			}
 		}else{
 			CarAlpha = 0.0f;
 			float heliFwdZ = CamTargetEntity->GetForward().z;
@@ -1893,6 +1895,13 @@ CCam::WorkOutCamHeight(const CVector &TargetCoors, float TargetOrientation, floa
 	else
 		WellBufferMe(TargetAlpha, &Alpha, &AlphaSpeed, 0.15f, 0.07f, true);
 
+	if(bLockedHeli){
+		const float maxAlpha = maxTotalAlpha - AlphaOffset;
+		if(Alpha >= maxAlpha){
+			Alpha = maxAlpha;
+			AlphaSpeed = Min(AlphaSpeed, 0.0f);
+		}
+	}
 	Source.z = TargetCoors.z + Sin(Alpha + AlphaOffset)*Length + m_fCloseInCarHeightOffset;
 	AlphaOffset -= AlphaDec;
 }
@@ -2042,7 +2051,12 @@ CCam::Process_Cam_On_A_String(const CVector &CameraTarget, float TargetOrientati
 	else
 		TargetCoors.z += 0.8f*Dimensions.z;
 
-	Beta = CGeneral::GetATanOfXY(TargetCoors.x - Source.x, TargetCoors.y - Source.y);
+	const bool keepHeliBeta = bLockedHeli && !ResetStatics &&
+		TheCamera.m_uiTransitionState == 0 && !TheCamera.m_bUseTransitionBeta &&
+		!TheCamera.m_bCamDirectlyBehind && !TheCamera.m_bCamDirectlyInFront &&
+		DirectionWasLooking == LOOKING_FORWARD;
+	if(!keepHeliBeta)
+		Beta = CGeneral::GetATanOfXY(TargetCoors.x - Source.x, TargetCoors.y - Source.y);
 	Alpha = CGeneral::LimitRadianAngle(Alpha);
 	Beta = CGeneral::LimitRadianAngle(Beta);
 

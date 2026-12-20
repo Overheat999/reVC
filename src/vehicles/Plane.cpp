@@ -47,6 +47,17 @@ float PlanePath2Position[5];
 float PlanePath3Position[4];
 float PlanePath2Speed[5];
 float PlanePath3Speed[4];
+static float s_airtrainFireControlMps[3];
+
+CVector
+CPlane::GetFireControlVelocityMps(void)
+{
+	if(GetModelIndex() == MI_AIRTRAIN && m_nPlaneId >= 0 && m_nPlaneId < 3)
+		return GetForward() * s_airtrainFireControlMps[m_nPlaneId];
+	if(GetModelIndex() == MI_DEADDODO && m_nPlaneId >= 0 && m_nPlaneId < 5)
+		return GetForward() * (PlanePath2Speed[m_nPlaneId] * 1000.0f);
+	return m_vecMoveSpeed * 50.0f;
+}
 
 
 enum
@@ -815,6 +826,7 @@ void
 CPlane::InitPlanes(void)
 {
 	int i;
+	memset(s_airtrainFireControlMps, 0, sizeof(s_airtrainFireControlMps));
 
 	CesnaMissionStatus = CESNA_STATUS_NONE;
 #ifdef AERIAL_TARGETS_EXPANDED
@@ -1015,6 +1027,11 @@ CPlane::UpdatePlanes(void)
 			PlanePathSpeed[i] = (TotalDurationOfFlightPath*1000.0f/0x80000)*aPlaneLineBits[j].speed + 2.0f*aPlaneLineBits[j].acceleration*deltaT;
 			break;
 		}
+
+		const CPlaneInterpolationLine &line = aPlaneLineBits[j];
+		const float k = TotalDurationOfFlightPath * 1000.0f / 0x80000;
+		s_airtrainFireControlMps[i] = line.type == 0 ? 0.0f :
+			k * (line.speed + (line.type == 2 ? 2.0f * line.acceleration * deltaT : 0.0f));
 
 		// time offset for each plane
 		time += 0x80000/3;

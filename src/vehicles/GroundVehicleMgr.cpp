@@ -69,6 +69,7 @@ CGroundVehicleSpec DefaultCar(bool builtin)
 {
 	CGroundVehicleSpec g = {};
 	g.nModelId = -1;
+	g.paint.saturation = g.paint.brightness = g.paint.diffuse = g.paint.reflection = 1.0f;
 	g.nAudioCloneIdx = -1;
 	g.fArmorDamageScale = g.fCollisionDamageScale = 1.0f;
 	if (builtin) {
@@ -224,6 +225,13 @@ bool Property(Section &s, const char *key, char *value, SeenKeys &seen)
 		}
 		return false;
 	}
+	if (matches("PaintTexture")) return CopyId(g.paint.texture, value);
+	if (matches("PaintLodTexture")) return CopyId(g.paint.lodTexture, value);
+	if (matches("PaintSaturation")) return Number(value, g.paint.saturation, 0, 1);
+	if (matches("PaintBrightness")) return Number(value, g.paint.brightness, 0.25, 1);
+	if (matches("PaintBlackLevel")) return Number(value, g.paint.blackLevel, 0, 0.2);
+	if (matches("PaintDiffuse")) return Number(value, g.paint.diffuse, 0, 1.5);
+	if (matches("PaintReflection")) return Number(value, g.paint.reflection, 0, 1.5);
 	if (matches("NameEn")) return Display(value, g.wszNameEn);
 	if (matches("NameZh")) return Display(value, g.wszNameZh);
 	if (matches("AudioClone")) return CopyId(g.szAudioClone, value);
@@ -277,6 +285,7 @@ bool Property(Section &s, const char *key, char *value, SeenKeys &seen)
 	}
 	struct BoolField { const char *name; bool *field; };
 	const BoolField flags[] = {
+		{"PaintCorrection", &g.paint.enabled},
 		{"bIsTemplateOnly", &g.bIsTemplateOnly}, {"bBulletproofTyres", &g.bBulletproofTyres},
 		{"bTrackedNoSteer", &g.bTrackedNoSteer}, {"bCrushCars", &g.bCrushCars},
 		{"bImmuneSelfBlast", &g.bImmuneSelfBlast}, {"bNoPayNSpray", &g.bNoPayNSpray},
@@ -397,6 +406,8 @@ bool Bind(bool reload)
 		if (w.kind != VEHWEP_NONE && !CVehicleWeaponMgr::ValidFields(w))
 			return Fail(fileName, s.line, "invalid companion fields");
 		if (g.bIsTemplateOnly) continue;
+		if (g.paint.enabled && (i == 0 || !*g.paint.texture))
+			return Fail(fileName, s.line, "paint correction requires a custom model and PaintTexture");
 		int id = -1;
 		CBaseModelInfo *model = CModelInfo::GetModelInfo(g.szSectionName, &id);
 		if (!model || !(i == 0 ? id == MI_RHINO : Candidate(id) && IsRoad(id)) || !GroundModel(id))
@@ -480,6 +491,8 @@ void ApplyDefaultColours(const GroundTable &t)
 			}
 		}
 		mi->m_lastColorVariation = 0;
+		if (mi->GetRwObject())
+			mi->RefreshPaint(false);
 	}
 }
 }

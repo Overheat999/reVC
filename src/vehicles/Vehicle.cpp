@@ -10,6 +10,7 @@
 #include "Pad.h"
 #include "Vehicle.h"
 #include "Heli.h"
+#include "Plane.h"
 #include "Bike.h"
 #include "Automobile.h"
 #include "Boat.h"
@@ -392,10 +393,43 @@ ApplyAirspaceSoftBoundary(CVehicle *pVeh)
 }
 #endif
 
+struct CAirFireClock
+{
+	uint32 phaseMs, firedMs, frame;
+	bool held, fired;
+};
+
+static bool
+BeginAirFire(CAirFireClock &c, bool held, uint32 now, uint32 interval)
+{
+	const uint32 frame = CTimer::GetFrameCounter();
+	const bool continuous = c.held && frame - c.frame <= 1u;
+	c.frame = frame;
+	c.held = held;
+	if(!held)
+		return false;
+	if(!continuous)
+		c.phaseMs = c.fired ? c.firedMs : now - interval;
+	const uint32 elapsed = now - c.phaseMs;
+	if(elapsed < interval)
+		return false;
+	if(!continuous || elapsed / interval >= 4u)
+		c.phaseMs = now - interval;
+	return true;
+}
+
+static void
+CommitAirRound(CAirFireClock &c, uint32 now, uint32 interval)
+{
+	c.phaseMs += interval;
+	c.firedMs = now;
+	c.fired = true;
+}
+
 struct CUnguidedRocketState
 {
 	int32 nRocketsLeft;
-	uint32 nLastRocketMs;
+	CAirFireClock fire;
 	uint32 nRocketReloadStartMs;
 	uint8 nRocketStep;
 	bool bRocketReloading;
@@ -2021,8 +2055,7 @@ CVehicle::ProcessPlayerAircraftFlares(const CAircraftSpec *pSpec)
 		return;
 	CPad *pad = CPad::GetPad(0);
 	if(!pad->ArePlayerControlsDisabled() &&
-	   (pad->GetCharJustDown('X') ||
-	    pad->GetMouseX1JustDown() || pad->GetLeftShockJustDown())){
+	   (pad->GetCharJustDown('X') || pad->GetMouseX1JustDown() || CPad::GetPrimaryL3JustDown())){
 		CFighterFlares::TryTriggerPlayerSalvo(this,
 			(pSpec->nFlareSalvos > 0) ? pSpec->nFlareSalvos : 4,
 			(pSpec->nFlareReloadMs > 0) ? pSpec->nFlareReloadMs : 30000,
@@ -2273,11 +2306,24 @@ TriggerManualUnguidedRocketReload(CUnguidedRocketState &state, int32 maxRockets,
 	}
 	if(!state.bRocketReloading && state.nRocketsLeft < cap){
 		state.bRocketReloading = true;
+		state.fire.held = false;
 		state.nRocketReloadStartMs = nowMs;
 		state.nRocketsLeft = 0;
 		return true;
 	}
 	return false;
+}
+
+static CVector
+NextRocketOrigin(CVehicle *veh, const CUnguidedRocketState *s, const CVector &offset,
+	const CVector *stations = nil, int32 count = 0)
+{
+	CVector local = offset;
+	if(stations && count > 0)
+		local = stations[s ? s->nRocketStep % count : 0];
+	else if(s && s->bRocketAlternate)
+		local.x = -local.x;
+	return veh->GetMatrix() * local + veh->m_vecMoveSpeed * CTimer::GetTimeStep();
 }
 
 static void
@@ -2302,16 +2348,11 @@ ProcessUnguidedRocketPodStep(CVehicle *pVeh, CPed *pDriver, CUnguidedRocketState
 	}
 	state.nRocketsLeft = Clamp(state.nRocketsLeft, 0, cap);
 
-	if(!bTriggerHeld || state.bRocketReloading || state.nRocketsLeft <= 0)
+	const uint32 rktInt = Max(25u, rocketIntervalMs);
+	const bool ready = bTriggerHeld && !state.bRocketReloading && state.nRocketsLeft > 0;
+	if(!BeginAirFire(state.fire, ready, nowMs, rktInt))
 		return;
-
-	uint32 rktInt = Max(25u, rocketIntervalMs);
-	if((uint32)(nowMs - state.nLastRocketMs) > rktInt * 4u)
-		state.nLastRocketMs = nowMs - rktInt;
-	if((uint32)(nowMs - state.nLastRocketMs) < rktInt)
-		return;
-
-	state.nLastRocketMs += rktInt;
+	CommitAirRound(state.fire, nowMs, rktInt);
 	state.nRocketsLeft--;
 	if(state.nRocketsLeft <= 0){
 		state.nRocketsLeft = 0;
@@ -2319,20 +2360,12 @@ ProcessUnguidedRocketPodStep(CVehicle *pVeh, CPed *pDriver, CUnguidedRocketState
 		state.nRocketReloadStartMs = nowMs;
 	}
 
-	CVector podLocal;
-	if(pStations && nStations > 0){
-		int32 idx = (int32)(state.nRocketStep % (uint8)nStations);
-		state.nRocketStep = (uint8)((state.nRocketStep + 1) % (uint8)nStations);
-		podLocal = pStations[idx];
-	}else{
-		state.bRocketAlternate = !state.bRocketAlternate;
-		podLocal = CVector(
-			state.bRocketAlternate ? podOffset.x : -podOffset.x,
-			podOffset.y,
-			podOffset.z);
-	}
 	CMatrix launchMat = pVeh->GetMatrix();
-	launchMat.GetPosition() = pVeh->GetMatrix() * podLocal + pVeh->m_vecMoveSpeed * CTimer::GetTimeStep();
+	launchMat.GetPosition() = NextRocketOrigin(pVeh, &state, podOffset, pStations, nStations);
+	if(pStations && nStations > 0)
+		state.nRocketStep = (uint8)((state.nRocketStep + 1) % nStations);
+	else
+		state.bRocketAlternate = !state.bRocketAlternate;
 
 	float spreadR = (CGeneral::GetRandomNumberInRange(-1.0f, 1.0f) + CGeneral::GetRandomNumberInRange(-1.0f, 1.0f)) * 0.5f * rocketSpread;
 	float spreadU = (CGeneral::GetRandomNumberInRange(-1.0f, 1.0f) + CGeneral::GetRandomNumberInRange(-1.0f, 1.0f)) * 0.5f * rocketSpread;
@@ -2375,14 +2408,9 @@ CVehicle::ComputeAircraftRocketCCIP(const CVehicle *pVeh, const CAircraftSpec *p
 	if(!pVeh || !pSpec || !pSpec->bHasRockets)
 		return false;
 	CVehicle *veh = (CVehicle*)pVeh;
-	CVector podLocal(0.0f, pSpec->vecRocketPodOffset.y, pSpec->vecRocketPodOffset.z);
-	if(pSpec->nRocketStations > 0){
-		CVector sum(0.0f, 0.0f, 0.0f);
-		for(int32 i = 0; i < (int32)pSpec->nRocketStations; i++)
-			sum += pSpec->aRocketStations[i];
-		podLocal = sum * (1.0f / (float)pSpec->nRocketStations);
-	}
-	CVector podCenter = veh->GetMatrix() * podLocal;
+	const CAceRuntimeSlot *slot = FindAceRuntimeSlot(pVeh);
+	const CVector podCenter = NextRocketOrigin(veh, slot ? &slot->rockets : nil,
+		pSpec->vecRocketPodOffset, pSpec->aRocketStations, (int32)pSpec->nRocketStations);
 	CVector fwd = veh->GetForward();
 	fwd.Normalise();
 	return TraceBallisticRay(pVeh, podCenter, fwd, 460.0f, outImpactWorld);
@@ -2448,7 +2476,7 @@ struct CHeliRuntimeSlot
 {
 	CVehicle *pVeh;
 	CUnguidedRocketState rockets;
-	uint32 nLastGunMs;
+	CAirFireClock gun;
 	uint32 nLastAccessFrame;
 	uint32 nAutoTargetCacheFrame;
 	bool bAutoTargetCacheHit;
@@ -2554,10 +2582,39 @@ CVehicle::ComputeCombatHeliRocketCCIP(const CVehicle *pHeli, const CHeliSpec *pS
 	if(!pHeli || !pSpec || !pSpec->bHasRockets)
 		return false;
 	CVehicle *veh = (CVehicle*)pHeli;
-	CVector podCenter = veh->GetMatrix() * CVector(0.0f, pSpec->vecRocketPodOffset.y, pSpec->vecRocketPodOffset.z);
+	const CHeliRuntimeSlot *slot = FindHeliRuntimeSlot(pHeli);
+	const CVector podCenter = NextRocketOrigin(veh, slot ? &slot->rockets : nil, pSpec->vecRocketPodOffset);
 	CVector fwd = veh->GetForward();
 	fwd.Normalise();
 	return TraceBallisticRay(pHeli, podCenter, fwd, 420.0f, outImpactWorld);
+}
+
+static bool
+HeliGunVehicleEligible(CVehicle *v)
+{
+	if(!v->bIsVisible || !v->m_rwObject || v->GetStatus() == STATUS_WRECKED || v->m_fHealth <= 0.0f)
+		return false;
+	if(v->IsPlane()){
+		const int16 id = v->GetModelIndex();
+		return (id == MI_AIRTRAIN || id == MI_DEADDODO) && !static_cast<CPlane *>(v)->m_bHasBeenHit;
+	}
+	if(v->IsHeli()){
+		CHeli *h = static_cast<CHeli *>(v);
+		return h->m_heliStatus != 2 && h->m_heliStatus != 3 && h->bCanBeDamaged && !h->bBulletProof;
+	}
+#ifdef AIR_UNIT_MANAGER
+	if(CAirUnitMgr::IsManagedVehicle(v))
+		return CAirUnitMgr::IsTargetableVehicle(v);
+#endif
+	return true;
+}
+
+static bool
+HeliGunPathClear(CVehicle *self, CEntity *candidate, const CVector &from, const CVector &to)
+{
+	CEntity *first = nil;
+	CColPoint point;
+	return !CWorld::TraceAircraftGun(self, from, to, point, first) || first == candidate;
 }
 
 bool
@@ -2567,16 +2624,19 @@ CVehicle::ComputeCombatHeliGunAutoTarget(const CVehicle *pHeli, const CHeliSpec 
 	if(!pHeli || !pSpec || !pSpec->bHasGun || !pSpec->bGunAutoAim)
 		return false;
 
+	CVehicle *self = (CVehicle*)pHeli;
 	uint32 curFrame = CTimer::GetFrameCounter();
 	CHeliRuntimeSlot *cacheSlot = FindHeliRuntimeSlot(pHeli);
 	if(cacheSlot && cacheSlot->nAutoTargetCacheFrame == curFrame &&
-	   (muzzlePos - cacheSlot->vecAutoTargetCacheMuzzle).MagnitudeSqr() < 2.25f){
-		if(!cacheSlot->bAutoTargetCacheHit)
-			return false;
-		if(cacheSlot->pAutoTargetCacheEnt && IsEntityPointerValid(cacheSlot->pAutoTargetCacheEnt)){
+	   cacheSlot->vecAutoTargetCacheMuzzle == muzzlePos && cacheSlot->bAutoTargetCacheHit){
+		CEntity *cached = cacheSlot->pAutoTargetCacheEnt;
+		if(cached && IsEntityPointerValid(cached) &&
+		   ((cached->IsVehicle() && HeliGunVehicleEligible(static_cast<CVehicle *>(cached))) ||
+		    (cached->IsPed() && !static_cast<CPed *>(cached)->DyingOrDead())) &&
+		   HeliGunPathClear(self, cached, muzzlePos, cacheSlot->vecAutoTargetCachePos)){
 			outTargetPos = cacheSlot->vecAutoTargetCachePos;
 			if(pOutEntity)
-				*pOutEntity = cacheSlot->pAutoTargetCacheEnt;
+				*pOutEntity = cached;
 			return true;
 		}
 	}
@@ -2585,7 +2645,6 @@ CVehicle::ComputeCombatHeliGunAutoTarget(const CVehicle *pHeli, const CHeliSpec 
 	float maxRangeSq = SQR(maxRange);
 	float cosMaxCone = Cos(DEGTORAD(Clamp(pSpec->fGunAutoAimDeg, 4.0f, 45.0f)));
 
-	CVehicle *self = (CVehicle*)pHeli;
 	CVector fwd = self->GetForward();
 	fwd.Normalise();
 	CPed *playerPed = FindPlayerPed();
@@ -2607,10 +2666,7 @@ CVehicle::ComputeCombatHeliGunAutoTarget(const CVehicle *pHeli, const CHeliSpec 
 		float score = (float)priorityTier * 1.5f + (1.0f - dot) * 4.0f + (d / maxRange) * 0.35f;
 		if(score >= bestScore)
 			return;
-		CWorld::pIgnoreEntity = self;
-		bool bLos = CWorld::GetIsLineOfSightClear(muzzlePos, candPos, true, false, false, false, false, true, false);
-		CWorld::pIgnoreEntity = nil;
-		if(!bLos)
+		if(!HeliGunPathClear(self, cand, muzzlePos, candPos))
 			return;
 		bestScore = score;
 		bestEnt = cand;
@@ -2626,15 +2682,10 @@ CVehicle::ComputeCombatHeliGunAutoTarget(const CVehicle *pHeli, const CHeliSpec 
 	int32 vehPoolSize = CPools::GetVehiclePool()->GetSize();
 	for(int32 i = 0; i < vehPoolSize; i++){
 		CVehicle *v = CPools::GetVehiclePool()->GetSlot(i);
-		if(!v || v == self || !v->bIsVisible || !v->m_rwObject)
-			continue;
-		if(v->GetStatus() == STATUS_WRECKED || v->m_fHealth <= 0.0f)
+		if(!v || v == self || !HeliGunVehicleEligible(v))
 			continue;
 		int32 tier = 2; // neutral vehicle
 		if(v->IsHeli()){
-			CHeli *h = (CHeli*)v;
-			if(h->m_heliStatus == 2 || h->m_heliStatus == 3) // FLY_AWAY / SHOT_DOWN
-				continue;
 			tier = 0; // hostile police/scripted heli
 		}else if(v->bIsLawEnforcer || v->GetModelIndex() == MI_PREDATOR ||
 		         v->GetModelIndex() == MI_RHINO || v->GetModelIndex() == MI_BARRACKS
@@ -2704,6 +2755,10 @@ CVehicle::ProcessCombatHeliWeapons(const CHeliSpec *pSpec)
 	}
 	CPad *pad = CPad::GetPad(0);
 	if(GetStatus() != STATUS_PLAYER || !pad || pad->ArePlayerControlsDisabled()){
+		if(CHeliRuntimeSlot *old = FindHeliRuntimeSlot(this)){
+			old->gun.held = false;
+			old->rockets.fire.held = false;
+		}
 		if(pSpec->bHasGun){
 			const bool bWasGunFiring = CFighterVulcanTracers::IsFiringActive(this);
 			CFighterVulcanTracers::SetFiringActive(this, false);
@@ -2734,15 +2789,14 @@ CVehicle::ProcessCombatHeliWeapons(const CHeliSpec *pSpec)
 		bool wantGun = (pad->GetCarGunFired() != 0);
 		uint32 fireInt = Max(10u, pSpec->nGunFireIntervalMs);
 		bool firedAny = false;
-		if(wantGun){
-			uint32 elapsedGun = nowMs - slot->nLastGunMs;
-			if(elapsedGun >= fireInt * 4u)
-				slot->nLastGunMs = nowMs - fireInt;
+		if(BeginAirFire(slot->gun, wantGun, nowMs, fireInt)){
 			int32 roundsThisStep = 0;
-			while(roundsThisStep < 4 && (uint32)(nowMs - slot->nLastGunMs) >= fireInt){
-				if(!CFighterVulcanTracers::SyncAndConsumeRound(this, pSpec->nGunMaxAmmo, pSpec->nGunReloadMs, true))
+			while(roundsThisStep < 4 && nowMs - slot->gun.phaseMs >= fireInt){
+				if(!CFighterVulcanTracers::SyncAndConsumeRound(this, pSpec->nGunMaxAmmo, pSpec->nGunReloadMs, true)){
+					slot->gun.held = false;
 					break;
-				slot->nLastGunMs += fireInt;
+				}
+				CommitAirRound(slot->gun, nowMs, fireInt);
 				roundsThisStep++;
 				firedAny = true;
 				CWeapon gun((eWeaponType)pSpec->nGunWeaponType, 5000);
@@ -2764,6 +2818,7 @@ CVehicle::ProcessCombatHeliWeapons(const CHeliSpec *pSpec)
 		int32 roundsLeft = 0;
 		bool isReloading = false;
 		CFighterVulcanTracers::GetGunHudStatus(this, pSpec->nGunMaxAmmo, pSpec->nGunReloadMs, &roundsLeft, &isReloading, nil);
+		if(isReloading) slot->gun.held = false;
 		const bool bWasGunFiring = CFighterVulcanTracers::IsFiringActive(this);
 		const bool bNowGunFiring = wantGun && !isReloading && roundsLeft > 0;
 		CFighterVulcanTracers::SetFiringActive(this, bNowGunFiring);
@@ -2823,6 +2878,12 @@ CVehicle::RestoreAceRuntimeAfterReplay(void)
 	if(!s_bAceReplayBackupValid)
 		return;
 	s_bAceReplayBackupValid = false;
+	for(CAceRuntimeSlot &s : s_aAceRuntimeSlots)
+		s.rockets.fire.held = false;
+	for(CHeliRuntimeSlot &s : s_aHeliRuntimeSlots){
+		s.gun.held = false;
+		s.rockets.fire.held = false;
+	}
 	for(int32 i = 0; i < MAX_ACE_RUNTIME_SLOTS; i++){
 		int32 ref = s_aAceReplayVehRefs[i];
 		CVehicle *pVeh = (ref >= 0 && CPools::GetVehiclePool()) ? CPools::GetVehicle(ref) : nil;
@@ -2870,6 +2931,9 @@ static void
 AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 {
 	if(pVeh->GetStatus() != STATUS_PLAYER && pVeh->GetStatus() != STATUS_PLAYER_REMOTE)
+		return;
+
+	if(pVeh->GetModelIndex() == MI_RCBARON && !pVeh->IsPlayerRCBaron())
 		return;
 
 	float dt = CTimer::GetTimeStep();
@@ -3028,6 +3092,15 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 			fAceThrottle = Min(fIdleTarget, fAceThrottle + 0.010f * dt);
 	}
 
+	const bool profiledPlane = CVehicle::GetAircraftSpec(pVeh) != nil;
+	bool separateGravity = profiledPlane && pVeh->bAffectedByGravity;
+#ifdef WALLCLIMB_CHEAT
+	extern bool gGravityCheat;
+	if(gGravityCheat && pVeh == FindPlayerVehicle())
+		separateGravity = false;
+#endif
+	const float gravityStep = separateGravity ? GRAVITY * dt : 0.0f;
+	pVeh->m_vecMoveSpeed.z += gravityStep;
 	float fSpeed = pVeh->m_vecMoveSpeed.Magnitude();
 	float fStallSpeed = spec->fStallSpeed;
 	float fCruiseSpeed = Max(spec->fCruiseSpeed, fStallSpeed + 0.05f);
@@ -3048,6 +3121,7 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 	}
 
 	// 4. Dynamic Aerodynamic Lift, Bank Drop (cos(Roll)), Stall & Ceiling
+	pVeh->m_vecMoveSpeed.z -= gravityStep;
 	fSpeed = pVeh->m_vecMoveSpeed.Magnitude();
 	float fLiftFactor;
 	if(fSpeed >= fCruiseSpeed){
@@ -3075,7 +3149,14 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 	// Lift acts along local GetUp(): cancels gravity when level; fighters retain partial inverted lift past 90 deg bank
 	float upZ = pVeh->GetUp().z;
 	if(upZ > 0.0f){
-		pVeh->m_vecMoveSpeed += pVeh->GetUp() * (GRAVITY * fLiftFactor * dt);
+		CVector liftDir = pVeh->GetUp();
+		if(profiledPlane && upZ < 0.15f){
+			const float t = upZ / 0.15f;
+			const float fade = t * t * (3.0f - 2.0f * t);
+			liftDir.x *= fade;
+			liftDir.y *= fade;
+		}
+		pVeh->m_vecMoveSpeed += liftDir * (GRAVITY * fLiftFactor * dt);
 	}else if(spec->bIsJet){
 		float invScale = Clamp(-upZ, 0.0f, 1.0f) * 0.45f;
 		pVeh->m_vecMoveSpeed += CVector(0.0f, 0.0f, GRAVITY * fLiftFactor * invScale * dt);
@@ -3097,6 +3178,14 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 	// Note: CTimer::GetTimeStep() uses a 50Hz virtual tick timebase (dt = dt_sec * 50), and
 	// CPhysical::ApplyTurnSpeed() integrates m_vecTurnSpeed * dt, so target angular rates
 	// in rad/(50Hz-tick) match exact deg/s (= rate * 50 * RAD_TO_DEG) at any framerate.
+	if(profiledPlane){
+		const float room = fMaxAlt - pVeh->GetPosition().z;
+		const float climbLimit = Max(-0.10f, room / Max(25.0f, dt));
+		if(pVeh->m_vecMoveSpeed.z > climbLimit){
+			pVeh->m_vecMoveSpeed.z = climbLimit;
+			fPostSpeed = pVeh->m_vecMoveSpeed.Magnitude();
+		}
+	}
 	float fControlAuth = Clamp(fPostSpeed / fCruiseSpeed, 0.25f, 1.0f);
 	CVector vecLocalTurn = Multiply3x3(pVeh->m_vecTurnSpeed, pVeh->GetMatrix());
 
@@ -3117,12 +3206,17 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 	pVeh->m_vecTurnSpeed = Multiply3x3(pVeh->GetMatrix(), vecLocalTurn);
 
 	if(fPostSpeed < fStallSpeed){
-		float fStallFactor = Clamp((fStallSpeed - fPostSpeed) / Max(fStallSpeed, 0.05f), 0.0f, 1.0f);
-		// Nose-down stall recovery torque about the aircraft's own right axis.
-		// (CrossProduct(forward, world-down) would be a world-horizontal axis:
-		//  when banked it partially yaws the plane and its magnitude vanishes
-		//  toward vertical climbs where stall recovery is needed most.)
-		pVeh->m_vecTurnSpeed += pVeh->GetRight() * (-ACE_STALL_PITCH_TORQUE * fStallFactor * dt);
+		const float stall = Clamp((fStallSpeed - fPostSpeed) / Max(fStallSpeed, 0.05f), 0.0f, 1.0f);
+		float dropStep = dt;
+		if(profiledPlane){
+			const float rightZ = pVeh->GetRight().z;
+			const float span = Sqrt(SQR(rightZ) + SQR(upZ));
+			float pitchSide = span > 0.001f ? upZ / span : (upZ < 0.0f ? -1.0f : 1.0f);
+			if(vecFwd.z < 0.0f)
+				pitchSide *= Clamp(span / 0.15f, 0.0f, 1.0f);
+			dropStep = pitchSide * fPitchLerp / (1.0f - spec->fPitchDamping);
+		}
+		pVeh->m_vecTurnSpeed += pVeh->GetRight() * (-ACE_STALL_PITCH_TORQUE * stall * dropStep);
 	}
 
 	float fTurnMagSq = pVeh->m_vecTurnSpeed.MagnitudeSqr();
@@ -3134,6 +3228,18 @@ AceCombatFlyingControl(CVehicle *pVeh, eFlightModel flightModel)
 #ifdef EXTENDED_AIRSPACE
 	ApplyAirspaceSoftBoundary(pVeh);
 #endif
+}
+
+bool
+CVehicle::IsPlayerRCBaron(void) const
+{
+	if(GetModelIndex() != MI_RCBARON || bRemoveFromWorld)
+		return false;
+	if(GetStatus() == STATUS_PLAYER)
+		return pDriver && pDriver == FindPlayerPed();
+	const CPlayerInfo &player = CWorld::Players[CWorld::PlayerInFocus];
+	return GetStatus() == STATUS_PLAYER_REMOTE && player.m_pRemoteVehicle == this &&
+	       !player.m_bInRemoteMode;
 }
 
 bool
@@ -3164,6 +3270,23 @@ CVehicle::IsFixedWingAircraft(const CVehicle *pVeh)
 	if(VehicleConfig::IsWaterPlane(mi) || mi == MI_DODO || (pVeh->pHandling != nil && ((CVehicle*)pVeh)->IsRealPlane()))
 		return true;
 	return GetAircraftSpec(pVeh) != nil;
+}
+
+bool
+CVehicle::UsePlayerHeliStep(void)
+{
+	if(!IsCar() || !pHandling || !pFlyingHandling || !IsRealHeli() || !bAffectedByGravity)
+		return false;
+#ifdef WALLCLIMB_CHEAT
+	extern bool gGravityCheat;
+	if(gGravityCheat && this == FindPlayerVehicle())
+		return false;
+#endif
+	if(GetStatus() == STATUS_PLAYER)
+		return true;
+	const CPlayerInfo &player = CWorld::Players[CWorld::PlayerInFocus];
+	return GetStatus() == STATUS_PLAYER_REMOTE && player.m_pRemoteVehicle == this &&
+	       !player.m_bInRemoteMode;
 }
 
 void
@@ -3251,30 +3374,25 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 	case FLIGHT_MODEL_PLANE_UNUSED:
 	case FLIGHT_MODEL_PLANE:
 	{
-		float fSteerLR = CPad::GetPad(0)->GetSteeringLeftRight() / 128.0f;
-		float fSteerUD = CPad::GetPad(0)->GetSteeringUpDown() / 128.0f;
-		float fGunUD = Abs(CPad::GetPad(0)->GetCarGunUpDown());
+		const float rcDt = CTimer::GetTimeStep();
+		if(rcDt <= 0.0f)
+			return;
+		const float rcRollBefore = DotProduct(m_vecTurnSpeed, GetForward());
+		CPad *const rcPad = IsPlayerRCBaron() ? CPad::GetPad(0) : nil;
+		float fSteerLR = rcPad ? rcPad->GetSteeringLeftRight() / 128.0f : 0.0f;
+		float fSteerUD = rcPad ? rcPad->GetSteeringUpDown() / 128.0f : 0.0f;
 #ifdef FREE_CAM
-		if(!CCamera::bFreeCam || (CCamera::bFreeCam && !CPad::IsAffectedByController))
+		if(!CCamera::bFreeCam || !CPad::IsAffectedByController)
 #endif
-		if(fGunUD > 1.0f)
-			fSteerUD = -CPad::GetPad(0)->GetCarGunUpDown() / 128.0f;
-
-		float fSteerAngle = Atan2(fSteerUD, fSteerLR);
-		float fSteerMult = 1.0f;
-		if(fSteerAngle > -PI/4.0f && fSteerAngle <= PI/4.0f)
-			fSteerMult = 1.0f/Cos(fSteerAngle);
-		else if(fSteerAngle > PI/4.0f && fSteerAngle <= PI*3.0f/4.0f)
-			fSteerMult = 1.0f/Cos(fSteerAngle - HALFPI);
-		else if(fSteerAngle > PI*3.0f/4.0f)
-			fSteerMult = 1.0f/Cos(fSteerAngle - PI);
-		else if(fSteerAngle <= -PI*3.0f/4.0f)
-			fSteerMult = 1.0f/Cos(fSteerAngle + PI);
-		else if(fSteerAngle > -PI*3.0f/4.0f && fSteerAngle < -PI/4.0f)
-			fSteerMult = 1.0f/Cos(fSteerAngle + HALFPI);
-
-		fSteerLR *= fSteerMult;
-		fSteerUD *= -fSteerMult;
+		{
+			const float gunUD = rcPad ? rcPad->GetCarGunUpDown() : 0.0f;
+			if(Abs(gunUD) > 1.0f)
+				fSteerUD = -gunUD / 128.0f;
+		}
+		const float major = Max(Abs(fSteerLR), Abs(fSteerUD));
+		const float gain = major > 0.0f ? Sqrt(SQR(fSteerLR) + SQR(fSteerUD)) / major : 1.0f;
+		fSteerLR *= gain;
+		fSteerUD *= -gain;
 
 		// thrust
 		float fThrust = pFlyingHandling->fThrust;
@@ -3299,7 +3417,7 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 #endif
 		float fForwSpeed = DotProduct(GetMoveSpeed(), GetForward());
 		CVector vecTail = GetColModel()->boundingBox.min.y * GetForward();
-		float fPedalState = (CPad::GetPad(0)->GetAccelerate() - CPad::GetPad(0)->GetBrake()) / 255.0f;
+		const float fPedalState = rcPad ? (rcPad->GetAccelerate() - rcPad->GetBrake()) / 255.0f : 0.0f;
 		float fThrustAccel;
 		if(fForwSpeed > 0.0f || fPedalState > 0.0f)
 			fThrustAccel = (fPedalState - fThrustFallOff * fForwSpeed) * fThrust;
@@ -3330,9 +3448,9 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 
 		// Q/E (LookLeft/LookRight) barrel roll maneuver
 		float fBarrelRollInput = 0.0f;
-		if (CPad::GetPad(0)->GetLookLeft())
+		if(rcPad && rcPad->GetLookLeft())
 			fBarrelRollInput = -1.0f;
-		else if (CPad::GetPad(0)->GetLookRight())
+		else if(rcPad && rcPad->GetLookRight())
 			fBarrelRollInput = 1.0f;
 
 		bool bBarrelRollActive = false;
@@ -3349,12 +3467,17 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 			}
 		}
 
-		if (!bBarrelRollActive) {
-			CVector vecFRight = CrossProduct(GetForward(), CVector(0.0f, 0.0f, 1.0f));
-			CVector vecStabilise = (GetUp().z > 0.0f) ? vecFRight : -vecFRight;
-			float fStabiliseDirection = (GetRight().z > 0.0f) ? -1.0f : 1.0f;
-			float fStabiliseSpeed = pFlyingHandling->fRollStab * fStabiliseDirection * (1.0f - DotProduct(GetRight(), vecStabilise)) * (1.0f - Abs(GetForward().z));
-			ApplyTurnForce(fStabiliseSpeed * m_fTurnMass * GetRight(), GetUp()); // no CTimer::GetTimeStep(), is it right?
+		if(!bBarrelRollActive){
+			const float rightZ = GetRight().z;
+			const float upZ = GetUp().z;
+			const float span = Sqrt(SQR(rightZ) + SQR(upZ));
+			if(span > 0.001f && Abs(rightZ) > 0.00001f){
+				const float rollCos = Clamp(Abs(upZ) / span, 0.0f, 1.0f);
+				const float sign = rightZ > 0.0f ? -1.0f : 1.0f;
+				const float restore = pFlyingHandling->fRollStab * sign * (1.0f - rollCos) *
+				                      Max(0.0f, 1.0f - Abs(GetForward().z));
+				ApplyTurnForce(restore * m_fTurnMass * rcDt * GetRight(), GetUp());
+			}
 		}
 
 		// up/down
@@ -3391,17 +3514,18 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 			fLiftImpulse = 0.0f;
 		ApplyMoveForce(fLiftImpulse * GetUp());
 
-		CVector vecResistance;
-		vecResistance = pFlyingHandling->vecTurnRes;
-		float rX = Pow(vecResistance.x, CTimer::GetTimeStep());
-		float rY = Pow(vecResistance.y, CTimer::GetTimeStep());
-		float rZ = Pow(vecResistance.z, CTimer::GetTimeStep());
-		CVector vecTurnSpeed = Multiply3x3(m_vecTurnSpeed, GetMatrix());
-		vecTurnSpeed.x *= rX;
-		float fResistance = vecTurnSpeed.y * (1.0f / (pFlyingHandling->vecSpeedRes.y * SQR(vecTurnSpeed.y) + 1.0f)) * rY - vecTurnSpeed.y;
-		vecTurnSpeed.z *= rZ;
-		m_vecTurnSpeed = Multiply3x3(GetMatrix(), vecTurnSpeed);
-		ApplyTurnForce(-GetUp() * fResistance * m_fTurnMass, GetRight() + Multiply3x3(GetMatrix(), m_vecCentreOfMass));
+		const CVector &res = pFlyingHandling->vecTurnRes;
+		CVector local = Multiply3x3(m_vecTurnSpeed, GetMatrix());
+		const float drive = (local.y - rcRollBefore) / rcDt;
+		const float trial = rcRollBefore + drive;
+		const float k = res.y / (1.0f + pFlyingHandling->vecSpeedRes.y * SQR(trial));
+		const float keep = Clamp(k, 0.0f, 1.0f);
+		const float decay = Pow(keep, rcDt);
+		const float driveGain = keep < 0.9999f ? keep * (1.0f - decay) / (1.0f - keep) : rcDt;
+		local.x *= Pow(res.x, rcDt);
+		local.y = rcRollBefore * decay + drive * driveGain;
+		local.z *= Pow(res.z, rcDt);
+		m_vecTurnSpeed = Multiply3x3(GetMatrix(), local);
 
 
 #ifndef EXTENDED_AIRSPACE
@@ -3433,7 +3557,13 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 #else
 		float rm = Pow(flyingHandling->fMoveRes, CTimer::GetTimeStep());
 #endif
+		const bool heliStep = UsePlayerHeliStep();
+		const float gravityStep = GRAVITY * CTimer::GetTimeStep();
+		if(heliStep)
+			m_vecMoveSpeed.z += gravityStep;
 		m_vecMoveSpeed *= rm;
+		if(heliStep)
+			m_vecMoveSpeed.z -= gravityStep;
 		bool bActiveRemote = (GetStatus() == STATUS_PLAYER_REMOTE &&
 		                      CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle == this &&
 		                      !CWorld::Players[CWorld::PlayerInFocus].m_bInRemoteMode);
@@ -3515,9 +3645,12 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		}else
 			fThrust = flyingHandling->fThrust * fThrust + (bRealHeliFlight ? fTiltComp : 0.95f);
 
-		if (bRealHeliFlight && Abs(fThrustIn) < 0.05f)
-			fThrust -= Clamp(m_vecMoveSpeed.z * (bRcHeli ? 5.5f : 3.5f), -0.60f, 0.60f);
-		else
+		if(bRealHeliFlight && Abs(fThrustIn) < 0.05f){
+			float vz = m_vecMoveSpeed.z;
+			if(heliStep)
+				vz += gravityStep * (bRcHeli ? 0.5f : 1.0f);
+			fThrust -= Clamp(vz * (bRcHeli ? 5.5f : 3.5f), -0.60f, 0.60f);
+		}else
 			fThrust -= flyingHandling->fThrustFallOff * fUpSpeed;
 #ifdef EXTENDED_AIRSPACE
 		if(GetPosition().z > EXTENDED_AIRSPACE_MAX_ALTITUDE)
@@ -3557,11 +3690,13 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 			ApplyTurnForce(upImpulseFwd * GetUp(), GetForward());
 		}
 
-		if (bHornHeld) {
+		if(bHornHeld){
 			fYaw = 0.0f;
-			fPitch = Clamp(flyingHandling->fPitchStab * DotProduct(m_vecMoveSpeed, GetForward()), -200.0f, 1.3f);
-			fRoll = Clamp(flyingHandling->fRollStab * DotProduct(m_vecMoveSpeed, GetRight()), -200.0f, 1.3f);
-		} else if (bRealHeliFlight) {
+			const float brakeMin = bRealHeliFlight ? -1.3f : -200.0f;
+			fPitch = Clamp(flyingHandling->fPitchStab * DotProduct(m_vecMoveSpeed, GetForward()), brakeMin, 1.3f);
+			fRoll = Clamp(flyingHandling->fRollStab * DotProduct(m_vecMoveSpeed, GetRight()), brakeMin, 1.3f);
+		}
+		if(bRealHeliFlight){
 			// Soft attitude limits so helis don't over-pitch into ground or flip sideways
 			const CHeliSpec *pLimSpec = GetHeliSpec(this);
 			float maxFwdDeg  = pLimSpec ? Clamp(pLimSpec->fMaxFwdPitchDeg,  10.0f, 45.0f) : (bRcHeli ? 19.0f : 24.0f);
@@ -3574,10 +3709,13 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 				fPitch *= Clamp((GetForward().z + maxFwdSin + 0.06f) / 0.06f, 0.0f, 1.0f);
 			else if (GetForward().z > maxBackSin && fPitch > 0.0f)
 				fPitch *= Clamp((maxBackSin + 0.06f - GetForward().z) / 0.06f, 0.0f, 1.0f);
-			if (GetRight().z < -maxRollSin && fRoll < 0.0f)
-				fRoll *= Clamp((GetRight().z + maxRollSin + 0.06f) / 0.06f, 0.0f, 1.0f);
-			else if (GetRight().z > maxRollSin && fRoll > 0.0f)
-				fRoll *= Clamp((maxRollSin + 0.06f - GetRight().z) / 0.06f, 0.0f, 1.0f);
+			float rollSin = GetRight().z;
+			const float upZ = GetUp().z;
+			const float rollNorm = Sqrt(rollSin * rollSin + upZ * upZ);
+			if(upZ > 0.0f && rollNorm > 0.001f)
+				rollSin = Clamp(rollSin / rollNorm, -1.0f, 1.0f);
+			if(Abs(rollSin) > maxRollSin && rollSin * fRoll > 0.0f)
+				fRoll *= Clamp((maxRollSin + 0.06f - Abs(rollSin)) / 0.06f, 0.0f, 1.0f);
 		}
 		ApplyTurnForce(fPitch * GetUp() * flyingHandling->fPitch * m_fTurnMass * dt, GetForward());
 		ApplyTurnForce(fRoll * GetUp() * flyingHandling->fRoll * m_fTurnMass * dt, GetRight());
@@ -3616,6 +3754,7 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 			}
 		}
 
+		const float yawBefore = DotProduct(m_vecTurnSpeed, GetUp());
 		float fYawAccel = flyingHandling->fYawStab * yawStabScale * fSideSpeed * Abs(fSideSpeed) + flyingHandling->fYaw * fYawEff * yawCmdScale;
 		ApplyTurnForce(fYawAccel * GetRight() * m_fTurnMass * dt, -GetForward());
 
@@ -3623,15 +3762,28 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 
 		float rX = Pow(flyingHandling->vecTurnRes.x, CTimer::GetTimeStep());
 		float rY = Pow(flyingHandling->vecTurnRes.y, CTimer::GetTimeStep());
-		float rZ = Pow(flyingHandling->vecTurnRes.z, CTimer::GetTimeStep());
 		CVector vecTurnSpeed = Multiply3x3(m_vecTurnSpeed, GetMatrix());
-		float fResistanceMultiplier = Pow(1.0f / (flyingHandling->vecSpeedRes.z * SQR(vecTurnSpeed.z) + 1.0f) * rZ, CTimer::GetTimeStep());
-		float fResistance = vecTurnSpeed.z * fResistanceMultiplier - vecTurnSpeed.z;
+		float fResistance = 0.0f;
+		if(heliStep){
+			const float drive = (vecTurnSpeed.z - yawBefore) / dt;
+			const float yaw50 = yawBefore + drive;
+			const float k = flyingHandling->vecTurnRes.z /
+			                (1.0f + flyingHandling->vecSpeedRes.z * SQR(yaw50));
+			const float keep = Clamp(2.0f * k - 1.0f, 0.0f, 1.0f);
+			const float decay = Pow(keep, dt);
+			const float gain = keep < 0.9999f ? keep * (1.0f - decay) / (1.0f - keep) : dt;
+			vecTurnSpeed.z = yawBefore * decay + drive * gain;
+		}else{
+			const float rZ = Pow(flyingHandling->vecTurnRes.z, rawDt);
+			const float mult = Pow(1.0f / (flyingHandling->vecSpeedRes.z * SQR(vecTurnSpeed.z) + 1.0f) * rZ, rawDt);
+			fResistance = vecTurnSpeed.z * mult - vecTurnSpeed.z;
+			vecTurnSpeed.z *= mult;
+		}
 		vecTurnSpeed.x *= rX;
 		vecTurnSpeed.y *= rY;
-		vecTurnSpeed.z *= fResistanceMultiplier;
 		m_vecTurnSpeed = Multiply3x3(GetMatrix(), vecTurnSpeed);
-		ApplyTurnForce(-GetRight() * fResistance * m_fTurnMass, GetForward() + Multiply3x3(GetMatrix(), m_vecCentreOfMass));
+		if(!heliStep)
+			ApplyTurnForce(-GetRight() * fResistance * m_fTurnMass, GetForward() + Multiply3x3(GetMatrix(), m_vecCentreOfMass));
 		if (bRealHeliFlight && (bHornHeld || Abs(fYaw) <= 0.05f) && yawBrakePow < 0.999f) {
 			CVector localTurn = Multiply3x3(m_vecTurnSpeed, GetMatrix());
 			localTurn.z *= Pow(yawBrakePow, dt);
@@ -4536,7 +4688,13 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 			CHeli::NoteGunshipHullDamage(this, oldHealth, damagedBy);
 			if (weaponType == WEAPONTYPE_EXPLOSION && !IsHeli()) {
 				// between 1000 and 3047. Also not very nice: can't be saved by respray or cheat
-				m_nBombTimer = 1000 + CGeneral::GetRandomNumber() & 0x7FF;
+				const int roll = CGeneral::GetRandomNumber();
+#ifdef AIR_UNIT_MANAGER
+				if(CAirUnitMgr::IsHostileFighter(this))
+					m_nBombTimer = 1000 + (roll & 0x7FF);
+				else
+#endif
+					m_nBombTimer = (1000 + roll) & 0x7FF;
 				m_pBlowUpEntity = damagedBy;
 				if (damagedBy)
 					damagedBy->RegisterReference((CEntity**)&m_pBlowUpEntity);
@@ -4789,7 +4947,13 @@ CVehicle::ProcessDelayedExplosion(void)
 	if(m_nBombTimer == 0)
 		return;
 
-	int tick = CTimer::GetTimeStep()/60.0f*1000.0f;
+	int tick;
+#ifdef AIR_UNIT_MANAGER
+	if(CAirUnitMgr::IsHostileFighter(this))
+		tick = (int)CTimer::GetGameFrameMs();
+	else
+#endif
+		tick = (int)(CTimer::GetTimeStep() / 60.0f * 1000.0f);
 	int16 prev = m_nBombTimer;
 	if(tick > m_nBombTimer)
 		m_nBombTimer = 0;

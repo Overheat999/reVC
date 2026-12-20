@@ -24,8 +24,17 @@ enum {
 	MAX_GROUND_DEFAULT_COLOURS = 8,
 };
 
+struct CVehiclePaintSpec
+{
+	char texture[32], lodTexture[32];
+	float saturation, brightness, blackLevel;
+	float diffuse, reflection;
+	bool enabled;
+};
+
 struct CGroundVehicleSpec
 {
+	CVehiclePaintSpec paint;
 	char   szSectionName[32];    // Model name in default.ide (e.g. "rhino", "m1a2", "f40")
 	char   szGameNameKey[16];    // GXT/display lookup key (defaults to mi->m_gameName)
 	char   szAudioClone[24];     // Vanilla vehicle model name for engine/horn/door audio (e.g. "cheetah", "rhino")

@@ -1,7 +1,7 @@
 #include "common.h"
 #include "GroundVehicleMgr.h"
 #include "TpsCombat.h"
-#ifdef AIR_VIGILANTE_MISSION
+#ifdef AIR_UNIT_MANAGER
 #include "AirUnitMgr.h"
 #endif
 #include "Camera.h"
@@ -168,9 +168,26 @@ CWorld::CameraToIgnoreThisObject(CEntity *ent)
 }
 
 bool
+CWorld::TraceAircraftGun(CEntity *shooter, const CVector &start, const CVector &end,
+	CColPoint &point, CEntity *&hit)
+{
+	CEntity *savedIgnore = pIgnoreEntity;
+	const bool savedBikers = bIncludeBikers;
+	const bool savedTyres = bIncludeCarTyres;
+	pIgnoreEntity = shooter;
+	bIncludeBikers = bIncludeCarTyres = true;
+	const bool found = ProcessLineOfSight(start, end, point, hit,
+		true, true, true, true, true, false, false, true);
+	pIgnoreEntity = savedIgnore;
+	bIncludeBikers = savedBikers;
+	bIncludeCarTyres = savedTyres;
+	return found;
+}
+
+bool
 CWorld::ProcessLineOfSight(const CVector &point1, const CVector &point2, CColPoint &point, CEntity *&entity,
                            bool checkBuildings, bool checkVehicles, bool checkPeds, bool checkObjects,
-                           bool checkDummies, bool ignoreSeeThrough, bool ignoreSomeObjects, bool ignoreShootThrough)
+                           bool checkDummies, bool ignoreSeeThrough, bool ignoreSomeObjects, bool ignoreShootThrough, bool skipManagedAir)
 {
 	int x, xstart, xend;
 	int y, ystart, yend;
@@ -196,7 +213,7 @@ CWorld::ProcessLineOfSight(const CVector &point1, const CVector &point2, CColPoi
 
 #define LOSARGS                                                                                                        \
 	CColLine(point1, point2), point, dist, entity, checkBuildings, checkVehicles, checkPeds, checkObjects,         \
-	    checkDummies, ignoreSeeThrough, ignoreSomeObjects, ignoreShootThrough
+	    checkDummies, ignoreSeeThrough, ignoreSomeObjects, ignoreShootThrough, skipManagedAir
 
 	if(xstart == xend && ystart == yend) {
 		// Only one sector
@@ -290,7 +307,7 @@ CWorld::ProcessLineOfSight(const CVector &point1, const CVector &point2, CColPoi
 bool
 CWorld::ProcessLineOfSightSector(CSector &sector, const CColLine &line, CColPoint &point, float &dist, CEntity *&entity,
                                  bool checkBuildings, bool checkVehicles, bool checkPeds, bool checkObjects,
-                                 bool checkDummies, bool ignoreSeeThrough, bool ignoreSomeObjects, bool ignoreShootThrough)
+                                 bool checkDummies, bool ignoreSeeThrough, bool ignoreSomeObjects, bool ignoreShootThrough, bool skipManagedAir)
 {
 	float mindist = dist;
 	bool deadPeds = !!bIncludeDeadPeds;
@@ -305,11 +322,11 @@ CWorld::ProcessLineOfSightSector(CSector &sector, const CColLine &line, CColPoin
 		                             ignoreSeeThrough, false, ignoreShootThrough);
 	}
 
-	if(checkVehicles) {
+	if(checkVehicles){
 		ProcessLineOfSightSectorList(sector.m_lists[ENTITYLIST_VEHICLES], line, point, mindist, entity,
-		                             ignoreSeeThrough, false, ignoreShootThrough);
+			ignoreSeeThrough, false, ignoreShootThrough, skipManagedAir);
 		ProcessLineOfSightSectorList(sector.m_lists[ENTITYLIST_VEHICLES_OVERLAP], line, point, mindist, entity,
-		                             ignoreSeeThrough, false, ignoreShootThrough);
+			ignoreSeeThrough, false, ignoreShootThrough, skipManagedAir);
 	}
 
 	if(checkPeds) {
@@ -349,7 +366,7 @@ CWorld::ProcessLineOfSightSector(CSector &sector, const CColLine &line, CColPoin
 
 bool
 CWorld::ProcessLineOfSightSectorList(CPtrList &list, const CColLine &line, CColPoint &point, float &dist,
-                                     CEntity *&entity, bool ignoreSeeThrough, bool ignoreSomeObjects, bool ignoreShootThrough)
+                                     CEntity *&entity, bool ignoreSeeThrough, bool ignoreSomeObjects, bool ignoreShootThrough, bool skipManagedAir)
 {
 	bool deadPeds = false;
 	bool bikers = false;
@@ -381,6 +398,12 @@ CWorld::ProcessLineOfSightSectorList(CPtrList &list, const CColLine &line, CColP
 			colmodel = nil;
 			tyreDist = mindist;
 			e->m_scanCode = GetCurrentScanCode();
+#ifdef AIR_UNIT_MANAGER
+			if(skipManagedAir && e->IsVehicle() && CAirUnitMgr::IsManagedVehicle(static_cast<CVehicle *>(e)))
+				continue;
+#else
+			(void)skipManagedAir;
+#endif
 
 			if(e->IsPed()) {
 				if(e->bUsesCollision || deadPeds && ((CPed *)e)->m_nPedState == PED_DEAD || bikers && ((CPed*)e)->InVehicle() && (((CPed*)e)->m_pMyVehicle->IsBike() || ((CPed*)e)->m_pMyVehicle->IsBoat())) {
@@ -2338,7 +2361,13 @@ CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, floa
 						pVehicle->InflictDamage(pCreator, WEAPONTYPE_EXPLOSION,
 						                        1100.0f * fDamageMultiplier);
 						if(bProcessVehicleBombTimer) {
-							if(pVehicle->m_nBombTimer) pVehicle->m_nBombTimer /= 10;
+							if(pVehicle->m_nBombTimer){
+								pVehicle->m_nBombTimer /= 10;
+#ifdef AIR_UNIT_MANAGER
+								if(pVehicle->m_nBombTimer == 0 && CAirUnitMgr::IsHostileFighter(pVehicle))
+									pVehicle->m_nBombTimer = 1;
+#endif
+							}
 						}
 						break;
 					case ENTITY_TYPE_PED: {

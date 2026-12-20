@@ -481,15 +481,10 @@ CCoronas::RenderReflections(void)
 			};
 
 			// check if we want a reflection on this corona
-			if(aCoronas[i].renderReflection){
-				if(((CTimer::GetFrameCounter() + i) & 0xF) == 0 &&
-				   CWorld::ProcessVerticalLine(aCoronas[i].coors, -1000.0f, point, entity, true, false, false, false, true, false, nil))
+			if(!aCoronas[i].renderReflection || ((CTimer::GetFrameCounter() + i) & 0xF) == 0){
+				aCoronas[i].renderReflection = CWorld::ProcessVerticalLine(aCoronas[i].coors, -1000.0f, point, entity, true, false, false, false, true, false, nil);
+				if(aCoronas[i].renderReflection)
 					aCoronas[i].heightAboveRoad = computeHeightAboveDryGround(point.point, aCoronas[i].coors.z);
-			}else{
-				if(CWorld::ProcessVerticalLine(aCoronas[i].coors, -1000.0f, point, entity, true, false, false, false, true, false, nil)){
-					aCoronas[i].heightAboveRoad = computeHeightAboveDryGround(point.point, aCoronas[i].coors.z);
-					aCoronas[i].renderReflection = true;
-				}
 			}
 
 			// Don't draw if reflection is too high
@@ -551,7 +546,7 @@ void
 CCoronas::RenderSunReflection(void)
 {
 #if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
-	if(CustomPipes::IsOceanShaderActive())
+	if(!CustomPipes::ShouldRenderLegacySunReflection())
 		return;
 #endif
 	float sunZDir = CTimeCycle::GetSunDirection().z;

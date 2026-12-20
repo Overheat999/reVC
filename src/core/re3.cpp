@@ -441,7 +441,7 @@ void LoadINIControllerSettings()
 			for (char *binding = strtok(value,", "); binding != nil; binding = strtok(nil, ", ")) {
 				int contType = -1;
 				for (int32 k = 0; k < ARRAY_SIZE(iniControllerTypes); k++) {
-					int len = strlen(iniControllerTypes[k]);
+					size_t len = strlen(iniControllerTypes[k]);
 					if (strncmp(binding, iniControllerTypes[k], len) == 0) {
 						contType = k;
 						binding += len;
@@ -515,7 +515,7 @@ void SaveINIControllerSettings()
 				}
 			}
 		}
-		int len = strlen(value);
+		size_t len = strlen(value);
 		if (len > 0)
 			value[len - 1] = '\0'; // to remove comma
 
@@ -1047,6 +1047,14 @@ SpawnCar(int id)
 }
 
 static void
+SpawnNamedCar(const char *name)
+{
+	int id = -1;
+	CModelInfo::GetModelInfo(name, &id);
+	SpawnCar(id);
+}
+
+static void
 SpawnRemoteVehicle(int id)
 {
 	if (id < 0 || id >= MODELINFOSIZE)
@@ -1423,6 +1431,19 @@ DebugMenuPopulate(void)
 		DebugMenuAddVar("Spawn", "Second colour", &carCol2, []() { ApplyVehicleColour(false); }, 1, 0, 255, nil);
 		DebugMenuAddCmd("Spawn", "Spawn Stinger", [](){ SpawnCar(MI_STINGER); });
 		DebugMenuAddCmd("Spawn", "Spawn Infernus", [](){ SpawnCar(MI_INFERNUS); });
+		DebugMenuAddCmd("Spawn", "Spawn Countach", [](){ SpawnNamedCar("cntach"); });
+		DebugMenuAddCmd("Collection", "Lamborghini Countach", [](){ SpawnNamedCar("cntach"); });
+		DebugMenuAddCmd("Collection", "Ferrari Testarossa", [](){ SpawnNamedCar("tstar86"); });
+		DebugMenuAddCmd("Collection", "Mitsubishi Starion", [](){ SpawnNamedCar("starion"); });
+		DebugMenuAddCmd("Collection", "BMW 535i", [](){ SpawnNamedCar("bmw535"); });
+		DebugMenuAddCmd("Collection", "Jeep Cherokee", [](){ SpawnNamedCar("cherok"); });
+		DebugMenuAddCmd("Collection", "Dodge Charger Stock", [](){ SpawnNamedCar("chgstock"); });
+		DebugMenuAddCmd("Collection", "Fiat 131 Abarth", [](){ SpawnNamedCar("fiat131"); });
+		DebugMenuAddCmd("Collection", "Lamborghini Jalpa", [](){ SpawnNamedCar("jalpa"); });
+		DebugMenuAddCmd("Collection", "Ford GT40", [](){ SpawnNamedCar("gt40"); });
+		DebugMenuAddCmd("Collection", "Scarface Roller", [](){ SpawnNamedCar("roller"); });
+		DebugMenuAddCmd("Collection", "Dodge Challenger 1970", [](){ SpawnNamedCar("chall70"); });
+		DebugMenuAddCmd("Collection", "Porsche 550 Spyder", [](){ SpawnNamedCar("spy550"); });
 		DebugMenuAddCmd("Spawn", "Spawn Cheetah", [](){ SpawnCar(MI_CHEETAH); });
 		DebugMenuAddCmd("Spawn", "Spawn Phoenix", [](){ SpawnCar(MI_PHEONIX); });
 		DebugMenuAddCmd("Spawn", "Spawn Banshee", [](){ SpawnCar(MI_BANSHEE); });

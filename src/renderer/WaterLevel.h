@@ -152,7 +152,7 @@ public:
 	static void RenderOneFlatExtraHugeWaterPoly(float fX, float fY, float fZ, RwRGBA const &color);
 	// inlined
 	static void RenderOneWavySector            (float fX, float fY, float fZ, RwRGBA const &color, bool bDontRender = false);
-#ifdef ACE_OCEAN_SHADER
+#if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
 	static void RenderOneOceanNearSector       (float fX, float fY, float fZ, RwRGBA const &color);
 #endif
 	// unused

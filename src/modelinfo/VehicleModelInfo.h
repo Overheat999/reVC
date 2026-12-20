@@ -73,6 +73,7 @@ enum {
 class CVehicleModelInfo : public CClumpModelInfo
 {
 public:
+	int32 m_modelId;
 	uint8 m_lastColour1;
 	uint8 m_lastColour2;
 	char m_gameName[10];
@@ -147,6 +148,7 @@ public:
 	static RpMaterial *GetEditableMaterialListCB(RpMaterial *material, void *data);
 	static RpAtomic *GetEditableMaterialListCB(RpAtomic *atomic, void *data);
 	void FindEditableMaterialList(void);
+	void RefreshPaint(bool capture);
 	void SetVehicleColour(uint8 c1, uint8 c2);
 	void ChooseVehicleColour(uint8 &col1, uint8 &col2);
 	void AvoidSameVehicleColour(uint8 *col1, uint8 *col2);

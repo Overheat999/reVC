@@ -1355,13 +1355,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			float bestT = 1.0f;
 			CVector bestPos = target;
 
-			CWorld::bIncludeBikers = true;
-			CWorld::bIncludeCarTyres = true;
-			CWorld::pIgnoreEntity = shooter;
-			bool bWorldHit = ProcessLineOfSight(*fireSource, target, point, victim, m_eWeaponType, shooter, true, true, true, true, true, true, false);
-			CWorld::pIgnoreEntity = nil;
-			CWorld::bIncludeBikers = false;
-			CWorld::bIncludeCarTyres = false;
+			const bool bWorldHit = CWorld::TraceAircraftGun(shooter, *fireSource, target, point, victim);
 
 			if (bWorldHit && victim) {
 				bestKind = ACE_HIT_WORLD;
@@ -1392,11 +1386,15 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				}
 			}
 
+			const auto beatsHit = [&](float t) {
+				return bestKind == ACE_HIT_NONE ? t <= bestT : t + 0.001f / segLen < bestT;
+			};
+
 			int32 planeSlot = -1;
 			CVector planeHitPos;
 			if (CPlane::FindClosestGunSegmentHit(*fireSource, bestPos, &planeHitPos, &planeSlot)) {
 				float tPlane = Clamp((planeHitPos - *fireSource).Magnitude() / segLen, 0.0f, 1.0f);
-				if (tPlane <= bestT) {
+				if (beatsHit(tPlane)) {
 					bestKind = ACE_HIT_PLANE;
 					bestT = tPlane;
 					bestPos = planeHitPos;
@@ -1404,10 +1402,10 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			}
 
 			CVector heliHitPos;
-			CHeli *pHitHeli = CHeli::FindClosestBulletCollision(fireSource, &bestPos, &heliHitPos);
+			CHeli *pHitHeli = CHeli::FindClosestBulletCollision(fireSource, &bestPos, &heliHitPos, bestKind != ACE_HIT_NONE);
 			if (pHitHeli) {
 				float tHeli = Clamp((heliHitPos - *fireSource).Magnitude() / segLen, 0.0f, 1.0f);
-				if (tHeli <= bestT) {
+				if (beatsHit(tHeli)) {
 					bestKind = ACE_HIT_HELI;
 					bestT = tHeli;
 					bestPos = heliHitPos;
@@ -1419,7 +1417,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			CVehicle *pHitAir = CAirUnitMgr::FindClosestGunSegmentHit(*fireSource, bestPos, 2.2f, shooter, &airHitPos);
 			if (pHitAir) {
 				float tAir = Clamp((airHitPos - *fireSource).Magnitude() / segLen, 0.0f, 1.0f);
-				if (tAir <= bestT) {
+				if (beatsHit(tAir)) {
 					bestKind = ACE_HIT_AIRUNIT;
 					bestT = tAir;
 					bestPos = airHitPos;

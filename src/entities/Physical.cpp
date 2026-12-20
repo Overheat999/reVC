@@ -604,15 +604,22 @@ CPhysical::ApplyAirResistance(void)
 {
 	if(IsVehicle() && CVehicle::IsAirborneAceCombatVehicle((const CVehicle*)this))
 		return;
+	const bool heliStep = IsVehicle() && static_cast<CVehicle*>(this)->UsePlayerHeliStep();
+	const float dt = CTimer::GetTimeStep();
+	if(heliStep)
+		m_vecMoveSpeed.z += GRAVITY * dt;
 	if(m_fAirResistance > 0.1f){
-		float f = Pow(m_fAirResistance, CTimer::GetTimeStep());
+		const float f = Pow(m_fAirResistance, dt);
 		m_vecMoveSpeed *= f;
 		m_vecTurnSpeed *= f;
-	}else if(GetStatus() != STATUS_GHOST){ 
-		float f = Pow(1.0f/Abs(1.0f + m_fAirResistance*0.5f*m_vecMoveSpeed.MagnitudeSqr()), CTimer::GetTimeStep());
+	}else if(GetStatus() != STATUS_GHOST){
+		const float f = Pow(1.0f / Abs(1.0f + m_fAirResistance * 0.5f * m_vecMoveSpeed.MagnitudeSqr()), dt);
 		m_vecMoveSpeed *= f;
-		m_vecTurnSpeed *= 0.99f;
+		const bool rcStep = IsVehicle() && static_cast<const CVehicle*>(this)->IsPlayerRCBaron();
+		m_vecTurnSpeed *= (heliStep || rcStep) ? Pow(0.99f, dt) : 0.99f;
 	}
+	if(heliStep)
+		m_vecMoveSpeed.z -= GRAVITY * dt;
 }
 
 bool

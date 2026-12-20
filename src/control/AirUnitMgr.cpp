@@ -398,11 +398,12 @@ static CVector ToVector(AirVig::Point point)
 	return CVector(point.x, point.y, point.z);
 }
 
+#endif
+
 static bool IsLethallyHitPilot(CPed *pilot)
 {
 	return pilot && (pilot->DyingOrDead() || pilot->m_objective == OBJECTIVE_LEAVE_CAR_AND_DIE);
 }
-#endif
 
 static void
 SetProfileHudTag(CAirUnitProfile &profile, const char *szTag)
@@ -554,7 +555,9 @@ CAirUnitMgr::ResetSlotRuntime(CAirUnitSlot &slot)
 	slot.m_bEventForceDisengage = false;
 	slot.m_bPendingDespawn = false;
 	slot.m_bRouteCompleted = false;
-	slot.m_nSavedVehRef = -1;
+#ifdef AIR_VIGILANTE_MISSION
+	slot.m_bVigilanteHeliDefeated = false;
+#endif
 	slot.m_nSavedPilotRef = -1;
 	slot.m_pGearHiddenRwObj = nil;
 }
@@ -580,6 +583,28 @@ ResolveAirUnitPilot(const CAirUnitSlot &slot)
 	CPed *pPilot = CPools::GetPed(slot.m_nSavedPilotRef);
 	return pPilot && pPilot->IsPointerValid() ? pPilot : nil;
 }
+
+#ifdef AIR_VIGILANTE_MISSION
+static bool
+VigilanteHeliDefeated(const CAirUnitSlot &slot, CVehicle *v)
+{
+	if(slot.m_profile.m_eRole != AIRUNIT_ROLE_EVENT_CORRIDOR ||
+	   !v || v != slot.m_pVehicle || !v->IsCar() || !v->IsRealHeli())
+		return false;
+	return slot.m_bVigilanteHeliDefeated || v->GetStatus() == STATUS_WRECKED ||
+		v->m_fHealth < 250.0f || slot.m_bPilotLost || IsLethallyHitPilot(ResolveAirUnitPilot(slot));
+}
+
+static void
+ResolveVigilanteHeliDefeat(CAirUnitSlot &slot, CVehicle *v)
+{
+	if(slot.m_bVigilanteHeliDefeated || CReplay::IsPlayingBack() ||
+	   v->GetStatus() == STATUS_PLAYER || v == FindPlayerVehicle() || !VigilanteHeliDefeated(slot, v))
+		return;
+	slot.m_bVigilanteHeliDefeated = true;
+	CAirVigilanteMgr::Report(slot.m_vigilanteKey, AirVig::Signal::Destroyed);
+}
+#endif
 
 void
 CAirUnitMgr::CleanupSlotEntities(CAirUnitSlot &slot)
@@ -1201,7 +1226,8 @@ UpdateWantedF18Director(CAirUnitSlot *aSlots, uint32 nowMs, float dtSec)
 		s_nAirborneQualifiedMs = 0;
 	}else if(bAirborneNow){
 		s_nLastFixedWingActiveMs = nowMs;
-		s_nAirborneQualifiedMs += (uint32)(dtSec * 1000.0f + 0.5f);
+		if(dtSec > 0.0f && s_nAirborneQualifiedMs < ACE_F18_AIRBORNE_ARM_MS)
+			s_nAirborneQualifiedMs += CTimer::GetGameFrameMs();
 		if(s_nAirborneQualifiedMs >= ACE_F18_AIRBORNE_ARM_MS)
 			s_bScrambleEngaged = true;
 	}else{
@@ -1880,6 +1906,7 @@ CAirUnitMgr::RequestVigilanteUnit(AirVig::Key key, const AirVig::Unit &unit, con
 	slot.m_vigilanteKey = key;
 	slot.m_vigilanteLead = lead;
 	slot.m_vigilanteArmedHeli = unit.armedHeli;
+	slot.m_bVigilanteHeliDefeated = false;
 	slot.m_vigilanteLastBurstMs = 0;
 	return true;
 }
@@ -1900,6 +1927,8 @@ CAirUnitMgr::GetVigilanteVehicle(AirVig::Key key)
 	if(!slot || slot->m_eState != AIRSLOT_ACTIVE || slot->m_bPilotLost)
 		return nil;
 	CVehicle *vehicle = ResolveAirUnitVehicle(*slot);
+	if(VigilanteHeliDefeated(*slot, vehicle))
+		return nil;
 	return vehicle && vehicle == slot->m_pVehicle && vehicle->GetStatus() != STATUS_WRECKED ? vehicle : nil;
 }
 
@@ -2277,6 +2306,8 @@ CAirUnitMgr::Update(void)
 
 			// Detect pilot killed independently (e.g. sniper headshot)
 #ifdef AIR_VIGILANTE_MISSION
+			if(vigilante)
+				ResolveVigilanteHeliDefeat(slot, pVeh);
 			if(vigilante && !slot.m_bPilotLost && pVeh->GetStatus() != STATUS_WRECKED){
 				CPed *pilot = ResolveAirUnitPilot(slot);
 				if(IsLethallyHitPilot(pilot)){
@@ -2289,7 +2320,12 @@ CAirUnitMgr::Update(void)
 			}
 #endif
 			if(!slot.m_bPilotLost){
-				if(!pVeh->pDriver || !pVeh->pDriver->IsPointerValid() || pVeh->pDriver->GetPedState() == PED_DEAD){
+				CPed *driver = pVeh->pDriver;
+				if(!driver || !driver->IsPointerValid() ||
+				   (IsFighterJetRole(slot.m_profile.m_eRole)
+				        ? driver != ResolveAirUnitPilot(slot) || IsLethallyHitPilot(driver)
+				        : driver->GetPedState() == PED_DEAD)){
+					slot.m_fLockOnPlayerSec = 0.0f;
 					slot.m_bPilotLost = true;
 					pVeh->bEngineOn = false;
 				}
@@ -2429,6 +2465,19 @@ AdvanceCorridorKinematics(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec, const
 #ifdef AIR_VIGILANTE_MISSION
 	if(slot.m_profile.m_eRole == AIRUNIT_ROLE_EVENT_CORRIDOR && CReplay::IsPlayingBack())
 		return true;
+	if(slot.m_profile.m_eRole == AIRUNIT_ROLE_EVENT_CORRIDOR && pVeh->IsCar() && pVeh->IsRealHeli()){
+		if(pVeh->GetStatus() == STATUS_PLAYER || pVeh == FindPlayerVehicle())
+			return false;
+		ResolveVigilanteHeliDefeat(slot, pVeh);
+		CPed *pilot = ResolveAirUnitPilot(slot);
+		if(IsLethallyHitPilot(pilot)){
+			slot.m_bPilotLost = true;
+			pVeh->bEngineOn = false;
+			return false;
+		}
+		if(!pilot || pVeh->pDriver != pilot)
+			return true;
+	}
 #endif
 	if(!nodes || numNodes < 2 || totalLen <= 1.0f)
 		return false;
@@ -2459,7 +2508,9 @@ AdvanceCorridorKinematics(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec, const
 		slot.m_bRouteCompleted = true;
 #ifdef AIR_VIGILANTE_MISSION
 		if(slot.m_profile.m_eRole == AIRUNIT_ROLE_EVENT_CORRIDOR){
-			CAirVigilanteMgr::Report(slot.m_vigilanteKey, AirVig::Signal::Escaped);
+			const bool heli = pVeh->IsCar() && pVeh->IsRealHeli();
+			if(!heli || (!VigilanteHeliDefeated(slot, pVeh) && pVeh->m_nBombTimer == 0))
+				CAirVigilanteMgr::Report(slot.m_vigilanteKey, AirVig::Signal::Escaped);
 			return true;
 		}
 #endif
@@ -2528,8 +2579,23 @@ AdvanceSlotCorridorFlight(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec)
 }
 
 #ifdef AIR_VIGILANTE_MISSION
+static bool
+VigilanteShotClear(CVehicle *heli, CEntity *expected, const CVector &from, const CVector &to)
+{
+	CColPoint point;
+	CEntity *first = nil;
+	CEntity *saved = CWorld::pIgnoreEntity;
+	CWorld::pIgnoreEntity = heli;
+	const bool hit = CWorld::ProcessLineOfSight(from, to, point, first,
+		true, true, true, true, true, false, false, false);
+	CWorld::pIgnoreEntity = saved;
+	return !hit || first == expected;
+}
+
 static void ProcessVigilanteHeliFire(CAutomobile *heli, CAirUnitSlot &slot)
 {
+	if(VigilanteHeliDefeated(slot, heli) || heli->m_nBombTimer != 0 || !heli->pDriver || heli->pDriver != ResolveAirUnitPilot(slot))
+		return;
 	const uint32 now = CTimer::GetTimeInMilliseconds();
 	if(!slot.m_vigilanteArmedHeli || slot.m_bRouteCompleted || now - slot.m_vigilanteLastBurstMs < 320u)
 		return;
@@ -2543,7 +2609,8 @@ static void ProcessVigilanteHeliFire(CAutomobile *heli, CAirUnitSlot &slot)
 	const float range = delta.Magnitude();
 	if(range < 1.0f || range > 450.0f || DotProduct(delta, heli->GetForward()) < Cos(DEGTORAD(55.0f)) * range)
 		return;
-	if(!CWorld::GetIsLineOfSightClear(muzzle, target, true, false, false, true, true, false))
+	CEntity *expected = vehicle ? static_cast<CEntity *>(vehicle) : static_cast<CEntity *>(ped);
+	if(!VigilanteShotClear(heli, expected, muzzle, target))
 		return;
 	const CVector aim = target + CVector(CGeneral::GetRandomNumberInRange(-3.5f, 3.5f),
 		CGeneral::GetRandomNumberInRange(-3.5f, 3.5f), CGeneral::GetRandomNumberInRange(-3.5f, 3.5f));
@@ -2551,6 +2618,8 @@ static void ProcessVigilanteHeliFire(CAutomobile *heli, CAirUnitSlot &slot)
 	DMAudio.PlayOneShot(heli->m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
 	slot.m_vigilanteLastBurstMs = now;
 	if((aim - target).MagnitudeSqr() > SQR(vehicle ? 2.8f : 1.4f))
+		return;
+	if(!VigilanteShotClear(heli, expected, muzzle, aim))
 		return;
 	if(vehicle)
 		vehicle->InflictDamage(heli, WEAPONTYPE_HELICANNON, 4.5f, aim);
@@ -2667,6 +2736,51 @@ CAirUnitMgr::ProcessVigilanteEscort(CAutomobile *jet, CAirUnitSlot &slot, float 
 }
 #endif
 
+static bool FighterInMap(const CVector &p)
+{
+	return p.x >= WORLD_MIN_X && p.x < WORLD_MAX_X &&
+	       p.y >= WORLD_MIN_Y && p.y < WORLD_MAX_Y;
+}
+
+static float FighterSurfaceZ(const CVector &p)
+{
+	float z = 0.0f, water;
+	if(CWaterLevel::GetOpenSeaLevelNoWaves(p.x, p.y, p.z, &water))
+		z = Max(z, water);
+	if(FighterInMap(p)){
+		CColPoint hit;
+		CEntity *entity = nil;
+		if(CWorld::ProcessVerticalLine(CVector(p.x, p.y, 1000.0f), -1000.0f, hit, entity,
+		                              true, false, false, false, true, false, nil))
+			z = Max(z, hit.point.z);
+	}
+	return z;
+}
+
+static bool FighterClearSegment(const CVector &a, const CVector &b)
+{
+#ifndef EXTENDED_AIRSPACE
+	if(!FighterInMap(a) || !FighterInMap(b))
+		return false;
+#endif
+	CEntity *saved = CWorld::pIgnoreEntity;
+	CWorld::pIgnoreEntity = nil;
+	const bool clear = CWorld::GetIsLineOfSightClear(a, b, true, false, false, true, true, false, false);
+	CWorld::pIgnoreEntity = saved;
+	return clear;
+}
+
+static CVector FighterRightOnPlane(const CVector &fwd, const CVector &hint)
+{
+	CVector right = hint - fwd * DotProduct(hint, fwd);
+	if(right.MagnitudeSqr() < 1.0e-8f){
+		const CVector ref = Abs(fwd.z) < 0.9f ? CVector(0, 0, 1) : CVector(0, 1, 0);
+		right = CrossProduct(fwd, ref);
+	}
+	right.Normalise();
+	return right;
+}
+
 bool
 CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 {
@@ -2686,6 +2800,18 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 
 	if(pJet->GetStatus() == STATUS_WRECKED || pSlot->m_bPilotLost)
 		return false;
+
+	if(pJet->GetStatus() == STATUS_PLAYER || pJet == FindPlayerVehicle())
+		return false;
+	CPed *pilot = ResolveAirUnitPilot(*pSlot);
+	const bool fatalPilot = pilot && pilot == pJet->pDriver && IsLethallyHitPilot(pilot);
+	if(!pilot || pilot != pJet->pDriver || fatalPilot){
+		if(fatalPilot)
+			pSlot->m_bPilotLost = true;
+		pSlot->m_fLockOnPlayerSec = 0.0f;
+		pJet->bEngineOn = false;
+		return false;
+	}
 
 	float dtSec = CTimer::GetTimeStepInSeconds();
 	if(dtSec <= 0.0f)
@@ -2880,26 +3006,25 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 		}
 	}
 
+	if(desiredDir.MagnitudeSqr() > 0.001f)
+		desiredDir.Normalise();
+	else
+		desiredDir = myFwd;
 	if(bCrippled){
 		targetMps *= 0.85f;
 		aiThrottle = Min(aiThrottle, 0.55f);
 		pSlot->m_fBurnPitchOffset = Min(pSlot->m_fBurnPitchOffset + dtSec * 0.42f, 0.60f);
 		desiredDir.z -= pSlot->m_fBurnPitchOffset;
+		desiredDir.Normalise();
 	}else{
 		pSlot->m_fBurnPitchOffset = 0.0f;
 	}
-
-	if(desiredDir.MagnitudeSqr() > 0.001f)
-		desiredDir.Normalise();
-	else
-		desiredDir = myFwd;
 
 	// Full airspace look-ahead anti-collision separation + vertical stagger
 	int32 mySlotIdx = (int32)(pSlot - s_aSlots);
 	CVector totalRepulse(0.0f, 0.0f, 0.0f);
 	bool bEmergencySep = false;
-	float mySpeedMps = pJet->m_vecMoveSpeed.Magnitude() * 50.0f;
-	CVector myLookPos = myPos + myFwd * (Max(mySpeedMps, targetMps) * 0.85f);
+	const CVector myVelMps = pJet->m_vecMoveSpeed * 50.0f;
 
 	for(int32 i = 0; i < MAX_AIR_UNITS; i++){
 		const CAirUnitSlot &other = s_aSlots[i];
@@ -2913,34 +3038,31 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 		CVector otherPos = other.m_pVehicle->GetPosition();
 		CVector otherVelMps = other.m_pVehicle->m_vecMoveSpeed * 50.0f;
 		CVector sep = myPos - otherPos;
-		float sepDist = sep.Magnitude();
-		if(sepDist > 260.0f)
+		const CVector rel = myVelMps - otherVelMps;
+		const float v2 = rel.MagnitudeSqr();
+		const float t = v2 > 1.0e-6f ? Clamp(-DotProduct(sep, rel) / v2, 0.0f, 0.85f) : 0.0f;
+		const CVector closest = sep + rel * t;
+		const float risk2 = closest.MagnitudeSqr();
+		const float radius = 105.0f;
+		if(risk2 >= SQR(radius))
 			continue;
-
-		CVector otherLookPos = otherPos + otherVelMps * 0.85f;
-		CVector lookSep = myLookPos - otherLookPos;
-		float lookDist = lookSep.Magnitude();
-		float riskDist = Min(sepDist, lookDist);
-
-		const float kSepRadius = 105.0f;
-		if(riskDist < kSepRadius){
-			CVector pushVec = (lookDist < sepDist && lookDist > 0.5f) ? lookSep : sep;
-			float pushLen = pushVec.Magnitude();
-			CVector pushDir;
-			if(pushLen > 0.25f){
-				pushDir = pushVec * (1.0f / pushLen);
-			}else{
-				float sign = (mySlotIdx < i) ? 1.0f : -1.0f;
-				pushDir = CVector(sign * 0.8f, 0.0f, sign * 0.6f);
-				pushDir.Normalise();
-			}
-			float urg = (kSepRadius - riskDist) / kSepRadius;
-			float yieldMult = (mySlotIdx > i) ? 1.15f : 0.65f;
-			float vertBreak = ((mySlotIdx & 1) ? 1.0f : -1.0f) * (0.28f * urg);
-			totalRepulse += pushDir * (urg * yieldMult) + CVector(0.0f, 0.0f, vertBreak);
-			if(riskDist < 48.0f)
-				bEmergencySep = true;
+		const float risk = Sqrt(risk2);
+		const float order = mySlotIdx < i ? 1.0f : -1.0f;
+		CVector push;
+		if(risk > 0.25f){
+			push = closest / risk;
+		}else if(rel.MagnitudeSqr2D() > 1.0e-6f){
+			push = CVector(rel.y, -rel.x, 0.0f);
+			push.Normalise();
+		}else{
+			push = CVector(order, 0.0f, 0.0f);
 		}
+		const float urg = (radius - risk) / radius;
+		const float side = Abs(closest.z) > 0.25f ? (closest.z > 0.0f ? 1.0f : -1.0f) : order;
+		totalRepulse += push * (urg * (mySlotIdx > i ? 1.15f : 0.65f))
+		              + CVector(0.0f, 0.0f, side * 0.28f * urg);
+		if(risk < 48.0f)
+			bEmergencySep = true;
 	}
 
 	if(pPlayerVeh && pSlot->m_eTactic != AI_TAC_DISENGAGE && distToPlayer < 42.0f){
@@ -2960,22 +3082,30 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 			maxTurnDeg = Max(maxTurnDeg, 58.0f);
 	}
 
-	// 95m hard floor terrain/sea avoidance
-	float waterZ = 0.0f, floorZ = 0.0f;
-	float probeX = myPos.x + myFwd.x * 90.0f;
-	float probeY = myPos.y + myFwd.y * 90.0f;
-	if(probeX > WORLD_MIN_X && probeX < WORLD_MAX_X && probeY > WORLD_MIN_Y && probeY < WORLD_MAX_Y){
-		float gz = CWorld::FindGroundZForCoord(probeX, probeY);
-		floorZ = Max(0.0f, gz);
-	}else if(CWaterLevel::GetOpenSeaLevelNoWaves(myPos.x, myPos.y, myPos.z, &waterZ)){
-		floorZ = waterZ;
-	}
-
-	if(!bCrippled && myPos.z < floorZ + 95.0f){
-		float pullUp = Clamp((floorZ + 95.0f - myPos.z) / 55.0f, 0.0f, 1.0f);
-		desiredDir = desiredDir * (1.0f - pullUp) + CVector(myFwd.x * 0.5f, myFwd.y * 0.5f, 0.85f) * pullUp;
-		desiredDir.Normalise();
-		maxTurnDeg = Max(maxTurnDeg, 52.0f);
+	const float clearance = 95.0f;
+	const float hereZ = bCrippled ? 0.0f : FighterSurfaceZ(myPos);
+	if(!bCrippled){
+		const float speedCap = pSlot->m_eTactic == AI_TAC_DISENGAGE ? 142.0f : cfg.interceptMps * 1.06f;
+		const float v = Max(pSlot->m_fCurrentMps, speedCap);
+		const float flatLen = Min(1.0f, myFwd.Magnitude2D());
+		const float drop = myFwd.z < 0.0f ? v * (1.0f - flatLen) / DEGTORAD(52.0f) : 0.0f;
+		CVector heading(myFwd.x, myFwd.y, 0.0f);
+		if(flatLen < 0.0001f)
+			heading = CrossProduct(CVector(0, 0, 1), FighterRightOnPlane(myFwd, pJet->GetRight()));
+		heading.Normalise();
+		const CVector look = heading * (2.0f * v);
+		float peak = hereZ;
+		for(int k = 1; k <= 4; ++k){
+			const float sample = FighterSurfaceZ(myPos + look * (0.25f * k));
+			peak = Max(peak, sample);
+		}
+		const CVector low = myPos - CVector(0, 0, clearance);
+		if(myPos.z <= peak + clearance + drop + v * dtSec + 3.0f ||
+		   !FighterClearSegment(myPos, myPos + look) || !FighterClearSegment(low, low + look)){
+			desiredDir = heading * 0.50f + CVector(0, 0, 0.85f);
+			desiredDir.Normalise();
+			maxTurnDeg = Max(maxTurnDeg, 52.0f);
+		}
 	}
 
 	float alignDot = Clamp(DotProduct(myFwd, desiredDir), -1.0f, 1.0f);
@@ -2984,9 +3114,11 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 	CVector newFwd = myFwd;
 	if(angle > 0.001f){
 		CVector perp = desiredDir - myFwd * alignDot;
-		if(perp.MagnitudeSqr() > 0.0001f){
+		if(alignDot < 0.0f && perp.MagnitudeSqr() <= 1.0e-8f)
+			perp = FighterRightOnPlane(myFwd, pJet->GetRight()) * (pSlot->m_nEvadeSign < 0 ? -1.0f : 1.0f);
+		if(alignDot < 0.0f || perp.MagnitudeSqr() > 0.0001f){
 			perp.Normalise();
-			float step = Min(angle, DEGTORAD(maxTurnDeg) * dtSec);
+			const float step = Min(angle, DEGTORAD(maxTurnDeg) * dtSec);
 			newFwd = myFwd * Cos(step) + perp * Sin(step);
 			newFwd.Normalise();
 		}
@@ -3008,36 +3140,60 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 		pSlot->m_fCurrentMps += Max(speedDelta, -maxDecelStep);
 
 	if(!bFlareThrottleCut){
-		if(speedDelta > 6.0f)
+		if(!bCrippled && speedDelta > 6.0f)
 			aiThrottle = Max(aiThrottle, 0.96f);
 		else if(speedDelta < -8.0f)
 			aiThrottle = Min(aiThrottle, 0.50f);
 	}
 
-	CVector turnCross = CrossProduct(myFwd, desiredDir);
-	float desiredBank = Clamp(turnCross.z * 2.9f, -1.28f, 1.28f);
+	const float oldBank = pSlot->m_fCurrentBank;
+	const CVector oldBase = pJet->GetRight() * Cos(oldBank) - pJet->GetUp() * Sin(oldBank);
+	const CVector baseRight = FighterRightOnPlane(newFwd, oldBase);
+	const CVector baseUp = CrossProduct(baseRight, newFwd);
+	const CVector level = CrossProduct(newFwd, CVector(0, 0, 1));
+	float correction = 0.0f;
+	if(level.MagnitudeSqr() > SQR(0.05f)){
+		const float s = DotProduct(level, baseUp);
+		const float c = DotProduct(level, baseRight);
+		const float error = c < 0.0f && Abs(s) < 1.0e-6f ? PI : Atan2(s, c);
+		const float limit = DEGTORAD(120.0f) * dtSec;
+		correction = Clamp(error, -limit, limit);
+	}
+	const CVector turnCross = CrossProduct(myFwd, desiredDir);
+	const float desiredBank = Clamp(turnCross.z * 2.9f, -1.28f, 1.28f);
 	if(bCrippled)
 		pSlot->m_fCurrentBank += dtSec * 2.8f * (float)pSlot->m_nEvadeSign;
 	else
-		pSlot->m_fCurrentBank += (desiredBank - pSlot->m_fCurrentBank) * Min(1.0f, dtSec * 4.2f);
-
-	CVector flatRight = CrossProduct(newFwd, CVector(0.0f, 0.0f, 1.0f));
-	if(flatRight.MagnitudeSqr() > 0.0001f) flatRight.Normalise(); else flatRight = CVector(1.0f, 0.0f, 0.0f);
-	CVector flatUp = CrossProduct(flatRight, newFwd);
-	flatUp.Normalise();
-
-	float sb = Sin(pSlot->m_fCurrentBank), cb = Cos(pSlot->m_fCurrentBank);
-	CVector right = flatRight * cb + flatUp * sb;
+		pSlot->m_fCurrentBank += (desiredBank - oldBank) * Min(1.0f, dtSec * 4.2f);
+	const float roll = pSlot->m_fCurrentBank + correction;
+	CVector right = baseRight * Cos(roll) + baseUp * Sin(roll);
 	right.Normalise();
 	CVector up = CrossProduct(right, newFwd);
 	up.Normalise();
 
-	CVector newPos = myPos + newFwd * (pSlot->m_fCurrentMps * dtSec);
+	const float travel = pSlot->m_fCurrentMps * dtSec;
+	CVector motion = newFwd * travel;
+	bool safetyOverride = false;
+	if(!bCrippled){
+		const float gap = Clamp(myPos.z - hereZ, 0.0f, clearance);
+		const float minZ = FighterSurfaceZ(myPos + motion) + gap;
+		if(myPos.z + motion.z < minZ && minZ <= myPos.z){
+			motion.z = minZ - myPos.z;
+			safetyOverride = true;
+		}
+		if(myPos.z + motion.z < minZ || !FighterClearSegment(myPos, myPos + motion)){
+			motion = CVector(0, 0, travel);
+			if(!FighterClearSegment(myPos, myPos + motion))
+				motion.z = 0.0f;
+			safetyOverride = true;
+		}
+	}
+	const CVector newPos = myPos + motion;
 	pJet->GetMatrix().GetRight()    = right;
 	pJet->GetMatrix().GetForward()  = newFwd;
 	pJet->GetMatrix().GetUp()       = up;
 	pJet->GetMatrix().GetPosition() = newPos;
-	pJet->m_vecMoveSpeed = newFwd * (pSlot->m_fCurrentMps / 50.0f);
+	pJet->m_vecMoveSpeed = safetyOverride ? motion / (50.0f * dtSec) : newFwd * (pSlot->m_fCurrentMps / 50.0f);
 	pJet->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 	pJet->bEngineOn = true;
 	pJet->bIsInSafePosition = true;
@@ -3065,13 +3221,16 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 
 	// Radar lock + IR/Radar missile launch (enemy cannon disabled on all difficulties)
 #if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
-	bool bPlayerAirborneOrFast = (pPlayerVeh && (CVehicle::IsAirborneAceCombatVehicle(pPlayerVeh) || playerSpeedMps > 18.0f));
-	bool bInLockWindow = !bCrippled && bPlayerFixedWing && bPlayerAirborneOrFast && pSlot->m_eTactic == AI_TAC_ATTACK &&
-		distToPlayer >= cfg.fireMinDist && distToPlayer <= cfg.fireMaxDist;
+	const bool bPlayerAirborneOrFast = pPlayerVeh &&
+		(CVehicle::IsAirborneAceCombatVehicle(pPlayerVeh) || playerSpeedMps > 18.0f);
+	const CVector aim = playerPos - newPos;
+	const float range = aim.Magnitude();
+	const bool bInLockWindow = !safetyOverride && !bCrippled && bPlayerFixedWing && bPlayerAirborneOrFast &&
+		pPlayerVeh->m_fHealth > 0.0f && pPlayerVeh->m_nBombTimer == 0 &&
+		pSlot->m_eTactic == AI_TAC_ATTACK && range >= cfg.fireMinDist && range <= cfg.fireMaxDist;
 	if(bInLockWindow){
-		float aimDot = DotProduct(newFwd, dirToPlayer);
-		float cosHalfCone = Cos(DEGTORAD(cfg.lockConeDeg));
-		if(aimDot >= cosHalfCone){
+		const float aimDot = DotProduct(newFwd, aim) / range;
+		if(aimDot >= Cos(DEGTORAD(cfg.lockConeDeg)) && FighterClearSegment(newPos, playerPos)){
 			pSlot->m_fLockOnPlayerSec = Min(pSlot->m_fLockOnPlayerSec + dtSec, cfg.lockTimeSec);
 			float lockProg = Clamp(pSlot->m_fLockOnPlayerSec / Max(cfg.lockTimeSec, 0.1f), 0.0f, 1.0f);
 			CFighterRWR::NotifyEnemyRadarLock(pJet, lockProg);
@@ -3096,6 +3255,8 @@ CAirUnitMgr::ProcessManagedFighterFlight(CAutomobile *pJet)
 						mslMat.GetPosition() = pJet->GetMatrix() * pF18Spec->aPylonOffsets[pylonSide];
 				}
 				mslMat.GetPosition() += newFwd * 1.6f;
+				if(!FighterClearSegment(mslMat.GetPosition(), playerPos))
+					return true;
 				float fwdUnits = DotProduct(pJet->m_vecMoveSpeed, newFwd);
 				CFighterMissiles::Spawn(pMslAtom, mslMat, newFwd, fwdUnits, pJet, pSlot->m_pPilot,
 					pPlayerVeh, cfg.missileSpeed, cfg.missileTurnDegS, cfg.missileFovDeg);
@@ -3183,6 +3344,10 @@ IsSlotTargetableDirect(const CAirUnitSlot &slot)
 		return false;
 	if(pVeh->m_fHealth <= 0.0f || pVeh->m_nBombTimer != 0)
 		return false;
+#ifdef AIR_VIGILANTE_MISSION
+	if(VigilanteHeliDefeated(slot, pVeh))
+		return false;
+#endif
 	return true;
 }
 
@@ -3208,7 +3373,7 @@ CAirUnitMgr::IsHostileFighter(const CVehicle *pVeh)
 
 static CVehicle *
 FindClosestAirUnitAlongSegment(const CVector &p0, const CVector &p1, float radius, const CEntity *pIgnore,
-                               CAirUnitSlot *slots, CVector *pOutHit)
+                               CAirUnitSlot *slots, CVector *pOutHit, bool projectile = false)
 {
 	CVector seg = p1 - p0;
 	float segSqr = seg.MagnitudeSqr();
@@ -3238,13 +3403,25 @@ FindClosestAirUnitAlongSegment(const CVector &p0, const CVector &p1, float radiu
 		if(pVeh == pIgnore || pVeh->IsPlane())
 			continue;
 
-		CVector tPos = pVeh->GetPosition();
-		float proj = (segSqr > 0.0001f) ? Clamp(DotProduct(tPos - p0, seg) / segSqr, 0.0f, 1.0f) : 1.0f;
-		CVector closest = p0 + seg * proj;
-		if((tPos - closest).MagnitudeSqr() <= radiusSq && proj < bestProj){
+		float proj;
+#ifdef FIGHTER_MISSILES
+		if(projectile){
+			if(!CFighterMissiles::TestVehicleFuse(pVeh, p0, p1, radius, proj))
+				continue;
+		}else
+#else
+		(void)projectile;
+#endif
+		{
+			const CVector tPos = pVeh->GetPosition();
+			proj = segSqr > 0.0001f ? Clamp(DotProduct(tPos - p0, seg) / segSqr, 0.0f, 1.0f) : 1.0f;
+			if((tPos - (p0 + seg * proj)).MagnitudeSqr() > radiusSq)
+				continue;
+		}
+		if(proj < bestProj){
 			bestProj = proj;
 			bestVeh = pVeh;
-			bestHit = closest;
+			bestHit = p0 + seg * proj;
 		}
 	}
 	if(bestVeh && pOutHit)
@@ -3257,7 +3434,7 @@ CAirUnitMgr::TestRocketSegmentCollision(const CVector &p0, const CVector &p1, fl
 {
 	if(!s_bInitialised)
 		return false;
-	return FindClosestAirUnitAlongSegment(p0, p1, proxRadius, pIgnore, s_aSlots, pOutHit) != nil;
+	return FindClosestAirUnitAlongSegment(p0, p1, proxRadius, pIgnore, s_aSlots, pOutHit, true) != nil;
 }
 
 CVehicle *

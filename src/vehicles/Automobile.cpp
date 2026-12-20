@@ -432,6 +432,12 @@ CAutomobile::ProcessControl(void)
 	bool playerRemote = false;
 	switch(GetStatus()){
 	case STATUS_PLAYER_REMOTE:
+		if(GetModelIndex() == MI_RCBARON && !IsPlayerRCBaron()){
+			m_fGasPedal = m_fBrakePedal = 0.0f;
+			m_fSteerInput = m_fSteerAngle = 0.0f;
+			bIsHandbrakeOn = false;
+			break;
+		}
 #ifdef FIX_BUGS
 		if(CPad::GetPad(0)->CarGunJustDown() && !bDisableRemoteDetonation && !CRemote::bFreeRoamMode){
 #else
@@ -781,7 +787,8 @@ CAutomobile::ProcessControl(void)
 			return;
 		if(m_fHealth < 250.0f && GetStatus() != STATUS_WRECKED){
 			uint32 prevBurnTick = (uint32)(m_fFireBlowUpTimer / 55.0f);
-			m_fFireBlowUpTimer += CTimer::GetTimeStepInMilliseconds();
+			const bool enemyJet = CAirUnitMgr::IsHostileFighter(this);
+			m_fFireBlowUpTimer += enemyJet ? CTimer::GetGameFrameMs() : CTimer::GetTimeStepInMilliseconds();
 			uint32 curBurnTick = (uint32)(m_fFireBlowUpTimer / 55.0f);
 			if(curBurnTick != prevBurnTick || prevBurnTick == 0){
 				const CAircraftSpec *pBurnSpec = CVehicle::GetAircraftSpec(this);
@@ -791,7 +798,7 @@ CAutomobile::ProcessControl(void)
 				CParticle::AddParticle(PARTICLE_ROCKET_SMOKE, tailPos,
 					CVector(0.0f, 0.0f, 0.04f), nil, 1.85f, burnCol, 0, 0, 0, 2200);
 			}
-			if(m_fFireBlowUpTimer > 5000.0f)
+			if(enemyJet ? m_fFireBlowUpTimer >= 5000.0f : m_fFireBlowUpTimer > 5000.0f)
 				BlowUpCar(m_pSetOnFireEntity);
 		}else{
 			m_fFireBlowUpTimer = 0.0f;
@@ -1649,6 +1656,7 @@ CAutomobile::ProcessControl(void)
 			ProcessPlayerAircraftRockets(pFlySpec);
 			ProcessPlayerAircraftFlares(pFlySpec);
 		}else{
+			const float rotorStep = Clamp(CTimer::GetTimeStep(), 0.0f, 3.0f);
 			bool isPlane = GetModelIndex() == MI_DODO || bAllDodosCheat;
 #ifdef FIX_BUGS
 			isPlane = isPlane && !IsRealHeli();
@@ -1657,7 +1665,7 @@ CAutomobile::ProcessControl(void)
 				if(IsRealHeli()){
 					CFighterVulcanTracers::SetFiringActive(this, false);
 					bEngineOn = false;
-					m_aWheelSpeed[1] = Max(m_aWheelSpeed[1]-0.0005f, 0.0f);
+					m_aWheelSpeed[1] = Max(m_aWheelSpeed[1] - 0.0005f * rotorStep, 0.0f);
 					if(GetModelIndex() != MI_RCRAIDER && GetModelIndex() != MI_RCGOBLIN)
 						if(m_aWheelSpeed[1] < 0.154f && m_aWheelSpeed[1] > 0.0044f)
 							playRotorSound = true;
@@ -1677,11 +1685,13 @@ CAutomobile::ProcessControl(void)
 #endif
 				{
 					// Speed up rotor
-					if (m_aWheelSpeed[1] < 0.22f && !bIsInWater) {
-						if (GetModelIndex() == MI_RCRAIDER || GetModelIndex() == MI_RCGOBLIN)
-							m_aWheelSpeed[1] += 0.003f;
+					if(m_aWheelSpeed[1] < 0.22f && !bIsInWater){
+						const bool rc = GetModelIndex() == MI_RCRAIDER || GetModelIndex() == MI_RCGOBLIN;
+						const float rate = rc ? 0.003f : 0.001f;
+						if(UsePlayerHeliStep())
+							m_aWheelSpeed[1] = Min(0.22f, m_aWheelSpeed[1] + rate * rotorStep);
 						else
-							m_aWheelSpeed[1] += 0.001f;
+							m_aWheelSpeed[1] += rate;
 					}
 
 					// Fly
@@ -2582,6 +2592,24 @@ CAutomobile::PreRender(void)
 			alarmOn = true;
 		else
 			alarmOff = true;
+	}
+	// The Countach has a single local X hinge for both retractable lamps.
+	if(strcmp(mi->GetModelName(), "cntach") == 0){
+		RwObjectNameAssociation lamps = { "lights_up", nil };
+		RwFrameForAllChildren(RpClumpGetFrame(GetClump()), CClumpModelInfo::FindFrameFromNameCB, &lamps);
+		if(lamps.frame){
+			const bool intact = Damage.GetLightStatus(VEHLIGHT_FRONT_LEFT) == LIGHT_STATUS_OK ||
+			                    Damage.GetLightStatus(VEHLIGHT_FRONT_RIGHT) == LIGHT_STATUS_OK;
+			const float target = intact && ((bEngineOn && bLightsOn) || alarmOn || alarmOff) ? DEGTORAD(53.0f) : 0.0f;
+			CMatrix hinge(RwFrameGetMatrix(lamps.frame));
+			const float angle = atan2f(hinge.GetForward().z, hinge.GetForward().y);
+			const float step = DEGTORAD(3.0f) * CTimer::GetTimeStep();
+			if(Abs(target - angle) > 0.0001f){
+				hinge.SetRotateXOnly(angle + Clamp(target - angle, -step, step));
+				hinge.UpdateRW();
+				RwFrameUpdateObjects(lamps.frame);
+			}
+		}
 	}
 	if(bEngineOn && bLightsOn || alarmOn || alarmOff){
 		CVector lookVector = GetPosition() - TheCamera.GetPosition();
@@ -3778,8 +3806,16 @@ CAutomobile::ProcessControlInputs(uint8 pad)
 #else
 	uint16 disabledControls = CPad::GetPad(0)->DisablePlayerControls;
 #endif
-	if(disabledControls == PLAYERCONTROL_DEBUGMENU && CVehicle::IsAirborneAceCombatVehicle(this))
+	if(disabledControls == PLAYERCONTROL_DEBUGMENU && IsPlayerRCBaron() &&
+	   m_nWheelsOnGround == 0 && !bHasContacted && !bHasHitWall && m_nCollisionRecords == 0 &&
+	   !bIsInWater && !bTouchingWater && !bIsDrowning)
 		disabledControls = PLAYERCONTROL_ENABLED;
+	if(disabledControls == PLAYERCONTROL_DEBUGMENU){
+		const bool airborneHeli = UsePlayerHeliStep() && m_nWheelsOnGround == 0 &&
+		                          !bIsInWater && !bTouchingWater && !bHeliDestroyed;
+		if(airborneHeli || CVehicle::IsAirborneAceCombatVehicle(this))
+			disabledControls = PLAYERCONTROL_ENABLED;
+	}
 	if(disabledControls != PLAYERCONTROL_ENABLED){
 		m_fBrakePedal = 1.0f;
 		bIsHandbrakeOn = true;
@@ -6429,7 +6465,7 @@ CAutomobile::SetComponentVisibility(RwFrame *frame, uint32 flags)
 {
 	HideAllComps();
 	bIsDamaged = true;
-	RwFrameForAllObjects(frame, SetVehicleAtomicVisibilityCB, (void*)flags);
+	RwFrameForAllObjects(frame, SetVehicleAtomicVisibilityCB, (void*)(uintptr)flags);
 }
 
 void

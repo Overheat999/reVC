@@ -50,6 +50,7 @@ public:
 
 	static float MAX_WAKE_LENGTH;
 	static float MIN_WAKE_INTERVAL;
+	static constexpr float MAX_WAKE_GAP = 13.0f;
 	static float WAKE_LIFETIME;
 
 	CBoat(int, uint8);
@@ -69,6 +70,7 @@ public:
 	void SetupModelNodes();
 	void PruneWakeTrail(void);
 	void AddWakePoint(CVector point);
+	float GetWakeAlpha(uint16 i) const;
 	void DoDriveByShootings(void);
 
 	static CBoat *apFrameWakeGeneratingBoats[4];
