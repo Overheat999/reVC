@@ -684,6 +684,22 @@ enum Visbility
 #define OTHERUNAVAILABLE (other != -1 && CModelInfo::GetModelInfo(other)->GetRwObject() == nil)
 #define CANTIMECULL (!OTHERUNAVAILABLE)
 
+#ifdef EXTENDED_AIRSPACE
+static inline bool
+IsHighPolyVegetationModel(int32 modelIndex)
+{
+	// generic.ide IDs for the 15 high-poly vegetation replacements (veg_tree* / veg_palm* / veg_palwee*)
+	switch(modelIndex){
+	case 440: case 441: case 442: case 443:
+	case 444: case 445: case 446: case 447: case 448: case 449:
+	case 454: case 459: case 469: case 474: case 478:
+		return true;
+	default:
+		return false;
+	}
+}
+#endif
+
 int32
 CRenderer::SetupEntityVisibility(CEntity *ent)
 {
@@ -770,6 +786,18 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 		return VIS_INVISIBLE;
 
 	dist = (ent->GetPosition() - ms_vecCameraPosition).Magnitude();
+	float evalDist = dist;
+	float effFadeDist = FADE_DISTANCE;
+	float effStreamDist = STREAM_DISTANCE;
+#ifdef EXTENDED_AIRSPACE
+	// Cap high-poly vegetation at the ground draw distance during high-altitude flight / zoom
+	if(IsHighPolyVegetationModel(ent->m_modelIndex) && ms_lodDistScale > 0.0f && TheCamera.LODDistMultiplier > ms_lodDistScale){
+		const float vegDistScale = TheCamera.LODDistMultiplier / ms_lodDistScale;
+		evalDist = dist * vegDistScale;
+		effFadeDist *= vegDistScale;
+		effStreamDist *= vegDistScale;
+	}
+#endif
 
 #ifndef FIX_BUGS
 	// Whatever this is supposed to do, it breaks fading for objects
@@ -785,7 +813,7 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 	if(ent->IsObject() && ent->bRenderDamaged)
 		mi->m_isDamaged = true;
 
-	RpAtomic *a = mi->GetAtomicFromDistance(dist);
+	RpAtomic *a = mi->GetAtomicFromDistance(evalDist);
 	if(a){
 		mi->m_isDamaged = false;
 		if(ent->m_rwObject == nil)
@@ -827,18 +855,18 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 	if(mi->m_noFade){
 		mi->m_isDamaged = false;
 		// request model
-		if(dist - STREAM_DISTANCE < mi->GetLargestLodDistance() && request)
+		if(evalDist - effStreamDist < mi->GetLargestLodDistance() && request)
 			return VIS_STREAMME;
 		return VIS_INVISIBLE;
 	}
 
 	// We might be fading
 
-	a = mi->GetAtomicFromDistance(dist - FADE_DISTANCE);
+	a = mi->GetAtomicFromDistance(evalDist - effFadeDist);
 	mi->m_isDamaged = false;
 	if(a == nil){
 		// request model
-		if(dist - FADE_DISTANCE - STREAM_DISTANCE < mi->GetLargestLodDistance() && request)
+		if(evalDist - effFadeDist - effStreamDist < mi->GetLargestLodDistance() && request)
 			return VIS_STREAMME;
 		return VIS_INVISIBLE;
 	}
