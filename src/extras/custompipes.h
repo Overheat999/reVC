@@ -13,6 +13,10 @@ struct CustomMatExt
 {
 	rw::Texture *glossTex;
 	bool haveGloss;
+#ifdef RW_D3D9
+	int8 terrainKind;
+	char terrainName[32];
+#endif
 };
 extern rw::int32 CustomMatOffset;
 inline CustomMatExt *GetCustomMatExt(rw::Material *mat) {
@@ -101,6 +105,10 @@ void AttachVehiclePipe(rw::Atomic *atomic);
 void AttachVehiclePipe(rw::Clump *clump);
 
 extern bool LightmapEnable;
+#ifdef RW_D3D9
+extern bool TerrainShaderEnable;
+extern float TerrainMacro, TerrainDetail, TerrainBlend, SandWarmth, WetSandHeight, WetSandAbsorption;
+#endif
 extern float LightmapMult;
 extern InterpolatedFloat WorldLightmapBlend;
 extern rw::ObjPipeline *worldPipe;

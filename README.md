@@ -132,6 +132,25 @@ Original reversed GTA: Vice City engine ([mrxenginner/reVC](https://github.com/m
 
 ---
 
+### Sand and grass shading (librw D3D9)
+
+**Ctrl+M > Render > Terrain Shader** switches the effect on or off immediately. It defaults to on and works with Neo World Lightmaps either enabled or disabled. No replacement TXDs or DFFs are required.
+
+- Selected sand and grass materials use world-space variation and distance-filtered grain. A second, rotated sample of the original texture breaks up repetition on tileable surfaces. Painted borders and mixed golf LODs skip that sample.
+- Coastal sand darkens near sea level. The shader estimates slope from position derivatives and fades the wet highlight with sunlight and weather.
+- For a quick comparison, check the Ocean Beach shoreline on foot, then view the beach and golf course from about 300 m. On slower GPUs, set **Terrain tile blend** to zero to skip the rotated sample without disabling the other effects.
+
+| Render menu setting | Default |
+|---|---:|
+| Terrain variation | 0.085 |
+| Terrain grain | 0.03 |
+| Terrain tile blend | 0.40 |
+| Sand warmth | 1.0 |
+| Wet sand height | 0.80 m |
+| Wet sand absorption | 0.28 |
+
+The controls are session-only. The compiled shaders are embedded in the executable. After editing the terrain HLSL, run `make_hlsl.cmd terrain` from `src/extras/shaders` with the Windows SDK's `fxc.exe` available, then rebuild reVC. The command generates the single-UV and dual-UV vertex shaders and the pixel shader in `obj/`.
+
 ## Landing gear: AI hide and why a shared retract does not fit
 
 [`HideAiAircraftLandingGear`](src/control/AirUnitMgr.cpp) applies to managed F-16C, F/A-18C, Su-27, MiG-29, Shamal, Su-25, F-5F, and F-15E aircraft, including after streaming and instant-replay rebinds. It clears the render flag on these atomics:
@@ -178,7 +197,7 @@ Dodo and Skimmer stay fixed-gear. The gear visibility code does not add a physic
   - **Navigate**: `W` / `S`, `↑` / `↓`, Mouse Wheel, or Gamepad `D-Pad`
   - **Confirm / Deploy**: `Enter` or Gamepad `Cross`
   - **Exit**: `Backspace`, `F`, **Right Mouse Button**, or Gamepad `Triangle`
-- **Debug Menu**: `Ctrl+M` (**Spawn** fighters, free-roam RC helis — `F`/`Enter` exits cleanly — & **Extended Vehicles: Prev / Next / Spawn Selected**; **Gameplay** for Auto Health Regen & Slow-Mo settings; **Debug → Reload Ground Vehicle Specs** for eligible car handling and specs; **Render → Ace Ocean Shader** toggle. Restart the process after changes to stock handling, bike/aircraft/boat physics, aviation profiles, bindings or vehicle structure)
+- **Debug Menu**: `Ctrl+M` (**Spawn** fighters, free-roam RC helis — `F`/`Enter` exits cleanly — & **Extended Vehicles: Prev / Next / Spawn Selected**; **Gameplay** for Auto Health Regen & Slow-Mo settings; **Debug → Reload Ground Vehicle Specs** for eligible car handling and specs; **Render → Ace Ocean Shader** and **Terrain Shader** toggles. Restart the process after changes to stock handling, bike/aircraft/boat physics, aviation profiles, bindings or vehicle structure)
   - In non-MASTER builds the menu runs live. Tap Left/Right or click once for a command; hold only to navigate or adjust values. Use **Peds & Outfits** for player changes, **Time & Weather → Normal speed** to explicitly restore 1x and **Cam → Normal** to release the debug camera override. Legacy Scene Edit is disabled.
   - **Game → Start selected mission** requires an idle, compatible `main.scm` session. Free roam and `main_d.scm` show a dash instead of mission values. Missing or malformed optional `main_d.scm` is reported before retrying `main.scm`. A mission in progress is never forcibly ended.
 

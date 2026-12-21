@@ -29,6 +29,9 @@ CustomMatCtor(void *object, int32, int32)
 	CustomMatExt *ext = GetCustomMatExt((rw::Material*)object);
 	ext->glossTex = nil;
 	ext->haveGloss = false;
+#ifdef RW_D3D9
+	ext->terrainKind = -1;
+#endif
 	return object;
 }
 
@@ -39,6 +42,9 @@ CustomMatCopy(void *dst, void *src, int32, int32)
 	CustomMatExt *dstext = GetCustomMatExt((rw::Material*)dst);
 	dstext->glossTex = srcext->glossTex;
 	dstext->haveGloss = srcext->haveGloss;
+#ifdef RW_D3D9
+	dstext->terrainKind = -1;
+#endif
 	return dst;
 }
 

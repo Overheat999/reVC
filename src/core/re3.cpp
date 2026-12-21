@@ -1555,6 +1555,15 @@ extern bool gbRenderWorld2;
 		DebugMenuAddVar("Render", "Mult", &CustomPipes::RimlightMult, nil, 0.1f, 0, 1.0f);
 		DebugMenuAddVarBool8("Render", "Neo World Lightmaps enable", &CustomPipes::LightmapEnable, nil);
 		DebugMenuAddVar("Render", "Mult", &CustomPipes::LightmapMult, nil, 0.1f, 0, 1.0f);
+#ifdef RW_D3D9
+		DebugMenuAddVarBool8("Render", "Terrain Shader", &CustomPipes::TerrainShaderEnable, nil);
+		DebugMenuAddVar("Render", "Terrain variation", &CustomPipes::TerrainMacro, nil, 0.01f, 0, 0.2f);
+		DebugMenuAddVar("Render", "Terrain grain", &CustomPipes::TerrainDetail, nil, 0.005f, 0, 0.08f);
+		DebugMenuAddVar("Render", "Terrain tile blend", &CustomPipes::TerrainBlend, nil, 0.05f, 0, 0.65f);
+		DebugMenuAddVar("Render", "Sand warmth", &CustomPipes::SandWarmth, nil, 0.1f, 0, 2.0f);
+		DebugMenuAddVar("Render", "Wet sand height", &CustomPipes::WetSandHeight, nil, 0.05f, 0.1f, 2.0f);
+		DebugMenuAddVar("Render", "Wet sand absorption", &CustomPipes::WetSandAbsorption, nil, 0.02f, 0, 0.6f);
+#endif
 		DebugMenuAddVarBool8("Render", "Neo Road Gloss enable", &CustomPipes::GlossEnable, nil);
 		DebugMenuAddVar("Render", "Mult", &CustomPipes::GlossMult, nil, 0.1f, 0, 1.0f);
 #endif

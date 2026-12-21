@@ -8,6 +8,8 @@
 #include "Timecycle.h"
 #include "FileMgr.h"
 #include "Clock.h"
+#include "Camera.h"
+#include "WaterLevel.h"
 #include "Weather.h"
 #include "TxdStore.h"
 #include "Renderer.h"
@@ -189,6 +191,59 @@ DestroyVehiclePipe(void)
 static void *neoWorld_VS;
 static void *neoWorldVC_PS;
 
+bool TerrainShaderEnable = true;
+float TerrainMacro = 0.085f, TerrainDetail = 0.03f, TerrainBlend = 0.40f, SandWarmth = 1.0f;
+float WetSandHeight = 0.80f, WetSandAbsorption = 0.28f;
+static void *terrainVS, *terrainDualVS, *terrainPS;
+
+static int
+TerrainKind(rw::Material *m)
+{
+	if(!m->texture)
+		return 0;
+	CustomMatExt *ext = GetCustomMatExt(m);
+	const char *name = m->texture->name;
+	static_assert(sizeof(ext->terrainName) == sizeof(m->texture->name), "texture name size");
+	if(ext->terrainKind >= 0 && !memcmp(ext->terrainName, name, sizeof(ext->terrainName)))
+		return ext->terrainKind;
+	memcpy(ext->terrainName, name, sizeof(ext->terrainName));
+	// 1/2: tileable sand/grass; 3: mixed LOD; 4/5: preserve painted UV borders.
+	static const struct { const char *name; int8 kind; } kinds[] = {
+		{"sand256",1}, {"whitesand_256",1}, {"dt_sandyshore1",4}, {"dt_sandyshore2",4},
+		{"whitesand_32",1}, {"lod2_whitesand_32",1},
+		{"Grass_128HV",2}, {"Bow_church_grass_gen",5}, {"golf_greengrass",2},
+		{"golf_heavygrass",2}, {"grassgrn256",2}, {"dt_bmx_grass",5}, {"dt_dirttrack_grass",5},
+		{"dt_dirttrack_grassend",5}, {"dt_grass_sand",5}, {"Grass_64HV",2}, {"lod2_Grass_64HV",2},
+		{"golf_fairway1",5}, {"golf_fairway3",5}, {"gf_isleLOD1",3},
+		{"LODgolfisland3",3}, {"LODgolfisland4",3}, {"LODgolfisland5",3}
+	};
+	ext->terrainKind = 0;
+	for(const auto &entry : kinds)
+		if(!_strnicmp(name, entry.name, sizeof(ext->terrainName))){
+			ext->terrainKind = entry.kind;
+			break;
+		}
+	return ext->terrainKind;
+}
+
+static void
+BindTerrain(int kind, bool dual)
+{
+	const CVector &eye = TheCamera.GetPosition();
+	const CVector &sun = CTimeCycle::GetSunDirection();
+	const float clouds = Max(CWeather::CloudCoverage, Max(CWeather::Rain, CWeather::Foggyness));
+	const float daylight = Clamp(sun.z * 4.0f, 0.0f, 1.0f) * Clamp(1.0f - clouds, 0.0f, 1.0f);
+	const float params[] = {
+		eye.x, eye.y, eye.z, CWaterLevel::GetOpenSeaBaseZ(),
+		sun.x, sun.y, sun.z, WetSandHeight,
+		TerrainMacro, TerrainDetail, float(kind), daylight,
+		SandWarmth, WetSandAbsorption, kind <= 2 ? TerrainBlend : 0.0f, 0
+	};
+	rw::d3d::setVertexShader(dual ? terrainDualVS : terrainVS);
+	rw::d3d::setPixelShader(terrainPS);
+	rw::d3d::d3ddevice->SetPixelShaderConstantF(2, params, 4);
+}
+
 static void
 worldRenderCB(rw::Atomic *atomic, rw::d3d9::InstanceDataHeader *header)
 {
@@ -196,9 +251,17 @@ worldRenderCB(rw::Atomic *atomic, rw::d3d9::InstanceDataHeader *header)
 	using namespace rw::d3d;
 	using namespace rw::d3d9;
 
+	const bool terrain = TerrainShaderEnable && terrainVS && terrainDualVS && terrainPS &&
+	                     atomic->geometry->numTexCoordSets > 0 && !(atomic->geometry->flags & Geometry::NORMALS);
 	if(!LightmapEnable){
-		defaultRenderCB_Shader(atomic, header);
-		return;
+		bool found = false;
+		if(terrain)
+			for(rw::uint32 i = 0; i < header->numMeshes && !found; ++i)
+				found = TerrainKind(header->inst[i].material) != 0;
+		if(!found){
+			defaultRenderCB_Shader(atomic, header);
+			return;
+		}
 	}
 
 	int vsBits;
@@ -216,37 +279,33 @@ worldRenderCB(rw::Atomic *atomic, rw::d3d9::InstanceDataHeader *header)
 	for(rw::uint32 i = 0; i < header->numMeshes; i++){
 		Material *m = inst->material;
 
-		if(MatFX::getEffects(m) == MatFX::DUAL){
-			setVertexShader(neoWorld_VS);
-
-			MatFX *matfx = MatFX::get(m);
-			Texture *dualtex = matfx->getDualTexture();
-			if(dualtex == nil)
-				goto notex;
-			d3d::setTexture(1, dualtex);
-			lightfactor[0] = lightfactor[1] = lightfactor[2] = WorldLightmapBlend.Get()*LightmapMult;
-		}else{
-		notex:
-			setVertexShader(default_amb_VS);
-
-			d3d::setTexture(1, nil);
-			lightfactor[0] = lightfactor[1] = lightfactor[2] = 0.0f;
-		}
-		lightfactor[3] = m->color.alpha/255.0f;
-		d3d::setTexture(0, m->texture);
+		const int kind = terrain ? TerrainKind(m) : 0;
+		Texture *dual = LightmapEnable && MatFX::getEffects(m) == MatFX::DUAL ?
+		                 MatFX::get(m)->getDualTexture() : nil;
+		const float blend = dual ? WorldLightmapBlend.Get()*LightmapMult : 0.0f;
+		lightfactor[0] = lightfactor[1] = lightfactor[2] = blend;
+		lightfactor[3] = LightmapEnable ? m->color.alpha/255.0f : 1.0f;
+		d3d::setTexture(1, dual);
+		d3d::setTexture(0, m->texture ? m->texture : gpWhiteTexture);
 		d3ddevice->SetPixelShaderConstantF(1, lightfactor, 1);
-
 		SetRenderState(VERTEXALPHA, inst->vertexAlpha || m->color.alpha != 255);
+		if(LightmapEnable){
+			RGBA color = { 255, 255, 255, m->color.alpha };
+			setMaterial(color, m->surfaceProps);
+		}else
+			setMaterial(atomic->geometry->flags, m->color, m->surfaceProps);
 
-		RGBA color = { 255, 255, 255, m->color.alpha };
-		setMaterial(color, m->surfaceProps);
-
-		if(m->texture)
-			d3d::setTexture(0, m->texture);
-		else
-			d3d::setTexture(0, gpWhiteTexture);
-		setPixelShader(neoWorldVC_PS);
-
+		if(kind && (!dual || atomic->geometry->numTexCoordSets >= 2))
+			BindTerrain(kind, dual != nil);
+		else if(LightmapEnable){
+			setVertexShader(dual ? neoWorld_VS : default_amb_VS);
+			setPixelShader(neoWorldVC_PS);
+		}else{
+			// Other meshes in a mixed atomic retain librw's default lighting.
+			setVertexShader(!(vsBits & VSLIGHT_MASK) ? default_amb_VS :
+			                (vsBits & VSLIGHT_MASK) == VSLIGHT_DIRECT ? default_amb_dir_VS : default_all_VS);
+			setPixelShader(m->texture ? default_tex_PS : default_PS);
+		}
 		drawInst(header, inst);
 		inst++;
 	}
@@ -268,6 +327,14 @@ CreateWorldPipe(void)
 #include "shaders/obj/neoWorldVC_PS.inc"
 	neoWorldVC_PS = rw::d3d::createPixelShader(neoWorldVC_PS_cso);
 	assert(neoWorldVC_PS);
+#include "shaders/obj/terrain_VS.inc"
+#include "shaders/obj/terrain_dual_VS.inc"
+#include "shaders/obj/terrain_PS.inc"
+	terrainVS = rw::d3d::createVertexShader((void*)terrain_VS_cso);
+	terrainDualVS = rw::d3d::createVertexShader((void*)terrain_dual_VS_cso);
+	terrainPS = rw::d3d::createPixelShader((void*)terrain_PS_cso);
+	if(!terrainVS || !terrainDualVS || !terrainPS)
+		printf("Terrain shaders unavailable, using original world shading.\n");
 
 
 	rw::d3d9::ObjPipeline *pipe = rw::d3d9::ObjPipeline::create();
@@ -284,6 +351,10 @@ DestroyWorldPipe(void)
 	neoWorld_VS = nil;
 	rw::d3d::destroyPixelShader(neoWorldVC_PS);
 	neoWorldVC_PS = nil;
+	if(terrainVS) rw::d3d::destroyVertexShader(terrainVS);
+	if(terrainDualVS) rw::d3d::destroyVertexShader(terrainDualVS);
+	if(terrainPS) rw::d3d::destroyPixelShader(terrainPS);
+	terrainVS = terrainDualVS = terrainPS = nil;
 
 
 	((rw::d3d9::ObjPipeline*)worldPipe)->destroy();
