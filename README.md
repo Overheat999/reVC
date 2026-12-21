@@ -185,7 +185,9 @@ If the shaders cannot be created, the game logs one message and keeps the origin
 
 ### D3D9 startup diagnostics
 
-After pulling, run `git submodule sync --recursive` and `git submodule update --init --recursive` to use the pinned [librw](https://github.com/Overheat999/librw) revision. Rebuild both librw and reVC.
+[librw](vendor/librw) is tracked directly in this repository, including its [license](vendor/librw/LICENSE). The import matches [4e2d24f](https://github.com/Overheat999/librw/commit/4e2d24f), based on upstream `0ad67ee` plus the D3D9 safeguards. Commit future librw edits alongside reVC. No separate librw checkout is needed.
+
+When upgrading an older checkout, save any local librw edits first. Before pulling the migration, run `git submodule deinit -- vendor/librw` from the old revision so Git can populate the directory with tracked files.
 
 If an immediate-mode buffer cannot be locked, librw skips that draw. Native D3D8/D3D9 texture reads abort on failed allocation or lock. On failure, check `reVC_d3d9.log` in the working directory for the operation, HRESULT (`hr`), device cooperative status (`coop`) and call parameters. The log includes device reset failures and is limited to 64 entries per process. A frame-zero crash alone does not establish device loss.
 
@@ -246,7 +248,7 @@ Dodo and Skimmer stay fixed-gear. The gear visibility code does not add a physic
 You **must** own a legal copy of [GTA: Vice City](https://store.steampowered.com/app/12110/Grand_Theft_Auto_Vice_City/). Original game assets are not tracked in Git.
 
 1. **Build (Windows x64 D3D9 + OpenAL)**:
-   - On a fresh clone (`build/` is git-ignored), initialize submodules and generate the Visual Studio solution first:
+   - On a fresh clone (`build/` is git-ignored), initialize the remaining audio submodules (`ogg`, `opus`, `opusfile`) and generate the Visual Studio solution first:
      ```powershell
      git submodule update --init --recursive
      .\premake5.exe --with-librw vs2022
