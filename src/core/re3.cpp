@@ -42,6 +42,9 @@
 #include "MBlur.h"
 #include "postfx.h"
 #include "custompipes.h"
+#ifdef ACE_SKY_WEATHER
+#include "SkyFx.h"
+#endif
 #include "MemoryHeap.h"
 #include "FileMgr.h"
 #include "Camera.h"
@@ -592,6 +595,11 @@ bool LoadINISettings()
 #ifdef NEW_RENDERER
 	ReadIniIfExists("Rendering", "NewRenderer", &gbNewRenderer);
 #endif
+#ifdef ACE_SKY_WEATHER
+	ReadIniIfExists("Rendering", "AceSkyQuality", &CSkyFx::Quality);
+	if(CSkyFx::Quality < CSkyFx::QUALITY_AUTO || CSkyFx::Quality > CSkyFx::QUALITY_HIGH)
+		CSkyFx::Quality = CSkyFx::QUALITY_AUTO;
+#endif
 
 #ifdef PROPER_SCALING
 	ReadIniIfExists("Draw", "ProperScaling", &CDraw::ms_bProperScaling);	
@@ -822,6 +830,9 @@ void SaveINISettings()
 	StoreIni("Rendering", "BackfaceCulling", gBackfaceCulling);
 #ifdef NEW_RENDERER
 	StoreIni("Rendering", "NewRenderer", gbNewRenderer);
+#endif
+#ifdef ACE_SKY_WEATHER
+	StoreIni("Rendering", "AceSkyQuality", CSkyFx::Quality);
 #endif
 
 #ifdef PROPER_SCALING	
@@ -1569,6 +1580,16 @@ extern bool gbRenderWorld2;
 #endif
 #if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
 		DebugMenuAddVarBool8("Render", "Ace Ocean Shader", (int8*)&CustomPipes::OceanShaderEnable, nil);
+#endif
+#if defined(ACE_SKY_WEATHER) && defined(LIBRW) && defined(RW_D3D9)
+		DebugMenuAddVarBool8("Render", "Ace Sky", (int8*)&CSkyFx::Enable, nil);
+		static const char *skyqualitynames[] = { "Auto", "Low", "High" };
+		DebugMenuEntry *skyquality = DebugMenuAddVar("Render", "Ace Sky quality", &CSkyFx::Quality, nil,
+			1, CSkyFx::QUALITY_AUTO, CSkyFx::QUALITY_HIGH, skyqualitynames);
+		DebugMenuEntrySetWrap(skyquality, true);
+		DebugMenuAddVar("Render", "Sun halo", &CSkyFx::SunHaloStrength, nil, 0.05f, 0, 1.0f);
+		DebugMenuAddVarBool8("Render", "Ace Rain", (int8*)&CSkyFx::RainEnable, nil);
+		DebugMenuAddVar("Render", "Rain strength", &CSkyFx::RainStrength, nil, 0.1f, 0, 2.0f);
 #endif
 		DebugMenuAddVarBool8("Debug Render", "Show Ped Paths", &gbShowPedPaths, nil);
 		DebugMenuAddVarBool8("Debug Render", "Show Car Paths", &gbShowCarPaths, nil);

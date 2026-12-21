@@ -14,6 +14,9 @@
 #include "General.h"
 #include "RwHelper.h"
 #include "Clouds.h"
+#ifdef ACE_SKY_WEATHER
+#include "SkyFx.h"
+#endif
 #include "Draw.h"
 #include "Sprite2d.h"
 #include "Renderer.h"
@@ -239,6 +242,10 @@ DoRWStuffStartOfFrame_Horizon(int16 TopRed, int16 TopGreen, int16 TopBlue, int16
 
 	TheCamera.m_viewMatrix.Update();
 	CClouds::RenderBackground(TopRed, TopGreen, TopBlue, BottomRed, BottomGreen, BottomBlue, Alpha);
+#ifdef ACE_SKY_WEATHER
+	// Drawn over the vanilla background, which stays as the fallback and keeps CClouds' camera state current.
+	CSkyFx::RenderSky();
+#endif
 
 	return true;
 }
@@ -247,6 +254,11 @@ DoRWStuffStartOfFrame_Horizon(int16 TopRed, int16 TopGreen, int16 TopBlue, int16
 void
 DoRWRenderHorizon(void)
 {
+#ifdef ACE_SKY_WEATHER
+	// The sky shader already draws the horizon band and everything below it.
+	if(CSkyFx::IsSkyDrawnThisFrame())
+		return;
+#endif
 	CClouds::RenderHorizon();
 }
 
@@ -1340,6 +1352,10 @@ if(gbRenderFadingInEntities)
 	// CMattRenderer::ResetRenderStates
 	DefinedState();
 	CCoronas::RenderSunReflection();
+#ifdef ACE_SKY_WEATHER
+	// The layered rain stands in for the vanilla streaks while it is enabled.
+	if(!CSkyFx::RenderRain())
+#endif
 	CWeather::RenderRainStreaks();
 	// CWeather::AddSnow
 	CWaterCannons::Render();
@@ -1383,6 +1399,10 @@ RenderScene(void)
 	CWaterLevel::RenderTransparentWater();
 	CRenderer::RenderFadingInEntities();
 	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
+#ifdef ACE_SKY_WEATHER
+	// The layered rain stands in for the vanilla streaks while it is enabled.
+	if(!CSkyFx::RenderRain())
+#endif
 	CWeather::RenderRainStreaks();
 	CCoronas::RenderSunReflection();
 	POP_RENDERGROUP();

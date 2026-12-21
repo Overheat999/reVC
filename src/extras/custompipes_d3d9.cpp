@@ -15,6 +15,9 @@
 #include "Renderer.h"
 #include "World.h"
 #include "custompipes.h"
+#ifdef ACE_SKY_WEATHER
+#include "Atmosphere.h"
+#endif
 
 #ifdef EXTENDED_PIPELINES
 
@@ -231,8 +234,14 @@ BindTerrain(int kind, bool dual)
 {
 	const CVector &eye = TheCamera.GetPosition();
 	const CVector &sun = CTimeCycle::GetSunDirection();
+#ifdef ACE_SKY_WEATHER
+	const float clouds = CAtmosphere::GetOvercast();
+	const float sunLit = CAtmosphere::GetSunLitScale();
+#else
 	const float clouds = Max(CWeather::CloudCoverage, Max(CWeather::Rain, CWeather::Foggyness));
-	const float daylight = Clamp(sun.z * 4.0f, 0.0f, 1.0f) * Clamp(1.0f - clouds, 0.0f, 1.0f);
+	const float sunLit = 1.0f;
+#endif
+	const float daylight = Clamp(sun.z * 4.0f, 0.0f, 1.0f) * Clamp(1.0f - clouds, 0.0f, 1.0f) * sunLit;
 	const float params[] = {
 		eye.x, eye.y, eye.z, CWaterLevel::GetOpenSeaBaseZ(),
 		sun.x, sun.y, sun.z, WetSandHeight,
@@ -1105,7 +1114,13 @@ RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int3
 		sunDir.Normalise();
 	else
 		sunDir = CVector(0.0f, 1.0f, 0.0f);
+#ifdef ACE_SKY_WEATHER
+	float overcast = CAtmosphere::GetOvercast();
+	const float sunLit = CAtmosphere::GetSunLitScale();
+#else
 	float overcast = Clamp(Max(CWeather::Rain, Max(CWeather::CloudCoverage, CWeather::Foggyness * 0.85f)), 0.0f, 1.0f);
+	const float sunLit = 1.0f;
+#endif
 	float weatherCalm = 1.0f - 0.78f * overcast;
 
 	float skyBotR = CTimeCycle::GetSkyBottomRed() / 255.0f;
@@ -1149,7 +1164,7 @@ RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices, int3
 		// c4: skyZenith (w = dayScale for shallow tint)
 		skyTopR, skyTopG, skyTopB, dayScale,
 		// c5: sunCol
-		sunR, sunG, sunB, sunHorizonVis,
+		sunR, sunG, sunB, sunHorizonVis * sunLit,
 		// c6: deepOceanCol + F0
 		0.010f * dayScale, 0.048f * dayScale, 0.125f * dayScale, 0.022f,
 		// c7: waveScales + fresnelPow

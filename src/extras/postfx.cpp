@@ -12,6 +12,11 @@
 #include "Camera.h"
 #include "MBlur.h"
 #include "postfx.h"
+#ifdef ACE_SKY_WEATHER
+#include "Atmosphere.h"
+#include "SkyFx.h"
+#include "Weather.h"
+#endif
 
 RwRaster *CPostFX::pFrontBuffer;
 RwRaster *CPostFX::pBackBuffer;
@@ -403,6 +408,18 @@ CPostFX::Render(RwCamera *cam, uint32 red, uint32 green, uint32 blue, uint32 blu
 		blue = AvgBlue;
 		blur = AvgAlpha;
 	}
+
+#ifdef ACE_SKY_WEATHER
+	// The normal colour filter compounds its tint over five passes. Keep
+	// the lightning pulse nearly neutral without changing the colour history.
+	if(EffectSwitch == POSTFX_NORMAL && CSkyFx::RainEnable && CSkyFx::IsSkyDrawnThisFrame() &&
+	   CWeather::LightningBurst && CAtmosphere::GetLightningFlash() > 0.0f){
+		const uint32 neutral = Min((red + green + blue) / 3, 48u);
+		red = (red + 7 * neutral) / 8;
+		green = (green + 7 * neutral) / 8;
+		blue = (blue + 7 * neutral) / 8;
+	}
+#endif
 
 	if(NeedBackBuffer())
 		GetBackBuffer(cam);

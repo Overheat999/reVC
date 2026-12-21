@@ -151,6 +151,44 @@ Original reversed GTA: Vice City engine ([mrxenginner/reVC](https://github.com/m
 
 The controls are session-only. The compiled shaders are embedded in the executable. After editing the terrain HLSL, run `make_hlsl.cmd terrain` from `src/extras/shaders` with the Windows SDK's `fxc.exe` available, then rebuild reVC. The command generates the single-UV and dual-UV vertex shaders and the pixel shader in `obj/`.
 
+### Sky shader (librw D3D9)
+
+**Ctrl+M > Render > Ace Sky** switches the effect on or off immediately. It defaults to on. No new game files are required.
+
+- The sky is computed per pixel from the view direction instead of drawn as a two-colour screen gradient, so it stays correct in rolls, inverted flight and steep dives. Colours still come from the time cycle.
+- The horizon converges on the scene fog colour, which hides the far-clip edge of the world and of the open sea. In fog the whole sky moves towards the fog colour.
+- A wide glow surrounds the sun. The sun disc, lens flare, moon, R* stars, rainbow and clouds are unchanged.
+- High quality adds a procedural star field at night.
+
+| Setting | Where | Default |
+|---|---|---|
+| Ace Sky | Render menu, session only | On |
+| Ace Sky quality | Render menu and `reVC.ini` `[Rendering] AceSkyQuality` (`0` auto, `1` low, `2` high) | Auto: low on Intel adapters, high elsewhere |
+| Sun halo | Render menu, session only | 0.35 |
+
+If the shaders cannot be created, the game logs one message and keeps the original sky. After editing the sky HLSL, run `make_hlsl.cmd sky` from `src/extras/shaders` with the Windows SDK's `fxc.exe` available, then rebuild reVC. The command generates `sky_VS`, `sky_PS` and `sky_lo_PS` in `obj/`.
+
+### Layered rain and lightning
+
+**Ctrl+M > Render > Ace Rain** switches the effect on or off immediately. It defaults to on, works with either renderer and needs no new game files.
+
+- Rain is drawn as up to three depth-tested layers of streaks around the camera (5 m, 11 m and 22 m; low quality draws the first two). They replace the screen-space drops and the short strip of streaks in front of the camera. Walls hide the rain behind them.
+- The layers follow the rain's motion relative to the camera: straight down on foot, leaning back in a car and almost head-on in flight, with a soft limit of 1.85x on streak stretch and reduced brightness at high speed. Rain motion follows game time, including slow motion. Wind tilts them, strongly in a hurricane. Rain no longer disappears when the camera moves fast.
+- Under a roof, bridge or awning the two near layers thin out. Cull zones without rain, cutscenes and looking straight down fade the rain as before.
+- Each bolt has two staggered, tapered branches. With Ace Sky and Ace Rain enabled, the flash is strongest near the bolt. Ambient light moves 27% toward white instead of washing out the scene, and the normal colour filter reduces tint during the flash. Turning Ace Rain off restores the original full-sky flash. Thunder and pad rumble are unchanged.
+- Ground splashes, wet-road grip and light reflections, rain audio and screen droplets are untouched.
+
+| Setting | Where | Default |
+|---|---|---|
+| Ace Rain | Render menu, session only | On |
+| Rain strength | Render menu, session only | 1.0 |
+
+### D3D9 startup diagnostics
+
+After pulling, run `git submodule sync --recursive` and `git submodule update --init --recursive` to use the pinned [librw](https://github.com/Overheat999/librw) revision. Rebuild both librw and reVC.
+
+If an immediate-mode buffer cannot be locked, librw skips that draw. Native D3D8/D3D9 texture reads abort on failed allocation or lock. On failure, check `reVC_d3d9.log` in the working directory for the operation, HRESULT (`hr`), device cooperative status (`coop`) and call parameters. The log includes device reset failures and is limited to 64 entries per process. A frame-zero crash alone does not establish device loss.
+
 ## Landing gear: AI hide and why a shared retract does not fit
 
 [`HideAiAircraftLandingGear`](src/control/AirUnitMgr.cpp) applies to managed F-16C, F/A-18C, Su-27, MiG-29, Shamal, Su-25, F-5F, and F-15E aircraft, including after streaming and instant-replay rebinds. It clears the render flag on these atomics:
@@ -197,7 +235,7 @@ Dodo and Skimmer stay fixed-gear. The gear visibility code does not add a physic
   - **Navigate**: `W` / `S`, `↑` / `↓`, Mouse Wheel, or Gamepad `D-Pad`
   - **Confirm / Deploy**: `Enter` or Gamepad `Cross`
   - **Exit**: `Backspace`, `F`, **Right Mouse Button**, or Gamepad `Triangle`
-- **Debug Menu**: `Ctrl+M` (**Spawn** fighters, free-roam RC helis — `F`/`Enter` exits cleanly — & **Extended Vehicles: Prev / Next / Spawn Selected**; **Gameplay** for Auto Health Regen & Slow-Mo settings; **Debug → Reload Ground Vehicle Specs** for eligible car handling and specs; **Render → Ace Ocean Shader** and **Terrain Shader** toggles. Restart the process after changes to stock handling, bike/aircraft/boat physics, aviation profiles, bindings or vehicle structure)
+- **Debug Menu**: `Ctrl+M` (**Spawn** fighters, free-roam RC helis — `F`/`Enter` exits cleanly — & **Extended Vehicles: Prev / Next / Spawn Selected**; **Gameplay** for Auto Health Regen & Slow-Mo settings; **Debug → Reload Ground Vehicle Specs** for eligible car handling and specs; **Render → Ace Ocean Shader**, **Terrain Shader**, **Ace Sky** and **Ace Rain** toggles. Restart the process after changes to stock handling, bike/aircraft/boat physics, aviation profiles, bindings or vehicle structure)
   - In non-MASTER builds the menu runs live. Tap Left/Right or click once for a command; hold only to navigate or adjust values. Use **Peds & Outfits** for player changes, **Time & Weather → Normal speed** to explicitly restore 1x and **Cam → Normal** to release the debug camera override. Legacy Scene Edit is disabled.
   - **Game → Start selected mission** requires an idle, compatible `main.scm` session. Free roam and `main_d.scm` show a dash instead of mission values. Missing or malformed optional `main_d.scm` is reported before retrying `main.scm`. A mission in progress is never forcibly ended.
 

@@ -30,6 +30,9 @@
 #include "CdStream.h"
 #include "Clock.h"
 #include "Clouds.h"
+#ifdef ACE_SKY_WEATHER
+#include "SkyFx.h"
+#endif
 #include "Collision.h"
 #include "Console.h"
 #include "Coronas.h"
@@ -708,6 +711,9 @@ bool CGame::ShutDown(void)
 	CWaterLevel::Shutdown();
 	CRubbish::Shutdown();
 	CClouds::Shutdown();
+#ifdef ACE_SKY_WEATHER
+	CSkyFx::Shutdown();
+#endif
 	CShadows::Shutdown();
 	CCoronas::Shutdown();
 	CSkidmarks::Shutdown();

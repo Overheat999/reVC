@@ -20,6 +20,9 @@
 #include "ZoneCull.h"
 #include "SpecialFX.h"
 #include "Replay.h"
+#ifdef ACE_SKY_WEATHER
+#include "SkyFx.h"
+#endif
 
 int32 CWeather::SoundHandle = -1;
 
@@ -457,6 +460,12 @@ void CWeather::AddRain()
 	static RwRGBA colour;
 	int numDrops = 5.0f * Rain;
 	int numSplashes = 2.0f * Rain;
+#ifdef ACE_SKY_WEATHER
+	// The layered rain replaces the drops on the screen; the splashes on the ground stay.
+	const bool screenDrops = !CSkyFx::IsRainCurtainActive();
+#else
+	const bool screenDrops = true;
+#endif
 	CVector pos, dir;
 	for(int i = 0; i < numDrops; i++){
 		pos.x = CGeneral::GetRandomNumberInRange(0, (int)SCREEN_WIDTH);
@@ -465,7 +474,8 @@ void CWeather::AddRain()
 		dir.x = 0.0f;
 		dir.y = CGeneral::GetRandomNumberInRange(30.0f, 40.0f);
 		dir.z = 0.0f;
-		CParticle::AddParticle(PARTICLE_RAINDROP_2D, pos, dir, nil, CGeneral::GetRandomNumberInRange(0.1f, 0.75f), 0, 0, (int)Rain&3, 0);
+		if(screenDrops)
+			CParticle::AddParticle(PARTICLE_RAINDROP_2D, pos, dir, nil, CGeneral::GetRandomNumberInRange(0.1f, 0.75f), 0, 0, (int)Rain&3, 0);
 
 		pos.x = CGeneral::GetRandomNumberInRange(0, (int)SCREEN_WIDTH);
 		pos.y = CGeneral::GetRandomNumberInRange((int)SCREEN_HEIGHT/5, (int)SCREEN_HEIGHT/2);
@@ -473,7 +483,8 @@ void CWeather::AddRain()
 		dir.x = 0.0f;
 		dir.y = CGeneral::GetRandomNumberInRange(30.0f, 40.0f);
 		dir.z = 0.0f;
-		CParticle::AddParticle(PARTICLE_RAINDROP_2D, pos, dir, nil, CGeneral::GetRandomNumberInRange(0.1f, 0.75f), 0, 0, (int)Rain&3, 0);
+		if(screenDrops)
+			CParticle::AddParticle(PARTICLE_RAINDROP_2D, pos, dir, nil, CGeneral::GetRandomNumberInRange(0.1f, 0.75f), 0, 0, (int)Rain&3, 0);
 
 		pos.x = CGeneral::GetRandomNumberInRange(0, (int)SCREEN_WIDTH);
 		pos.y = 0.0f;
@@ -481,7 +492,8 @@ void CWeather::AddRain()
 		dir.x = 0.0f;
 		dir.y = CGeneral::GetRandomNumberInRange(30.0f, 40.0f);
 		dir.z = 0.0f;
-		CParticle::AddParticle(PARTICLE_RAINDROP_2D, pos, dir, nil, CGeneral::GetRandomNumberInRange(0.1f, 0.75f), 0, 0, (int)Rain&3, 0);
+		if(screenDrops)
+			CParticle::AddParticle(PARTICLE_RAINDROP_2D, pos, dir, nil, CGeneral::GetRandomNumberInRange(0.1f, 0.75f), 0, 0, (int)Rain&3, 0);
 
 		float dist = CGeneral::GetRandomNumberInRange(0.0f, Max(10.0f*Rain, 40.0f)/2.0f);
 		float angle;

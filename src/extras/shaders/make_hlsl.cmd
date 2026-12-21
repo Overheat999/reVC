@@ -15,15 +15,16 @@ if not defined FXC (
 )
 if not exist obj mkdir obj
 if /i "%~1"=="terrain" goto terrain
+if /i "%~1"=="sky" goto sky
 
 for %%f in (*PS.hlsl) do (
-	if /i not "%%~nxf"=="ocean_PS.hlsl" if /i not "%%~nxf"=="terrain_PS.hlsl" (
+	if /i not "%%~nxf"=="ocean_PS.hlsl" if /i not "%%~nxf"=="terrain_PS.hlsl" if /i not "%%~nxf"=="sky_PS.hlsl" (
 		"%FXC%" /T ps_2_0 /nologo /E main /Fo obj\%%~nf.cso %%f
 		if errorlevel 1 exit /b 1
 	)
 )
 for %%f in (*VS.hlsl) do (
-	if /i not "%%~nxf"=="ocean_VS.hlsl" if /i not "%%~nxf"=="terrain_VS.hlsl" (
+	if /i not "%%~nxf"=="ocean_VS.hlsl" if /i not "%%~nxf"=="terrain_VS.hlsl" if /i not "%%~nxf"=="sky_VS.hlsl" (
 		"%FXC%" /T vs_2_0 /nologo /E main /Fo obj\%%~nf.cso %%f
 		if errorlevel 1 exit /b 1
 	)
@@ -34,11 +35,27 @@ if errorlevel 1 exit /b 1
 if errorlevel 1 exit /b 1
 
 :terrain
-call :terrainShader terrain_VS vs_3_0 terrain_VS || exit /b 1
-call :terrainShader terrain_VS vs_3_0 terrain_dual_VS /DTERRAIN_DUAL || exit /b 1
-call :terrainShader terrain_PS ps_3_0 terrain_PS || exit /b 1
+call :compileSM3 terrain_VS vs_3_0 terrain_VS || exit /b 1
+call :compileSM3 terrain_VS vs_3_0 terrain_dual_VS /DTERRAIN_DUAL || exit /b 1
+call :compileSM3 terrain_PS ps_3_0 terrain_PS || exit /b 1
+if /i "%~1"=="terrain" exit /b 0
+
+:sky
+call :compileSM3 sky_VS vs_3_0 sky_VS || exit /b 1
+call :compileSM3 sky_PS ps_3_0 sky_PS || exit /b 1
+call :compileSM3 sky_PS ps_3_0 sky_lo_PS /DSKY_LOW || exit /b 1
 exit /b 0
 
-:terrainShader
-"%FXC%" /T %2 /nologo /E main %4 /Fo obj\%3.cso /Fh obj\%3.inc /Vn %3_cso %1.hlsl
+:compileSM3
+"%FXC%" /T %2 /nologo /E main %4 /Fo obj\%3.cso %1.hlsl
+if errorlevel 1 exit /b 1
+rem Match makeinc_hlsl.sh: static array, 12 bytes per line, no length symbol.
+pwsh -NoProfile -NonInteractive -Command ^
+    "$ErrorActionPreference = 'Stop'; $bytes = [IO.File]::ReadAllBytes('obj\%3.cso');" ^
+    "$lines = for ($i = 0; $i -lt $bytes.Length; $i += 12) {" ^
+    "    $end = [Math]::Min($i + 12, $bytes.Length);" ^
+    "    $row = ($bytes[$i..($end-1)] | ForEach-Object { '0x{0:x2}' -f $_ }) -join ', ';" ^
+    "    if ($end -lt $bytes.Length) { $row += ',' }; '  ' + $row" ^
+    "}; $text = @('static unsigned char %3_cso[] = {') + $lines + @('};', '');" ^
+    "[IO.File]::WriteAllText('obj\%3.inc', ($text -join [char]10), [Text.Encoding]::ASCII)"
 exit /b %errorlevel%

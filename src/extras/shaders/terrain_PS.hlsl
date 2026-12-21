@@ -34,7 +34,8 @@ float4 main(float4 color : COLOR0, float3 uvFog : TEXCOORD0,
     // Reuse the diffuse sampler only on known seamless, repeating textures.
     float2x2 basis = float2x2(0.8,-0.6,0.6,0.8) * (strength.z == 1 ? 0.052 : 0.079);
     // Break up the straight repeat grid without warping painted borders.
-    float2 drift = float2(fine,broad) * (0.38*tuning.z*flat);
+    // Keep UVs continuous across faces with different slope masks.
+    float2 drift = float2(fine,broad) * (0.38*tuning.z);
     float4 base = tex2D(Diffuse, uvFog.xy + drift);
     [branch] if(tuning.z > 0){
         float3 rotated = tex2Dgrad(Diffuse,mul(basis,p)-drift,mul(basis,dx.xy),mul(basis,dy.xy)).rgb;

@@ -7,6 +7,9 @@
 #include "Timecycle.h"
 #include "Coronas.h"
 #include "Weather.h"
+#ifdef ACE_SKY_WEATHER
+#include "SkyFx.h"
+#endif
 #include "ZoneCull.h"
 #include "Frontend.h"
 #include "MBlur.h"
@@ -59,13 +62,19 @@ SetLightsWithTimeOfDayColour(RpWorld *)
 		}
 
 		if(CWeather::LightningFlash && !CCullZones::CamNoRain()){
-			AmbientLightColourForFrame.red = 1.0f;
-			AmbientLightColourForFrame.green = 1.0f;
-			AmbientLightColourForFrame.blue = 1.0f;
-
-			AmbientLightColourForFrame_PedsCarsAndObjects.red = 1.0f;
-			AmbientLightColourForFrame_PedsCarsAndObjects.green = 1.0f;
-			AmbientLightColourForFrame_PedsCarsAndObjects.blue = 1.0f;
+			float flash = 1.0f;
+#ifdef ACE_SKY_WEATHER
+			if(CSkyFx::Enable && CSkyFx::RainEnable && CWeather::LightningBurst)
+				flash = 0.27f;
+#endif
+			// Keep the timecycle contrast instead of bleaching the entire scene.
+			auto illuminate = [flash](RwRGBAReal &light) {
+				light.red   += (1.0f - light.red)   * flash;
+				light.green += (1.0f - light.green) * flash;
+				light.blue  += (1.0f - light.blue)  * flash;
+			};
+			illuminate(AmbientLightColourForFrame);
+			illuminate(AmbientLightColourForFrame_PedsCarsAndObjects);
 		}
 		RpLightSetColor(pAmbient, &AmbientLightColourForFrame);
 	}

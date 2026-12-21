@@ -166,6 +166,35 @@ bool RenderOceanBuffer(const void *verts, int32 numVerts, const uint16 *indices,
 }
 #endif
 
+#if defined(ACE_SKY_WEATHER) && defined(RW_D3D9)
+namespace CustomPipes {
+struct SkyDomeParams
+{
+	float right[3];		// screen right in world space, scaled by the horizontal view window
+	float up[3];		// screen up in world space, scaled by the vertical view window
+	float forward[3];	// view direction in world space
+	float zenith[3];
+	float gradientExp;
+	float horizon[3];
+	float overcast;
+	float fog[3];
+	float fogBlend;
+	float sunDir[3];
+	float sunVis;
+	float sunHalo[3];
+	float haloStrength;
+	float starIntensity;
+	float flash;
+	float flashDir[4];	// direction to the lightning bolt; w = 1 when there is one
+};
+// quality is a CSkyFx::QUALITY_* value. Returns false if nothing was drawn.
+bool RenderSkyDome(const SkyDomeParams &params, int32 quality);
+void DestroySkyResources(void);
+// Resolves a CSkyFx::QUALITY_* value; AUTO is low on Intel adapters.
+bool IsSkyLowQuality(int32 quality);
+}
+#endif
+
 #endif // LIBRW
 
 #endif // __GTA_CUSTOMPIPES_H__
