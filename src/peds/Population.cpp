@@ -663,10 +663,13 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 	CWanted *wantedInfo = playerInfo->m_pPed->m_pWanted;
 
 	if (wantedInfo->GetWantedLevel() > 2) {
-		if (!CGame::IsInInterior() && (CGeneral::GetRandomNumber() % 32 == 0) && FindPlayerVehicle())
+		uint32 maxCops = CGame::IsInInterior() ? wantedInfo->m_MaxCops * 1.6f : wantedInfo->m_MaxCops;
+		CVehicle *playerVeh = FindPlayerVehicle();
+		if (!CGame::IsInInterior() && (CGeneral::GetRandomNumber() % 32 == 0) &&
+		    ms_nNumCop < maxCops && playerVeh &&
+		    playerVeh->m_vecMoveSpeed.MagnitudeSqr() > sq(0.15f))
 			forceAddingCop = true;
 
-		uint32 maxCops = CGame::IsInInterior() ? wantedInfo->m_MaxCops * 1.6f : wantedInfo->m_MaxCops;
 		if ((ms_nNumCop < maxCops || forceAddingCop) &&
 			(!playerInfo->m_pPed->bInVehicle &&
 				(CCarCtrl::NumLawEnforcerCars >= wantedInfo->m_MaximumLawEnforcerVehicles
