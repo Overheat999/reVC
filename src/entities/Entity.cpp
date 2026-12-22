@@ -788,11 +788,11 @@ CEntity::SetRwObjectAlpha(int32 alpha)
 		case rpATOMIC: {
 			RpGeometry *geometry = RpAtomicGetGeometry((RpAtomic*)m_rwObject);
 			RpGeometrySetFlags(geometry, RpGeometryGetFlags(geometry) | rpGEOMETRYMODULATEMATERIALCOLOR);
-			RpGeometryForAllMaterials(geometry, SetAtomicAlphaCB, (void*)alpha);
+			RpGeometryForAllMaterials(geometry, SetAtomicAlphaCB, (void*)(uintptr)alpha);
 			break;
 		}
 		case rpCLUMP:
-			RpClumpForAllAtomics((RpClump*)m_rwObject, SetClumpAlphaCB, (void*)alpha);
+			RpClumpForAllAtomics((RpClump*)m_rwObject, SetClumpAlphaCB, (void*)(uintptr)alpha);
 			break;
 		}
 	}

@@ -787,8 +787,7 @@ CAutomobile::ProcessControl(void)
 			return;
 		if(m_fHealth < 250.0f && GetStatus() != STATUS_WRECKED){
 			uint32 prevBurnTick = (uint32)(m_fFireBlowUpTimer / 55.0f);
-			const bool enemyJet = CAirUnitMgr::IsHostileFighter(this);
-			m_fFireBlowUpTimer += enemyJet ? CTimer::GetGameFrameMs() : CTimer::GetTimeStepInMilliseconds();
+			m_fFireBlowUpTimer += CTimer::GetGameFrameMs();
 			uint32 curBurnTick = (uint32)(m_fFireBlowUpTimer / 55.0f);
 			if(curBurnTick != prevBurnTick || prevBurnTick == 0){
 				const CAircraftSpec *pBurnSpec = CVehicle::GetAircraftSpec(this);
@@ -798,7 +797,7 @@ CAutomobile::ProcessControl(void)
 				CParticle::AddParticle(PARTICLE_ROCKET_SMOKE, tailPos,
 					CVector(0.0f, 0.0f, 0.04f), nil, 1.85f, burnCol, 0, 0, 0, 2200);
 			}
-			if(enemyJet ? m_fFireBlowUpTimer >= 5000.0f : m_fFireBlowUpTimer > 5000.0f)
+			if(m_fFireBlowUpTimer >= 5000.0f)
 				BlowUpCar(m_pSetOnFireEntity);
 		}else{
 			m_fFireBlowUpTimer = 0.0f;
@@ -1588,8 +1587,8 @@ CAutomobile::ProcessControl(void)
 
 				if(bLoaded && nPylons > 0 && !pad->ArePlayerControlsDisabled() &&
 				   (pad->GetCharJustDown(' ')
-#ifdef XINPUT
-				    || (CPad::IsAffectedByController && pad->NewState.RightShoulder2 > 64 && pad->OldState.RightShoulder2 <= 64)
+#if defined(XINPUT) && defined(GTA_PC_CONTROLS) && defined(DETECT_PAD_INPUT_SWITCH)
+				    || CPad::GetPrimaryFlightRT(true)
 #endif
 				   )){
 					bool bLaunched = false;
@@ -1846,8 +1845,14 @@ CAutomobile::ProcessControl(void)
 		CParticle::AddParticle(PARTICLE_ENGINE_SMOKE2, damagePos, CVector(0.0f, 0.0f, 0.0f), nil, 0.5f);
 
 		// Blow up car after 5 seconds
+#ifdef AIR_UNIT_MANAGER
+		const bool managedBurn = CAirUnitMgr::IsManagedVehicle(this);
+		m_fFireBlowUpTimer += managedBurn ? CTimer::GetGameFrameMs() : CTimer::GetTimeStepInMilliseconds();
+		if(managedBurn ? m_fFireBlowUpTimer >= 5000.0f : m_fFireBlowUpTimer > 5000.0f)
+#else
 		m_fFireBlowUpTimer += CTimer::GetTimeStepInMilliseconds();
 		if(m_fFireBlowUpTimer > 5000.0f)
+#endif
 			BlowUpCar(m_pSetOnFireEntity);
 	}else
 		m_fFireBlowUpTimer = 0.0f;

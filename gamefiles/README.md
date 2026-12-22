@@ -16,9 +16,18 @@ python utils/install_fixedwing_assets.py --release-dir "<你的 GTA Vice City �
 # 首次生成 20 款独立航空物理 INI（已存在时绝不覆盖用户调参）：--prepare-v53-physics
 ```
 
+### 棕榈树群：近景、远景与碰撞
+
+完整部署需同时更新程序、IMG 和 `data/maps/palms/`，不要只跑 `--models-only`。
+`palms.dat` 每行是原模型 ID、原模型名、近景 ID、按树群中心计算的切换距离（米）。
+6020–6083 保留给近景树群，`vcp<原模型ID>.dff` 使用现有 generic 纹理。
+远景大建筑保留原贴片并配对普通近景实体；普通树群使用同一 DFF 的 L0/L1。
+`palms.col` 每个木质盒只覆盖一根树干，外层包围盒仅供剔除，不是实心墙。
+调整树位时同步修改近景、远景和 COL，并在高尔夫球场 (127.36, 624.62) 复查昼夜、飞行切换和树干两侧通行。
+
 ## 地面车辆
 
-[`gta3_models/` 车辆清单与部署说明](gta3_models/README.md)收录 **12 辆独立收藏车**（ID 4810–4821）及 **Infernus 原位替换**（ID 141），共 26 个 DFF/TXD 文件。
+[`gta3_models/` 车辆清单与部署说明](gta3_models/README.md)收录 **36 辆独立民车 + 4 辆军车**（ID 4810–4849）及 **Infernus 原位替换**（ID 141），共 82 个 DFF/TXD 文件。
 收藏车通过 `Ctrl + M → Collection` 生成，不加入 NPC 车流，不设置固定刷新点。Infernus 保留原车槽位和生成规则。
 首次部署请运行上面的完整安装命令，不能只用 `--models-only`：车辆还依赖本目录中的 IDE、物理表、配色、地面车辆规格和碰撞体。
 

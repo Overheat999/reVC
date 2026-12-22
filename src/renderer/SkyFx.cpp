@@ -47,12 +47,42 @@
 #define BOLT_COLOUR_G (205)
 #define BOLT_COLOUR_B (255)
 
+// Cloud layer. Distances are metres, times seconds.
+#define CLOUD_ALTITUDE (900.0f)
+#define CLOUD_FADE_START (600.0f)	// camera altitude where the layer starts to fade out
+#define CLOUD_FADE_END (850.0f)		// and where it is gone: from close by, a flat layer gives itself away
+#define CLOUD_TILE_SIZE (6000.0f)	// world size of one repeat of the noise texture
+#define CLOUD_FADE_DISTANCE (9000.0f)
+#define CLOUD_LOW_WEIGHT (0.65f)	// share of the large shapes in the combined noise; sky_PS.hlsl uses the same
+#define CLOUD_MID_SCALE (3.7f)		// the detail repeats this many times per tile; sky_PS.hlsl uses the same
+#define CLOUD_MID_SHIFT (0.37f)
+#define CLOUD_OFFSET_WRAP (60000.0f)	// 10 tiles, a whole number of repeats at both noise scales
+#define CLOUD_COVER_FAIR (0.35f)
+#define CLOUD_COVER_EXTRA_SUNNY (0.15f)
+#define CLOUD_COVER_OVERCAST (0.98f)
+#define CLOUD_SOFT_FAIR (0.24f)		// width of the cloud edge, in noise units
+#define CLOUD_SOFT_OVERCAST (0.32f)
+#define CLOUD_OPACITY_FAIR (0.72f)	// lets some sky bleed through, close to vanilla fluffy clouds
+#define CLOUD_OPACITY_OVERCAST (0.92f)
+#define CLOUD_THICK_DARKEN_FAIR (0.14f)
+#define CLOUD_THICK_DARKEN_OVERCAST (0.30f)	// thick cloud is darker underneath
+#define CLOUD_BRIGHT_CAP (0.82f)	// headroom for bright sunny clouds under VC's colour filter
+#define CLOUD_FLAT_SHADE (0.75f)	// underside cool-gray shading when timecyc top/bottom match
+#define CLOUD_SMOOTH_TIME (20.0f)	// CWeather::CloudCoverage can step from 0 to 1 at an hour boundary
+#define CLOUD_DRIFT_SPEED (6.0f)
+#define CLOUD_DRIFT_WIND (10.0f)	// extra drift per unit of CWeather::Wind
+#define CLOUD_SUN_BLOCK (0.85f)		// share of sunlight lost when cloud fully covers the sun
+#define CLOUD_SUN_SMOOTH_TIME (1.0f)
+
 bool CSkyFx::Enable = true;
 int32 CSkyFx::Quality = CSkyFx::QUALITY_AUTO;
 float CSkyFx::SunHaloStrength = 0.35f;
 bool CSkyFx::RainEnable = true;
 float CSkyFx::RainStrength = 1.0f;
+bool CSkyFx::CloudEnable = true;
+float CSkyFx::CloudAmount = 1.0f;
 bool CSkyFx::ms_bSkyDrawn;
+bool CSkyFx::ms_bCloudLayerDrawn;
 
 // Private generator: drawing must not advance the game's random sequence.
 struct SkyRandom
@@ -518,6 +548,346 @@ CSkyFx::RenderRain(void)
 }
 
 /*
+ * Cloud layer
+ */
+
+#if defined(LIBRW) && defined(RW_D3D9)
+
+enum {
+	CLOUD_TEX_SIZE = 256,
+	CLOUD_TEX_MASK = CLOUD_TEX_SIZE - 1,
+	CLOUD_TEX_TEXELS = CLOUD_TEX_SIZE * CLOUD_TEX_SIZE,
+	CLOUD_HISTOGRAM_BINS = 4096
+};
+
+// The two noise channels stay in memory: the sun's visibility is worked out on the CPU
+// from the same data the shader samples.
+static uint8 s_aCloudLow[CLOUD_TEX_TEXELS];
+static uint8 s_aCloudMid[CLOUD_TEX_TEXELS];
+static RwTexture *s_pCloudTex;
+static bool s_bCloudTexFailed;
+static bool s_bCloudPrimed;
+static float s_fCloudCover;
+static float s_fCloudDeck;
+static float s_fCloudSunVis = 1.0f;
+static float s_fCloudOffsetX;
+static float s_fCloudOffsetY;
+
+static float
+SkySmoothStep(float edge0, float edge1, float x)
+{
+	const float t = Clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+	return t * t * (3.0f - 2.0f * t);
+}
+
+static float
+CloudLattice(int x, int y, int period, uint32 seed)
+{
+	uint32 h = (uint32)(x % period) * 374761393U + (uint32)(y % period) * 668265263U + seed * 2246822519U;
+	h = (h ^ (h >> 13)) * 1274126177U;
+	h ^= h >> 16;
+	return (h & 0xFFFFFF) * (1.0f / 16777216.0f);
+}
+
+// Value noise that repeats after `period` cells. u and v are in 0..1.
+static float
+CloudTileNoise(float u, float v, int period, uint32 seed)
+{
+	const float x = u * period;
+	const float y = v * period;
+	const int x0 = (int)x;
+	const int y0 = (int)y;
+	float fx = x - x0;
+	float fy = y - y0;
+	fx = fx * fx * (3.0f - 2.0f * fx);
+	fy = fy * fy * (3.0f - 2.0f * fy);
+	const float a = CloudLattice(x0, y0, period, seed);
+	const float b = CloudLattice(x0 + 1, y0, period, seed);
+	const float c = CloudLattice(x0, y0 + 1, period, seed);
+	const float d = CloudLattice(x0 + 1, y0 + 1, period, seed);
+	const float row0 = a + (b - a) * fx;
+	const float row1 = c + (d - c) * fx;
+	return row0 + (row1 - row0) * fy;
+}
+
+// Fractal noise, then spread evenly over 0..255. With every value equally common, the
+// share of sky a threshold covers can be calculated instead of tuned by eye.
+static void
+BuildCloudChannel(uint8 *out, uint32 seed, int octaves)
+{
+	static float value[CLOUD_TEX_TEXELS];
+	static uint32 histogram[CLOUD_HISTOGRAM_BINS];
+	static uint8 remap[CLOUD_HISTOGRAM_BINS];
+
+	float total = 0.0f;
+	float amplitude = 1.0f;
+	for(int i = 0; i < octaves; i++){
+		total += amplitude;
+		amplitude *= 0.5f;
+	}
+	for(int y = 0; y < CLOUD_TEX_SIZE; y++)
+		for(int x = 0; x < CLOUD_TEX_SIZE; x++){
+			const float u = (x + 0.5f) / CLOUD_TEX_SIZE;
+			const float v = (y + 0.5f) / CLOUD_TEX_SIZE;
+			float sum = 0.0f;
+			int period = 4;
+			amplitude = 1.0f;
+			for(int i = 0; i < octaves; i++){
+				sum += amplitude * CloudTileNoise(u, v, period, seed + i);
+				amplitude *= 0.5f;
+				period *= 2;
+			}
+			value[y * CLOUD_TEX_SIZE + x] = sum / total;
+		}
+
+	memset(histogram, 0, sizeof(histogram));
+	for(int i = 0; i < CLOUD_TEX_TEXELS; i++){
+		const int bin = (int)(value[i] * CLOUD_HISTOGRAM_BINS);
+		histogram[Min(bin, CLOUD_HISTOGRAM_BINS - 1)]++;
+	}
+	uint32 below = 0;
+	for(int i = 0; i < CLOUD_HISTOGRAM_BINS; i++){
+		remap[i] = (uint8)((below + histogram[i] * 0.5f) * 255.0f / CLOUD_TEX_TEXELS + 0.5f);
+		below += histogram[i];
+	}
+	for(int i = 0; i < CLOUD_TEX_TEXELS; i++){
+		const int bin = (int)(value[i] * CLOUD_HISTOGRAM_BINS);
+		out[i] = remap[Min(bin, CLOUD_HISTOGRAM_BINS - 1)];
+	}
+}
+
+static RwTexture*
+GetCloudNoise(void)
+{
+	if(s_pCloudTex || s_bCloudTexFailed)
+		return s_pCloudTex;
+
+	BuildCloudChannel(s_aCloudLow, 0x51A7C10DU, 4);
+	BuildCloudChannel(s_aCloudMid, 0x0B5E55EDU, 5);
+
+	// Working copies, reduced in place from each mip level to the next.
+	static uint8 low[CLOUD_TEX_TEXELS];
+	static uint8 mid[CLOUD_TEX_TEXELS];
+	memcpy(low, s_aCloudLow, sizeof(low));
+	memcpy(mid, s_aCloudMid, sizeof(mid));
+
+	// Mip levels matter here: towards the horizon the layer is seen at a very shallow angle.
+	// No alpha channel: librw turns on alpha blending for a stage 0 texture that has one,
+	// and the sky is a full-screen pass.
+	RwRaster *raster = RwRasterCreate(CLOUD_TEX_SIZE, CLOUD_TEX_SIZE, 0,
+		rwRASTERTYPETEXTURE | rwRASTERFORMAT888 | rwRASTERFORMATMIPMAP);
+	if(raster){
+		bool ok = true;
+		const int32 numLevels = raster->getNumLevels();
+		int32 size = CLOUD_TEX_SIZE;
+		for(int32 level = 0; ok && level < numLevels; level++){
+			uint8 *locked = RwRasterLock(raster, level, rwRASTERLOCKWRITE);
+			// While locked, the raster's stride is that of the locked level.
+			if(locked && raster->stride >= size * 4){
+				const int32 stride = raster->stride;
+				for(int32 y = 0; y < size; y++){
+					RwUInt32 *row = (RwUInt32*)(locked + y * stride);
+					for(int32 x = 0; x < size; x++)
+						row[x] = ((RwUInt32)mid[y * size + x] << 8) | ((RwUInt32)low[y * size + x] << 16) | 0xFF000000U;
+				}
+				ok = RwRasterUnlock(raster) != nil;
+			}else{
+				if(locked)
+					RwRasterUnlock(raster);
+				ok = false;
+			}
+			if(size > 1){
+				// 2x2 box filter. Each write lands below the texels still to be read.
+				const int32 half = size / 2;
+				for(int32 y = 0; y < half; y++)
+					for(int32 x = 0; x < half; x++){
+						const int32 i = 2 * y * size + 2 * x;
+						low[y * half + x] = (low[i] + low[i + 1] + low[i + size] + low[i + size + 1] + 2) / 4;
+						mid[y * half + x] = (mid[i] + mid[i + 1] + mid[i + size] + mid[i + size + 1] + 2) / 4;
+					}
+				size = half;
+			}
+		}
+		if(ok)
+			s_pCloudTex = RwTextureCreate(raster);
+		if(s_pCloudTex){
+			RwTextureSetAddressing(s_pCloudTex, rwTEXTUREADDRESSWRAP);
+			RwTextureSetFilterMode(s_pCloudTex, rwFILTERLINEARMIPLINEAR);
+		}else
+			RwRasterDestroy(raster);
+	}
+	if(s_pCloudTex == nil){
+		s_bCloudTexFailed = true;
+		debug("SkyFx: cannot build the cloud texture; keeping the vanilla clouds.\n");
+	}
+	return s_pCloudTex;
+}
+
+static void
+DestroyCloudLayer(void)
+{
+	if(s_pCloudTex){
+		RwTextureDestroy(s_pCloudTex);
+		s_pCloudTex = nil;
+	}
+	s_bCloudTexFailed = false;
+	s_bCloudPrimed = false;
+	s_fCloudSunVis = 1.0f;
+}
+
+// Noise value that the given share of the layer exceeds. The combined noise is
+// CLOUD_LOW_WEIGHT of one evenly spread channel plus the rest of another, which gives a
+// trapezoid distribution.
+static float
+CloudCoverThreshold(float cover)
+{
+	const float a = CLOUD_LOW_WEIGHT;
+	const float b = 1.0f - CLOUD_LOW_WEIGHT;
+	const float below = 1.0f - cover;
+	if(below <= b / (2.0f * a))
+		return Sqrt(below * 2.0f * a * b);
+	if(below <= 1.0f - b / (2.0f * a))
+		return below * a + b * 0.5f;
+	return 1.0f - Sqrt(cover * 2.0f * a * b);
+}
+
+// Bilinear, wrapping, 0..1. Matches the top mip level of the texture.
+static float
+SampleCloudChannel(const uint8 *data, float u, float v)
+{
+	const float x = (u - Floor(u)) * CLOUD_TEX_SIZE - 0.5f;
+	const float y = (v - Floor(v)) * CLOUD_TEX_SIZE - 0.5f;
+	const float floorX = Floor(x);
+	const float floorY = Floor(y);
+	const float fx = x - floorX;
+	const float fy = y - floorY;
+	const int x0 = (int)floorX & CLOUD_TEX_MASK;
+	const int y0 = (int)floorY & CLOUD_TEX_MASK;
+	const int x1 = (x0 + 1) & CLOUD_TEX_MASK;
+	const int y1 = (y0 + 1) & CLOUD_TEX_MASK;
+	const float row0 = data[y0 * CLOUD_TEX_SIZE + x0] + (data[y0 * CLOUD_TEX_SIZE + x1] - data[y0 * CLOUD_TEX_SIZE + x0]) * fx;
+	const float row1 = data[y1 * CLOUD_TEX_SIZE + x0] + (data[y1 * CLOUD_TEX_SIZE + x1] - data[y1 * CLOUD_TEX_SIZE + x0]) * fx;
+	return (row0 + (row1 - row0) * fy) * (1.0f / 255.0f);
+}
+
+// The combined noise at a point of the layer, the way sky_PS.hlsl computes it.
+static float
+CloudNoiseAt(float worldX, float worldY)
+{
+	const float u = (worldX + s_fCloudOffsetX) * (1.0f / CLOUD_TILE_SIZE);
+	const float v = (worldY + s_fCloudOffsetY) * (1.0f / CLOUD_TILE_SIZE);
+	return CLOUD_LOW_WEIGHT * SampleCloudChannel(s_aCloudLow, u, v) +
+	       (1.0f - CLOUD_LOW_WEIGHT) * SampleCloudChannel(s_aCloudMid, u * CLOUD_MID_SCALE + CLOUD_MID_SHIFT, v * CLOUD_MID_SCALE + CLOUD_MID_SHIFT);
+}
+
+// Fills the cloud part of the sky parameters and updates the sun's visibility.
+// Leaves params.cloudNoise nil when there is no cloud layer this frame.
+static void
+SetupCloudLayer(CustomPipes::SkyDomeParams &params, const CVector &sun, bool outside)
+{
+	params.cloudNoise = nil;
+	for(int i = 0; i < 4; i++)
+		params.cloudPos[i] = params.cloudUV[i] = params.cloudCtl[i] = 0.0f;
+	for(int i = 0; i < 3; i++)
+		params.cloudTop[i] = params.cloudBottom[i] = 0.0f;
+	if(!CSkyFx::CloudEnable || !outside)
+		return;
+	RwTexture *noise = GetCloudNoise();
+	if(noise == nil)
+		return;
+
+	// Cover follows the weather. Cloudy, rainy, foggy and hurricane weather all report full cloud coverage.
+	const float deckTarget = SkySmoothStep(0.15f, 0.75f, Clamp(CWeather::CloudCoverage, 0.0f, 1.0f));
+	const float fair = CLOUD_COVER_FAIR + (CLOUD_COVER_EXTRA_SUNNY - CLOUD_COVER_FAIR) * Clamp(CWeather::ExtraSunnyness, 0.0f, 1.0f);
+	const float coverTarget = fair + (CLOUD_COVER_OVERCAST - fair) * deckTarget;
+	const float dt = CTimer::GetIsPaused() ? 0.0f : Clamp(CTimer::GetTimeStepInSeconds(), 0.0f, 0.1f);
+	if(!s_bCloudPrimed){
+		s_fCloudCover = coverTarget;
+		s_fCloudDeck = deckTarget;
+		s_fCloudSunVis = 1.0f;
+		s_bCloudPrimed = true;
+	}else{
+		const float blend = Min(1.0f, dt / CLOUD_SMOOTH_TIME);
+		s_fCloudCover += (coverTarget - s_fCloudCover) * blend;
+		s_fCloudDeck += (deckTarget - s_fCloudDeck) * blend;
+		// A cloud keeps its noise coordinates, so moving it downwind means moving the offset upwind.
+		const float drift = (CLOUD_DRIFT_SPEED + CLOUD_DRIFT_WIND * CWeather::Wind) * dt;
+		s_fCloudOffsetX -= RAIN_WIND_DIR_X * drift;
+		s_fCloudOffsetY -= RAIN_WIND_DIR_Y * drift;
+		if(s_fCloudOffsetX > CLOUD_OFFSET_WRAP) s_fCloudOffsetX -= CLOUD_OFFSET_WRAP;
+		if(s_fCloudOffsetX < -CLOUD_OFFSET_WRAP) s_fCloudOffsetX += CLOUD_OFFSET_WRAP;
+		if(s_fCloudOffsetY > CLOUD_OFFSET_WRAP) s_fCloudOffsetY -= CLOUD_OFFSET_WRAP;
+		if(s_fCloudOffsetY < -CLOUD_OFFSET_WRAP) s_fCloudOffsetY += CLOUD_OFFSET_WRAP;
+	}
+
+	const CVector cam = TheCamera.GetPosition();
+	const float cover = Clamp(s_fCloudCover * CSkyFx::CloudAmount, 0.0f, CLOUD_COVER_OVERCAST);
+	const float soft = CLOUD_SOFT_FAIR + (CLOUD_SOFT_OVERCAST - CLOUD_SOFT_FAIR) * s_fCloudDeck;
+	// The edge is centred on the threshold, so half of it is cloud.
+	const float threshold = CloudCoverThreshold(cover) - soft * 0.5f;
+	const float maxOpacity = CLOUD_OPACITY_FAIR + (CLOUD_OPACITY_OVERCAST - CLOUD_OPACITY_FAIR) * s_fCloudDeck;
+	const float opacity = cover > 0.0f ? (1.0f - SkySmoothStep(CLOUD_FADE_START, CLOUD_FADE_END, cam.z)) * maxOpacity : 0.0f;
+
+	// How much cloud lies between the camera and the sun.
+	float blocked = 0.0f;
+	if(opacity > 0.0f && sun.z > 0.05f){
+		const float reach = (CLOUD_ALTITUDE - cam.z) / sun.z;
+		const float noiseAtSun = CloudNoiseAt(cam.x + sun.x * reach, cam.y + sun.y * reach);
+		blocked = SkySmoothStep(threshold, threshold + soft, noiseAtSun) * expf(-reach / CLOUD_FADE_DISTANCE) * opacity;
+	}
+	const float visible = 1.0f - CLOUD_SUN_BLOCK * blocked;
+	s_fCloudSunVis += (visible - s_fCloudSunVis) * Min(1.0f, dt / CLOUD_SUN_SMOOTH_TIME);
+	CAtmosphere::SetSunVisibility(s_fCloudSunVis);
+
+	params.cloudNoise = noise;
+	params.cloudPos[0] = cam.x;
+	params.cloudPos[1] = cam.y;
+	params.cloudPos[2] = cam.z;
+	params.cloudPos[3] = CLOUD_ALTITUDE;
+	params.cloudUV[0] = s_fCloudOffsetX;
+	params.cloudUV[1] = s_fCloudOffsetY;
+	params.cloudUV[2] = 1.0f / CLOUD_TILE_SIZE;
+	params.cloudUV[3] = 1.0f / CLOUD_FADE_DISTANCE;
+	params.cloudCtl[0] = threshold;
+	params.cloudCtl[1] = soft;
+	params.cloudCtl[2] = opacity;
+	params.cloudCtl[3] = CLOUD_THICK_DARKEN_FAIR + (CLOUD_THICK_DARKEN_OVERCAST - CLOUD_THICK_DARKEN_FAIR) * s_fCloudDeck;
+	float topR = CTimeCycle::GetFluffyCloudsTopRed() / 255.0f;
+	float topG = CTimeCycle::GetFluffyCloudsTopGreen() / 255.0f;
+	float topB = CTimeCycle::GetFluffyCloudsTopBlue() / 255.0f;
+	float botR = CTimeCycle::GetFluffyCloudsBottomRed() / 255.0f;
+	float botG = CTimeCycle::GetFluffyCloudsBottomGreen() / 255.0f;
+	float botB = CTimeCycle::GetFluffyCloudsBottomBlue() / 255.0f;
+	// Vanilla sunny noon sets both top and bottom fluffy clouds to pure (255,255,255),
+	// which clips under VC's colour filter and hides the lit/shadow shading in sky_PS.hlsl.
+	const float topLum = 0.299f * topR + 0.587f * topG + 0.114f * topB;
+	const float flatDist = Max(Max(fabsf(topR - botR), fabsf(topG - botG)), fabsf(topB - botB));
+	const float flat = Clamp(1.0f - flatDist / 0.35f, 0.0f, 1.0f);
+	const float brightScale = 1.0f - (1.0f - CLOUD_BRIGHT_CAP) * Clamp((topLum - 0.65f) / 0.35f, 0.0f, 1.0f) * (1.0f - s_fCloudDeck);
+	topR *= brightScale;
+	topG *= brightScale;
+	topB *= brightScale;
+	botR *= brightScale;
+	botG *= brightScale;
+	botB *= brightScale;
+	const float shadeMix = flat * CLOUD_FLAT_SHADE * (1.0f - s_fCloudDeck);
+	if(shadeMix > 0.0f){
+		const float lum = topLum * brightScale;
+		botR += (lum * 0.72f - botR) * shadeMix;
+		botG += (lum * 0.79f - botG) * shadeMix;
+		botB += (lum * 0.88f - botB) * shadeMix;
+	}
+	params.cloudTop[0] = topR;
+	params.cloudTop[1] = topG;
+	params.cloudTop[2] = topB;
+	params.cloudBottom[0] = botR;
+	params.cloudBottom[1] = botG;
+	params.cloudBottom[2] = botB;
+}
+
+#endif
+
+/*
  * Sky
  */
 
@@ -526,7 +896,10 @@ CSkyFx::Shutdown(void)
 {
 #if defined(LIBRW) && defined(RW_D3D9)
 	CustomPipes::DestroySkyResources();
+	DestroyCloudLayer();
 #endif
+	CAtmosphere::SetSunVisibility(1.0f);
+	ms_bCloudLayerDrawn = false;
 	if(s_pRainTex){
 		RwTextureDestroy(s_pRainTex);
 		s_pRainTex = nil;
@@ -541,6 +914,9 @@ bool
 CSkyFx::RenderSky(void)
 {
 	ms_bSkyDrawn = false;
+	ms_bCloudLayerDrawn = false;
+	// Stays at 1 unless the cloud layer below finds cloud in front of the sun.
+	CAtmosphere::SetSunVisibility(1.0f);
 	// First thing in the frame, so the sky and the bolt drawn later agree on where the lightning is.
 	UpdateLightning();
 #if defined(LIBRW) && defined(RW_D3D9)
@@ -565,6 +941,8 @@ CSkyFx::RenderSky(void)
 	const CVector &sun = CTimeCycle::GetSunDirection();
 
 	CustomPipes::SkyDomeParams params;
+	// Before the sun parameters: the halo fades when cloud covers the sun.
+	SetupCloudLayer(params, sun, outside);
 	params.right[0] = right.x * view->x;
 	params.right[1] = right.y * view->x;
 	params.right[2] = right.z * view->x;
@@ -618,6 +996,9 @@ CSkyFx::RenderSky(void)
 	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
 
 	ms_bSkyDrawn = CustomPipes::RenderSkyDome(params, Quality);
+	ms_bCloudLayerDrawn = ms_bSkyDrawn && params.cloudNoise != nil;
+	if(!ms_bCloudLayerDrawn)
+		CAtmosphere::SetSunVisibility(1.0f);
 
 	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, prevZTest);
 	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, prevZWrite);

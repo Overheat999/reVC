@@ -766,6 +766,34 @@ CPad::GetPrimaryL3JustDown(void)
 #endif
 }
 
+#if defined(XINPUT) && defined(GTA_PC_CONTROLS) && defined(DETECT_PAD_INPUT_SWITCH)
+struct CFlightTrigger
+{
+	bool held, pressed, blocked, sampled;
+
+	void Read(int16 lt, int16 rt, bool enabled)
+	{
+		const bool down = rt > 64;
+		blocked = down && (blocked || lt != 0 || !enabled);
+		const bool fire = down && !blocked;
+		pressed = fire && !held;
+		held = fire;
+		sampled = true;
+	}
+};
+
+static CFlightTrigger s_flightRT{};
+
+bool
+CPad::GetPrimaryFlightRT(bool justDown)
+{
+	CPad *pad = GetPad(0);
+	return s_flightRT.sampled && IsAffectedByController && !CReplay::IsPlayingBack() &&
+		!pad->ArePlayerControlsDisabled() && !pad->GetLookBehindForCar() &&
+		(justDown ? s_flightRT.pressed : s_flightRT.held);
+}
+#endif
+
 void CPad::Clear(bool bResetPlayerControls)
 {
 	NewState.Clear();
@@ -775,6 +803,13 @@ void CPad::Clear(bool bResetPlayerControls)
 	PCTempKeyState.Clear();
 	PCTempJoyState.Clear();
 	if(this == GetPad(0)) s_primaryL3Down = s_primaryL3Pressed = false;
+#if defined(XINPUT) && defined(DETECT_PAD_INPUT_SWITCH)
+	if(this == GetPad(0)){
+		const bool waitRelease = s_flightRT.held || s_flightRT.blocked;
+		s_flightRT = CFlightTrigger{};
+		s_flightRT.blocked = waitRelease;
+	}
+#endif
 	PCTempMouseState.Clear();
 
 	NewKeyState.Clear();
@@ -1732,10 +1767,8 @@ void CPad::AffectFromXinput(uint32 pad)
 		uint16 iLeftMotor = (uint16)((float)ShakeFreq / 255.0f * (float)0xffff);
 		uint16 iRightMotor = (uint16)((float)ShakeFreq / 255.0f * (float)0xffff);
 
-		if (ShakeDur < CTimer::GetTimeStepInMilliseconds())
-			ShakeDur = 0;
-		else
-			ShakeDur -= CTimer::GetTimeStepInMilliseconds();
+		const uint32 stepMs = CTimer::GetTimeStepInMilliseconds();
+		ShakeDur = ShakeDur > 0 && stepMs < (uint32)ShakeDur ? (int16)(ShakeDur - stepMs) : 0;
 		if (ShakeDur == 0) ShakeFreq = 0;
 
 		VibrationState.wLeftMotorSpeed = iLeftMotor;
@@ -1758,6 +1791,9 @@ void CPad::UpdatePads(void)
 #endif
 #else
 	bool bUpdate = true;
+#if defined(XINPUT) && defined(DETECT_PAD_INPUT_SWITCH)
+	s_flightRT.sampled = false;
+#endif
 
 	GetPad(0)->UpdateMouse();
 #ifdef XINPUT
@@ -2125,6 +2161,10 @@ void CPad::Update(int16 pad)
 			const bool down = PCTempJoyState.LeftShock != 0;
 			s_primaryL3Pressed = down && !s_primaryL3Down;
 			s_primaryL3Down = down;
+#if defined(XINPUT) && defined(DETECT_PAD_INPUT_SWITCH)
+			s_flightRT.Read(PCTempJoyState.LeftShoulder2, PCTempJoyState.RightShoulder2,
+				IsAffectedByController && !ArePlayerControlsDisabled() && !CReplay::IsPlayingBack());
+#endif
 		}
 		NewState = ReconcileTwoControllersInput(PCTempKeyState, PCTempJoyState);
 		NewState = ReconcileTwoControllersInput(PCTempMouseState, NewState);

@@ -14,6 +14,10 @@
 #include "Timecycle.h"
 #include "Renderer.h"
 #include "Clouds.h"
+#ifdef ACE_SKY_WEATHER
+#include "Atmosphere.h"
+#include "SkyFx.h"
+#endif
 
 #define SMALLSTRIPHEIGHT 4.0f
 #define HORIZSTRIPHEIGHT 48.0f
@@ -123,6 +127,15 @@ CClouds::Render(void)
 	PUSH_RENDERGROUP("CClouds::Render");
 
 	CCoronas::SunBlockedByClouds = false;
+#ifdef ACE_SKY_WEATHER
+	// The sky shader's cloud layer replaces the low and fluffy cloud sprites, and decides
+	// whether cloud hides the sun's flare. Moon, stars and rainbow are still drawn here.
+	const bool newClouds = CSkyFx::IsCloudLayerActive();
+	if(newClouds)
+		CCoronas::SunBlockedByClouds = CAtmosphere::GetSunVisibility() < 0.35f;
+#else
+	const bool newClouds = false;
+#endif
 
 	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
 	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)FALSE);
@@ -197,7 +210,7 @@ CClouds::Render(void)
 	int r = CTimeCycle::GetLowCloudsRed() * lowcloudintensity;
 	int g = CTimeCycle::GetLowCloudsGreen() * lowcloudintensity;
 	int b = CTimeCycle::GetLowCloudsBlue() * lowcloudintensity;
-	for(int cloudtype = 0; cloudtype < 3; cloudtype++){
+	for(int cloudtype = 0; cloudtype < 3 && !newClouds; cloudtype++){
 		for(i = cloudtype; i < 12; i += 3){
 			RwRenderStateSet(rwRENDERSTATETEXTURERASTER, RwTextureGetRaster(gpCloudTex[cloudtype]));
 			RwV3d pos = { 800.0f*LowCloudsX[i], 800.0f*LowCloudsY[i], 60.0f*LowCloudsZ[i] };
@@ -215,7 +228,7 @@ CClouds::Render(void)
 	float rot_sin = Sin(CloudRotation);
 	float rot_cos = Cos(CloudRotation);
 	int fluffyalpha = 160 * (1.0f - Max(CWeather::Foggyness, CWeather::ExtraSunnyness));
-	if(fluffyalpha != 0){
+	if(fluffyalpha != 0 && !newClouds){
 		static bool bCloudOnScreen[37];
 		float sundist, hilight;
 

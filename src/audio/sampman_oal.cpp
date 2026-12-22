@@ -988,13 +988,18 @@ cSampleManager::Initialise(void)
 
 #ifdef AUDIO_CACHE
 	FILE *cacheFile = fcaseopen("audio\\sound.cache", "rb");
+	bool validCache = false;
 	if (cacheFile) {
-		debug("Loadind audio cache (If game crashes around here, then your cache is corrupted, remove audio/sound.cache)\n");
-		fread(nStreamLength, sizeof(uint32), TOTAL_STREAMED_SOUNDS, cacheFile);
+		validCache = fread(nStreamLength, 1, sizeof(nStreamLength), cacheFile) == sizeof(nStreamLength) &&
+		             fgetc(cacheFile) == EOF && !ferror(cacheFile);
 		fclose(cacheFile);
-	} else
-	{
-		debug("Cannot load audio cache\n");
+		for (int32 i = 0; validCache && i < TOTAL_STREAMED_SOUNDS; ++i)
+			validCache = nStreamLength[i] != 0 && nStreamLength[i] <= INT32_MAX;
+	}
+	if (!validCache) {
+		debug("Missing or invalid audio cache; rescanning streams\n");
+		memset(nStreamLength, 0, sizeof(nStreamLength));
+		bool complete = true;
 #endif
 
 		for ( int32 i = 0; i < TOTAL_STREAMED_SOUNDS; i++ )
@@ -1008,18 +1013,20 @@ cSampleManager::Initialise(void)
 				uint32 tatalms = aStream[0]->GetLengthMS();
 				aStream[0]->Close();
 				
-				nStreamLength[i] = tatalms;
+				if (tatalms <= INT32_MAX)
+					nStreamLength[i] = tatalms;
 			} else
 				USERERROR("Can't open '%s'\n", StreamedNameTable[i]);
+#ifdef AUDIO_CACHE
+			if (!nStreamLength[i])
+				complete = false;
+#endif
 		}
 #ifdef AUDIO_CACHE
-		cacheFile = fcaseopen("audio\\sound.cache", "wb");
-		if(cacheFile) {
-			debug("Saving audio cache\n");
-			fwrite(nStreamLength, sizeof(uint32), TOTAL_STREAMED_SOUNDS, cacheFile);
-			fclose(cacheFile);
-		} else {
-			debug("Cannot save audio cache\n");
+		if (complete && (cacheFile = fcaseopen("audio\\sound.cache", "wb")) != NULL) {
+			const size_t written = fwrite(nStreamLength, 1, sizeof(nStreamLength), cacheFile);
+			if (fclose(cacheFile) != 0 || written != sizeof(nStreamLength))
+				debug("Failed to write complete audio cache\n");
 		}
 	}
 #endif
@@ -2095,8 +2102,10 @@ cSampleManager::SetStreamedVolumeAndPan(uint8 nVolume, uint8 nPan, bool8 nEffect
 }
 
 int32
-cSampleManager::GetStreamedFileLength(uint8 nStream)
+cSampleManager::GetStreamedFileLength(tTrack nStream)
 {
+	if (nStream >= TOTAL_STREAMED_SOUNDS)
+		return 0;
 	ASSERT( nStream < TOTAL_STREAMED_SOUNDS );
 
 	return nStreamLength[nStream];

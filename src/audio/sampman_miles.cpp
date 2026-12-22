@@ -2522,8 +2522,10 @@ cSampleManager::SetStreamedVolumeAndPan(uint8 nVolume, uint8 nPan, bool8 nEffect
 }
 
 int32
-cSampleManager::GetStreamedFileLength(uint8 nStream)
+cSampleManager::GetStreamedFileLength(tTrack nStream)
 {
+	if (nStream >= TOTAL_STREAMED_SOUNDS)
+		return 0;
 	if ( m_bInitialised )
 		return nStreamLength[nStream];
 	

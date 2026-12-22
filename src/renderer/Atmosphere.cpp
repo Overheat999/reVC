@@ -7,6 +7,8 @@
 #include "Weather.h"
 #include "ZoneCull.h"
 
+float CAtmosphere::ms_fSunVisibility = 1.0f;
+
 // A fully fogged sky keeps a trace of its gradient.
 #define SKY_FOG_BLEND_MAX (0.85f)
 

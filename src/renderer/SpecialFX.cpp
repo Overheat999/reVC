@@ -8,6 +8,7 @@
 #include "DistantCars.h"
 #include "RenderBuffer.h"
 #include "Timer.h"
+#include "Pad.h"
 #include "Sprite.h"
 #include "Font.h"
 #include "Text.h"
@@ -2339,7 +2340,7 @@ CFighterMissiles::IsValidAirTarget(CVehicle *pTarget, bool bAllowPlayer)
 	if(CAirUnitMgr::IsTargetableVehicle(pTarget))
 		return true;
 #ifdef AIR_VIGILANTE_MISSION
-	if(CAirUnitMgr::IsVigilanteCorridorVehicle(pTarget) && pTarget->IsCar() && pTarget->IsRealHeli())
+	if(CAirUnitMgr::IsVigilanteVehicle(pTarget))
 		return false;
 #endif
 #endif
@@ -3842,38 +3843,64 @@ CFighterFlares::EmitFlarePair(CVehicle *pVeh, bool bPlayAudio)
 	}
 }
 
-bool
-CFighterFlares::TryTriggerPlayerSalvo(CVehicle *pVeh, int32 maxSalvos, uint32 reloadMs, uint32 cooldownMs)
+static bool
+PlayerFlareControlsReady(CVehicle *v, const CAircraftSpec *spec)
 {
-	if (!pVeh)
-		return false;
-	maxSalvos  = Max(1, maxSalvos);
-	reloadMs   = Max(1000u, reloadMs);
-	cooldownMs = Max(400u, cooldownMs);
+	return v && spec && spec->bHasFlares && !CReplay::IsPlayingBack() &&
+		!CPad::GetPad(0)->ArePlayerControlsDisabled() && CVehicle::IsAirborneAceCombatVehicle(v);
+}
 
-	CFighterFlareDispenser *pDisp = GetOrAllocDispenser(pVeh, maxSalvos, reloadMs);
-	if (!pDisp)
-		return false;
+static uint32
+PlayerFlareReloadMs(const CAircraftSpec &spec)
+{
+	const uint32 ms = spec.nFlareReloadMs > 0 ? spec.nFlareReloadMs : 30000u;
+	return Max(1000u, ms);
+}
 
-	uint32 nowMs = CTimer::GetTimeInMilliseconds();
-	if (pDisp->m_bReloading) {
-		if (nowMs >= pDisp->m_nReloadStartMs && (nowMs - pDisp->m_nReloadStartMs) >= reloadMs) {
-			pDisp->m_bReloading = false;
-			pDisp->m_nSalvosLeft = maxSalvos;
-		} else {
-			return false;
+static bool
+PlayerFlareReady(const CFighterFlareDispenser *d, const CAircraftSpec &spec, uint32 now)
+{
+	if(!d)
+		return true;
+	const uint32 cooldown = spec.nFlareCooldownMs > 0 ? spec.nFlareCooldownMs : 2200u;
+	if(d->m_nBurstPairsRemaining > 0 ||
+	   (d->m_nLastTriggerMs != 0 && now >= d->m_nLastTriggerMs &&
+	    now - d->m_nLastTriggerMs < Max(400u, cooldown)))
+		return false;
+	if(d->m_bReloading)
+		return now >= d->m_nReloadStartMs && now - d->m_nReloadStartMs >= PlayerFlareReloadMs(spec);
+	return d->m_nSalvosLeft > 0;
+}
+
+bool
+CFighterFlares::CanTriggerPlayerSalvo(CVehicle *v, const CAircraftSpec *spec)
+{
+	return PlayerFlareControlsReady(v, spec) &&
+		PlayerFlareReady(FindDispenser(v), *spec, CTimer::GetTimeInMilliseconds());
+}
+
+bool
+CFighterFlares::TryTriggerPlayerSalvo(CVehicle *pVeh, const CAircraftSpec *spec)
+{
+	if(!PlayerFlareControlsReady(pVeh, spec))
+		return false;
+	const int32 maxSalvos = spec->nFlareSalvos > 0 ? spec->nFlareSalvos : 4;
+	CFighterFlareDispenser *pDisp = GetOrAllocDispenser(pVeh, maxSalvos, PlayerFlareReloadMs(*spec));
+	if(!pDisp)
+		return false;
+	const uint32 nowMs = CTimer::GetTimeInMilliseconds();
+	if(!PlayerFlareReady(pDisp, *spec, nowMs)){
+		if(!pDisp->m_bReloading && pDisp->m_nSalvosLeft <= 0){
+			pDisp->m_bReloading = true;
+			pDisp->m_nReloadStartMs = nowMs;
 		}
+		return false;
 	}
-	if (pDisp->m_nSalvosLeft > maxSalvos)
+	if(pDisp->m_bReloading){
+		pDisp->m_bReloading = false;
 		pDisp->m_nSalvosLeft = maxSalvos;
-	if (pDisp->m_nBurstPairsRemaining > 0 ||
-	    (pDisp->m_nLastTriggerMs != 0 && nowMs >= pDisp->m_nLastTriggerMs && (nowMs - pDisp->m_nLastTriggerMs) < cooldownMs))
-		return false;
-	if (pDisp->m_nSalvosLeft <= 0) {
-		pDisp->m_bReloading = true;
-		pDisp->m_nReloadStartMs = nowMs;
-		return false;
 	}
+	pDisp->m_nSalvosLeft = Min(pDisp->m_nSalvosLeft, maxSalvos);
 
 	pDisp->m_nSalvosLeft--;
 	pDisp->m_nLastTriggerMs = nowMs;
@@ -4333,6 +4360,10 @@ struct CFighterRwrState
 	uint32    m_nLastLockVoiceMs;
 	uint32    m_nLastMissileVoiceMs;
 	uint32    m_nLastKnownLaunchMs;
+	float     m_fBlinkElapsedMs;
+	float     m_fBlinkHalfMs;
+	int32     m_nBlinkOwnerRef;
+	uint32    m_nBlinkFrame;
 };
 
 static CFighterRwrState s_rwrState;
@@ -4360,6 +4391,10 @@ CFighterRWR::Reset(void)
 	s_rwrState.m_nLastLockVoiceMs     = 0;
 	s_rwrState.m_nLastMissileVoiceMs  = 0;
 	s_rwrState.m_nLastKnownLaunchMs   = 0;
+	s_rwrState.m_fBlinkElapsedMs      = 0.0f;
+	s_rwrState.m_fBlinkHalfMs         = 280.0f;
+	s_rwrState.m_nBlinkOwnerRef       = -1;
+	s_rwrState.m_nBlinkFrame          = 0;
 }
 
 void
@@ -4383,6 +4418,32 @@ CFighterRWR::NotifyEnemyRadarLock(CVehicle *pAttacker, float lockProgress01)
 	SetFighterEntityRef(s_rwrState.m_pLockAttackerPending, pAttacker);
 	s_rwrState.m_fPendingLockProg  = Clamp(lockProgress01, 0.0f, 1.0f);
 	s_rwrState.m_nPendingLockFrame = curFrame;
+}
+
+static void
+AdvanceRwrBlink(CFighterRwrState &s, eFighterRwrLevel previous, int32 owner, uint32 frame)
+{
+	const float halfMs = s.m_eLevel == FIGHTER_RWR_MISSILE ?
+		150.0f - 75.0f * Clamp(s.m_fUrgency01, 0.0f, 1.0f) : 280.0f;
+	if(s.m_eLevel == FIGHTER_RWR_NONE || s.m_eLevel != previous || s.m_nBlinkOwnerRef != owner){
+		s.m_fBlinkElapsedMs = 0.0f;
+	}else{
+		if(s.m_fBlinkHalfMs > 0.0f && halfMs != s.m_fBlinkHalfMs)
+			s.m_fBlinkElapsedMs *= halfMs / s.m_fBlinkHalfMs;
+		if(s.m_nBlinkFrame != frame)
+			s.m_fBlinkElapsedMs += CTimer::GetGameFrameMs();
+		if(s.m_fBlinkElapsedMs >= 2.0f * halfMs)
+			s.m_fBlinkElapsedMs -= 2.0f * halfMs;
+	}
+	s.m_fBlinkHalfMs = halfMs;
+	s.m_nBlinkOwnerRef = owner;
+	s.m_nBlinkFrame = frame;
+}
+
+bool
+CFighterRWR::IsHudBlinkOn(void)
+{
+	return s_rwrState.m_fBlinkElapsedMs < s_rwrState.m_fBlinkHalfMs;
 }
 
 void
@@ -4462,6 +4523,8 @@ CFighterRWR::Update(void)
 		s_rwrState.m_fUrgency01 = 0.0f;
 		s_rwrState.m_nIncomingCount = 0;
 	}
+
+	AdvanceRwrBlink(s_rwrState, prevLevel, CPools::GetVehicleRef(pPlayerVeh), curFrame);
 
 	SetFighterEntityRef(s_rwrState.m_pLockAttackerPending, (CVehicle*)nil);
 	s_rwrState.m_fPendingLockProg = 0.0f;

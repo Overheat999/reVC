@@ -452,6 +452,7 @@ struct CAceRuntimeSlot
 	float fCtrlYaw;
 	uint32 nLastAccessFrame;
 	CUnguidedRocketState rockets;
+	CAirFireClock gun;
 };
 
 static CAircraftSpec s_aAircraftSpecs[MAX_AIRCRAFT_SPECS];
@@ -459,6 +460,8 @@ static int32 s_nNumAircraftSpecs = 0;
 static int16 s_aSpecIdxByModel[MODELINFOSIZE];
 static bool s_bAircraftSpecsInitialised = false;
 static CAceRuntimeSlot s_aAceRuntimeSlots[MAX_ACE_RUNTIME_SLOTS];
+
+static CAceRuntimeSlot *GetOrAllocAceRuntimeSlot(CVehicle *pVeh, float fDefaultThrottle);
 
 static void
 PopulateBuiltinAircraftSpecs(void)
@@ -2003,64 +2006,64 @@ CVehicle::IsAirborneAceCombatVehicle(const CVehicle *pVeh)
 void
 CVehicle::ProcessPlayerAircraftGun(const CAircraftSpec *pSpec)
 {
-	if(!pSpec || !pSpec->bHasGun || (GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE)){
+	if(!pSpec || !pSpec->bHasGun ||
+#ifdef GTA_REPLAY
+	   CReplay::IsPlayingBack() ||
+#endif
+	   (GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE)){
+		for(CAceRuntimeSlot &s : s_aAceRuntimeSlots)
+			if(s.pVeh == this)
+				s.gun.held = false;
 		CFighterVulcanTracers::SetFiringActive(this, false);
 		return;
 	}
-	const CVector coronaPos = GetMatrix() * pSpec->vecGunOffset + GetForward() * 0.22f + m_vecMoveSpeed * CTimer::GetTimeStep();
+	CAceRuntimeSlot *slot = GetOrAllocAceRuntimeSlot(this, pSpec->fIdleThrottle);
+	if(!slot){
+		CFighterVulcanTracers::SetFiringActive(this, false);
+		return;
+	}
+	const CVector coronaPos = GetMatrix() * pSpec->vecGunOffset + GetForward() * 0.22f +
+		m_vecMoveSpeed * CTimer::GetTimeStep();
 	CCoronas::UpdateCoronaCoors((uint32)(uintptr)this + 95, coronaPos, 250.0f, 0.0f);
 	CPad *pad = CPad::GetPad(0);
-	uint32 nowMs = CTimer::GetTimeInMilliseconds();
-	int32 maxAmmo = (pSpec->nGunMaxAmmo > 0) ? pSpec->nGunMaxAmmo : 500;
-	uint32 reloadMs = (pSpec->nGunReloadMs > 0) ? pSpec->nGunReloadMs : 15000;
-	uint32 fireIntervalMs = (pSpec->nGunFireIntervalMs > 0) ? pSpec->nGunFireIntervalMs : 16;
-
-	bool bAmmoReady = CFighterVulcanTracers::SyncAndConsumeRound(this, maxAmmo, reloadMs, false);
-	bool bTriggerHeld = !pad->ArePlayerControlsDisabled() && (pad->GetLeftMouse() || pad->GetCircle());
-	bool bActivelyFiring = bTriggerHeld && bAmmoReady;
-	CFighterVulcanTracers::SetFiringActive(this, bActivelyFiring);
-
-	if(!bActivelyFiring)
-		return;
-
-	if(m_nGunFiringTime == 0 || nowMs - m_nGunFiringTime > fireIntervalMs * 4)
-		m_nGunFiringTime = nowMs - fireIntervalMs;
-
-	int32 roundsThisStep = 0;
-	const int32 maxCatchupRounds = 4;
-	while(roundsThisStep < maxCatchupRounds && (int32)(nowMs - m_nGunFiringTime) >= (int32)fireIntervalMs){
-		if(!CFighterVulcanTracers::SyncAndConsumeRound(this, maxAmmo, reloadMs, true)){
-			CFighterVulcanTracers::SetFiringActive(this, false);
-			break;
-		}
-		CWeapon gun((eWeaponType)pSpec->nGunWeaponType, 5000);
-		CVector source = GetMatrix() * pSpec->vecGunOffset + m_vecMoveSpeed * CTimer::GetTimeStep();
-		gun.FireInstantHit(this, &source);
-		CStats::RoundsFiredByPlayer++;
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	const int32 cap = pSpec->nGunMaxAmmo > 0 ? pSpec->nGunMaxAmmo : 500;
+	const uint32 reload = pSpec->nGunReloadMs > 0 ? pSpec->nGunReloadMs : 15000u;
+	const uint32 interval = pSpec->nGunFireIntervalMs > 0 ? pSpec->nGunFireIntervalMs : 16u;
+	const bool ready = CFighterVulcanTracers::SyncAndConsumeRound(this, cap, reload, false);
+	const bool held = ready && !pad->ArePlayerControlsDisabled() && (pad->GetLeftMouse() || pad->GetCircle());
+	CAirFireClock &clock = slot->gun;
+	const bool sustain = clock.held && CTimer::GetFrameCounter() - clock.frame <= 1u &&
+		CFighterVulcanTracers::IsFiringActive(this);
+	int32 rounds = 0;
+	if(BeginAirFire(clock, held, now, interval)){
+		while(rounds < 4 && now - clock.phaseMs >= interval){
+			if(!CFighterVulcanTracers::SyncAndConsumeRound(this, cap, reload, true)){
+				clock.held = false;
+				break;
+			}
+			CommitAirRound(clock, now, interval);
+			++rounds;
+			CWeapon gun((eWeaponType)pSpec->nGunWeaponType, 5000);
+			CVector source = GetMatrix() * pSpec->vecGunOffset + m_vecMoveSpeed * CTimer::GetTimeStep();
+			gun.FireInstantHit(this, &source);
+			++CStats::RoundsFiredByPlayer;
 #ifdef AUDIO_OAL
-		if(!pSpec->bHasJetAudio || !pSpec->szGunLoopAudioWav[0])
+			if(!pSpec->bHasJetAudio || !pSpec->szGunLoopAudioWav[0])
 #endif
-			DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 2.0f);
-		m_nGunFiringTime += fireIntervalMs;
-		roundsThisStep++;
+				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 2.0f);
+		}
 	}
+	CFighterVulcanTracers::SetFiringActive(this, rounds > 0 || (sustain && clock.held));
 }
 
 void
 CVehicle::ProcessPlayerAircraftFlares(const CAircraftSpec *pSpec)
 {
 #ifdef FIGHTER_MISSILES
-	if(!pSpec || !pSpec->bHasFlares || (GetStatus() != STATUS_PLAYER && GetStatus() != STATUS_PLAYER_REMOTE) ||
-	   !IsAirborneAceCombatVehicle(this))
-		return;
 	CPad *pad = CPad::GetPad(0);
-	if(!pad->ArePlayerControlsDisabled() &&
-	   (pad->GetCharJustDown('X') || pad->GetMouseX1JustDown() || CPad::GetPrimaryL3JustDown())){
-		CFighterFlares::TryTriggerPlayerSalvo(this,
-			(pSpec->nFlareSalvos > 0) ? pSpec->nFlareSalvos : 4,
-			(pSpec->nFlareReloadMs > 0) ? pSpec->nFlareReloadMs : 30000,
-			(pSpec->nFlareCooldownMs > 0) ? pSpec->nFlareCooldownMs : 2200);
-	}
+	if(pad->GetCharJustDown('X') || pad->GetMouseX1JustDown() || CPad::GetPrimaryL3JustDown())
+		CFighterFlares::TryTriggerPlayerSalvo(this, pSpec);
 #endif
 }
 
@@ -2071,6 +2074,7 @@ SetAceSlotVehicle(CAceRuntimeSlot &slot, CVehicle *pNewVeh)
 		return;
 	if(slot.pVeh && IsVehiclePointerValid(slot.pVeh))
 		slot.pVeh->CleanUpOldReference((CEntity**)&slot.pVeh);
+	slot.gun = CAirFireClock{};
 	slot.pVeh = pNewVeh;
 	if(slot.pVeh)
 		slot.pVeh->RegisterReference((CEntity**)&slot.pVeh);
@@ -2455,9 +2459,9 @@ CVehicle::ProcessPlayerAircraftRockets(const CAircraftSpec *pSpec)
 	CPad *pad = CPad::GetPad(0);
 	bool wantRocket = false;
 	if(!pad->ArePlayerControlsDisabled()){
-#ifdef XINPUT
+#if defined(XINPUT) && defined(GTA_PC_CONTROLS) && defined(DETECT_PAD_INPUT_SWITCH)
 		if(CPad::IsAffectedByController)
-			wantRocket = (pad->NewState.RightShoulder2 > 64); // Gamepad RT (avoids RB yaw & Square airbrake)
+			wantRocket = CPad::GetPrimaryFlightRT(false);
 		else
 #endif
 			wantRocket = (pad->GetChar(' ') != 0);
@@ -2878,8 +2882,10 @@ CVehicle::RestoreAceRuntimeAfterReplay(void)
 	if(!s_bAceReplayBackupValid)
 		return;
 	s_bAceReplayBackupValid = false;
-	for(CAceRuntimeSlot &s : s_aAceRuntimeSlots)
+	for(CAceRuntimeSlot &s : s_aAceRuntimeSlots){
+		s.gun.held = false;
 		s.rockets.fire.held = false;
+	}
 	for(CHeliRuntimeSlot &s : s_aHeliRuntimeSlots){
 		s.gun.held = false;
 		s.rockets.fire.held = false;
@@ -4690,7 +4696,7 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 				// between 1000 and 3047. Also not very nice: can't be saved by respray or cheat
 				const int roll = CGeneral::GetRandomNumber();
 #ifdef AIR_UNIT_MANAGER
-				if(CAirUnitMgr::IsHostileFighter(this))
+				if(CAirUnitMgr::IsManagedVehicle(this))
 					m_nBombTimer = 1000 + (roll & 0x7FF);
 				else
 #endif
@@ -4706,6 +4712,10 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 #endif
 			}
 		}
+#ifdef AIR_VIGILANTE_MISSION
+		if (bAirUnitAdjusted && m_fHealth < DAMAGE_HEALTH_TO_CATCH_FIRE)
+			CAirUnitMgr::NoteVigilanteDamage(this);
+#endif
 	}
 #ifdef FIX_BUGS // removing dumb case when shooting police car in player's own garage gives wanted level
 	if (GetModelIndex() == MI_POLICE && damagedBy == FindPlayerPed() && damagedBy != nil && !bHasBeenOwnedByPlayer)
@@ -4949,7 +4959,7 @@ CVehicle::ProcessDelayedExplosion(void)
 
 	int tick;
 #ifdef AIR_UNIT_MANAGER
-	if(CAirUnitMgr::IsHostileFighter(this))
+	if(CAirUnitMgr::IsManagedVehicle(this))
 		tick = (int)CTimer::GetGameFrameMs();
 	else
 #endif
@@ -5493,7 +5503,7 @@ CVehicle::SetComponentAtomicAlpha(RpAtomic *atomic, int32 alpha)
 {
 	RpGeometry *geo = RpAtomicGetGeometry(atomic);
 	RpGeometrySetFlags(geo, RpGeometryGetFlags(geo) | rpGEOMETRYMODULATEMATERIALCOLOR);
-	RpGeometryForAllMaterials(geo, SetCompAlphaCB, (void*)alpha);
+	RpGeometryForAllMaterials(geo, SetCompAlphaCB, (void*)(uintptr)(uint32)alpha);
 }
 
 void
@@ -5739,7 +5749,11 @@ CVehicle::KillPedsInVehicle(void)
 {
 	int i;
 	if(pDriver){
-		if (!CHeli::AccountGunshipWreckPed(this, pDriver))
+		if (!CHeli::AccountGunshipWreckPed(this, pDriver)
+#ifdef AIR_VIGILANTE_MISSION
+		    && CAirUnitMgr::ClaimVigilantePilotDeath(this, pDriver)
+#endif
+		)
 			CDarkel::RegisterKillByPlayer(pDriver, WEAPONTYPE_EXPLOSION);
 		if(pDriver->GetPedState() == PED_DRIVING){
 			pDriver->SetDead();

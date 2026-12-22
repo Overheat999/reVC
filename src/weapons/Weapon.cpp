@@ -1115,6 +1115,13 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 		prev_heading = ((CPed*)shooter)->m_fRotationCur;
 	}
 
+	if (shooter->IsPed()) {
+		CPed *p = static_cast<CPed *>(shooter);
+		if (CHeli::IsGunshipGunner(p) && (!p->m_pPointGunAt ||
+		    !CHeli::GunshipShotAllowed(p, *fireSource, p->m_pPointGunAt->GetPosition())))
+			return false;
+	}
+
 	if ( shooter->IsPed() && ((CPed *)shooter)->m_pPointGunAt )
 	{
 		CPed *shooterPed = (CPed *)shooter;
@@ -1165,6 +1172,9 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				target.z += CGeneral::GetRandomNumberInRange(-0.1f, 0.1f) * inaccuracy;
 			}
 
+			if (!CHeli::GunshipShotAllowed(shooterPed, *fireSource, target))
+				return false;
+
 			if (shooter == FindPlayerPed())
 				CWorld::bIncludeDeadPeds = true;
 
@@ -1180,6 +1190,9 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			target.z = 0.0f;
 
 			shooterPed->TransformToNode(target, PED_HANDR);
+
+			if (!CHeli::GunshipShotAllowed(shooterPed, *fireSource, target))
+				return false;
 
 			CWorld::bIncludeBikers = true;
 			TraceWeaponShotLine(shooterPed, *fireSource, target, point, victim, m_eWeaponType, shooter);
@@ -1519,15 +1532,19 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 						ScopedTpsGunImpact impact(&cockpitPoint.point);
 #endif
 #if defined(MODERN_TPS_COMBAT) && defined(FIGHTER_MISSILES)
+						const auto pilotDown = [pilot]() {
+							return pilot->DyingOrDead() || pilot->m_objective == OBJECTIVE_LEAVE_CAR_AND_DIE;
+						};
 						const float before = pilot->m_fHealth + pilot->m_fArmour;
-						const bool wasDown = pilot->DyingOrDead();
+						const bool wasDown = pilotDown();
 #endif
 						pilot->InflictDamage(shooter, WEAPONTYPE_HELICANNON, fRoundDmg, PEDPIECE_HEAD, 0);
 #if defined(MODERN_TPS_COMBAT) && defined(FIGHTER_MISSILES)
-						if(IsPlayerFixedWingShooter(shooter) && !wasDown
-							&& (pilot->DyingOrDead() || pilot->m_fHealth + pilot->m_fArmour < before - .01f))
+						const bool down = pilotDown();
+						if(IsPlayerFixedWingShooter(shooter) && !wasDown &&
+						   (down || pilot->m_fHealth + pilot->m_fArmour < before - .01f))
 							CFighterMissiles::ReportHitFeedback(static_cast<CVehicle *>(shooter),
-								pilot->DyingOrDead() ? FIGHTER_HIT_DESTROYED : FIGHTER_HIT_DAMAGE);
+								down ? FIGHTER_HIT_DESTROYED : FIGHTER_HIT_DAMAGE);
 #endif
 						bestPos = cockpitPoint.point;
 						victim = nil;

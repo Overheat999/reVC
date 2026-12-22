@@ -47,6 +47,35 @@ int nPreviousMode = -1;
 
 static bool IsPlayerHeliCamTarget(CEntity *ent);
 
+static CVector
+AceViewUp(const CVector &front, CVector hint, const CVector &backup)
+{
+	hint -= front * DotProduct(hint, front);
+	if(hint.MagnitudeSqr() < 1.0e-6f)
+		hint = backup - front * DotProduct(backup, front);
+	if(hint.MagnitudeSqr() < 1.0e-6f){
+		const CVector axis = Abs(front.z) < 0.9f ? CVector(0, 0, 1) : CVector(0, 1, 0);
+		hint = axis - front * DotProduct(axis, front);
+	}
+	hint.Normalise();
+	return hint;
+}
+
+static bool
+RaiseAceCameraAboveSea(CVector &source)
+{
+	float seaZ = 0.0f;
+	bool water = CWaterLevel::GetWaterLevelNoWaves(source.x, source.y, source.z, &seaZ);
+#ifdef EXTENDED_AIRSPACE
+	if(!water)
+		water = CWaterLevel::GetOpenSeaLevelNoWaves(source.x, source.y, source.z, &seaZ);
+#endif
+	if(!water || source.z >= seaZ + 1.1f)
+		return false;
+	source.z = seaZ + 1.1f;
+	return true;
+}
+
 void
 CCam::Init(void)
 {
@@ -601,6 +630,28 @@ CCam::LookBehind(void)
 	CVector TargetCoors, TargetFwd, TestCoors;
 
 	TargetCoors = CamTargetEntity->GetPosition();
+	if(Mode == MODE_CAM_ON_A_STRING && CamTargetEntity->IsVehicle() &&
+	   CVehicle::IsFixedWingAircraft(static_cast<CVehicle *>(CamTargetEntity))){
+		LookingBehind = true;
+		CVector fwd = CamTargetEntity->GetForward();
+		fwd.Normalise();
+		const CVector bodyUp = CamTargetEntity->GetUp();
+		const CVector upHint = AceViewUp(fwd, Up, bodyUp);
+		const float distance = Max(3.0f, CA_MAX_DISTANCE);
+		const float lift = DotProduct(Source - TargetCoors, upHint);
+		const CVector wanted = TargetCoors + fwd * distance +
+			upHint * Clamp(lift, 0.0f, distance * 0.35f);
+		Source = wanted;
+		TheCamera.AvoidTheGeometry(wanted, TargetCoors, Source, FOV);
+		RaiseAceCameraAboveSea(Source);
+		Front = TargetCoors - Source;
+		if(Front.MagnitudeSqr() < 1.0e-6f || DotProduct(Front, fwd) >= 0.0f)
+			Front = -fwd;
+		else
+			Front.Normalise();
+		Up = AceViewUp(Front, upHint, bodyUp);
+		return;
+	}
 	Front = CamTargetEntity->GetPosition() - Source;
 
 	if((Mode == MODE_CAM_ON_A_STRING || Mode == MODE_BEHINDBOAT || Mode == MODE_BEHINDCAR) && CamTargetEntity->IsVehicle()){
@@ -2238,10 +2289,16 @@ CCam::Process_AceCombatPlane(const CVector &CameraTarget, float TargetOrientatio
 	const float fHorizonBlend = Clamp((fHorizonUpLen - 0.12f) / 0.38f, 0.0f, 1.0f);
 	if(fHorizonBlend > 0.0f){
 		vecHorizonUp *= 1.0f / fHorizonUpLen;
-		if(resetTracking)
+		if(resetTracking){
 			vecChaseUp = vecHorizonUp;
-		else if(DotProduct(vecFallbackUp, vecHorizonUp) >= 0.0f){
-			vecChaseUp += (vecHorizonUp - vecFallbackUp) * fHorizonBlend;
+		}else{
+			const CVector side = CrossProduct(vecFallbackUp, vecPlaneFwd);
+			const float sine = DotProduct(vecHorizonUp, side);
+			const float cosine = DotProduct(vecHorizonUp, vecFallbackUp);
+			const float anti = Clamp((1.0f + cosine) * 8.0f, 0.0f, 1.0f);
+			const float limit = DEGTORAD(12.0f);
+			const float turn = Clamp(sine, -limit, limit) * fHorizonBlend * anti;
+			vecChaseUp = vecFallbackUp * Cos(turn) + side * Sin(turn);
 			vecChaseUp.Normalise();
 		}
 	}
@@ -2305,18 +2362,8 @@ CCam::Process_AceCombatPlane(const CVector &CameraTarget, float TargetOrientatio
 	CVector OrigSource = Source;
 	TheCamera.AvoidTheGeometry(OrigSource, vecPlanePos, Source, FOV);
 
-	{
-		float seaZ = 0.0f;
-		bool bSeaValid = CWaterLevel::GetWaterLevelNoWaves(Source.x, Source.y, Source.z, &seaZ);
-#ifdef EXTENDED_AIRSPACE
-		if(!bSeaValid)
-			bSeaValid = CWaterLevel::GetOpenSeaLevelNoWaves(Source.x, Source.y, Source.z, &seaZ);
-#endif
-		if(bSeaValid && Source.z < seaZ + 1.1f){
-			Source.z = seaZ + 1.1f;
-			s_vecCamOffset.z = Max(s_vecCamOffset.z, Source.z - vecPlanePos.z);
-		}
-	}
+	if(RaiseAceCameraAboveSea(Source))
+		s_vecCamOffset.z = Max(s_vecCamOffset.z, Source.z - vecPlanePos.z);
 
 	Front = TargetCoors - Source;
 	Front.Normalise();

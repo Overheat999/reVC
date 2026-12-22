@@ -6,7 +6,7 @@
 ## 车型与生成方式
 
 在启用调试菜单的本项目版本中，按 **Ctrl + M → Collection** 选择下列车辆。
-这 12 辆车使用独立 ID，车流类别为 `ignore`，没有固定刷新点，也不会取代原版车辆。
+这 40 辆车使用独立 ID，车流类别为 `ignore`，没有固定刷新点，也不会取代原版车辆。
 
 | ID | 文件名（不含扩展名） | 车型 | 当前外漆 |
 |---:|---|---|---|
@@ -22,6 +22,49 @@
 | 4819 | `roller` | Scarface Roller | 轻度做旧，使用轮型 253 |
 | 4820 | `chall70` | Dodge Challenger 1970 | 中度做旧 |
 | 4821 | `spy550` | Porsche 550 Spyder | 轻度做旧 |
+
+### 第二批与军车
+
+第 1–12 位见上表。第 13–36 位为第二批民车，第 37–40 位为军车。第 29 位为 FD3S 而非 FC3S，第 33 位为 Silverado，第 34 位为 Bronco。Camaro SS 350（4845）使用自带轮，轮径 0.712 m，保留原车身比例和双色材质；已修正轮组与法线、清理远景退化面、补齐 19 张贴图的 mipmap。轮心与 CAMARO69 悬挂参数配套，更新 DFF 时同步 vehicle_handling.ini。无需外置 ASI。
+
+| 序号 | ID | 模型 | 车型 |
+|---:|---:|---|---|
+| 13 | 4822 | bmwm1 | BMW M1 E26 (1979) |
+| 14 | 4823 | p911t | Porsche 911 Turbo 930 |
+| 15 | 4824 | corvc3 | Chevrolet Corvette C3 (1969) |
+| 16 | 4825 | forde150 | Ford E-150 Econoline Van |
+| 17 | 4826 | elcamino | Chevrolet El Camino (1973) |
+| 18 | 4827 | plym65 | Plymouth Station Wagon (1965) |
+| 19 | 4828 | gt500kr | Shelby GT500KR (1968) |
+| 20 | 4829 | dart71 | Dodge Dart Demon 340 (1971) |
+| 21 | 4830 | ae86 | Toyota Sprinter Trueno AE86 |
+| 22 | 4831 | mb560sel | Mercedes-Benz 560 SEL (W126) |
+| 23 | 4832 | blazerk5 | Chevrolet Blazer K5 (1986) |
+| 24 | 4833 | f288gto | Ferrari 288 GTO (1984) |
+| 25 | 4834 | olds442 | Oldsmobile 442 (1970) |
+| 26 | 4835 | ren11 | Renault 11 GTL (1983) |
+| 27 | 4836 | transam | Pontiac Firebird Trans Am (1977) |
+| 28 | 4837 | esprits3 | Lotus Esprit S3 (1981) |
+| 29 | 4838 | rx7fd | Mazda RX-7 (FD3S) |
+| 30 | 4839 | z31zx | Nissan Fairlady Z 300ZX (Z31) |
+| 31 | 4840 | cobra427 | Shelby AC Cobra 427 (1965) |
+| 32 | 4841 | p959 | Porsche 959 (1986) |
+| 33 | 4842 | silvk10 | Chevrolet Silverado K-10 (1986) |
+| 34 | 4843 | bronco80 | Ford Bronco (1980) |
+| 35 | 4844 | miura | Lamborghini Miura P400 SV |
+| 36 | 4845 | camaro69 | Chevrolet Camaro SS 350 (1969) |
+| 37 | 4846 | m1025 | M1025 HMMWV |
+| 38 | 4847 | m939 | M939A2 Truck |
+| 39 | 4848 | m1a1 | M1A1HA Abrams |
+| 40 | 4849 | m2a2 | M2 Bradley IFV |
+
+### 第二批车漆维护
+
+第一批（4810–4821）为参照，不改动。第二批每辆车的专属外漆使用 `vp<模型 ID>a`，保留 TXD 原纹理供非外漆材质使用。修改时同时核对 DFF、TXD 和 `ground_vehicles.ini`，不要只按原纹理名批量替换。
+
+- 轻度做旧：BMW M1、911、Corvette、GT500KR、AE86、560 SEL、288 GTO、Esprit、RX-7、Z31、Cobra、959、Miura。
+- 中度做旧：E-150、El Camino、Plymouth、Dart、K5、442、Renault 11、Trans Am、Silverado、Bronco、Camaro。Dart 副色面板另用 `vp4829b`，保留副色标记，单独调漫反射和环境反射，不与主色共用 UV 纹理。
+- 军车（4846–4849）保留固定涂装，通过车身材质和专属纹理做哑光、积尘及边缘磨损，不启用民车换色逻辑。
 
 **Infernus 是替换车**：`infernus.dff` 和 `infernus.txd` 覆盖游戏归档里的同名资源，沿用 ID 141 和原有车流规则。手动生成入口为 `Ctrl + M → Spawn → Spawn Infernus`。
 
@@ -45,7 +88,7 @@ python utils/install_fixedwing_assets.py --release-dir "$game" --verify-only
 | 文件 | 作用 |
 |---|---|
 | [default.ide](../data/default.ide) | 模型 ID、贴图字典、物理键、车流类别及轮胎尺寸 |
-| [vehicle_handling.ini](../data/vehicle_handling.ini) | 12 辆独立车的物理与悬挂参数 |
+| [vehicle_handling.ini](../data/vehicle_handling.ini) | 40 辆独立车的物理与悬挂参数 |
 | [carcols.dat](../data/carcols.dat) | 每辆收藏车各 8 组主色和副色编号 |
 | [ground_vehicles.ini](../data/ground_vehicles.ini) | 显示名称、音效来源、外漆贴图名和校色参数 |
 | [vehicles.col](../models/coll/vehicles.col) | 整合后的车辆碰撞体 |

@@ -2364,7 +2364,7 @@ CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, floa
 							if(pVehicle->m_nBombTimer){
 								pVehicle->m_nBombTimer /= 10;
 #ifdef AIR_UNIT_MANAGER
-								if(pVehicle->m_nBombTimer == 0 && CAirUnitMgr::IsHostileFighter(pVehicle))
+								if(pVehicle->m_nBombTimer == 0 && CAirUnitMgr::IsManagedVehicle(pVehicle))
 									pVehicle->m_nBombTimer = 1;
 #endif
 							}

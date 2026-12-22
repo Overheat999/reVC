@@ -17,6 +17,7 @@ ALuint alBuffers[NUM_CHANNELS];
 bool bChannelsCreated = false;
 
 uint8* tempStereoBuffer = nil;
+static size_t stereoInputCapacity;
 
 void
 CChannel::InitChannels()
@@ -26,7 +27,8 @@ CChannel::InitChannels()
 	if (IsFXSupported())
 		alGenFilters(NUM_CHANNELS, alFilters);
 
-	tempStereoBuffer = new uint8[Max(PED_BLOCKSIZE, gPlayerTalkDataSize) * 2];
+	stereoInputCapacity = Min((size_t)Max(PED_BLOCKSIZE, gPlayerTalkDataSize), (size_t)INT32_MAX / 2);
+	tempStereoBuffer = new uint8[stereoInputCapacity * 2];
 	bChannelsCreated = true;
 }
 
@@ -44,7 +46,9 @@ CChannel::DestroyChannels()
 			alDeleteFilters(NUM_CHANNELS, alFilters);
 			memset(alFilters, 0, sizeof(alFilters));
 		}
-		delete[]tempStereoBuffer;
+		delete[] tempStereoBuffer;
+		tempStereoBuffer = nil;
+		stereoInputCapacity = 0;
 		bChannelsCreated = false;
 	}
 }
@@ -114,10 +118,18 @@ void CChannel::Term()
 void CChannel::Start()
 {
 	if ( !HasSource() ) return;
-	if ( !Data ) return;
+	if ( !Data || !DataSize || DataSize > INT32_MAX || DataSize % sizeof(int16) ) return;
 
 	if ( bForce2D )
 	{
+		// Player speech data can be loaded after InitChannels.
+		if (DataSize > INT32_MAX / 2) return;
+		if (DataSize > stereoInputCapacity) {
+			uint8 *larger = new uint8[DataSize * 2];
+			delete[] tempStereoBuffer;
+			tempStereoBuffer = larger;
+			stereoInputCapacity = DataSize;
+		}
 		// convert mono data to stereo
 		int LVol = Pan <= 63 ? 128 : (127-Pan) / 64.0f * 128;
 		int RVol = Pan >= 63 ? 128 : Pan / 64.0f * 128;
@@ -129,10 +141,10 @@ void CChannel::Start()
 			*(stereoData++) = (*monoData * LVol) >> 7;
 			*(stereoData++) = (*(monoData++) * RVol) >> 7;
 		}
-		alBufferData(alBuffers[id], AL_FORMAT_STEREO16, tempStereoBuffer, DataSize * 2, Frequency);
+		alBufferData(alBuffers[id], AL_FORMAT_STEREO16, tempStereoBuffer, (ALsizei)(DataSize * 2), Frequency);
 	}
 	else
-		alBufferData(alBuffers[id], AL_FORMAT_MONO16, Data, DataSize, Frequency);
+		alBufferData(alBuffers[id], AL_FORMAT_MONO16, Data, (ALsizei)DataSize, Frequency);
 	if ( LoopPoints[0] != 0 && LoopPoints[0] != -1 )
 		alBufferiv(alBuffers[id], AL_LOOP_POINTS_SOFT, LoopPoints);
 	alSourcei(alSources[id], AL_BUFFER, alBuffers[id]);

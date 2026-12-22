@@ -283,7 +283,7 @@ public:
 #else
 	void  SetStreamedVolumeAndPan(uint8 nVolume, uint8 nPan, bool8 nEffectFlag, uint8 nStream = 0);
 #endif
-	int32 GetStreamedFileLength                                                (uint8 nStream = 0);
+	int32 GetStreamedFileLength                                                (tTrack nStream = 0);
 	bool8 IsStreamPlaying                                                      (uint8 nStream = 0);
 	void  SetStreamedFileLoopFlag                             (bool8 nLoopFlag, uint8 nStream = 0);
 #ifndef AUDIO_MSS

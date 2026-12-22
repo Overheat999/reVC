@@ -29,6 +29,9 @@
 #include "Glass.h"
 #include "SpecialFX.h"
 #include "Heli.h"
+#ifdef AIR_VIGILANTE_MISSION
+#include "AirUnitMgr.h"
+#endif
 
 uint16 nPlayerInComboMove;
 RpClump* flyingClumpTemp;
@@ -3374,6 +3377,12 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 #endif
 		return false;
 	}
+
+#ifdef AIR_VIGILANTE_MISSION
+	if (bInVehicle && method != WEAPONTYPE_DROWNING &&
+	    !CAirUnitMgr::ClaimVigilantePilotDeath(m_pMyVehicle, this))
+		return false;
+#endif
 
 	const bool accountFatalHit = CHeli::ClaimGunshipCrewDeath(this, damagedBy);
 

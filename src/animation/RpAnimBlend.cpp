@@ -428,7 +428,7 @@ AnimBlendFrameData*
 RpAnimBlendClumpFindBone(RpClump *clump, uint32 boneTag)
 {
 	pFrameDataFound = nil;
-	(*RPANIMBLENDCLUMPDATA(clump))->ForAllFrames(FrameFindByBoneCB, (void*)boneTag);
+	(*RPANIMBLENDCLUMPDATA(clump))->ForAllFrames(FrameFindByBoneCB, (void*)(uintptr)boneTag);
 	return pFrameDataFound;
 }
 

@@ -1307,8 +1307,9 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 				if (CTheScripts::IsPlayerOnAMission())
 					CHud::SetHelpMessage(TheText.Get("PROP_2"), true);
 				else {
-					if (CWorld::Players[CWorld::PlayerInFocus].m_nMoney >= m_nQuantity) {
-						CWorld::Players[CWorld::PlayerInFocus].m_nMoney -= m_nQuantity;
+					int32 &money = CWorld::Players[CWorld::PlayerInFocus].m_nMoney;
+					if (money >= 0 && (uint32)money >= m_nQuantity) {
+						money -= (int32)m_nQuantity;
 #ifdef AIRPORT_SAFEHOUSE
 						if (strncmp(m_sTextKey, "AIRSH_", 6) == 0) {
 							DMAudio.PlayFrontEndSound(SOUND_PICKUP_BONUS, 0);

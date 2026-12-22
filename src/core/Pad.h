@@ -456,6 +456,9 @@ public:
 	bool GetRightShoulder2JustDown() { return !!(NewState.RightShoulder2 && !OldState.RightShoulder2); }
 	bool GetLeftShockJustDown()      { return !!(NewState.LeftShock && !OldState.LeftShock); }
 	static bool GetPrimaryL3JustDown(void);
+#if defined(XINPUT) && defined(GTA_PC_CONTROLS) && defined(DETECT_PAD_INPUT_SWITCH)
+	static bool GetPrimaryFlightRT(bool justDown);
+#endif
 	bool GetRightShockJustDown()     { return !!(NewState.RightShock && !OldState.RightShock); }
 	bool GetStartJustDown()          { return !!(NewState.Start && !OldState.Start); }
 	bool GetSelectJustDown()          { return !!(NewState.Select && !OldState.Select); }

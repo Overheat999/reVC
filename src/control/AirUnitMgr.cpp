@@ -556,7 +556,8 @@ CAirUnitMgr::ResetSlotRuntime(CAirUnitSlot &slot)
 	slot.m_bPendingDespawn = false;
 	slot.m_bRouteCompleted = false;
 #ifdef AIR_VIGILANTE_MISSION
-	slot.m_bVigilanteHeliDefeated = false;
+	slot.m_bVigilanteDefeated = false;
+	slot.m_bVigilantePilotClaimed = false;
 #endif
 	slot.m_nSavedPilotRef = -1;
 	slot.m_pGearHiddenRwObj = nil;
@@ -586,23 +587,51 @@ ResolveAirUnitPilot(const CAirUnitSlot &slot)
 
 #ifdef AIR_VIGILANTE_MISSION
 static bool
-VigilanteHeliDefeated(const CAirUnitSlot &slot, CVehicle *v)
+VigilanteDefeated(const CAirUnitSlot &slot, CVehicle *v)
 {
-	if(slot.m_profile.m_eRole != AIRUNIT_ROLE_EVENT_CORRIDOR ||
-	   !v || v != slot.m_pVehicle || !v->IsCar() || !v->IsRealHeli())
+	if(!v || v != slot.m_pVehicle || !IsVigilanteRole(slot.m_profile.m_eRole))
 		return false;
-	return slot.m_bVigilanteHeliDefeated || v->GetStatus() == STATUS_WRECKED ||
+	return slot.m_bVigilanteDefeated || v->GetStatus() == STATUS_WRECKED ||
 		v->m_fHealth < 250.0f || slot.m_bPilotLost || IsLethallyHitPilot(ResolveAirUnitPilot(slot));
 }
 
 static void
-ResolveVigilanteHeliDefeat(CAirUnitSlot &slot, CVehicle *v)
+ResolveVigilanteDefeat(CAirUnitSlot &slot, CVehicle *v)
 {
-	if(slot.m_bVigilanteHeliDefeated || CReplay::IsPlayingBack() ||
-	   v->GetStatus() == STATUS_PLAYER || v == FindPlayerVehicle() || !VigilanteHeliDefeated(slot, v))
+	if(!v || slot.m_eState != AIRSLOT_ACTIVE || slot.m_bVigilanteDefeated ||
+	   CReplay::IsPlayingBack() || v->GetStatus() == STATUS_PLAYER || v == FindPlayerVehicle() ||
+	   !VigilanteDefeated(slot, v))
 		return;
-	slot.m_bVigilanteHeliDefeated = true;
+	slot.m_bVigilanteDefeated = true;
+	slot.m_fLockOnPlayerSec = 0.0f;
 	CAirVigilanteMgr::Report(slot.m_vigilanteKey, AirVig::Signal::Destroyed);
+}
+
+void
+CAirUnitMgr::NoteVigilanteDamage(CVehicle *vehicle)
+{
+	CAirUnitSlot *slot = FindSlotByVehicle(vehicle);
+	if(slot && IsVigilanteRole(slot->m_profile.m_eRole))
+		ResolveVigilanteDefeat(*slot, vehicle);
+}
+
+bool
+CAirUnitMgr::ClaimVigilantePilotDeath(CVehicle *vehicle, CPed *pilot)
+{
+	if(!vehicle || !pilot || vehicle->pDriver != pilot || pilot->IsPlayer())
+		return true;
+	CAirUnitSlot *slot = FindSlotByVehicle(vehicle);
+	if(!slot || !IsVigilanteRole(slot->m_profile.m_eRole) || slot->m_pPilot != pilot ||
+	   ResolveAirUnitPilot(*slot) != pilot || vehicle == FindPlayerVehicle() ||
+	   vehicle->GetStatus() == STATUS_PLAYER)
+		return true;
+	if(CReplay::IsPlayingBack() || slot->m_bVigilantePilotClaimed)
+		return false;
+	slot->m_bVigilantePilotClaimed = true;
+	slot->m_bPilotLost = true;
+	vehicle->bEngineOn = false;
+	ResolveVigilanteDefeat(*slot, vehicle);
+	return true;
 }
 #endif
 
@@ -1906,7 +1935,8 @@ CAirUnitMgr::RequestVigilanteUnit(AirVig::Key key, const AirVig::Unit &unit, con
 	slot.m_vigilanteKey = key;
 	slot.m_vigilanteLead = lead;
 	slot.m_vigilanteArmedHeli = unit.armedHeli;
-	slot.m_bVigilanteHeliDefeated = false;
+	slot.m_bVigilanteDefeated = false;
+	slot.m_bVigilantePilotClaimed = false;
 	slot.m_vigilanteLastBurstMs = 0;
 	return true;
 }
@@ -1927,7 +1957,7 @@ CAirUnitMgr::GetVigilanteVehicle(AirVig::Key key)
 	if(!slot || slot->m_eState != AIRSLOT_ACTIVE || slot->m_bPilotLost)
 		return nil;
 	CVehicle *vehicle = ResolveAirUnitVehicle(*slot);
-	if(VigilanteHeliDefeated(*slot, vehicle))
+	if(VigilanteDefeated(*slot, vehicle))
 		return nil;
 	return vehicle && vehicle == slot->m_pVehicle && vehicle->GetStatus() != STATUS_WRECKED ? vehicle : nil;
 }
@@ -2307,7 +2337,7 @@ CAirUnitMgr::Update(void)
 			// Detect pilot killed independently (e.g. sniper headshot)
 #ifdef AIR_VIGILANTE_MISSION
 			if(vigilante)
-				ResolveVigilanteHeliDefeat(slot, pVeh);
+				ResolveVigilanteDefeat(slot, pVeh);
 			if(vigilante && !slot.m_bPilotLost && pVeh->GetStatus() != STATUS_WRECKED){
 				CPed *pilot = ResolveAirUnitPilot(slot);
 				if(IsLethallyHitPilot(pilot)){
@@ -2463,12 +2493,12 @@ AdvanceCorridorKinematics(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec, const
 	int32 numNodes, float totalLen, bool bLoop, bool bReverse)
 {
 #ifdef AIR_VIGILANTE_MISSION
-	if(slot.m_profile.m_eRole == AIRUNIT_ROLE_EVENT_CORRIDOR && CReplay::IsPlayingBack())
-		return true;
-	if(slot.m_profile.m_eRole == AIRUNIT_ROLE_EVENT_CORRIDOR && pVeh->IsCar() && pVeh->IsRealHeli()){
+	if(slot.m_profile.m_eRole == AIRUNIT_ROLE_EVENT_CORRIDOR){
+		if(CReplay::IsPlayingBack())
+			return true;
 		if(pVeh->GetStatus() == STATUS_PLAYER || pVeh == FindPlayerVehicle())
 			return false;
-		ResolveVigilanteHeliDefeat(slot, pVeh);
+		ResolveVigilanteDefeat(slot, pVeh);
 		CPed *pilot = ResolveAirUnitPilot(slot);
 		if(IsLethallyHitPilot(pilot)){
 			slot.m_bPilotLost = true;
@@ -2508,8 +2538,9 @@ AdvanceCorridorKinematics(CAirUnitSlot &slot, CVehicle *pVeh, float dtSec, const
 		slot.m_bRouteCompleted = true;
 #ifdef AIR_VIGILANTE_MISSION
 		if(slot.m_profile.m_eRole == AIRUNIT_ROLE_EVENT_CORRIDOR){
+			ResolveVigilanteDefeat(slot, pVeh);
 			const bool heli = pVeh->IsCar() && pVeh->IsRealHeli();
-			if(!heli || (!VigilanteHeliDefeated(slot, pVeh) && pVeh->m_nBombTimer == 0))
+			if(!VigilanteDefeated(slot, pVeh) && (!heli || pVeh->m_nBombTimer == 0))
 				CAirVigilanteMgr::Report(slot.m_vigilanteKey, AirVig::Signal::Escaped);
 			return true;
 		}
@@ -2594,7 +2625,7 @@ VigilanteShotClear(CVehicle *heli, CEntity *expected, const CVector &from, const
 
 static void ProcessVigilanteHeliFire(CAutomobile *heli, CAirUnitSlot &slot)
 {
-	if(VigilanteHeliDefeated(slot, heli) || heli->m_nBombTimer != 0 || !heli->pDriver || heli->pDriver != ResolveAirUnitPilot(slot))
+	if(VigilanteDefeated(slot, heli) || heli->m_nBombTimer != 0 || !heli->pDriver || heli->pDriver != ResolveAirUnitPilot(slot))
 		return;
 	const uint32 now = CTimer::GetTimeInMilliseconds();
 	if(!slot.m_vigilanteArmedHeli || slot.m_bRouteCompleted || now - slot.m_vigilanteLastBurstMs < 320u)
@@ -3345,7 +3376,7 @@ IsSlotTargetableDirect(const CAirUnitSlot &slot)
 	if(pVeh->m_fHealth <= 0.0f || pVeh->m_nBombTimer != 0)
 		return false;
 #ifdef AIR_VIGILANTE_MISSION
-	if(VigilanteHeliDefeated(slot, pVeh))
+	if(VigilanteDefeated(slot, pVeh))
 		return false;
 #endif
 	return true;

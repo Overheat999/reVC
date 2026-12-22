@@ -337,11 +337,11 @@ CBoat::ProcessControl(void)
 				CParticle::AddParticle(PARTICLE_CARFLAME_SMOKE, smokePos2, smokeDir, nil, 1.8f);
 #endif
 
-			m_fDamage += CTimer::GetTimeStepInMilliseconds();
 #ifdef AIR_UNIT_MANAGER
-			float fBurnLimit = bManagedAir ? AIR_UNIT_SKIMMER_BURN_MS : 5000.0f;
-			if(m_fDamage > fBurnLimit)
+			m_fDamage += bManagedAir ? CTimer::GetGameFrameMs() : CTimer::GetTimeStepInMilliseconds();
+			if(bManagedAir ? m_fDamage >= AIR_UNIT_SKIMMER_BURN_MS : m_fDamage > 5000.0f)
 #else
+			m_fDamage += CTimer::GetTimeStepInMilliseconds();
 			if(m_fDamage > 5000.0f)
 #endif
 				BlowUpCar(m_pSetOnFireEntity);
@@ -369,8 +369,8 @@ CBoat::ProcessControl(void)
 #ifdef AIR_UNIT_MANAGER
 	else if(bManagedAir && m_fHealth < 250.0f && GetStatus() != STATUS_WRECKED){
 		// Still tick burn-to-explosion even if beyond smoke particle distance
-		m_fDamage += CTimer::GetTimeStepInMilliseconds();
-		if(m_fDamage > AIR_UNIT_SKIMMER_BURN_MS)
+		m_fDamage += CTimer::GetGameFrameMs();
+		if(m_fDamage >= AIR_UNIT_SKIMMER_BURN_MS)
 			BlowUpCar(m_pSetOnFireEntity);
 	}
 

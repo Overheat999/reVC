@@ -113,6 +113,7 @@ public:
 	static bool UsesPolMavStep(const CAutomobile *heli);
 	static CPed *GetGunshipGunner(const CVehicle *veh);
 	static bool IsGunshipGunner(const CPed *ped);
+	static bool GunshipShotAllowed(const CPed *ped, const CVector &from, const CVector &to);
 	static bool ClaimGunshipCrewDeath(const CPed *ped, CEntity *killer);
 	static void NoteGunshipHullDamage(CVehicle *vehicle, float before, CEntity *source);
 	static GunshipWreck OnGunshipBlowUp(CAutomobile *heli, CEntity *culprit);

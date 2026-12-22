@@ -252,6 +252,8 @@ CVisibilityPlugins::RenderBoatAlphaAtomics(void)
 	SetCullMode(rwCULLMODECULLBACK);
 }
 
+static RpAtomic *RenderFadingAtomicScaled(RpAtomic *atomic, float camdist, float scale);
+
 void
 CVisibilityPlugins::RenderFadingEntities(CLinkList<AlphaObjectInfo> &list)
 {
@@ -274,7 +276,9 @@ CVisibilityPlugins::RenderFadingEntities(CLinkList<AlphaObjectInfo> &list)
 			SetAmbientColours();
 			e->bImBeingRendered = true;
 			PUSH_RENDERGROUP(mi->GetModelName());
-			RenderFadingAtomic((RpAtomic*)e->m_rwObject, node->item.sort);
+			// Keep the sort key in world units; only LOD evaluation is scaled.
+			RenderFadingAtomicScaled((RpAtomic*)e->m_rwObject, node->item.sort,
+				CRenderer::GetVegetationDistScale(e->GetModelIndex()));
 			POP_RENDERGROUP();
 			e->bImBeingRendered = false;
 		}else
@@ -348,7 +352,7 @@ CVisibilityPlugins::RenderAlphaAtomic(RpAtomic *atomic, int alpha)
 	geo = RpAtomicGetGeometry(atomic);
 	flags = RpGeometryGetFlags(geo);
 	RpGeometrySetFlags(geo, flags | rpGEOMETRYMODULATEMATERIALCOLOR);
-	RpGeometryForAllMaterials(geo, SetAlphaCB, (void*)alpha);
+	RpGeometryForAllMaterials(geo, SetAlphaCB, (void*)(uintptr)alpha);
 	RENDERCALLBACK(atomic);
 	RpGeometryForAllMaterials(geo, SetAlphaCB, (void*)255);
 	RpGeometrySetFlags(geo, flags);
@@ -376,6 +380,12 @@ CVisibilityPlugins::RenderWeaponCB(RpAtomic *atomic)
 RpAtomic*
 CVisibilityPlugins::RenderFadingAtomic(RpAtomic *atomic, float camdist)
 {
+	return RenderFadingAtomicScaled(atomic, camdist, 1.0f);
+}
+
+static RpAtomic*
+RenderFadingAtomicScaled(RpAtomic *atomic, float camdist, float scale)
+{
 	RpAtomic *lodatm;
 	float fadefactor;
 	uint32 alpha;
@@ -383,18 +393,20 @@ CVisibilityPlugins::RenderFadingAtomic(RpAtomic *atomic, float camdist)
 
 	if(atomic == nil)
 		return nil;
-	mi = GetAtomicModelInfo(atomic);
+	mi = CVisibilityPlugins::GetAtomicModelInfo(atomic);
 	if(mi == nil){
 		RENDERCALLBACK(atomic);
 		return atomic;
 	}
-	lodatm = mi->GetAtomicFromDistance(camdist - FADE_DISTANCE);
+	const float fadeDist = FADE_DISTANCE * scale;
+	const float lodDist = camdist * scale - fadeDist;
+	lodatm = mi->GetAtomicFromDistance(lodDist);
 	if(lodatm == nil)
 		lodatm = atomic;
 	if(mi->m_additive)
 		RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDONE);
 
-	fadefactor = (mi->GetLargestLodDistance() - (camdist - FADE_DISTANCE))/FADE_DISTANCE;
+	fadefactor = (mi->GetLargestLodDistance() - lodDist)/fadeDist;
 	if(fadefactor > 1.0f)
 		fadefactor = 1.0f;
 	if(fadefactor < 0.0f)

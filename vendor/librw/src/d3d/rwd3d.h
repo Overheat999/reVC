@@ -30,6 +30,10 @@ namespace d3d {
 extern bool32 isP8supported;
 
 extern Device renderdevice;
+#ifdef RW_D3D9
+bool canResizeWindow(void);
+bool isSceneActive(void);
+#endif
 
 #ifdef RW_D3D9
 #ifdef _D3D9_H_

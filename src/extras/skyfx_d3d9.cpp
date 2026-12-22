@@ -153,7 +153,7 @@ RenderSkyDome(const SkyDomeParams &p, int32 quality)
 		// c43: view direction
 		p.forward[0], p.forward[1], p.forward[2], 0.0f
 	};
-	const float psC[7 * 4] = {
+	const float psC[12 * 4] = {
 		// c1: skyZenith (w = gradient exponent)
 		p.zenith[0], p.zenith[1], p.zenith[2], p.gradientExp,
 		// c2: skyHorizon (w = overcast)
@@ -167,21 +167,34 @@ RenderSkyDome(const SkyDomeParams &p, int32 quality)
 		// c6: skyMisc (x = star intensity, y = lightning flash)
 		p.starIntensity, p.flash, 0.0f, 0.0f,
 		// c7: skyFlashDir (w = 1 when a bolt gives the flash a direction)
-		p.flashDir[0], p.flashDir[1], p.flashDir[2], p.flashDir[3]
+		p.flashDir[0], p.flashDir[1], p.flashDir[2], p.flashDir[3],
+		// c8: cloudPos (w = altitude of the cloud layer)
+		p.cloudPos[0], p.cloudPos[1], p.cloudPos[2], p.cloudPos[3],
+		// c9: cloudUV (xy = wind offset, z = 1 / tile size, w = 1 / fade distance)
+		p.cloudUV[0], p.cloudUV[1], p.cloudUV[2], p.cloudUV[3],
+		// c10: cloudCtl (x = threshold, y = softness, z = opacity, w = darkening of thick cloud)
+		p.cloudCtl[0], p.cloudCtl[1], p.cloudCtl[2], p.cloudCtl[3],
+		// c11: cloudTop
+		p.cloudTop[0], p.cloudTop[1], p.cloudTop[2], 0.0f,
+		// c12: cloudBottom
+		p.cloudBottom[0], p.cloudBottom[1], p.cloudBottom[2], 0.0f
 	};
 
 	rw::d3d::setStreamSource(0, skyVB, 0, 3 * sizeof(float));
 	rw::d3d::setVertexDeclaration(skyDecl);
 	rw::d3d::setVertexShader(sky_VS);
 	rw::d3d::setPixelShader(low ? sky_lo_PS : sky_PS);
+	// Sampler 0: cloud noise, with the texture's own wrap addressing and trilinear filter.
+	rw::d3d::setTexture(0, p.cloudNoise);
 	rw::d3d::flushCache();
 	IDirect3DDevice9 *device = rw::d3d::d3ddevice;
 	HRESULT hr = device->SetVertexShaderConstantF(SKY_VSLOC_basis, vsC, 3);
 	if(SUCCEEDED(hr))
-		hr = device->SetPixelShaderConstantF(SKY_PSLOC_first, psC, 7);
+		hr = device->SetPixelShaderConstantF(SKY_PSLOC_first, psC, 12);
 	if(SUCCEEDED(hr))
 		hr = device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
 
+	rw::d3d::setTexture(0, nil);
 	rw::d3d::setVertexShader(nil);
 	rw::d3d::setPixelShader(nil);
 	if(FAILED(hr))

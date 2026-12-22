@@ -4,6 +4,9 @@
 extern bool bDebugRenderGroups;
 extern bool gPS2alphaTest;
 extern bool gBackfaceCulling;
+#ifdef ANISOTROPIC_FILTERING
+extern int32 gMaxAnisotropy; // 0 = device maximum, 1 = ordinary filtering
+#endif
 
 void OpenCharsetSafe();
 void CreateDebugFont();

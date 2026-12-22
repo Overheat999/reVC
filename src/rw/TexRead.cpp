@@ -30,6 +30,9 @@
 
 float texLoadTime;
 int32 texNumLoaded;
+#ifdef ANISOTROPIC_FILTERING
+int32 gMaxAnisotropy = 0;
+#endif
 
 #ifdef LIBRW
 #define READNATIVE(stream, tex, size) rwNativeTextureHackRead(stream, tex, size)
@@ -61,8 +64,13 @@ RwTextureGtaStreamRead(RwStream *stream)
 #endif
 
 #ifdef ANISOTROPIC_FILTERING
-	if(tex && RpAnisotGetMaxSupportedMaxAnisotropy() > 1)	// BUG? this was RpAnisotTextureGetMaxAnisotropy, but that doesn't make much sense
-		RpAnisotTextureSetMaxAnisotropy(tex, RpAnisotGetMaxSupportedMaxAnisotropy());
+	if(tex){
+		const int32 supported = RpAnisotGetMaxSupportedMaxAnisotropy();
+		if(supported > 1){
+			const int32 level = gMaxAnisotropy > 0 ? Min(gMaxAnisotropy, supported) : supported;
+			RpAnisotTextureSetMaxAnisotropy(tex, (RwInt8)level);
+		}
+	}
 #endif
 
 	return tex;

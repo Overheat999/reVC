@@ -134,7 +134,8 @@ struct CAirUnitSlot
 	AirVig::Key m_vigilanteKey;
 	AirVig::Key m_vigilanteLead;
 	bool m_vigilanteArmedHeli;
-	bool m_bVigilanteHeliDefeated;
+	bool m_bVigilanteDefeated;
+	bool m_bVigilantePilotClaimed;
 	uint32 m_vigilanteLastBurstMs;
 #endif
 };
@@ -207,6 +208,8 @@ public:
 		AirVig::Key lead, int wingIndex);
 	static CVehicle *GetVigilanteVehicle(AirVig::Key key);
 	static bool IsVigilanteVehicle(const CVehicle *vehicle);
+	static void NoteVigilanteDamage(CVehicle *vehicle);
+	static bool ClaimVigilantePilotDeath(CVehicle *vehicle, CPed *pilot);
 	static bool IsVigilanteCorridorVehicle(const CVehicle *vehicle);
 	static bool IsVigilanteExplosionSource(const CEntity *source);
 	static void ReleaseVigilanteSlot(AirVig::Key key);

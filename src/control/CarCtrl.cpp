@@ -1264,7 +1264,9 @@ CCarCtrl::UpdateCarOnRails(CVehicle* pVehicle)
 		return;
 	}
 	SlowCarOnRailsDownForTrafficAndLights(pVehicle);
-	if (pVehicle->AutoPilot.m_nTimeEnteredCurve + pVehicle->AutoPilot.m_nTimeToSpendOnCurrentCurve <= CTimer::GetTimeInMilliseconds())
+	// Subtract in unsigned time so the millisecond counter can wrap.
+	const uint32 elapsed = CTimer::GetTimeInMilliseconds() - (uint32)pVehicle->AutoPilot.m_nTimeEnteredCurve;
+	if ((int32)elapsed >= pVehicle->AutoPilot.m_nTimeToSpendOnCurrentCurve)
 		PickNextNodeAccordingStrategy(pVehicle);
 	if (pVehicle->GetStatus() == STATUS_PHYSICS)
 		return;

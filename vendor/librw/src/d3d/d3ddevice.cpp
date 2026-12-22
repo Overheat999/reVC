@@ -23,11 +23,27 @@ namespace d3d {
 
 D3d9Globals d3d9Globals;
 
+static bool resetInProgress, resourcesReleased, deviceLost, sceneActive;
+static DWORD lastRetry;
+
+bool
+canResizeWindow(void)
+{
+	return d3ddevice && d3d9Globals.present.Windowed && !resetInProgress && !resourcesReleased;
+}
+
+bool
+isSceneActive(void)
+{
+	return sceneActive;
+}
+
 // Keep track of rasters exclusively in video memory
 // as they need special treatment sometimes
 struct VidmemRaster
 {
 	Raster *raster;
+	bool usesDefaultDepth;
 	VidmemRaster *next;
 };
 static VidmemRaster *vidmemRasters;
@@ -406,7 +422,7 @@ evictD3D9Raster(Raster *raster)
 				rwStateCache.texstage[i].raster = nil;
 		break;
 	case Raster::ZBUFFER:
-		if(natras->texture == deviceCache.depthSurface)
+		if(natras->texture && natras->texture == deviceCache.depthSurface)
 			setDepthSurface(d3d9Globals.defaultDepthSurf);
 		break;
 	}
@@ -938,7 +954,7 @@ destroyPixelShader(void *shader)
 
 // Camera
 
-static void
+static bool
 setRenderSurfaces(Camera *cam)
 {
 	Raster *fbuf = cam->frameBuffer;
@@ -949,12 +965,13 @@ setRenderSurfaces(Camera *cam)
 
 		D3dRaster *natras = GETD3DRASTEREXT(fbuf);
 		assert(fbuf->type == Raster::CAMERA || fbuf->type == Raster::CAMERATEXTURE);
-		if(natras->texture == nil)
+		if(fbuf->type == Raster::CAMERA)
 			setRenderTarget(0, d3d9Globals.defaultRenderTarget);
 		else{
 			assert(fbuf->type == Raster::CAMERATEXTURE);
-			IDirect3DSurface9 *surf;
-			((IDirect3DTexture9*)natras->texture)->GetSurfaceLevel(0, &surf);
+			IDirect3DSurface9 *surf = nil;
+			if(!natras->texture || FAILED(((IDirect3DTexture9*)natras->texture)->GetSurfaceLevel(0, &surf)) || !surf)
+				return false;
 			setRenderTarget(0, surf);
 			surf->Release();
 		}
@@ -967,10 +984,12 @@ setRenderSurfaces(Camera *cam)
 
 		D3dRaster *natras = GETD3DRASTEREXT(zbuf);
 		assert(zbuf->type == Raster::ZBUFFER);
+		if(!natras->texture)
+			return false;
 		setDepthSurface(natras->texture);
 	}else
 		setDepthSurface(nil);
-
+	return true;
 }
 
 static void
@@ -992,6 +1011,8 @@ addVidmemRaster(Raster *raster)
 {
 	VidmemRaster *vmr = rwNewT(VidmemRaster, 1, ID_DRIVER | MEMDUR_EVENT);
 	vmr->raster = raster;
+	vmr->usesDefaultDepth = raster->type == Raster::ZBUFFER &&
+	                        GETD3DRASTEREXT(raster)->texture == d3d9Globals.defaultDepthSurf;
 	vmr->next = vidmemRasters;
 	vidmemRasters = vmr;
 }
@@ -1026,17 +1047,15 @@ releaseVidmemRasters(void)
 			break;
 
 		case Raster::ZBUFFER:
-			// we'll leave the default surface dangling so we can tell the difference
-			if(natras->texture != d3d9Globals.defaultDepthSurf){
+			if(natras->texture && !vmr->usesDefaultDepth)
 				((IDirect3DSurface9*)natras->texture)->Release();
-				natras->texture = nil;
-			}
+			natras->texture = nil;
 			break;
 		}
 	}
 }
 
-static void
+static bool
 recreateVidmemRasters(void)
 {
 	VidmemRaster *vmr;
@@ -1049,35 +1068,41 @@ recreateVidmemRasters(void)
 		case Raster::CAMERATEXTURE: {
 			int32 levels = Raster::calculateNumLevels(raster->width, raster->height);
 			IDirect3DTexture9 *tex = nil;
-			d3ddevice->CreateTexture(raster->width, raster->height,
+			HRESULT hr = d3ddevice->CreateTexture(raster->width, raster->height,
 						raster->format & Raster::MIPMAP ? levels : 1,
 						D3DUSAGE_RENDERTARGET,
 						(D3DFORMAT)natras->format, D3DPOOL_DEFAULT, &tex, nil);
+			if(FAILED(hr) || !tex){
+				reportFailure("Restore:target", hr, "size=%dx%d", raster->width, raster->height);
+				return false;
+			}
 			natras->texture = tex;
-			if(natras->texture)
-				d3d9Globals.numTextures++;
+			d3d9Globals.numTextures++;
 			break;
 		}
 
 		case Raster::ZBUFFER:
-			if(natras->texture){
-				RECT rect;
-				GetClientRect(d3d9Globals.window, &rect);
-				raster->width = rect.right;
-				raster->height = rect.bottom;
+			if(vmr->usesDefaultDepth){
+				raster->width = d3d9Globals.present.BackBufferWidth;
+				raster->height = d3d9Globals.present.BackBufferHeight;
 				natras->texture = d3d9Globals.defaultDepthSurf;
 				natras->format = d3d9Globals.present.AutoDepthStencilFormat;
 				raster->depth = findFormatDepth(natras->format);
 			}else{
 				IDirect3DSurface9 *surf = nil;
-				d3ddevice->CreateDepthStencilSurface(raster->width, raster->height, (D3DFORMAT)natras->format,
+				HRESULT hr = d3ddevice->CreateDepthStencilSurface(raster->width, raster->height, (D3DFORMAT)natras->format,
 					d3d9Globals.present.MultiSampleType, d3d9Globals.present.MultiSampleQuality,
 					FALSE, &surf, nil);
+				if(FAILED(hr) || !surf){
+					reportFailure("Restore:depth", hr, "size=%dx%d", raster->width, raster->height);
+					return false;
+				}
 				natras->texture = surf;
 			}
 			break;
 		}
 	}
+	return true;
 }
 
 void
@@ -1119,14 +1144,17 @@ releaseDynamicVBs(void)
 	}
 }
 
-static void
+static bool
 recreateDynamicVBs(void)
 {
 	DynamicVB *dvb;
 	for(dvb = dynamicVBs; dvb; dvb = dvb->next){
 		assert(*dvb->buf == nil);
 		*dvb->buf = (IDirect3DVertexBuffer9*)createVertexBuffer(dvb->length, dvb->fvf, true);
+		if(!*dvb->buf)
+			return false;
 	}
+	return true;
 }
 
 
@@ -1166,14 +1194,17 @@ releaseDynamicIBs(void)
 	}
 }
 
-static void
+static bool
 recreateDynamicIBs(void)
 {
 	DynamicIB *ivb;
 	for(ivb = dynamicIBs; ivb; ivb = ivb->next){
 		assert(*ivb->buf == nil);
 		*ivb->buf = (IDirect3DIndexBuffer9*)createIndexBuffer(ivb->length, true);
+		if(!*ivb->buf)
+			return false;
 	}
+	return true;
 }
 
 static void
@@ -1187,7 +1218,7 @@ releaseVideoMemory(void)
 	d3ddevice->SetPixelShader(nil);
 	d3ddevice->SetIndices(nil);
 	for(i = 0; i < MAXNUMSTREAMS; i++)
-		d3ddevice->SetStreamSource(0, nil, 0, 0);
+		d3ddevice->SetStreamSource(i, nil, 0, 0);
 
 	setRenderTarget(0, d3d9Globals.defaultRenderTarget);
 	for(i = 1; i < MAXNUMRENDERTARGETS; i++)
@@ -1197,25 +1228,90 @@ releaseVideoMemory(void)
 	releaseVidmemRasters();
 	releaseDynamicVBs();
 	releaseDynamicIBs();
+	deviceCache.renderTargets[0] = d3d9Globals.defaultRenderTarget = nil;
+	deviceCache.depthSurface = d3d9Globals.defaultDepthSurf = nil;
+	resourcesReleased = true;
 }
 
-static void
-restoreVideoMemory(void)
+// The device owns both default surfaces. Publish the borrowed pointers only
+// after both queries succeed, and drop the two temporary COM references.
+static bool
+getDefaultSurfaces(void)
 {
-	// Have to get these back before recreating rasters
-	d3ddevice->GetRenderTarget(0, &d3d9Globals.defaultRenderTarget);
-	d3d9Globals.defaultRenderTarget->Release();	// refcount increased by Get
-	deviceCache.renderTargets[0] = d3d9Globals.defaultRenderTarget;
-	d3ddevice->GetDepthStencilSurface(&d3d9Globals.defaultDepthSurf);
-	d3d9Globals.defaultDepthSurf->Release();	// refcount increased by Get
-	deviceCache.depthSurface = d3d9Globals.defaultDepthSurf;
+	IDirect3DSurface9 *color = nil, *depth = nil;
+	HRESULT hr = d3ddevice->GetRenderTarget(0, &color);
+	if(FAILED(hr) || !color){
+		reportFailure("GetRenderTarget", hr, "index=0");
+		return false;
+	}
+	hr = d3ddevice->GetDepthStencilSurface(&depth);
+	if(FAILED(hr) || !depth){
+		color->Release();
+		reportFailure("GetDepthStencilSurface", hr, "default");
+		return false;
+	}
+	deviceCache.renderTargets[0] = d3d9Globals.defaultRenderTarget = color;
+	deviceCache.depthSurface = d3d9Globals.defaultDepthSurf = depth;
+	color->Release();
+	depth->Release();
+	return true;
+}
 
-	recreateDynamicIBs();
-	recreateDynamicVBs();
-	// important that we get all raster back before restoring state
-	recreateVidmemRasters();
+static bool
+resetDevice(D3DPRESENT_PARAMETERS requested, const char *reason)
+{
+	// Reset may dispatch WM_SIZE synchronously. Never restore into a lost
+	// device or release a second time while waiting for a successful reset.
+	resetInProgress = true;
+	if(!resourcesReleased)
+		releaseVideoMemory();
+	D3DPRESENT_PARAMETERS params = requested;
+	HRESULT hr = d3ddevice->Reset(&params);
+	if(FAILED(hr)){
+		reportFailure(reason, hr, "width=%u height=%u windowed=%d",
+		              requested.BackBufferWidth, requested.BackBufferHeight, requested.Windowed);
+	}else if(getDefaultSurfaces()){
+		d3d9Globals.present = requested;
+		if(recreateDynamicIBs() && recreateDynamicVBs() && recreateVidmemRasters()){
+			restoreD3d9Device();
+			resourcesReleased = false;
+			deviceLost = false;
+		}else
+			releaseVideoMemory(); // roll back partially rebuilt resources
+	}
+	lastRetry = GetTickCount();
+	resetInProgress = false;
+	return !resourcesReleased;
+}
 
-	restoreD3d9Device();
+static bool
+prepareDevice(void)
+{
+	if(resetInProgress || !d3ddevice)
+		return false;
+	D3DPRESENT_PARAMETERS requested = d3d9Globals.present;
+	if(requested.Windowed){
+		RECT r;
+		if(IsIconic(d3d9Globals.window) || !GetClientRect(d3d9Globals.window, &r) ||
+		   r.right <= 0 || r.bottom <= 0)
+			return false;
+		requested.BackBufferWidth = r.right;
+		requested.BackBufferHeight = r.bottom;
+	}
+	if(deviceLost || resourcesReleased){
+		if(resourcesReleased && GetTickCount() - lastRetry < 100)
+			return false;
+		HRESULT status = d3ddevice->TestCooperativeLevel();
+		if(status != D3D_OK && status != D3DERR_DEVICENOTRESET)
+			return false;
+		if(resourcesReleased || status == D3DERR_DEVICENOTRESET)
+			return resetDevice(requested, "Reset:recovery");
+		deviceLost = false;
+	}
+	if(requested.BackBufferWidth != d3d9Globals.present.BackBufferWidth ||
+	   requested.BackBufferHeight != d3d9Globals.present.BackBufferHeight)
+		return resetDevice(requested, "Reset:resize");
+	return true;
 }
 
 static void
@@ -1295,35 +1391,22 @@ beginUpdate(Camera *cam)
 	d3dShaderState.fogDisable.disable = 1.0f;
 	d3dShaderState.fogDirty = true;
 
-	RECT r;
-	GetClientRect(d3d9Globals.window, &r);
-	BOOL icon = IsIconic(d3d9Globals.window);
-	if(!icon &&
-	   (r.right != d3d9Globals.present.BackBufferWidth || r.bottom != d3d9Globals.present.BackBufferHeight)){
-
-		d3d9Globals.present.BackBufferWidth = r.right;
-		d3d9Globals.present.BackBufferHeight = r.bottom;
-
-		releaseVideoMemory();
-		HRESULT resetResult = d3ddevice->Reset(&d3d9Globals.present);
-		if(FAILED(resetResult))
-			reportFailure("Reset:resize", resetResult, "width=%u height=%u windowed=%d",
-			              d3d9Globals.present.BackBufferWidth, d3d9Globals.present.BackBufferHeight,
-			              d3d9Globals.present.Windowed);
-		restoreVideoMemory();
-	}
-
-	setRenderSurfaces(cam);
-
+	if(!cam->frameBuffer || !prepareDevice() || !setRenderSurfaces(cam))
+		return;
 	setViewport(cam->frameBuffer);
-
-	d3ddevice->BeginScene();
+	HRESULT hr = d3ddevice->BeginScene();
+	sceneActive = SUCCEEDED(hr);
+	if(hr == D3DERR_DEVICELOST)
+		deviceLost = true;
 }
 
 static void
 endUpdate(Camera *cam)
 {
-	d3ddevice->EndScene();
+	if(sceneActive){
+		d3ddevice->EndScene();
+		sceneActive = false;
+	}
 }
 
 static void
@@ -1338,7 +1421,8 @@ clearCamera(Camera *cam, RGBA *col, uint32 mode)
 		mode |= D3DCLEAR_STENCIL;
 	D3DCOLOR c = D3DCOLOR_RGBA(col->red, col->green, col->blue, col->alpha);
 
-	setRenderSurfaces(cam);
+	if(!cam->frameBuffer || !prepareDevice() || !setRenderSurfaces(cam))
+		return;
 
 	setViewport(cam->frameBuffer);	// need to set this for the clear to work correctly
 	d3ddevice->Clear(0, nil, mode, c, 1.0f, 0);
@@ -1347,43 +1431,31 @@ clearCamera(Camera *cam, RGBA *col, uint32 mode)
 static void
 showRaster(Raster *raster, uint32 flag)
 {
+	if(resetInProgress || resourcesReleased || deviceLost)
+		return;
+	HRESULT hr = d3ddevice->Present(nil, nil, 0, nil);
+	if(FAILED(hr)){
+		if(hr != D3DERR_DEVICELOST)
+			reportFailure("Present", hr, "showRaster");
+		deviceLost = true;
+		return;
+	}
 	UINT interval = flag & Raster::FLIPWAITVSYNCH ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
 	if(d3d9Globals.present.PresentationInterval != interval){
-		d3d9Globals.present.PresentationInterval = interval;
-		releaseVideoMemory();
-		HRESULT resetResult = d3ddevice->Reset(&d3d9Globals.present);
-		if(FAILED(resetResult))
-			reportFailure("Reset:interval", resetResult, "width=%u height=%u windowed=%d",
-			              d3d9Globals.present.BackBufferWidth, d3d9Globals.present.BackBufferHeight,
-			              d3d9Globals.present.Windowed);
-		restoreVideoMemory();
-	}
-
-	// not used but we want cameras to have rasters
-	assert(raster);
-	HRESULT res = d3ddevice->Present(nil, nil, 0, nil);
-
-	if(res == D3DERR_DEVICELOST){
-		res = d3ddevice->TestCooperativeLevel();
-		// lost while being minimized, not reset once we're back
-		if(res == D3DERR_DEVICENOTRESET){
-			releaseVideoMemory();
-			HRESULT resetResult = d3ddevice->Reset(&d3d9Globals.present);
-			if(FAILED(resetResult))
-				reportFailure("Reset:device-not-reset", resetResult, "width=%u height=%u windowed=%d",
-				              d3d9Globals.present.BackBufferWidth, d3d9Globals.present.BackBufferHeight,
-				              d3d9Globals.present.Windowed);
-			restoreVideoMemory();
-		}
+		D3DPRESENT_PARAMETERS requested = d3d9Globals.present;
+		requested.PresentationInterval = interval;
+		resetDevice(requested, "Reset:interval");
 	}
 }
 
 static bool32
 rasterRenderFast(Raster *raster, int32 x, int32 y)
 {
+	if(resetInProgress || deviceLost || resourcesReleased)
+		return 0;
 	IDirect3DTexture9 *dsttex;
-	IDirect3DSurface9 *srcsurf, *dstsurf;
-	D3DSURFACE_DESC srcdesc, dstdesc;
+	IDirect3DSurface9 *srcsurf = nil, *dstsurf = nil;
+	D3DSURFACE_DESC srcdesc;
 	RECT rect = { x, y, x, y };
 
 	Raster *src = raster;
@@ -1396,21 +1468,25 @@ rasterRenderFast(Raster *raster, int32 x, int32 y)
 		switch(src->type){
 		case Raster::CAMERA:
 			dsttex = (IDirect3DTexture9*)natdst->texture;
-			dsttex->GetSurfaceLevel(0, &dstsurf);
-			assert(dstsurf);
-			dstsurf->GetDesc(&dstdesc);
-
-			d3ddevice->GetRenderTarget(0, &srcsurf);
-			assert(srcsurf);
-			srcsurf->GetDesc(&srcdesc);
+			if(!dsttex || FAILED(dsttex->GetSurfaceLevel(0, &dstsurf)) || !dstsurf)
+				return 0;
+			if(FAILED(d3ddevice->GetRenderTarget(0, &srcsurf)) || !srcsurf){
+				dstsurf->Release();
+				return 0;
+			}
+			if(FAILED(srcsurf->GetDesc(&srcdesc))){
+				srcsurf->Release();
+				dstsurf->Release();
+				return 0;
+			}
 
 			rect.right += srcdesc.Width;
 			rect.bottom += srcdesc.Height;
 
-			d3ddevice->StretchRect(srcsurf, &rect, dstsurf, &rect, D3DTEXF_NONE);
+			HRESULT hr = d3ddevice->StretchRect(srcsurf, &rect, dstsurf, &rect, D3DTEXF_NONE);
 			dstsurf->Release();
 			srcsurf->Release();
-			return 1;
+			return SUCCEEDED(hr);
 		}
 		break;
 	}
@@ -1647,12 +1723,9 @@ initD3D(void)
 	int32 s, t;
 
 	memset(&deviceCache, 0, sizeof(deviceCache));
-	d3ddevice->GetRenderTarget(0, &d3d9Globals.defaultRenderTarget);
-	d3d9Globals.defaultRenderTarget->Release();	// refcount increased by Get
-	deviceCache.renderTargets[0] = d3d9Globals.defaultRenderTarget;
-	d3ddevice->GetDepthStencilSurface(&d3d9Globals.defaultDepthSurf);
-	d3d9Globals.defaultDepthSurf->Release();	// refcount increased by Get
-	deviceCache.depthSurface = d3d9Globals.defaultDepthSurf;
+	resetInProgress = resourcesReleased = deviceLost = sceneActive = false;
+	if(!getDefaultSurfaces())
+		return 0;
 
 	d3d9Globals.numTextures = 0;
 	d3d9Globals.numVertexShaders = 0;
@@ -1906,7 +1979,8 @@ termD3D(void)
 	closeIm3D();
 	closeIm2D();
 
-	releaseVideoMemory();
+	if(!resourcesReleased)
+		releaseVideoMemory();
 
 	ULONG ref = d3d::d3ddevice->Release();
 	if(ref != 0)

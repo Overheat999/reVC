@@ -186,6 +186,12 @@ struct SkyDomeParams
 	float starIntensity;
 	float flash;
 	float flashDir[4];	// direction to the lightning bolt; w = 1 when there is one
+	rw::Texture *cloudNoise;	// nil when there is no cloud layer
+	float cloudPos[4];	// camera position; w = altitude of the cloud layer
+	float cloudUV[4];	// xy = wind offset in metres, z = 1 / noise tile size, w = 1 / fade distance
+	float cloudCtl[4];	// x = threshold, y = softness, z = layer opacity, w = darkening of thick cloud
+	float cloudTop[3];
+	float cloudBottom[3];
 };
 // quality is a CSkyFx::QUALITY_* value. Returns false if nothing was drawn.
 bool RenderSkyDome(const SkyDomeParams &params, int32 quality);

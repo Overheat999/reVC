@@ -130,7 +130,16 @@ rwFrameList *rwFrameListStreamRead(RwStream *stream, rwFrameList *fl) { return f
 
 
 
-RwCamera    *RwCameraBeginUpdate(RwCamera * camera) { camera->beginUpdate(); return camera; }
+RwCamera    *RwCameraBeginUpdate(RwCamera * camera) {
+	camera->beginUpdate();
+#ifdef RW_D3D9
+	if(!rw::d3d::isSceneActive()){
+		camera->endUpdate();
+		return nil;
+	}
+#endif
+	return camera;
+}
 RwCamera    *RwCameraEndUpdate(RwCamera * camera) { camera->endUpdate(); return camera; }
 RwCamera    *RwCameraClear(RwCamera * camera, RwRGBA * colour, RwInt32 clearMode) { camera->clear(colour, clearMode); return camera; }
 // WARNING: ignored argument

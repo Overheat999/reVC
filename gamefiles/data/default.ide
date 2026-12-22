@@ -299,18 +299,47 @@ cars
 4808, 	ah6, 		ah6, 		car, 	SPARROW, 	AH6, 			null,	ignore,		10,	7,	0,		-1, 0.7
 4810,   cntach,     cntach,     car,    CNTACH,     CNTACH,         null,   ignore,     10, 7,  0,      -1, 0.660
 4811,   tstar86,    tstar86,    car,    TSTAR86,    X4811,          null,   ignore,     10, 7,  0,      -1, 0.714
-4812,   starion,    starion,    car,    STARION,    X4812,          null,   ignore,     10, 7,  0,      -1, 0.670
+4812,   starion,    starion,    car,    STARION,    X4812,          null,   ignore,     10, 7,  0,      -1, 0.724
 4813,   bmw535,     bmw535,     car,    BMW535,     X4813,          null,   ignore,     10, 7,  0,      -1, 0.692
 4814,   cherok,     cherok,     car,    CHEROK,     X4814,          null,   ignore,     10, 7,  0,      -1, 0.760
 4815,   chgstock,   chgstock,   car,    CHGSTOCK,   X4815,          null,   ignore,     10, 7,  0,      -1, 0.718
 4816,   fiat131,    fiat131,    car,    FIAT131,    X4816,          null,   ignore,     10, 7,  0,      -1, 0.684
-4817,   jalpa,      jalpa,      car,    JALPA,      X4817,          null,   ignore,     10, 7,  0,      -1, 0.658
+4817,   jalpa,      jalpa,      car,    JALPA,      X4817,          null,   ignore,     10, 7,  0,      -1, 0.691
 4818,   gt40,       gt40,       car,    GT40,       X4818,          null,   ignore,     10, 7,  0,      -1, 0.714
-4819,   roller,     roller,     car,    ROLLER,     X4819,          null,   ignore,     10, 7,  0,      253, 0.750
-4820,   chall70,    chall70,    car,    CHALL70,    X4820,          null,   ignore,     10, 7,  0,      -1, 0.780
-4821,   spy550,     spy550,     car,    SPY550,     X4821,          null,   ignore,     10, 7,  0,      -1, 0.842
+4819,   roller,     roller,     car,    ROLLER,     X4819,          null,   ignore,     10, 7,  0,      253, 0.795
+4820,   chall70,    chall70,    car,    CHALL70,    X4820,          null,   ignore,     10, 7,  0,      -1, 0.733
+4821,   spy550,     spy550,     car,    SPY550,     X4821,          null,   ignore,     10, 7,  0,      -1, 0.716
 
 
+
+4822,   bmwm1     , bmwm1     , car,    BMWM1     , X4822   , null  , ignore,     10, 7,  0,      -1, 0.743
+4823,   p911t     , p911t     , car,    P911T     , X4823   , null  , ignore,     10, 7,  0,      -1, 0.675
+4824,   corvc3    , corvc3    , car,    CORVC3    , X4824   , null  , ignore,     10, 7,  0,      -1, 0.665
+4825,   forde150  , forde150  , car,    FORDE150  , X4825   , van   , ignore,     10, 7,  0,      -1, 0.775
+4826,   elcamino  , elcamino  , car,    ELCAMINO  , X4826   , null  , ignore,     10, 7,  0,      -1, 0.763
+4827,   plym65    , plym65    , car,    PLYM65    , X4827   , null  , ignore,     10, 7,  0,      -1, 0.767
+4828,   gt500kr   , gt500kr   , car,    GT500KR   , X4828   , null  , ignore,     10, 7,  0,      -1, 0.701
+4829,   dart71    , dart71    , car,    DART71    , X4829   , null  , ignore,     10, 7,  0,      -1, 0.750
+4830,   ae86      , ae86      , car,    AE86      , X4830   , null  , ignore,     10, 7,  0,      -1, 0.630
+4831,   mb560sel  , mb560sel  , car,    MB560SEL  , X4831   , null  , ignore,     10, 7,  0,      -1, 0.735
+4832,   blazerk5  , blazerk5  , car,    BLAZERK5  , X4832   , null  , ignore,     10, 7,  0,      -1, 0.920
+4833,   f288gto   , f288gto   , car,    F288GTO   , X4833   , null  , ignore,     10, 7,  0,      -1, 0.740
+4834,   olds442   , olds442   , car,    OLDS442   , X4834   , null  , ignore,     10, 7,  0,      -1, 0.712
+4835,   ren11     , ren11     , car,    REN11     , X4835   , null  , ignore,     10, 7,  0,      -1, 0.661
+4836,   transam   , transam   , car,    TRANSAM   , X4836   , null  , ignore,     10, 7,  0,      -1, 0.764
+4837,   esprits3  , esprits3  , car,    ESPRITS3  , X4837   , null  , ignore,     10, 7,  0,      -1, 0.729
+4838,   rx7fd     , rx7fd     , car,    RX7FD     , X4838   , null  , ignore,     10, 7,  0,      -1, 0.722
+4839,   z31zx     , z31zx     , car,    Z31ZX     , X4839   , null  , ignore,     10, 7,  0,      -1, 0.680
+4840,   cobra427  , cobra427  , car,    COBRA427  , X4840   , null  , ignore,     10, 7,  0,      -1, 0.780
+4841,   p959      , p959      , car,    P959      , X4841   , null  , ignore,     10, 7,  0,      -1, 0.711
+4842,   silvk10   , silvk10   , car,    SILVK10   , X4842   , null  , ignore,     10, 7,  0,      -1, 0.886
+4843,   bronco80  , bronco80  , car,    BRONCO80  , X4843   , null  , ignore,     10, 7,  0,      -1, 0.903
+4844,   miura     , miura     , car,    MIURA     , X4844   , null  , ignore,     10, 7,  0,      -1, 0.708
+4845,   camaro69, camaro69, car, CAMARO69, X4845, null, ignore, 10, 7, 0, -1, 0.712
+4846,   m1025,      m1025,      car,    M1025,      X4846,          null,   ignore,     10, 7,  0,      -1, 1.080
+4847,   m939,       m939,       car,    M939,       X4847,          van,    ignore,     10, 7,  0,      -1, 1.320
+4848,   m1a1,       m1a1,       car,    M1A1,       X4848,          null,   ignore,     10, 7,  0,      -1, 1.210
+4849,   m2a2,       m2a2,       car,    M2A2,       X4849,          null,   ignore,     10, 7,  0,      -1, 1.518
 end
 
 # leave ID 240 - 249 to use in temp car components

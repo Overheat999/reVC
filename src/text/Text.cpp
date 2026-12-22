@@ -593,9 +593,9 @@ UnicodeToAscii(wchar *src)
 		else if (*src <= 204)
 			aStr[len] = *src + 80;
 		else switch (*src) {
-		case 205: aStr[len] = 209; break;
-		case 206: aStr[len] = 241; break;
-		case 207: aStr[len] = 191; break;
+		case 205: aStr[len] = (char)209; break;
+		case 206: aStr[len] = (char)241; break;
+		case 207: aStr[len] = (char)191; break;
 		default: aStr[len] = '#'; break;
 		}
 	aStr[len] = '\0';

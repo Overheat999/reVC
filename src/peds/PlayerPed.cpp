@@ -785,7 +785,9 @@ CPlayerPed::ProcessWeaponSwitch(CPad *padUsed)
 		}
 	}
 	
+#ifndef FIX_BUGS
 spentAmmoCheck:
+#endif
 	if (CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_eWeaponFire != WEAPON_FIRE_MELEE
 		&& (!padUsed->GetWeapon() || GetWeapon()->m_eWeaponType != WEAPONTYPE_MINIGUN)) {
 		if (GetWeapon()->m_nAmmoTotal <= 0) {

@@ -1275,11 +1275,23 @@ struct PolMavNav {
 
 void FinishWreckGunner(CAutomobile *heli)
 {
+	if(!heli || heli != ManagedGunship() || g_gunship.releaseToPlayer ||
+	   IsPlayerInVehicle(heli) || CReplay::IsPlayingBack())
+		return;
 	CPed *g = g_gunship.gunnerRef >= 0 ? CPools::GetPed(g_gunship.gunnerRef) : nil;
-	if (g && !g->IsPlayer() && heli && g->m_attachedTo == heli) {
-		if (!g->DyingOrDead())
+	if(g && !g->IsPlayer() && g->m_attachedTo == heli){
+		if(!g->DyingOrDead()){
+			const bool credit = !IsCrewPedDown(g);
+			const bool byPlayer = g_gunship.crashByPlayer;
 			g->SetDie();
-		if (g->m_attachedTo == heli)
+			if(credit && g->DyingOrDead()){
+				if(byPlayer)
+					CDarkel::RegisterKillByPlayer(g, WEAPONTYPE_EXPLOSION);
+				else
+					CDarkel::RegisterKillNotByPlayer(g, WEAPONTYPE_EXPLOSION);
+			}
+		}
+		if(g->m_attachedTo == heli)
 			g->DettachPedFromEntity();
 		g->CharCreatedBy = RANDOM_CHAR;
 	}
@@ -1770,6 +1782,7 @@ void UpdatePolMavGunship(int numHelisRequired)
 	}
 
 	if (CCutsceneMgr::IsRunning()) {
+		g_gunship.farSince = 0;
 		if (gunner && gunner->m_objective != OBJECTIVE_NONE) {
 			gunner->ClearObjective();
 			gunner->SetIdle();
@@ -1799,6 +1812,8 @@ void UpdatePolMavGunship(int numHelisRequired)
 	}
 	const bool inInteriorTooLong = g_gunship.interiorSince != 0 && (now - g_gunship.interiorSince >= kGunshipInteriorLeaveMs);
 	const bool hardLeave = (numHelisRequired <= 0) || playerInAir || inInteriorTooLong || g_gunship.gunnerLost;
+	if (hardLeave || g_gunship.state == GUNSHIP_FLY_AWAY)
+		g_gunship.farSince = 0;
 	if (hardLeave) {
 		if (g_gunship.state != GUNSHIP_FLY_AWAY) {
 			g_gunship.stateTimer = now + kGunshipFlyAwayMaxMs;
@@ -1885,7 +1900,8 @@ void UpdatePolMavGunship(int numHelisRequired)
 
 	if (gunner) {
 		const bool holdFire = FindPlayerPed()->DyingOrDead() || FindPlayerPed()->m_nPedState == PED_ARRESTED ||
-		                      FindPlayerPed()->m_pWanted->IsIgnored() || blockedMs >= kGunshipBlindHoldFireMs;
+		                      FindPlayerPed()->m_pWanted->IsIgnored() || blockedMs >= kGunshipBlindHoldFireMs ||
+		                      !CHeli::GunshipShotAllowed(gunner, gunner->GetPosition(), playerPos);
 		if (holdFire) {
 			if (gunner->m_objective != OBJECTIVE_NONE) {
 				gunner->ClearObjective();
@@ -2447,6 +2463,23 @@ CHeli::IsGunshipGunner(const CPed *ped)
 {
 	return ped && ped->m_attachedTo && !g_gunship.releaseToPlayer && g_gunship.gunnerRef >= 0 &&
 	       CPools::GetPed(g_gunship.gunnerRef) == ped && ped->m_attachedTo == ManagedGunship();
+}
+
+bool
+CHeli::GunshipShotAllowed(const CPed *ped, const CVector &from, const CVector &to)
+{
+	if(!IsGunshipGunner(ped))
+		return true;
+	CAutomobile *heli = ManagedGunship();
+	if(!heli || IsPlayerInVehicle(heli) || CReplay::IsPlayingBack() || CCutsceneMgr::IsRunning() ||
+	   (g_gunship.state != GUNSHIP_CHASE && g_gunship.state != GUNSHIP_ORBIT &&
+	    g_gunship.state != GUNSHIP_ESCORT_CAR))
+		return false;
+	const CVector ray = to - from;
+	const float side = DotProduct(ray, heli->GetRight()) * (kGunnerSide == 3 ? 1.0f : -1.0f);
+	const float ahead = DotProduct(ray, heli->GetForward());
+	const float planarSq = side * side + ahead * ahead;
+	return planarSq > 1.0e-6f && side >= (Cos(kGunnerArcRad) - 1.0e-6f) * Sqrt(planarSq);
 }
 
 bool

@@ -159,7 +159,7 @@ CPopulation::ChooseNextCivilianOccupation(int32 group)
 		int32 lastModel = MI_MALE01;
 		for (int i = 0; i < count; i++) {
 			++gLastSelectedCivilianIndex;
-			if (gLastSelectedCivilianIndex >= count)
+			if (gLastSelectedCivilianIndex >= (uint32)count)
 				gLastSelectedCivilianIndex = 0;
 			lastModel = ms_pPedGroups[group].models[gLastSelectedCivilianIndex];
 
@@ -170,7 +170,7 @@ CPopulation::ChooseNextCivilianOccupation(int32 group)
 
 	} else {
 		++gLastSelectedCivilianIndex;
-		if (gLastSelectedCivilianIndex >= count)
+		if (gLastSelectedCivilianIndex >= (uint32)count)
 			gLastSelectedCivilianIndex = 0;
 		const int32 m = ms_pPedGroups[group].models[gLastSelectedCivilianIndex];
 		return m != -1 ? m : MI_MALE01;

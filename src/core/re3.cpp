@@ -11,6 +11,7 @@
 #endif
 #endif
 #include "Renderer.h"
+#include "RwHelper.h"
 #include "DistantCars.h"
 #include "Occlusion.h"
 #include "Credits.h"
@@ -570,6 +571,12 @@ bool LoadINISettings()
 	ReadIniIfExists("Display", "Subtitles", &FrontEndMenuManager.m_PrefsShowSubtitles);
 	ReadIniIfExists("Graphics", "AspectRatio", &FrontEndMenuManager.m_PrefsUseWideScreen);
 	ReadIniIfExists("Graphics", "FrameLimiter", &FrontEndMenuManager.m_PrefsFrameLimiter);
+#ifdef ANISOTROPIC_FILTERING
+	gMaxAnisotropy = 0;
+	ReadIniIfExists("Graphics", "MaxAnisotropy", &gMaxAnisotropy);
+	if(gMaxAnisotropy < 0)
+		gMaxAnisotropy = 0;
+#endif
 #ifdef LEGACY_MENU_OPTIONS
 	ReadIniIfExists("Graphics", "VSync", &FrontEndMenuManager.m_PrefsVsyncDisp);
 	ReadIniIfExists("Graphics", "Trails", &CMBlur::BlurOn);
@@ -810,6 +817,9 @@ void SaveINISettings()
 	StoreIni("Graphics", "Trails", CMBlur::BlurOn);
 #endif
 	StoreIni("Graphics", "FrameLimiter", FrontEndMenuManager.m_PrefsFrameLimiter);
+#ifdef ANISOTROPIC_FILTERING
+	StoreIni("Graphics", "MaxAnisotropy", gMaxAnisotropy);
+#endif
 	StoreIni("General", "SkinFile", FrontEndMenuManager.m_PrefsSkinFile, 256);
 	StoreIni("Controller", "Method", FrontEndMenuManager.m_ControlMethod);
 	StoreIni("General", "Language", FrontEndMenuManager.m_PrefsLanguage);
@@ -1455,6 +1465,34 @@ DebugMenuPopulate(void)
 		DebugMenuAddCmd("Collection", "Scarface Roller", [](){ SpawnNamedCar("roller"); });
 		DebugMenuAddCmd("Collection", "Dodge Challenger 1970", [](){ SpawnNamedCar("chall70"); });
 		DebugMenuAddCmd("Collection", "Porsche 550 Spyder", [](){ SpawnNamedCar("spy550"); });
+		DebugMenuAddCmd("Collection", "BMW M1 E26 (1979)", [](){ SpawnNamedCar("bmwm1"); });
+		DebugMenuAddCmd("Collection", "Porsche 911 Turbo 930", [](){ SpawnNamedCar("p911t"); });
+		DebugMenuAddCmd("Collection", "Chevrolet Corvette C3 (1969)", [](){ SpawnNamedCar("corvc3"); });
+		DebugMenuAddCmd("Collection", "Ford E-150 Econoline Van", [](){ SpawnNamedCar("forde150"); });
+		DebugMenuAddCmd("Collection", "Chevrolet El Camino (1973)", [](){ SpawnNamedCar("elcamino"); });
+		DebugMenuAddCmd("Collection", "Plymouth Station Wagon (1965)", [](){ SpawnNamedCar("plym65"); });
+		DebugMenuAddCmd("Collection", "Shelby GT500KR (1968)", [](){ SpawnNamedCar("gt500kr"); });
+		DebugMenuAddCmd("Collection", "Dodge Dart Demon 340 (1971)", [](){ SpawnNamedCar("dart71"); });
+		DebugMenuAddCmd("Collection", "Toyota Sprinter Trueno AE86", [](){ SpawnNamedCar("ae86"); });
+		DebugMenuAddCmd("Collection", "Mercedes-Benz 560 SEL (W126)", [](){ SpawnNamedCar("mb560sel"); });
+		DebugMenuAddCmd("Collection", "Chevrolet Blazer K5 (1986)", [](){ SpawnNamedCar("blazerk5"); });
+		DebugMenuAddCmd("Collection", "Ferrari 288 GTO (1984)", [](){ SpawnNamedCar("f288gto"); });
+		DebugMenuAddCmd("Collection", "Oldsmobile 442 (1970)", [](){ SpawnNamedCar("olds442"); });
+		DebugMenuAddCmd("Collection", "Renault 11 GTL (1983)", [](){ SpawnNamedCar("ren11"); });
+		DebugMenuAddCmd("Collection", "Pontiac Firebird Trans Am (1977)", [](){ SpawnNamedCar("transam"); });
+		DebugMenuAddCmd("Collection", "Lotus Esprit S3 (1981)", [](){ SpawnNamedCar("esprits3"); });
+		DebugMenuAddCmd("Collection", "Mazda RX-7 (FD3S)", [](){ SpawnNamedCar("rx7fd"); });
+		DebugMenuAddCmd("Collection", "Nissan Fairlady Z 300ZX (Z31)", [](){ SpawnNamedCar("z31zx"); });
+		DebugMenuAddCmd("Collection", "Shelby AC Cobra 427 (1965)", [](){ SpawnNamedCar("cobra427"); });
+		DebugMenuAddCmd("Collection", "Porsche 959 (1986)", [](){ SpawnNamedCar("p959"); });
+		DebugMenuAddCmd("Collection", "Chevrolet Silverado K-10 (1986)", [](){ SpawnNamedCar("silvk10"); });
+		DebugMenuAddCmd("Collection", "Ford Bronco (1980)", [](){ SpawnNamedCar("bronco80"); });
+		DebugMenuAddCmd("Collection", "Lamborghini Miura P400 SV", [](){ SpawnNamedCar("miura"); });
+		DebugMenuAddCmd("Collection", "Chevrolet Camaro SS 350 (1969)", [](){ SpawnNamedCar("camaro69"); });
+		DebugMenuAddCmd("Collection", "M1025 HMMWV", [](){ SpawnNamedCar("m1025"); });
+		DebugMenuAddCmd("Collection", "M939A2 Truck", [](){ SpawnNamedCar("m939"); });
+		DebugMenuAddCmd("Collection", "M1A1HA Abrams", [](){ SpawnNamedCar("m1a1"); });
+		DebugMenuAddCmd("Collection", "M2 Bradley IFV", [](){ SpawnNamedCar("m2a2"); });
 		DebugMenuAddCmd("Spawn", "Spawn Cheetah", [](){ SpawnCar(MI_CHEETAH); });
 		DebugMenuAddCmd("Spawn", "Spawn Phoenix", [](){ SpawnCar(MI_PHEONIX); });
 		DebugMenuAddCmd("Spawn", "Spawn Banshee", [](){ SpawnCar(MI_BANSHEE); });
@@ -1590,6 +1628,8 @@ extern bool gbRenderWorld2;
 		DebugMenuAddVar("Render", "Sun halo", &CSkyFx::SunHaloStrength, nil, 0.05f, 0, 1.0f);
 		DebugMenuAddVarBool8("Render", "Ace Rain", (int8*)&CSkyFx::RainEnable, nil);
 		DebugMenuAddVar("Render", "Rain strength", &CSkyFx::RainStrength, nil, 0.1f, 0, 2.0f);
+		DebugMenuAddVarBool8("Render", "Ace Clouds", (int8*)&CSkyFx::CloudEnable, nil);
+		DebugMenuAddVar("Render", "Cloud amount", &CSkyFx::CloudAmount, nil, 0.1f, 0, 2.0f);
 #endif
 		DebugMenuAddVarBool8("Debug Render", "Show Ped Paths", &gbShowPedPaths, nil);
 		DebugMenuAddVarBool8("Debug Render", "Show Car Paths", &gbShowCarPaths, nil);

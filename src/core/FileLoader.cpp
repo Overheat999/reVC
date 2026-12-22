@@ -31,6 +31,7 @@
 #include "Streaming.h"
 #include "ColStore.h"
 #include "Occlusion.h"
+#include "Pools.h"
 
 char CFileLoader::ms_line[256];
 
@@ -46,6 +47,114 @@ LoadingScreenLoadingFile(const char *filename)
 {
 	sprintf(gString, "Loading %s", GetFilename(filename));
 	LoadingScreen("Loading the Game", gString, nil);
+}
+
+// Optional paired palm clusters. Keep the original distant buildings in the
+// big-building list; only ordinary sector buildings participate in collision.
+static int16 palmDetail[MODELINFOSIZE];
+
+static void
+LoadPalmClusters(void)
+{
+	memset(palmDetail, 0, sizeof(palmDetail));
+	int fd = CFileMgr::OpenFile("DATA\\MAPS\\PALMS\\PALMS.DAT", "r");
+	if(fd <= 0)
+		return;
+	int col = CFileMgr::OpenFile("DATA\\MAPS\\PALMS\\PALMS.COL", "rb");
+	if(col <= 0){
+		CFileMgr::CloseFile(fd);
+		return;
+	}
+	CFileMgr::CloseFile(col);
+	for(char *row = CFileLoader::LoadLine(fd); row; row = CFileLoader::LoadLine(fd)){
+		int base, id, range;
+		char name[24];
+		if(sscanf(row, "%d %23s %d %d", &base, name, &id, &range) != 4 ||
+		   base <= 0 || base >= MODELINFOSIZE || id < PALM_DETAIL_FIRST || id > PALM_DETAIL_LAST ||
+		   range < 1 || range >= 299 || CModelInfo::GetModelInfo(id) || palmDetail[base])
+			continue;
+		CBaseModelInfo *model = CModelInfo::GetModelInfo(base);
+		if(!model || model->GetModelType() != MITYPE_SIMPLE || CGeneral::faststrcmp(model->GetModelName(), name))
+			continue;
+		CSimpleModelInfo *src = (CSimpleModelInfo*)model;
+		if(src->m_numAtomics != 1 || src->GetRelatedModel())
+			continue;
+		char definition[80];
+		if(src->m_isBigBuilding)
+			sprintf(definition, "%d vcp%d generic 1 %d 134", id, base, range);
+		else
+			sprintf(definition, "%d vcp%d generic 2 %d 299 132", id, base, range);
+		CFileLoader::LoadObject(definition);
+		palmDetail[base] = id;
+	}
+	CFileMgr::CloseFile(fd);
+	CFileLoader::LoadCollisionFile("DATA\\MAPS\\PALMS\\PALMS.COL", 0);
+}
+
+// Palm bounds include low billboard corners. Only the trunk boxes indicate
+// whether the cluster needs to be drawn before transparent water.
+static bool
+IsBuildingUnderwater(float z, const CColModel &col, bool palmCluster)
+{
+	if(palmCluster && col.numBoxes > 0 && col.boxes){
+		for(int i = 0; i < col.numBoxes; ++i)
+			if(z + col.boxes[i].min.z < 6.0f)
+				return true;
+		return false;
+	}
+	return z + col.boundingBox.min.z < 6.0f;
+}
+
+// These outdoor alpha models have buried roots or low corners on foliage
+// cards. Keep the crown behind the transparent water pass only if the
+// midpoint is submerged too. Do not apply this to reflections or scenery.
+static bool
+IsAboveWaterFoliage(CSimpleModelInfo *model, const CColModel &col, float z, int area)
+{
+	if((area != AREA_MAIN_MAP && area != AREA_EVERYWHERE) || !model->m_drawLast ||
+	   z + (col.boundingBox.min.z + col.boundingBox.max.z) * 0.5f < 6.0f)
+		return false;
+	static const char *const names[] = {
+		"veg_palm04", "veg_palm02", "veg_palwee01", "veg_palwee02", "veg_palmbig14",
+		"veg_treea1", "new_bushtest", "xpolytrees3_dt", "odrv_bushes", "nhaitiplnt14",
+		"washbuild231"
+	};
+	for(const char *name : names)
+		if(!strcmpi(model->GetModelName(), name))
+			return true;
+	return false;
+}
+
+// Append after the authored IPLs so existing building indices remain stable.
+static void
+AddPalmBuildings(void)
+{
+	CBuildingPool *pool = CPools::GetBuildingPool();
+	int freeSlots = pool->GetNoOfFreeSpaces();
+	for(int i = 0; i < pool->GetSize() && freeSlots > 0; ++i){
+		CBuilding *src = pool->GetSlot(i);
+		if(!src || !src->bIsBIGBuilding)
+			continue;
+		int id = palmDetail[src->GetModelIndex()];
+		if(!id)
+			continue;
+		CSimpleModelInfo *lod = (CSimpleModelInfo*)CModelInfo::GetModelInfo(src->GetModelIndex());
+		CSimpleModelInfo *detail = (CSimpleModelInfo*)CModelInfo::GetModelInfo(id);
+		CBuilding *tree = new CBuilding;
+		--freeSlots;
+		tree->SetModelIndexNoCreate(id);
+		tree->GetMatrix() = src->GetMatrix();
+		tree->m_area = src->m_area;
+		tree->m_level = CTheZones::GetLevelFromPosition(&tree->GetPosition());
+		tree->bUnderwater = IsBuildingUnderwater(tree->GetPosition().z, *detail->GetColModel(), true);
+		CWorld::Add(tree);
+		// The distant cards are a separate entity. Keep both sides of the
+		// handoff in the same alpha pass, even while detail is streaming.
+		src->bUnderwater = tree->bUnderwater;
+		lod->m_drawLast = detail->m_drawLast;
+		lod->SetRelatedModel(detail);
+		lod->m_lodDistances[2] = detail->m_lodDistances[0];
+	}
 }
 
 void
@@ -98,10 +207,23 @@ CFileLoader::LoadLevel(const char *filename)
 		}else if(strncmp(line, "IPL", 3) == 0){
 			if(!objectsLoaded){
 				PedConfig::RegisterIniModels();
+				// LoadLine shares ms_line with the enclosing level parser.
+				char firstIPL[sizeof(ms_line)];
+				strcpy(firstIPL, ms_line);
+				LoadPalmClusters();
+				strcpy(ms_line, firstIPL);
 				LoadingScreenLoadingFile("Collision");
 				PUSH_MEMID(MEMID_WORLD);
 				CObjectData::Initialise("DATA\\OBJECT.DAT");
 				CStreaming::Init();
+				for(int base = 0; base < MODELINFOSIZE; ++base){
+					int id = palmDetail[base];
+					if(id){
+						CColModel *col = CModelInfo::GetModelInfo(id)->GetColModel();
+						if(!CStreaming::IsObjectInCdImage(id) || !col || !col->numBoxes)
+							palmDetail[base] = 0;
+					}
+				}
 				POP_MEMID();
 				PUSH_MEMID(MEMID_COLLISION);
 				CColStore::LoadAllCollision();
@@ -127,6 +249,8 @@ CFileLoader::LoadLevel(const char *filename)
 	}
 
 	CFileMgr::CloseFile(fd);
+	if(objectsLoaded)
+		AddPalmBuildings();
 	RwTexDictionarySetCurrent(savedTxd);
 
 	int i;
@@ -777,6 +901,10 @@ SetModelInfoFlags(CSimpleModelInfo *mi, uint32 flags)
 	mi->m_isSubway =	!!(flags & 0x10);
 	mi->m_ignoreLight =	!!(flags & 0x20);
 	mi->m_noZwrite =	!!(flags & 0x40);
+	// Overlapping ivy cards: keep depth testing against walls, but don't
+	// let a translucent fringe block the leaves behind it.
+	if(mi->m_drawLast && !strcmpi(mi->GetModelName(), "washbuild231"))
+		mi->m_noZwrite = true;
 	mi->m_noShadows =	!!(flags & 0x80);
 	mi->m_ignoreDrawDist =	!!(flags & 0x100);
 	mi->m_isCodeGlass =	!!(flags & 0x200);
@@ -788,7 +916,7 @@ CFileLoader::LoadObject(const char *line)
 {
 	int id, numObjs;
 	char model[24], txd[24];
-	float dist[3];
+	float dist[3] = {};
 	uint32 flags;
 	int damaged;
 	CSimpleModelInfo *mi;
@@ -1350,6 +1478,11 @@ CFileLoader::LoadObjectInstance(const char *line)
 	if(mi == nil)
 		return;
 	assert(mi->IsSimple());
+	const bool palmCluster = palmDetail[id] && !mi->m_isBigBuilding;
+	if(palmCluster){
+		id = palmDetail[id];
+		mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(id);
+	}
 
 	if(!CStreaming::IsObjectInCdImage(id))
 		debug("Not in cdimage %s\n", mi->GetModelName());
@@ -1386,7 +1519,8 @@ CFileLoader::LoadObjectInstance(const char *line)
 		}else
 			entity->bUsesCollision = false;
 
-		if(entity->GetPosition().z + col->boundingBox.min.z < 6.0f)
+		if(IsBuildingUnderwater(entity->GetPosition().z, *col, palmCluster) &&
+		   !IsAboveWaterFoliage(mi, *col, entity->GetPosition().z, entity->m_area))
 			entity->bUnderwater = true;
 	}else{
 		entity = new CDummyObject;

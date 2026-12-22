@@ -143,10 +143,10 @@ cMusicManager::ResetMusicAfterReload()
 	for (int i = 0; i < NUM_RADIOS; i++) {
 		aListenTimeArray[i] = afRadioTime[i];
 		int32 trackPos = GetSavedRadioStationPosition(i);
-		if (trackPos != -1) {
-			if (trackPos > m_aTracks[i].m_nLength) {
-				debug("Radio Track %d saved position is %d, Length is only %d\n", i, trackPos, m_aTracks[i].m_nLength);
-				trackPos %= m_aTracks[i].m_nLength;
+		if (trackPos >= 0 && m_aTracks[i].m_nLength != 0) {
+			if ((uint32)trackPos >= m_aTracks[i].m_nLength) {
+				debug("Radio Track %d saved position is %d, Length is only %u\n", i, trackPos, m_aTracks[i].m_nLength);
+				trackPos = (int32)((uint32)trackPos % m_aTracks[i].m_nLength);
 			}
 			m_aTracks[i].m_nPosition = trackPos;
 			m_aTracks[i].m_nLastPosCheckTimer = CTimer::GetTimeInMillisecondsPauseMode();
@@ -157,7 +157,7 @@ cMusicManager::ResetMusicAfterReload()
 void
 cMusicManager::SetStartingTrackPositions(bool8 isNewGameTimer)
 {
-	int pos;
+	uint32 pos;
 
 	if (m_bIsInitialised) {
 #ifdef GTA_PS2
@@ -175,7 +175,7 @@ cMusicManager::SetStartingTrackPositions(bool8 isNewGameTimer)
 				rtc.month = AudioManager.m_anRandomTable[4];
 			if(rtc.year == 0)
 				rtc.year = AudioManager.m_anRandomTable[0];
-			pos = rtc.year * rtc.month * rtc.day * rtc.hour *
+			pos = (uint32)rtc.year * rtc.month * rtc.day * rtc.hour *
 				rtc.minute * rtc.minute *
 				rtc.second * rtc.second;
 		}else
@@ -200,7 +200,7 @@ cMusicManager::SetStartingTrackPositions(bool8 isNewGameTimer)
 				pTm->tm_year = AudioManager.m_anRandomTable[3];
 			if (pTm->tm_wday == 0)
 				pTm->tm_wday = AudioManager.m_anRandomTable[2];
-			pos = pTm->tm_yday
+			pos = (uint32)pTm->tm_yday
 				* pTm->tm_wday
 				* pTm->tm_year
 				* pTm->tm_mon
@@ -214,8 +214,10 @@ cMusicManager::SetStartingTrackPositions(bool8 isNewGameTimer)
 		for (tTrack i = 0; i < TOTAL_STREAMED_SOUNDS; i++) {
 			m_aTracks[i].m_nLength = SampleManager.GetStreamedFileLength(i);
 
-			if (i < STREAMED_SOUND_CITY_AMBIENT && isNewGameTimer)
-				m_aTracks[i].m_nPosition = NewGameRadioTimers[i];
+			if (m_aTracks[i].m_nLength == 0)
+				m_aTracks[i].m_nPosition = 0;
+			else if (i < STREAMED_SOUND_CITY_AMBIENT && isNewGameTimer)
+				m_aTracks[i].m_nPosition = NewGameRadioTimers[i] % m_aTracks[i].m_nLength;
 			else if (i < STREAMED_SOUND_ANNOUNCE_BRIDGE_CLOSED)
 				m_aTracks[i].m_nPosition = (pos * AudioManager.m_anRandomTable[i % 5]) % m_aTracks[i].m_nLength;
 			else
@@ -286,7 +288,8 @@ cMusicManager::SetRadioChannelByScript(tTrack station, int32 pos)
 		if (station <= STREAMED_SOUND_RADIO_POLICE) { // shouldn't this be NUM_RADIOS?
 			m_bRadioSetByScript = TRUE;
 			m_nRadioStationScript = station;
-			m_nRadioPosition = pos != -1 ? pos % m_aTracks[station].m_nLength : -1;
+			const uint32 length = m_aTracks[station].m_nLength;
+			m_nRadioPosition = pos >= 0 && length ? (int32)((uint32)pos % length) : -1;
 		}
 	}
 }
@@ -1216,17 +1219,16 @@ cMusicManager::PlayAnnouncement(tTrack announcement)
 uint32
 cMusicManager::GetTrackStartPos(tTrack track)
 {
-	if (!m_bIsInitialised) return 0;
+	if (!m_bIsInitialised || track >= TOTAL_STREAMED_SOUNDS || !m_aTracks[track].m_nLength)
+		return 0;
 
-	uint32 pos = m_aTracks[track].m_nPosition;
+	uint64 pos = m_aTracks[track].m_nPosition;
 	if (CTimer::GetTimeInMillisecondsPauseMode() > m_aTracks[track].m_nLastPosCheckTimer)
 		pos += Min(CTimer::GetTimeInMillisecondsPauseMode() - m_aTracks[track].m_nLastPosCheckTimer, 270000);
 	else
 		m_aTracks[track].m_nLastPosCheckTimer = CTimer::GetTimeInMillisecondsPauseMode();
 
-	if (pos > m_aTracks[track].m_nLength)
-		pos %= m_aTracks[track].m_nLength;
-	return pos;
+	return (uint32)(pos % m_aTracks[track].m_nLength);
 }
 
 bool8

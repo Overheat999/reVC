@@ -444,10 +444,13 @@ CRenderer::RenderOneBuilding(CEntity *ent, float camdist)
 		float fadefactor;
 		uint32 alpha;
 
-		lodatm = mi->GetAtomicFromDistance(camdist - FADE_DISTANCE);
+		const float scale = GetVegetationDistScale(ent->GetModelIndex());
+		const float fadeDist = FADE_DISTANCE * scale;
+		const float lodDist = camdist * scale - fadeDist;
+		lodatm = mi->GetAtomicFromDistance(lodDist);
 		if(lodatm == nil)
 			lodatm = atomic;
-		fadefactor = (mi->GetLargestLodDistance() - (camdist - FADE_DISTANCE))/FADE_DISTANCE;
+		fadefactor = (mi->GetLargestLodDistance() - lodDist)/fadeDist;
 		if(fadefactor > 1.0f)
 			fadefactor = 1.0f;
 		if(fadefactor < 0.0f)
@@ -684,21 +687,28 @@ enum Visbility
 #define OTHERUNAVAILABLE (other != -1 && CModelInfo::GetModelInfo(other)->GetRwObject() == nil)
 #define CANTIMECULL (!OTHERUNAVAILABLE)
 
-#ifdef EXTENDED_AIRSPACE
-static inline bool
-IsHighPolyVegetationModel(int32 modelIndex)
+// Cancel camera zoom/altitude for these models only. Scale the margins too
+// so fading and prefetch still span the same number of world metres.
+float
+CRenderer::GetVegetationDistScale(int32 modelIndex)
 {
+#ifdef EXTENDED_AIRSPACE
 	// generic.ide IDs for the 15 high-poly vegetation replacements (veg_tree* / veg_palm* / veg_palwee*)
+	if(modelIndex >= PALM_DETAIL_FIRST && modelIndex <= PALM_DETAIL_LAST)
+		return ms_lodDistScale > 0.0f ? Max(1.0f, TheCamera.LODDistMultiplier / ms_lodDistScale) : 1.0f;
 	switch(modelIndex){
 	case 440: case 441: case 442: case 443:
 	case 444: case 445: case 446: case 447: case 448: case 449:
 	case 454: case 459: case 469: case 474: case 478:
-		return true;
-	default:
-		return false;
+		if(ms_lodDistScale > 0.0f && TheCamera.LODDistMultiplier > ms_lodDistScale)
+			return TheCamera.LODDistMultiplier / ms_lodDistScale;
+		break;
 	}
-}
+#else
+	(void)modelIndex;
 #endif
+	return 1.0f;
+}
 
 int32
 CRenderer::SetupEntityVisibility(CEntity *ent)
@@ -786,18 +796,10 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 		return VIS_INVISIBLE;
 
 	dist = (ent->GetPosition() - ms_vecCameraPosition).Magnitude();
-	float evalDist = dist;
-	float effFadeDist = FADE_DISTANCE;
-	float effStreamDist = STREAM_DISTANCE;
-#ifdef EXTENDED_AIRSPACE
-	// Cap high-poly vegetation at the ground draw distance during high-altitude flight / zoom
-	if(IsHighPolyVegetationModel(ent->m_modelIndex) && ms_lodDistScale > 0.0f && TheCamera.LODDistMultiplier > ms_lodDistScale){
-		const float vegDistScale = TheCamera.LODDistMultiplier / ms_lodDistScale;
-		evalDist = dist * vegDistScale;
-		effFadeDist *= vegDistScale;
-		effStreamDist *= vegDistScale;
-	}
-#endif
+	const float scale = GetVegetationDistScale(ent->GetModelIndex());
+	const float evalDist = dist * scale;
+	const float effFadeDist = FADE_DISTANCE * scale;
+	const float effStreamDist = STREAM_DISTANCE * scale;
 
 #ifndef FIX_BUGS
 	// Whatever this is supposed to do, it breaks fading for objects
@@ -947,7 +949,14 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 	// Find out whether to draw below near distance.
 	// This is only the case if there is a non-LOD which is either not
 	// loaded or not completely faded in yet.
-	if(handoffDist < mi->GetNearDistance() && handoffDist < LOD_DISTANCE){
+	float nearDistance = mi->GetNearDistance();
+#ifdef EXTENDED_AIRSPACE
+	// Match the zoom cap on the ordinary palm building, avoiding a gap in flight.
+	if(handoffDist < nearDistance && nonLOD && TheCamera.LODDistMultiplier > ms_lodDistScale &&
+	   ms_lodDistScale > 0.0f && !strncmp(nonLOD->GetModelName(), "vcp", 3))
+		nearDistance = Min(nearDistance, mi->m_lodDistances[2] * ms_lodDistScale);
+#endif
+	if(handoffDist < nearDistance && handoffDist < LOD_DISTANCE){
 		// No non-LOD or non-LOD is completely visible.
 		if(nonLOD == nil ||
 		   nonLOD->GetRwObject() && nonLOD->m_alpha == 255)
@@ -1885,10 +1894,9 @@ CRenderer::ShouldModelBeStreamed(CEntity *ent, const CVector &campos)
 #else
 	dist = (ent->GetPosition() - campos).Magnitude();
 #endif
-	if(mi->m_noFade)
-		return dist - STREAM_DISTANCE < mi->GetLargestLodDistance();
-	else
-		return dist - FADE_DISTANCE - STREAM_DISTANCE < mi->GetLargestLodDistance();
+	const float scale = GetVegetationDistScale(ent->GetModelIndex());
+	const float fadeDist = mi->m_noFade ? 0.0f : FADE_DISTANCE * scale;
+	return dist * scale - fadeDist - STREAM_DISTANCE * scale < mi->GetLargestLodDistance();
 }
 
 void

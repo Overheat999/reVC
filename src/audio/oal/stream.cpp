@@ -365,8 +365,11 @@ public:
 		if (m_FormatHeader.AudioFormat == WAVEFMT_PCM)
 		{
 			// just read the file and sort the samples
-			uint32 bytesLeft = m_DataSize - (ftell(m_pFile) - m_DataStartOffset);
-			uint32 size = fread(buffer, 1, Min(GetBufferSize(), bytesLeft), m_pFile);
+			const long cursor = ftell(m_pFile);
+			if (cursor < 0 || (uint64)cursor < m_DataStartOffset || (uint64)cursor - m_DataStartOffset >= m_DataSize)
+				return 0;
+			const uint32 bytesLeft = m_DataSize - (uint32)((uint64)cursor - m_DataStartOffset);
+			const uint32 size = (uint32)fread(buffer, 1, Min(GetBufferSize(), bytesLeft), m_pFile);
 			if (m_FormatHeader.NumChannels == 2)
 				SortStereoBuffer.SortStereo(buffer, size);
 			return size;
@@ -767,14 +770,13 @@ class CVbFile : public IDecoder
 	FILE        *m_pFile;
 	CVagDecoder *m_pVagDecoders;
 
-	size_t  m_FileSize;
-	size_t  m_nNumberOfBlocks;
+	uint32  m_nNumberOfBlocks;
 
 	uint32  m_nSampleRate;
 	uint8   m_nChannels;
 	bool    m_bBlockRead;
 	uint16  m_LineInBlock;
-	size_t  m_CurrentBlock;
+	uint32  m_CurrentBlock;
 
 	uint8 **m_ppVagBuffers; // buffers that cache actual ADPCM file data
 	int16 **m_ppPcmBuffers;
@@ -792,16 +794,20 @@ class CVbFile : public IDecoder
 
 public:
 	CVbFile(const char* path, uint32 nSampleRate = 32000, uint8 nChannels = 2) : m_nSampleRate(nSampleRate), m_nChannels(nChannels), m_pVagDecoders(nil), m_ppVagBuffers(nil), m_ppPcmBuffers(nil),
-		m_FileSize(0), m_nNumberOfBlocks(0), m_bBlockRead(false), m_LineInBlock(0), m_CurrentBlock(0)
+		m_nNumberOfBlocks(0), m_bBlockRead(false), m_LineInBlock(0), m_CurrentBlock(0)
 	{
 		m_pFile = fopen(path, "rb");
 		if (!m_pFile) return;
 
-		fseek(m_pFile, 0, SEEK_END);
-		m_FileSize = ftell(m_pFile);
-		fseek(m_pFile, 0, SEEK_SET);
-
-		m_nNumberOfBlocks = m_FileSize / (nChannels * VB_BLOCK_SIZE);
+		// Block seeks and the decoder sample count must fit their respective APIs.
+		const long bytes = fseek(m_pFile, 0, SEEK_END) == 0 ? ftell(m_pFile) : -1;
+		if (!nChannels || bytes < nChannels * VB_BLOCK_SIZE || bytes > INT32_MAX ||
+		    fseek(m_pFile, 0, SEEK_SET) != 0) {
+			fclose(m_pFile);
+			m_pFile = nil;
+			return;
+		}
+		m_nNumberOfBlocks = (uint32)bytes / (nChannels * VB_BLOCK_SIZE);
 		m_pVagDecoders = new CVagDecoder[nChannels];
 		m_ppVagBuffers = new uint8*[nChannels];
 		m_ppPcmBuffers = new int16*[nChannels];
@@ -897,11 +903,11 @@ public:
 
 		// cache current ADPCM block
 		if (!m_bBlockRead)
-			ReadBlock(m_CurrentBlock);
+			ReadBlock((int32)m_CurrentBlock);
 
 		// trim the buffer size if we're at the end of our file
 		int numberOfRequiredLines = GetBufferSamples() / m_nChannels / VAG_SAMPLES_IN_LINE;
-		int numberOfRemainingLines = (m_nNumberOfBlocks - m_CurrentBlock) * NUM_VAG_LINES_IN_BLOCK - m_LineInBlock;
+		int numberOfRemainingLines = (int)((m_nNumberOfBlocks - m_CurrentBlock) * NUM_VAG_LINES_IN_BLOCK - m_LineInBlock);
 		int bufSizePerChannel = Min(numberOfRequiredLines, numberOfRemainingLines) * VAG_SAMPLES_IN_LINE * GetSampleSize();
 
 		// calculate the pointers to individual channel buffers

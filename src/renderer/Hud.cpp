@@ -1679,12 +1679,13 @@ void CHud::Draw()
 				}
 #endif
 
+#ifdef FIGHTER_MISSILES
+				const bool forwardFlightView =
+					(Mode == CCam::MODE_CAM_ON_A_STRING || Mode == CCam::MODE_1STPERSON) &&
+					TheCamera.Cams[TheCamera.ActiveCam].DirectionWasLooking == LOOKING_FORWARD;
 #ifdef ACE_COMBAT_MISSILE_FCS
-				// 3. Minimalist Ace Combat target tracking box, lock-on bracket & off-screen arrow
-				bool bHasFcsHud = pHudSpec ? pHudSpec->bHasMissiles : pFlightVeh->IsJetAircraft();
-				if (bHasFcsHud &&
-				    (Mode == CCam::MODE_CAM_ON_A_STRING || Mode == CCam::MODE_1STPERSON) &&
-				    TheCamera.Cams[TheCamera.ActiveCam].DirectionWasLooking == LOOKING_FORWARD) {
+				const bool bHasFcsHud = pHudSpec ? pHudSpec->bHasMissiles : pFlightVeh->IsJetAircraft();
+				if (bHasFcsHud && forwardFlightView) {
 					eFighterLockState lockState = FIGHTER_LOCK_NONE;
 					CVector targetPos(0.0f, 0.0f, 0.0f);
 					float targetDist = 0.0f;
@@ -1834,6 +1835,9 @@ void CHud::Draw()
 							}
 						}
 					}
+				}
+#endif
+				if (forwardFlightView) {
 					eFighterHitFeedback hitType;
 					float hitAlpha, hitAge;
 					if (CFighterMissiles::GetHitFeedback(pFlightVeh, hitType, hitAlpha, hitAge)) {
@@ -1906,9 +1910,7 @@ void CHud::Draw()
 					int32 incomingCount = 0;
 					eFighterRwrLevel rwrLv = CFighterRWR::GetHudThreat(pFlightVeh, &rwrPos, &rwrDist, &rwrUrgency, &incomingCount);
 					if (rwrLv != FIGHTER_RWR_NONE) {
-						uint32 nowMs = CTimer::GetTimeInMilliseconds();
-						uint32 blinkPeriod = (rwrLv == FIGHTER_RWR_MISSILE) ? (uint32)(150.0f - 75.0f * rwrUrgency) : 280u;
-						bool bBlinkOn = ((nowMs / Max(60u, blinkPeriod)) & 1) == 0;
+						const bool bBlinkOn = CFighterRWR::IsHudBlinkOn();
 
 						CRGBA alertCol = (rwrLv == FIGHTER_RWR_MISSILE)
 							? (bBlinkOn ? CRGBA(255, 42, 36, 245) : CRGBA(255, 225, 210, 210))
@@ -1925,10 +1927,17 @@ void CHud::Draw()
 						char alertTxt[64];
 						wchar rwrWBuf[64];
 						if (rwrLv == FIGHTER_RWR_MISSILE) {
-							if (pHudSpec && pHudSpec->bHasFlares)
-								snprintf(alertTxt, sizeof(alertTxt), "MISSILE ALERT  %dM  [X] FLR", Max(0, (int32)(rwrDist + 0.5f)));
-							else
-								snprintf(alertTxt, sizeof(alertTxt), "MISSILE ALERT  %dM  EVADE!", Max(0, (int32)(rwrDist + 0.5f)));
+							const int32 metres = Max(0, (int32)(rwrDist + 0.5f));
+							if (CFighterFlares::CanTriggerPlayerSalvo(pFlightVeh, pHudSpec)) {
+								const char *key = "[X]";
+#ifdef DETECT_PAD_INPUT_SWITCH
+								if (CPad::IsAffectedByController)
+									key = "[L3]";
+#endif
+								snprintf(alertTxt, sizeof(alertTxt), "MISSILE ALERT  %dM  %s FLR", metres, key);
+							} else {
+								snprintf(alertTxt, sizeof(alertTxt), "MISSILE ALERT  %dM  EVADE!", metres);
+							}
 						} else {
 							snprintf(alertTxt, sizeof(alertTxt), "WARNING  RADAR LOCK");
 						}

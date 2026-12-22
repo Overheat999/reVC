@@ -147,6 +147,10 @@ CVector CRadar::TargetMarkerPos;
 
 float CRadar::cachedCos;
 float CRadar::cachedSin;
+#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+static int32 s_airHeadingRef = -1;
+static float s_airHeading = 0.0f;
+#endif
 
 void ClipRadarTileCoords(int32 &x, int32 &y)
 {
@@ -1238,6 +1242,10 @@ const char* gRadarTexNames[] = {
 void
 CRadar::Initialise()
 {
+#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
+	s_airHeadingRef = -1;
+	s_airHeading = 0.0f;
+#endif
 #ifdef MAP_ENHANCEMENTS
 	TargetMarkerId = -1;
 #endif
@@ -1707,26 +1715,30 @@ void CRadar::TransformRealWorldPointToRadarSpace(CVector2D &out, const CVector2D
 void
 CRadar::CalculateCachedSinCos()
 {
-	if (/*TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_TOPDOWN || TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_TOP_DOWN_PED || */
-		FrontEndMenuManager.m_bMenuMapActive ) {
+	if (FrontEndMenuManager.m_bMenuMapActive) {
 		cachedSin = 0.0f;
 		cachedCos = 1.0f;
+		return;
+	}
 #if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
-	} else if (IsAceAirRadarActive()) {
-		CVehicle *pVeh = FindPlayerVehicle();
-		CVector fwd = pVeh ? pVeh->GetForward() : TheCamera.GetForward();
-		// Keep last heading during near-vertical climbs/dives (90 deg pitch singularity)
+	if (IsAceAirRadarActive()) {
+		CVehicle *v = FindPlayerVehicle();
+		const int32 ref = CPools::GetVehicleRef(v);
+		const CVector fwd = v->GetForward();
 		if (fwd.MagnitudeSqr2D() > 0.01f) {
-			float heading = fwd.Heading();
-			cachedSin = Sin(heading);
-			cachedCos = Cos(heading);
-		} else if (cachedSin * cachedSin + cachedCos * cachedCos < 0.5f) {
-			float heading = TheCamera.GetForward().Heading();
-			cachedSin = Sin(heading);
-			cachedCos = Cos(heading);
+			s_airHeading = fwd.Heading();
+		} else if (s_airHeadingRef != ref) {
+			const CVector right = v->GetRight();
+			s_airHeading = CVector(-right.y, right.x, 0.0f).Heading();
 		}
+		s_airHeadingRef = ref;
+		cachedSin = Sin(s_airHeading);
+		cachedCos = Cos(s_airHeading);
+		return;
+	}
+	s_airHeadingRef = -1;
 #endif
-	} else if (TheCamera.GetLookDirection() == LOOKING_FORWARD) {
+	if (TheCamera.GetLookDirection() == LOOKING_FORWARD) {
 		cachedSin = Sin(TheCamera.GetForward().Heading());
 		cachedCos = Cos(TheCamera.GetForward().Heading());
 	} else {

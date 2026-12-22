@@ -8,11 +8,14 @@
 // phases add smoothed rain and cloud state together with the effects that consume it.
 class CAtmosphere
 {
+	static float ms_fSunVisibility;
 public:
 	// Rain, cloud cover and fog combined, 0..1. Same formula the ocean shader has used since v60.
 	static float GetOvercast(void);
-	// Share of sunlight that gets past the clouds, 0..1. Constant 1 until the cloud layer exists.
-	static float GetSunVisibility(void) { return 1.0f; }
+	// Share of sunlight that gets past the clouds, 0..1. Set by CSkyFx::RenderSky() each frame;
+	// 1 whenever the cloud layer is not drawn.
+	static float GetSunVisibility(void) { return ms_fSunVisibility; }
+	static void SetSunVisibility(float visibility) { ms_fSunVisibility = visibility; }
 	// Sun visibility for surfaces that already dim themselves by GetOvercast().
 	static float GetSunLitScale(void) { return 1.0f - (1.0f - GetSunVisibility()) * (1.0f - GetOvercast()); }
 	// Fades the sun in and out across the horizon, 0..1.

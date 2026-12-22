@@ -1012,6 +1012,10 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 		
 		case WM_SIZE:
 		{
+#if defined(LIBRW) && defined(RW_D3D9)
+			if(RwInitialised && !rw::d3d::canResizeWindow())
+				return 0L;
+#endif
 			RwRect r;
 
 			r.x = 0;
@@ -2835,7 +2839,13 @@ WinMain(HINSTANCE instance,
 						RsEventHandler(rsACTIVATE, (void *)TRUE);
 				}
 				
+#if defined(LIBRW) && defined(RW_D3D9)
+				// A lost device can become resettable without another window message.
+				if (!ForegroundApp)
+					MsgWaitForMultipleObjects(0, nil, FALSE, 100, QS_ALLINPUT);
+#else
 				WaitMessage();
+#endif
 			}
 		}
 

@@ -183,6 +183,22 @@ If the shaders cannot be created, the game logs one message and keeps the origin
 | Ace Rain | Render menu, session only | On |
 | Rain strength | Render menu, session only | 1.0 |
 
+### Cloud layer
+
+**Ctrl+M > Render > Ace Clouds** switches the effect on or off immediately. It defaults to on and needs no new game files. The layer is drawn by the sky shader, so it requires Ace Sky.
+
+- One cloud layer at 900 m replaces the low and fluffy cloud sprites that follow the camera. The clouds are fixed in the world: they show parallax when you drive across an island and they drift with the wind.
+- Cover follows the weather: about 15% in extra sunny weather, 35% in sunny weather and nearly full under cloudy, rainy, foggy and hurricane skies. Changes take about 20 seconds. Colours are the time cycle's fluffy cloud colours.
+- High quality lights the side of each cloud that faces the sun.
+- When cloud passes in front of the sun, the sun glow, the lens flare, the ocean sun glint and the wet-sand highlight fade with it.
+- The layer fades out as the camera climbs from 600 m to 850 m. Above that there are no clouds.
+- Stars are hidden behind cloud. The moon, R* stars and rainbow are still sprites drawn over it.
+
+| Setting | Where | Default |
+|---|---|---|
+| Ace Clouds | Render menu, session only | On |
+| Cloud amount | Render menu, session only | 1.0 |
+
 ### D3D9 startup diagnostics
 
 [librw](vendor/librw) is tracked directly in this repository, including its [license](vendor/librw/LICENSE). The import matches [4e2d24f](https://github.com/Overheat999/librw/commit/4e2d24f), based on upstream `0ad67ee` plus the D3D9 safeguards. Commit future librw edits alongside reVC. No separate librw checkout is needed.
@@ -237,7 +253,7 @@ Dodo and Skimmer stay fixed-gear. The gear visibility code does not add a physic
   - **Navigate**: `W` / `S`, `↑` / `↓`, Mouse Wheel, or Gamepad `D-Pad`
   - **Confirm / Deploy**: `Enter` or Gamepad `Cross`
   - **Exit**: `Backspace`, `F`, **Right Mouse Button**, or Gamepad `Triangle`
-- **Debug Menu**: `Ctrl+M` (**Spawn** fighters, free-roam RC helis — `F`/`Enter` exits cleanly — & **Extended Vehicles: Prev / Next / Spawn Selected**; **Gameplay** for Auto Health Regen & Slow-Mo settings; **Debug → Reload Ground Vehicle Specs** for eligible car handling and specs; **Render → Ace Ocean Shader**, **Terrain Shader**, **Ace Sky** and **Ace Rain** toggles. Restart the process after changes to stock handling, bike/aircraft/boat physics, aviation profiles, bindings or vehicle structure)
+- **Debug Menu**: `Ctrl+M` (**Spawn** fighters, free-roam RC helis — `F`/`Enter` exits cleanly — & **Extended Vehicles: Prev / Next / Spawn Selected**; **Gameplay** for Auto Health Regen & Slow-Mo settings; **Debug → Reload Ground Vehicle Specs** for eligible car handling and specs; **Render → Ace Ocean Shader**, **Terrain Shader**, **Ace Sky**, **Ace Rain** and **Ace Clouds** toggles. Restart the process after changes to stock handling, bike/aircraft/boat physics, aviation profiles, bindings or vehicle structure)
   - In non-MASTER builds the menu runs live. Tap Left/Right or click once for a command; hold only to navigate or adjust values. Use **Peds & Outfits** for player changes, **Time & Weather → Normal speed** to explicitly restore 1x and **Cam → Normal** to release the debug camera override. Legacy Scene Edit is disabled.
   - **Game → Start selected mission** requires an idle, compatible `main.scm` session. Free roam and `main_d.scm` show a dash instead of mission values. Missing or malformed optional `main_d.scm` is reported before retrying `main.scm`. A mission in progress is never forcibly ended.
 
@@ -255,7 +271,7 @@ You **must** own a legal copy of [GTA: Vice City](https://store.steampowered.com
      ```
    - Open [`build/reVC.sln`](build/reVC.sln) in Visual Studio / MSBuild and build **`Release | win-amd64-librw_d3d9-oal`**. Launch `bin/win-amd64-librw_d3d9-oal/Release/reVC.exe`; the standard executable includes TPS, and no separate TPS test executable is required.
 2. **Deploy Runtime Assets**:
-   - The [road vehicle pack](gamefiles/gta3_models/README.md) adds 12 standalone cars (IDs 4810–4821) under `Ctrl + M → Collection`, with no ambient traffic or fixed spawns. It also replaces the existing Infernus (ID 141). Use the full install below so the vehicle definitions, collision models, handling and paint profiles stay in sync.
+   - The [road vehicle pack](gamefiles/gta3_models/README.md) adds 40 standalone vehicles (36 civilian cars, IDs 4810–4845, plus 4 military vehicles, IDs 4846–4849) under `Ctrl + M → Collection`, with no ambient traffic or fixed spawns. It also replaces the existing Infernus (ID 141). Use the full install below so the vehicle definitions, collision models, handling and paint profiles stay in sync.
    - Run the built-in deployment script to inject all fixed-wing, helicopter (`uh60` / `ah6`), USS Nimitz carrier, and any discovered/registered custom `.dff`/`.txd` models from [`gamefiles/gta3_models/`](gamefiles/gta3_models/) into your `models/gta3.img` + `models/gta3.dir`, run cross-IDE & handling/profile preflight checks ([`utils/vehicle_tables.py`](utils/vehicle_tables.py)), sync companion runtime files (`data/default.ide`, `handling.ini`, `vehicle_handling.ini`, `boats.ini`, `ground_vehicles.ini`, `carcols.dat`, `aircraft.ini`, `heli.ini`, `models/coll/vehicles.col`, `models/coll/nimitz.col`, `data/maps/nimitz/nimitz.*`, `models/particle.txd`, `TEXT/american.gxt`, `audio/*.wav`, `data/paths/route_*.dat`, `data/freeroam_miami.scm`, `models/fonts_r.txd`), and idempotently register the USS Nimitz `IDE` / `COLFILE` / `IPL` entries in `data/gta_vc.dat` (backing up to `gta_vc.dat.nimitz_bak`):
      ```bash
      python utils/install_fixedwing_assets.py --release-dir "<Your GTA Vice City Dir>"

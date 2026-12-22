@@ -475,6 +475,8 @@ struct CFighterFlareDispenser
 	uint32    m_nLastAccessFrame;
 };
 
+struct CAircraftSpec;
+
 class CFighterFlares
 {
 	static CFighterFlarePellet    aPellets[MAX_ACTIVE_FLARES];
@@ -491,7 +493,8 @@ public:
 	static void Update(void);
 	static void Render(void);
 
-	static bool TryTriggerPlayerSalvo(CVehicle *pVeh, int32 maxSalvos, uint32 reloadMs, uint32 cooldownMs);
+	static bool CanTriggerPlayerSalvo(CVehicle *v, const CAircraftSpec *spec);
+	static bool TryTriggerPlayerSalvo(CVehicle *v, const CAircraftSpec *spec);
 	static void SpawnAiBurst(CVehicle *pAiVeh);
 	static void GetHudStatus(CVehicle *pVeh, int32 maxSalvos, uint32 reloadMs,
 		int32 *pOutSalvos, bool *pOutReloading, float *pOutReloadProg);
@@ -520,6 +523,7 @@ public:
 	static void Reset(void);
 	static void NotifyEnemyRadarLock(CVehicle *pAttacker, float lockProgress01);
 	static void Update(void);
+	static bool IsHudBlinkOn(void);
 	static eFighterRwrLevel GetHudThreat(CVehicle *pPlayerVeh, CVector *pOutThreatPos,
 		float *pOutDist, float *pOutUrgency01, int32 *pOutIncomingCount = nil);
 	static void ConsumeAudioTriggers(int32 *pOutLevel, float *pOutUrgency01,

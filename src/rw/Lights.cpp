@@ -64,7 +64,10 @@ SetLightsWithTimeOfDayColour(RpWorld *)
 		if(CWeather::LightningFlash && !CCullZones::CamNoRain()){
 			float flash = 1.0f;
 #ifdef ACE_SKY_WEATHER
-			if(CSkyFx::Enable && CSkyFx::RainEnable && CWeather::LightningBurst)
+			// Same test as CPostFX::Render. The lights are set before the sky is drawn,
+			// so this reads the previous frame's result; when the sky falls back to the
+			// vanilla white flash, the ambient flash stays vanilla as well.
+			if(CSkyFx::IsSkyDrawnThisFrame() && CSkyFx::RainEnable && CWeather::LightningBurst)
 				flash = 0.27f;
 #endif
 			// Keep the timecycle contrast instead of bleaching the entire scene.

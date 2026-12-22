@@ -35,7 +35,7 @@ CWeaponModelInfo::Init(void)
 void
 CWeaponModelInfo::SetWeaponInfo(int32 weaponId)
 {
-	m_atomics[2] = (RpAtomic*)weaponId;
+	m_atomics[2] = (RpAtomic*)(intptr)weaponId;
 }
 
 eWeaponType
