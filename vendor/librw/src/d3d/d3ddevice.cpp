@@ -1391,6 +1391,11 @@ beginUpdate(Camera *cam)
 	d3dShaderState.fogDisable.disable = 1.0f;
 	d3dShaderState.fogDirty = true;
 
+	if(sceneActive){
+		OutputDebugStringA("librw d3d9: nested beginUpdate detected, ending active scene first\n");
+		d3ddevice->EndScene();
+		sceneActive = false;
+	}
 	if(!cam->frameBuffer || !prepareDevice() || !setRenderSurfaces(cam))
 		return;
 	setViewport(cam->frameBuffer);

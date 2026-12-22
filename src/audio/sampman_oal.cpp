@@ -1027,6 +1027,8 @@ cSampleManager::Initialise(void)
 			const size_t written = fwrite(nStreamLength, 1, sizeof(nStreamLength), cacheFile);
 			if (fclose(cacheFile) != 0 || written != sizeof(nStreamLength))
 				debug("Failed to write complete audio cache\n");
+		} else if (!complete) {
+			debug("Skipping audio\\sound.cache write: one or more streamed tracks are missing or have zero length\n");
 		}
 	}
 #endif

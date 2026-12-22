@@ -132,6 +132,17 @@ void RegisterGroundServoCandidate(CVehicle *veh, const char *wav, float rate01, 
 	s_groundServoCand.distSq = distSq;
 	s_groundServoCand.isPlayer = isPlayer;
 }
+
+bool IsGroundEngineSlotBound(const CVehicle *veh)
+{
+	if (!veh)
+		return false;
+	for (int32 k = 0; k < MAX_GROUND_AUDIO_CANDIDATES; ++k) {
+		if (s_apBoundGroundSlotVeh[k] == veh)
+			return true;
+	}
+	return false;
+}
 }
 
 void
@@ -1547,7 +1558,8 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 					if (const CGroundVehicleSpec *gAud = CGroundVehicleMgr::GetSpec(veh)) {
 						if (gAud->szEngineIdleWav[0] || gAud->szEngineHighWav[0] || gAud->szTrackLoopWav[0])
 							RegisterGroundEngineCandidate(veh, FindVehicleOfPlayer() == veh);
-						if (gAud->bMuteStockEngine && SampleManager.HasGroundEngineAudio(gAud->szEngineIdleWav, gAud->szEngineHighWav))
+						if (gAud->bMuteStockEngine && IsGroundEngineSlotBound(veh) &&
+						    SampleManager.HasGroundEngineAudio(gAud->szEngineIdleWav, gAud->szEngineHighWav))
 							bMuteStockEngine = true;
 					}
 					if (!bMuteStockEngine)

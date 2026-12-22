@@ -2296,7 +2296,9 @@ CCam::Process_AceCombatPlane(const CVector &CameraTarget, float TargetOrientatio
 			const float sine = DotProduct(vecHorizonUp, side);
 			const float cosine = DotProduct(vecHorizonUp, vecFallbackUp);
 			const float anti = Clamp((1.0f + cosine) * 8.0f, 0.0f, 1.0f);
-			const float limit = DEGTORAD(12.0f);
+			// 12 degrees per 30 fps frame, i.e. 360 degrees per second, at any frame rate.
+			// GetTimeStepFix() is 1 at 30 fps; the cap keeps a long hitch from snapping the horizon.
+			const float limit = DEGTORAD(12.0f) * Clamp(CTimer::GetTimeStepFix(), 0.0f, 3.0f);
 			const float turn = Clamp(sine, -limit, limit) * fHorizonBlend * anti;
 			vecChaseUp = vecFallbackUp * Cos(turn) + side * Sin(turn);
 			vecChaseUp.Normalise();

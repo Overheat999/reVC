@@ -347,9 +347,12 @@ ReadTweakValueTable(char *fp, InterpolatedValue &interp)
  * Neo Vehicle pipe
  */
 
-int32 VehiclePipeSwitch = VEHICLEPIPE_MATFX;
-float VehicleShininess = 1.0f;
-float VehicleSpecularity = 1.0f;
+// The paint of the 4810-4849 vehicles is tuned for the Neo pipeline at these values.
+// reVC.ini overrides all three: [Graphics] VehiclePipeline,
+// [CustomPipesValues] NeoVehicleShininess and NeoVehicleSpecularity.
+int32 VehiclePipeSwitch = VEHICLEPIPE_NEO;
+float VehicleShininess = 0.90f;
+float VehicleSpecularity = 0.80f;
 InterpolatedFloat Fresnel(0.4f);
 InterpolatedFloat Power(18.0f);
 InterpolatedLight DiffColor(Color(0.0f, 0.0f, 0.0f, 0.0f));

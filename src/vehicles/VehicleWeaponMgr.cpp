@@ -146,6 +146,7 @@ TurretTuning s_tuning;
 constexpr int32 kMaxProjectiles   = 24;
 constexpr int32 kMaxMuzzleFlashes = 8;
 constexpr int32 kMaxImpactLights  = 8;
+constexpr int32 kMaxAutoImpacts   = 16;
 constexpr int32 kMaxVehicleSlots  = 4;
 constexpr uint32 kLifetimeMs = 2600u;
 constexpr int32 kMaxPreviewSteps = 256;
@@ -190,6 +191,21 @@ struct ImpactLightFx
 	float maxRadius = 30.0f;
 };
 
+struct AutocannonImpactFx
+{
+	bool active = false;
+	bool hitMetal = false;
+	bool hitWater = false;
+	CVector pos = CVector(0.0f, 0.0f, 0.0f);
+	CVector normal = CVector(0.0f, 0.0f, 1.0f);
+	uint32 startMs = 0;
+	uint32 flashMs = 135;
+	uint32 smokeEndMs = 460;
+	uint32 nextSmokeMs = 0;
+	float coreSize = 1.25f;
+	float lightRadius = 15.0f;
+};
+
 struct VehicleFireSlot
 {
 	int32 vehRef = -1;
@@ -208,7 +224,10 @@ struct VehicleRuntime
 	VehProjectile projectiles[kMaxProjectiles];
 	MuzzleBlastFx flashes[kMaxMuzzleFlashes];
 	ImpactLightFx lights[kMaxImpactLights];
+	AutocannonImpactFx autoImpacts[kMaxAutoImpacts];
 	VehicleFireSlot slots[kMaxVehicleSlots];
+	uint32 lastAutoImpactSfxMs = 0;
+	CVector lastAutoImpactSfxPos = CVector(0.0f, 0.0f, 0.0f);
 };
 
 struct VehicleHudFrame
@@ -453,15 +472,15 @@ void SpawnMuzzleBlast(CAutomobile *car, const CVehicleWeaponSpec &spec,
 
 	const CVector vehVel = car->m_vecMoveSpeed;
 
-	if (spec.kind == VEHWEP_TANK_CANNON) {
-		// Construct local right/up around muzzle axis for symmetric muzzle-brake gas vents
-		CVector side = CrossProduct(muzzleDir, CVector(0.0f, 0.0f, 1.0f));
-		if (side.MagnitudeSqr() < 0.001f)
-			side = CVector(1.0f, 0.0f, 0.0f);
-		side.Normalise();
-		CVector up = CrossProduct(side, muzzleDir);
-		up.Normalise();
+	// Construct local right/up around muzzle axis for symmetric muzzle-brake gas vents
+	CVector side = CrossProduct(muzzleDir, CVector(0.0f, 0.0f, 1.0f));
+	if (side.MagnitudeSqr() < 0.001f)
+		side = CVector(1.0f, 0.0f, 0.0f);
+	side.Normalise();
+	CVector up = CrossProduct(side, muzzleDir);
+	up.Normalise();
 
+	if (spec.kind == VEHWEP_TANK_CANNON) {
 		// A. Core white-hot & fiery forward jet
 		const RwRGBA hotCore  = { 255, 225, 165, 255 };
 		const RwRGBA fireCol  = { 255, 150,  52, 235 };
@@ -506,17 +525,41 @@ void SpawnMuzzleBlast(CAutomobile *car, const CVehicleWeaponSpec &spec,
 
 		// D. Ground shockwave dust ring beneath barrel
 		SpawnGroundShockwaveDust(car, muzzlePos);
+	} else if (spec.kind == VEHWEP_AUTOCANNON) {
+		// Realistic M242 flash-suppressor blast: crisp white-amber dart + faint lateral wisps + light grey smoke
+		const RwRGBA hotCore  = { 255, 244, 210, 255 };
+		const RwRGBA flashCol = { 255, 188, 92, 235 };
+		const RwRGBA smkCol   = { 128, 130, 132, 118 };
+		const float jitter    = CGeneral::GetRandomNumberInRange(0.88f, 1.16f);
+		CParticle::AddParticle(PARTICLE_GUNFLASH, muzzlePos + muzzleDir * 0.16f,
+			vehVel, nil, 0.58f * jitter, hotCore, 0, 0, 0, 62);
+		CParticle::AddParticle(PARTICLE_GUNFLASH, muzzlePos + muzzleDir * 0.62f,
+			vehVel + muzzleDir * 0.08f, nil, 0.34f * jitter, flashCol, 0, 0, 0, 58);
+		for (int32 sSign = -1; sSign <= 1; sSign += 2) {
+			CParticle::AddParticle(PARTICLE_GUNSMOKE2, muzzlePos + side * ((float)sSign * 0.12f),
+				vehVel + side * ((float)sSign * CGeneral::GetRandomNumberInRange(0.10f, 0.18f)) + muzzleDir * 0.04f,
+				nil, CGeneral::GetRandomNumberInRange(0.28f, 0.44f), smkCol,
+				0, CGeneral::GetRandomNumberInRange(0, 359), 0, 260);
+		}
+		for (int32 i = 0; i < 4; ++i) {
+			const CVector spread =
+				side * CGeneral::GetRandomNumberInRange(-0.04f, 0.04f) +
+				up   * CGeneral::GetRandomNumberInRange(-0.03f, 0.05f);
+			CParticle::AddParticle(PARTICLE_GUNSMOKE2, muzzlePos + muzzleDir * (0.20f + 0.14f * (float)i),
+				vehVel + muzzleDir * CGeneral::GetRandomNumberInRange(0.10f, 0.28f) + spread,
+				nil, CGeneral::GetRandomNumberInRange(0.32f, 0.62f), smkCol,
+				0, CGeneral::GetRandomNumberInRange(0, 359), 0, CGeneral::GetRandomNumberInRange(260, 420));
+		}
 	} else {
-		// Compact crisp flash & light smoke for future MG / 30mm Autocannon
+		// Compact crisp flash & light smoke for turret MG
 		const RwRGBA flashCol = { 255, 210, 120, 240 };
 		const RwRGBA smkCol   = { 155, 152, 148, 120 };
-		const float flashSz = (spec.kind == VEHWEP_AUTOCANNON) ? 0.55f : 0.28f;
 		CParticle::AddParticle(PARTICLE_GUNFLASH, muzzlePos + muzzleDir * 0.15f,
-			vehVel, nil, flashSz, flashCol, 0, 0, 0, 70);
-		for (int32 i = 0; i < (spec.kind == VEHWEP_AUTOCANNON ? 5 : 2); ++i) {
+			vehVel, nil, 0.28f, flashCol, 0, 0, 0, 70);
+		for (int32 i = 0; i < 2; ++i) {
 			CParticle::AddParticle(PARTICLE_GUNSMOKE2, muzzlePos + muzzleDir * 0.2f,
 				vehVel + muzzleDir * CGeneral::GetRandomNumberInRange(0.08f, 0.24f),
-				nil, flashSz * CGeneral::GetRandomNumberInRange(0.6f, 1.2f), smkCol,
+				nil, 0.28f * CGeneral::GetRandomNumberInRange(0.6f, 1.2f), smkCol,
 				0, CGeneral::GetRandomNumberInRange(0, 359), 0, 280);
 		}
 	}
@@ -538,10 +581,15 @@ void ApplyCannonRecoil(CAutomobile *car, const CVehicleWeaponSpec &spec, const C
 		const CVector worldImpulse = -muzzleDir * (car->m_fTurnMass * 0.017f * spec.recoilTurnScale);
 		car->ApplyTurnForce(worldImpulse, worldArm);
 	}
-	if (spec.kind == VEHWEP_TANK_CANNON && car == FindPlayerVehicle()) {
+	if (car == FindPlayerVehicle()) {
 		const CVector p = car->GetPosition();
-		TheCamera.CamShake(0.42f, p.x, p.y, p.z);
-		CPad::GetPad(0)->StartShake_Distance(220, 115, p.x, p.y, p.z);
+		if (spec.kind == VEHWEP_TANK_CANNON) {
+			TheCamera.CamShake(0.42f, p.x, p.y, p.z);
+			CPad::GetPad(0)->StartShake_Distance(220, 115, p.x, p.y, p.z);
+		} else if (spec.kind == VEHWEP_AUTOCANNON) {
+			TheCamera.CamShake(0.055f, p.x, p.y, p.z);
+			CPad::GetPad(0)->StartShake_Distance(85, 52, p.x, p.y, p.z);
+		}
 	}
 }
 
@@ -563,6 +611,62 @@ void SpawnImpactLight(const CVector &pos, float radius, uint32 durationMs)
 	slot->maxRadius = radius;
 }
 
+void BuildNormalBasis(const CVector &rawNormal, CVector &outN, CVector &outT1, CVector &outT2)
+{
+	outN = rawNormal;
+	if (outN.MagnitudeSqr() < 0.01f)
+		outN = CVector(0.0f, 0.0f, 1.0f);
+	outN.Normalise();
+	const CVector ref = (Abs(outN.z) < 0.9f) ? CVector(0.0f, 0.0f, 1.0f) : CVector(1.0f, 0.0f, 0.0f);
+	outT1 = CrossProduct(outN, ref);
+	outT1.Normalise();
+	outT2 = CrossProduct(outN, outT1);
+	outT2.Normalise();
+}
+
+void SpawnAutocannonImpactFx(const CVector &pos, const CVector &normal, bool hitMetal, bool hitWater)
+{
+	AutocannonImpactFx *slot = &s_live.autoImpacts[0];
+	for (AutocannonImpactFx &fx : s_live.autoImpacts) {
+		if (!fx.active) {
+			slot = &fx;
+			break;
+		}
+		if (fx.startMs < slot->startMs)
+			slot = &fx;
+	}
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	slot->active = true;
+	slot->hitMetal = hitMetal;
+	slot->hitWater = hitWater;
+	slot->pos = pos;
+	slot->normal = normal;
+	slot->startMs = now;
+	slot->flashMs = hitWater ? 95u : (uint32)CGeneral::GetRandomNumberInRange(115, 155);
+	slot->smokeEndMs = hitWater ? 260u : (uint32)CGeneral::GetRandomNumberInRange(360, 560);
+	slot->nextSmokeMs = now + 70u;
+	slot->coreSize = hitWater ? 0.85f : (hitMetal ? 1.38f : 1.18f) * CGeneral::GetRandomNumberInRange(0.88f, 1.16f);
+	slot->lightRadius = hitWater ? 8.5f : (hitMetal ? 16.5f : 14.0f) * CGeneral::GetRandomNumberInRange(0.90f, 1.14f);
+}
+
+void PlayAutocannonImpactAudio(const CVector &hitPos, bool playerShot, bool hitWater)
+{
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	const bool tooClose = (now - s_live.lastAutoImpactSfxMs < 75u) &&
+		((hitPos - s_live.lastAutoImpactSfxPos).MagnitudeSqr() < SQR(12.0f));
+	if (tooClose)
+		return;
+	float pitchScale = 1.0f;
+#ifdef USE_TIME_SCALE_FOR_AUDIO
+	pitchScale = CTimer::GetIsPaused() ? 1.0f : CTimer::GetTimeScale();
+#endif
+	const float gain = hitWater ? 0.58f : 0.92f;
+	if (DMAudio.PlayGroundOneShotWav("audio/ifv_25mm_impact.wav", hitPos, playerShot, pitchScale, gain, 230.0f)) {
+		s_live.lastAutoImpactSfxMs = now;
+		s_live.lastAutoImpactSfxPos = hitPos;
+	}
+}
+
 void DetonateProjectile(const VehProjectile &proj, const CVector &hitPos,
                         const CVector &hitNormal, CEntity *hitEntity, bool hitWater)
 {
@@ -580,7 +684,33 @@ void DetonateProjectile(const VehProjectile &proj, const CVector &hitPos,
 #endif
 
 	if (hitWater) {
-		const RwRGBA splashCol = { 215, 232, 245, 220 };
+		const RwRGBA splashCol = { 218, 234, 245, 220 };
+		if (proj.kind == VEHWEP_AUTOCANNON) {
+			// Two-tier realistic HEI-T water detonation: narrow tall column + low spray ring + brief pop flash
+			for (int32 i = 0; i < 6; ++i) {
+				const float ang = CGeneral::GetRandomNumberInRange(0.0f, TWOPI);
+				const float r = CGeneral::GetRandomNumberInRange(0.01f, 0.06f);
+				const float vz = CGeneral::GetRandomNumberInRange(0.32f, 0.66f);
+				CParticle::AddParticle(PARTICLE_WATERSPRAY,
+					hitPos + CVector(Cos(ang) * 0.22f, Sin(ang) * 0.22f, 0.12f),
+					CVector(Cos(ang) * r, Sin(ang) * r, vz), nil,
+					CGeneral::GetRandomNumberInRange(0.75f, 1.55f),
+					splashCol, 0, 0, 0, CGeneral::GetRandomNumberInRange(600, 1050));
+			}
+			for (int32 i = 0; i < 7; ++i) {
+				const float ang = (TWOPI * (float)i) / 7.0f + CGeneral::GetRandomNumberInRange(-0.22f, 0.22f);
+				const float r = CGeneral::GetRandomNumberInRange(0.09f, 0.20f);
+				const float vz = CGeneral::GetRandomNumberInRange(0.10f, 0.22f);
+				CParticle::AddParticle(PARTICLE_BOAT_SPLASH,
+					hitPos + CVector(Cos(ang) * 0.55f, Sin(ang) * 0.55f, 0.10f),
+					CVector(Cos(ang) * r, Sin(ang) * r, vz), nil,
+					CGeneral::GetRandomNumberInRange(0.80f, 1.35f),
+					splashCol, 0, 0, 0, CGeneral::GetRandomNumberInRange(500, 880));
+			}
+			SpawnAutocannonImpactFx(hitPos + CVector(0.0f, 0.0f, 0.25f), CVector(0.0f, 0.0f, 1.0f), false, true);
+			PlayAutocannonImpactAudio(hitPos, ownerVeh == FindPlayerVehicle(), true);
+			return;
+		}
 		const int32 cnt = (proj.kind == VEHWEP_TANK_CANNON) ? 16 : 6;
 		for (int32 i = 0; i < cnt; ++i) {
 			const float ang = CGeneral::GetRandomNumberInRange(0.0f, TWOPI);
@@ -680,11 +810,131 @@ void DetonateProjectile(const VehProjectile &proj, const CVector &hitPos,
 #endif
 		}
 	}
-	if (proj.kind == VEHWEP_AUTOCANNON && proj.splashRadius > 0.5f) {
-		CWorld::TriggerExplosion(hitPos, proj.splashRadius, 45.0f, culprit, true, EXPLOSION_GRENADE, hitEntity);
-		CParticle::AddParticle(PARTICLE_EXPLOSION_MEDIUM, hitPos, CVector(0.0f, 0.0f, 0.06f), nil, 0.65f);
-		SpawnImpactLight(hitPos + CVector(0.0f, 0.0f, 0.5f), 11.0f, 110u);
+	if (proj.kind == VEHWEP_AUTOCANNON) {
+		if (proj.splashRadius > 0.5f)
+			CWorld::TriggerExplosion(hitPos, proj.splashRadius, 45.0f, culprit, true, EXPLOSION_GRENADE, hitEntity);
+
+		CVector n, t1, t2;
+		BuildNormalBasis(hitNormal, n, t1, t2);
+		const bool hitMetal = hitEntity && hitEntity->IsVehicle();
+		const bool hitPed   = hitEntity && hitEntity->IsPed();
+
+		// 1) Crisp, tight military HEI-T flash core + soot-edged secondary puff (avoid cartoony huge orange fireball)
+		const RwRGBA hotCore  = { 255, 240, 198, 255 };
+		const RwRGBA blastCol = { 235, 140, 52, 225 };
+		const RwRGBA sootCol  = { 58, 56, 54, 195 };
+		const RwRGBA dustCol  = { 152, 146, 136, 168 };
+		const RwRGBA sparkCol = hitMetal ? RwRGBA{ 255, 222, 128, 255 } : RwRGBA{ 255, 185, 82, 255 };
+		const RwRGBA debCol   = hitMetal ? RwRGBA{ 48, 46, 44, 245 }    : RwRGBA{ 86, 80, 72, 235 };
+
+		CParticle::AddParticle(PARTICLE_EXPLOSION_MFAST, hitPos + n * 0.14f,
+			n * 0.04f, nil, CGeneral::GetRandomNumberInRange(0.68f, 0.92f),
+			hotCore, 0, CGeneral::GetRandomNumberInRange(0, 359), 0, 170);
+		const CVector subOff = t1 * CGeneral::GetRandomNumberInRange(-0.24f, 0.24f) +
+		                       t2 * CGeneral::GetRandomNumberInRange(-0.24f, 0.24f) + n * 0.22f;
+		CParticle::AddParticle(PARTICLE_EXPLOSION_MEDIUM, hitPos + subOff,
+			n * 0.06f + CVector(0.0f, 0.0f, 0.03f), nil, CGeneral::GetRandomNumberInRange(0.48f, 0.68f),
+			blastCol, CGeneral::GetRandomNumberInRange(-2, 2), CGeneral::GetRandomNumberInRange(0, 359), 0, 260);
+		CParticle::AddParticle(PARTICLE_GUNSMOKE2, hitPos + n * 0.25f,
+			n * 0.08f + CVector(0.0f, 0.0f, 0.05f), nil, CGeneral::GetRandomNumberInRange(0.75f, 1.15f),
+			sootCol, CGeneral::GetRandomNumberInRange(-2, 2), CGeneral::GetRandomNumberInRange(0, 359), 0, 680);
+
+		// 2) Material-specific shrapnel, sparks & dust plume
+		if (hitMetal) {
+			// High-velocity armor spark cone + grazing ricochet streaks
+			for (int32 i = 0; i < 16; ++i) {
+				const bool ricochet = (i >= 10);
+				const float ang = CGeneral::GetRandomNumberInRange(0.0f, TWOPI);
+				const float rad = ricochet ? CGeneral::GetRandomNumberInRange(0.32f, 0.56f)
+				                           : CGeneral::GetRandomNumberInRange(0.06f, 0.28f);
+				const float out = ricochet ? CGeneral::GetRandomNumberInRange(0.05f, 0.18f)
+				                           : CGeneral::GetRandomNumberInRange(0.18f, 0.44f);
+				const CVector vel = n * out + (t1 * Cos(ang) + t2 * Sin(ang)) * rad;
+				CParticle::AddParticle(PARTICLE_SPARK, hitPos + n * 0.16f, vel, nil,
+					CGeneral::GetRandomNumberInRange(0.18f, 0.36f), sparkCol, 0, 0, 0,
+					CGeneral::GetRandomNumberInRange(220, 440));
+			}
+			for (int32 i = 0; i < 4; ++i) {
+				const float ang = CGeneral::GetRandomNumberInRange(0.0f, TWOPI);
+				const CVector vel = n * CGeneral::GetRandomNumberInRange(0.16f, 0.30f) +
+					(t1 * Cos(ang) + t2 * Sin(ang)) * CGeneral::GetRandomNumberInRange(0.10f, 0.28f) +
+					CVector(0.0f, 0.0f, 0.10f);
+				CParticle::AddParticle(PARTICLE_DEBRIS2, hitPos + n * 0.22f, vel, nil,
+					CGeneral::GetRandomNumberInRange(0.18f, 0.36f), debCol,
+					CGeneral::GetRandomNumberInRange(-8, 8), CGeneral::GetRandomNumberInRange(0, 359), 0,
+					CGeneral::GetRandomNumberInRange(550, 950));
+			}
+		} else if (hitPed) {
+			for (int32 i = 0; i < 5; ++i) {
+				const float ang = CGeneral::GetRandomNumberInRange(0.0f, TWOPI);
+				const CVector vel = n * CGeneral::GetRandomNumberInRange(0.10f, 0.26f) +
+					(t1 * Cos(ang) + t2 * Sin(ang)) * CGeneral::GetRandomNumberInRange(0.05f, 0.18f);
+				CParticle::AddParticle(PARTICLE_SPARK, hitPos + n * 0.12f, vel, nil,
+					CGeneral::GetRandomNumberInRange(0.14f, 0.24f), sparkCol, 0, 0, 0,
+					CGeneral::GetRandomNumberInRange(140, 260));
+			}
+			for (int32 i = 0; i < 3; ++i) {
+				const CVector vel = n * CGeneral::GetRandomNumberInRange(0.05f, 0.14f) +
+					t1 * CGeneral::GetRandomNumberInRange(-0.08f, 0.08f) +
+					t2 * CGeneral::GetRandomNumberInRange(-0.08f, 0.08f) + CVector(0.0f, 0.0f, 0.03f);
+				CParticle::AddParticle(PARTICLE_GUNSMOKE2, hitPos + n * 0.18f, vel, nil,
+					CGeneral::GetRandomNumberInRange(0.55f, 0.90f), dustCol,
+					0, CGeneral::GetRandomNumberInRange(0, 359), 0, 560);
+			}
+		} else {
+			// Concrete / asphalt / dirt: radial shock dust ring + vertical geyser + rock/concrete debris
+			for (int32 i = 0; i < 7; ++i) {
+				const float ang = (TWOPI * (float)i) / 7.0f + CGeneral::GetRandomNumberInRange(-0.22f, 0.22f);
+				const CVector radial = t1 * Cos(ang) + t2 * Sin(ang);
+				const CVector vel = radial * CGeneral::GetRandomNumberInRange(0.14f, 0.26f) + n * 0.035f;
+				CParticle::AddParticle((i & 1) ? PARTICLE_CAR_DUST : PARTICLE_HELI_DUST,
+					hitPos + radial * 0.35f + n * 0.14f, vel, nil,
+					CGeneral::GetRandomNumberInRange(0.65f, 1.15f), dustCol,
+					0, CGeneral::GetRandomNumberInRange(0, 359), 0,
+					CGeneral::GetRandomNumberInRange(360, 620));
+			}
+			for (int32 i = 0; i < 5; ++i) {
+				const float ang = CGeneral::GetRandomNumberInRange(0.0f, TWOPI);
+				const CVector vel = n * CGeneral::GetRandomNumberInRange(0.14f, 0.32f) +
+					(t1 * Cos(ang) + t2 * Sin(ang)) * CGeneral::GetRandomNumberInRange(0.04f, 0.14f);
+				CParticle::AddParticle(PARTICLE_HELI_DUST, hitPos + n * 0.20f, vel, nil,
+					CGeneral::GetRandomNumberInRange(0.60f, 1.10f), dustCol,
+					0, CGeneral::GetRandomNumberInRange(0, 359), 0,
+					CGeneral::GetRandomNumberInRange(520, 880));
+			}
+			for (int32 i = 0; i < 10; ++i) {
+				const float ang = CGeneral::GetRandomNumberInRange(0.0f, TWOPI);
+				const CVector vel = n * CGeneral::GetRandomNumberInRange(0.14f, 0.38f) +
+					(t1 * Cos(ang) + t2 * Sin(ang)) * CGeneral::GetRandomNumberInRange(0.06f, 0.26f);
+				CParticle::AddParticle(PARTICLE_SPARK, hitPos + n * 0.14f, vel, nil,
+					CGeneral::GetRandomNumberInRange(0.16f, 0.30f), sparkCol, 0, 0, 0,
+					CGeneral::GetRandomNumberInRange(180, 360));
+			}
+			for (int32 i = 0; i < 6; ++i) {
+				const float ang = CGeneral::GetRandomNumberInRange(0.0f, TWOPI);
+				const CVector vel = n * CGeneral::GetRandomNumberInRange(0.16f, 0.34f) +
+					(t1 * Cos(ang) + t2 * Sin(ang)) * CGeneral::GetRandomNumberInRange(0.08f, 0.24f) +
+					CVector(0.0f, 0.0f, 0.10f);
+				CParticle::AddParticle(PARTICLE_DEBRIS2, hitPos + n * 0.20f, vel, nil,
+					CGeneral::GetRandomNumberInRange(0.22f, 0.44f), debCol,
+					CGeneral::GetRandomNumberInRange(-7, 7), CGeneral::GetRandomNumberInRange(0, 359), 0,
+					CGeneral::GetRandomNumberInRange(600, 1050));
+			}
+		}
+
+		// 3) Dedicated zero-heap flash/smoke pool + HEI-T impact audio + subtle near-camera shake
+		SpawnAutocannonImpactFx(hitPos + n * 0.18f, n, hitMetal, false);
+		PlayAutocannonImpactAudio(hitPos, ownerVeh == FindPlayerVehicle(), false);
+		const float camDist = (TheCamera.GetPosition() - hitPos).Magnitude();
+		if (camDist < 36.0f) {
+			const float falloff = 1.0f - camDist / 36.0f;
+			TheCamera.CamShake(0.06f + 0.08f * falloff, hitPos.x, hitPos.y, hitPos.z);
+			CPad::GetPad(0)->StartShake_Distance((uint8)(90.0f * falloff + 40.0f), 60, hitPos.x, hitPos.y, hitPos.z);
+		}
+		return;
 	}
+
+	// Turret MG impact backend
 	for (int32 i = 0; i < 6; ++i)
 		CParticle::AddParticle(PARTICLE_SPARK, hitPos, hitNormal * 0.14f);
 	CParticle::AddParticle(PARTICLE_BULLETHIT_SMOKE, hitPos, CVector(0.0f, 0.0f, 0.02f));
@@ -1251,6 +1501,11 @@ CVehicleWeaponMgr::Update(void)
 			const RwRGBA trailCol = { 215, 210, 202, 85 };
 			CParticle::AddParticle(PARTICLE_GUNSMOKE2, p.pos, CVector(0.0f, 0.0f, 0.015f),
 				nil, 0.24f, trailCol, 0, CGeneral::GetRandomNumberInRange(0, 359), 0, 320);
+		} else if (p.kind == VEHWEP_AUTOCANNON && now - p.lastSmokeMs >= 45u) {
+			p.lastSmokeMs = now;
+			const RwRGBA trailCol = { 188, 186, 180, 52 };
+			CParticle::AddParticle(PARTICLE_GUNSMOKE2, p.pos, CVector(0.0f, 0.0f, 0.01f),
+				nil, 0.14f, trailCol, 0, CGeneral::GetRandomNumberInRange(0, 359), 0, 210);
 		}
 	}
 
@@ -1282,6 +1537,37 @@ CVehicleWeaponMgr::Update(void)
 	for (ImpactLightFx &l : s_live.lights)
 		if (l.active && now - l.startMs >= l.durationMs)
 			l.active = false;
+	for (AutocannonImpactFx &fx : s_live.autoImpacts) {
+		if (!fx.active)
+			continue;
+		const uint32 elapsed = now - fx.startMs;
+		if (elapsed >= Max(fx.flashMs, fx.smokeEndMs)) {
+			fx.active = false;
+			continue;
+		}
+		if (!fx.hitWater && now >= fx.nextSmokeMs && elapsed < fx.smokeEndMs) {
+			fx.nextSmokeMs = now + 115u;
+			const float progress = (float)elapsed / (float)Max(1u, fx.smokeEndMs);
+			const uint8 alpha = (uint8)((1.0f - progress * 0.55f) * (fx.hitMetal ? 115.0f : 145.0f));
+			const RwRGBA plumeCol = fx.hitMetal
+				? RwRGBA{ 56, 56, 58, alpha }
+				: RwRGBA{ 96, 92, 86, alpha };
+			const CVector jitter(
+				CGeneral::GetRandomNumberInRange(-0.22f, 0.22f),
+				CGeneral::GetRandomNumberInRange(-0.22f, 0.22f),
+				0.06f + 0.08f * progress);
+			const CVector vel = fx.normal * 0.03f + CVector(
+				CGeneral::GetRandomNumberInRange(-0.02f, 0.02f),
+				CGeneral::GetRandomNumberInRange(-0.02f, 0.02f),
+				CGeneral::GetRandomNumberInRange(0.035f, 0.075f));
+			CParticle::AddParticle((progress < 0.45f) ? PARTICLE_GUNSMOKE2 : PARTICLE_ENGINE_SMOKE2,
+				fx.pos + jitter + fx.normal * (0.28f + 0.65f * progress), vel, nil,
+				CGeneral::GetRandomNumberInRange(0.65f, 1.15f) + 0.55f * progress,
+				plumeCol, CGeneral::GetRandomNumberInRange(-2, 2),
+				CGeneral::GetRandomNumberInRange(0, 359), 0,
+				CGeneral::GetRandomNumberInRange(780, 1280));
+		}
+	}
 }
 
 void
@@ -1329,6 +1615,37 @@ CVehicleWeaponMgr::SubmitLights(void)
 		const float p = fade * fade;
 		CPointLights::AddLight(CPointLights::LIGHT_POINT, l.pos, zero,
 			l.maxRadius * (0.4f + 0.6f * fade), p, 0.56f * p, 0.18f * p, CPointLights::FOG_NONE, false);
+	}
+	for (int32 i = 0; i < kMaxAutoImpacts; ++i) {
+		const AutocannonImpactFx &fx = s_live.autoImpacts[i];
+		if (!fx.active)
+			continue;
+		const uint32 elapsed = now - fx.startMs;
+		if (elapsed >= fx.flashMs)
+			continue;
+		const float fade = 1.0f - (float)elapsed / (float)fx.flashMs;
+		const float p = fade * fade;
+		// Crisp dynamic flash light
+		CPointLights::AddLight(CPointLights::LIGHT_POINT, fx.pos + fx.normal * 0.35f, zero,
+			fx.lightRadius * (0.45f + 0.55f * fade),
+			fx.hitWater ? 0.65f * p : p,
+			fx.hitWater ? 0.45f * p : 0.60f * p,
+			fx.hitWater ? 0.22f * p : 0.20f * p,
+			CPointLights::FOG_NONE, false);
+		// Dual-layer corona: sharp white-amber star core (~55ms) + tight orange outer halo (~flashMs)
+		const uint32 id = 0x7A4400u + (uint32)i * 2u;
+		if (elapsed < 60u) {
+			const float coreFade = 1.0f - (float)elapsed / 60.0f;
+			const float coreP = coreFade * coreFade;
+			CCoronas::RegisterCorona(id, 255, 246, 220, (uint8)(255.0f * coreP),
+				fx.pos, fx.coreSize * (0.45f + 0.55f * coreFade), 260.0f,
+				CCoronas::TYPE_STAR, CCoronas::FLARE_NONE,
+				CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
+		}
+		CCoronas::RegisterCorona(id + 1u, 255, 160, 66, (uint8)((fx.hitWater ? 135.0f : 195.0f) * p),
+			fx.pos, fx.coreSize * (0.75f + 0.70f * (1.0f - fade)), 260.0f,
+			CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
+			CCoronas::REFLECTION_OFF, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
 	}
 	for (int32 i = 0; i < kMaxProjectiles; ++i) {
 		const VehProjectile &p = s_live.projectiles[i];

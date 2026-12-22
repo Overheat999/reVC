@@ -408,3 +408,16 @@ cDMAudio::ShutUpPlayerTalking(bool8 state)
 {
 	AudioManager.m_bIsPlayerShutUp = state;
 }
+
+bool8
+cDMAudio::PlayGroundOneShotWav(const char *wavPath, const CVector &worldPos, bool playerShot, float pitchScale, float mixGain, float maxDist)
+{
+	if (!wavPath || !wavPath[0])
+		return FALSE;
+	CVector pos = worldPos;
+	CVector camRelPos(0.0f, 0.0f, 0.0f);
+	AudioManager.TranslateEntity(&pos, &camRelPos);
+	const float globalScale = AudioManager.m_nGlobalSfxVolumeMultiplier / 127.0f;
+	return SampleManager.PlayGroundOneShotWav(wavPath, camRelPos.x, camRelPos.y, camRelPos.z,
+		playerShot, pitchScale, mixGain * globalScale, maxDist);
+}

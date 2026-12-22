@@ -66,19 +66,27 @@ LoadPalmClusters(void)
 		return;
 	}
 	CFileMgr::CloseFile(col);
+	int lineNo = 0;
 	for(char *row = CFileLoader::LoadLine(fd); row; row = CFileLoader::LoadLine(fd)){
+		++lineNo;
 		int base, id, range;
 		char name[24];
 		if(sscanf(row, "%d %23s %d %d", &base, name, &id, &range) != 4 ||
 		   base <= 0 || base >= MODELINFOSIZE || id < PALM_DETAIL_FIRST || id > PALM_DETAIL_LAST ||
-		   range < 1 || range >= 299 || CModelInfo::GetModelInfo(id) || palmDetail[base])
+		   range < 1 || range >= 299 || CModelInfo::GetModelInfo(id) || palmDetail[base]){
+			debug("LoadPalmClusters: skipping line %d ('%s') - invalid entry or ID conflict\n", lineNo, row);
 			continue;
+		}
 		CBaseModelInfo *model = CModelInfo::GetModelInfo(base);
-		if(!model || model->GetModelType() != MITYPE_SIMPLE || CGeneral::faststrcmp(model->GetModelName(), name))
+		if(!model || model->GetModelType() != MITYPE_SIMPLE || CGeneral::faststrcmp(model->GetModelName(), name)){
+			debug("LoadPalmClusters: skipping line %d - base %d ('%s') missing, non-simple, or case mismatch\n", lineNo, base, name);
 			continue;
+		}
 		CSimpleModelInfo *src = (CSimpleModelInfo*)model;
-		if(src->m_numAtomics != 1 || src->GetRelatedModel())
+		if(src->m_numAtomics != 1 || src->GetRelatedModel()){
+			debug("LoadPalmClusters: skipping line %d - base %d ('%s') numAtomics=%d or already paired\n", lineNo, base, name, src->m_numAtomics);
 			continue;
+		}
 		char definition[80];
 		if(src->m_isBigBuilding)
 			sprintf(definition, "%d vcp%d generic 1 %d 134", id, base, range);
@@ -131,6 +139,16 @@ AddPalmBuildings(void)
 {
 	CBuildingPool *pool = CPools::GetBuildingPool();
 	int freeSlots = pool->GetNoOfFreeSpaces();
+	int needed = 0;
+	for(int i = 0; i < pool->GetSize(); ++i){
+		CBuilding *src = pool->GetSlot(i);
+		if(src && src->bIsBIGBuilding && palmDetail[src->GetModelIndex()])
+			++needed;
+	}
+	if(needed > freeSlots){
+		debug("AddPalmBuildings: need %d building slots but only %d free; skipping palm pairing\n", needed, freeSlots);
+		return;
+	}
 	for(int i = 0; i < pool->GetSize() && freeSlots > 0; ++i){
 		CBuilding *src = pool->GetSlot(i);
 		if(!src || !src->bIsBIGBuilding)

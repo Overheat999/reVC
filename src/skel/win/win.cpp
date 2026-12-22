@@ -992,6 +992,9 @@ void HandleGraphEvent(void)
 /*
  *****************************************************************************
  */ 
+#if defined(LIBRW) && defined(RW_D3D9)
+static bool sPendingCameraResize = false;
+#endif
 LRESULT CALLBACK
 MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 {
@@ -1013,8 +1016,11 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 		case WM_SIZE:
 		{
 #if defined(LIBRW) && defined(RW_D3D9)
-			if(RwInitialised && !rw::d3d::canResizeWindow())
+			if(RwInitialised && !rw::d3d::canResizeWindow()){
+				sPendingCameraResize = (LOWORD(lParam) > 0 && HIWORD(lParam) > 0);
 				return 0L;
+			}
+			sPendingCameraResize = false;
 #endif
 			RwRect r;
 
@@ -2820,6 +2826,18 @@ WinMain(HINSTANCE instance,
 						float ms = (float)CTimer::GetCurrentTimeInCycles() / (float)CTimer::GetCyclesPerMillisecond();
 						if ( RwInitialised )
 						{
+#if defined(LIBRW) && defined(RW_D3D9)
+							if (sPendingCameraResize && rw::d3d::canResizeWindow())
+							{
+								RECT rc;
+								sPendingCameraResize = false;
+								if (GetClientRect(PSGLOBAL(window), &rc) && rc.right > rc.left && rc.bottom > rc.top)
+								{
+									RwRect r = { 0, 0, rc.right - rc.left, rc.bottom - rc.top };
+									RsEventHandler(rsCAMERASIZE, &r);
+								}
+							}
+#endif
 							if (!FrontEndMenuManager.m_PrefsFrameLimiter || (1000.0f / (float)RsGlobal.maxFPS) < ms)
 								RsEventHandler(rsIDLE, (void *)TRUE);
 						}
