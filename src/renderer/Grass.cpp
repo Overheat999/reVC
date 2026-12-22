@@ -36,7 +36,7 @@ enum {
 	GRASS_CELL = 16,		// metres
 	MAX_GRASS_CELLS = 64,
 	MAX_GRASS_MODELS = 96,		// models that do carry grass
-	BARE_TABLE_SIZE = 1024,		// direct-mapped memory of models that carry none
+	BARE_TABLE_SIZE = 4096,		// direct-mapped memory of models that carry none
 	MAX_NEAR_BUILDINGS = 96,
 	MAX_TUFTS_PER_CELL = 700,
 	MAX_QUADS_PER_CELL = MAX_TUFTS_PER_CELL * 3,
@@ -470,6 +470,9 @@ BuildGrassModel(GrassModel *model, rw::Geometry *geo)
 	}
 }
 
+// Unknown models are read here first, so one without grass never takes a cache slot.
+static GrassModel s_scratchModel;
+
 // Returns nil for a model without grass, or when every cache slot is in use this frame.
 static GrassModel*
 GetGrassModel(int32 modelIndex, rw::Geometry *geo)
@@ -478,6 +481,7 @@ GetGrassModel(int32 modelIndex, rw::Geometry *geo)
 	BareModel *bare = &s_aBare[modelIndex & (BARE_TABLE_SIZE - 1)];
 	if(bare->modelId == modelIndex + 1 && bare->geo == geo)
 		return nil;
+
 	GrassModel *slot = nil;
 	for(int32 i = 0; i < MAX_GRASS_MODELS; i++){
 		GrassModel *model = &s_aModels[i];
@@ -488,25 +492,32 @@ GetGrassModel(int32 modelIndex, rw::Geometry *geo)
 				BuildGrassModel(model, geo);
 			if(!model->tris.empty())
 				return model;
-			slot = model;	// the reloaded model no longer has grass
-			break;
+			// The reloaded model no longer has grass.
+			model->modelId = 0;
+			bare->modelId = modelIndex + 1;
+			bare->geo = geo;
+			return nil;
 		}
-		if(slot == nil || (slot->modelId != 0 && (model->modelId == 0 || model->lastUsed < slot->lastUsed)))
+		// A free slot, or else the one unused for longest; never one used this frame.
+		if(model->modelId == 0 || (model->lastUsed != frame &&
+		   (slot == nil || (slot->modelId != 0 && model->lastUsed < slot->lastUsed))))
 			slot = model;
 	}
-	if(slot->modelId != modelIndex + 1){
-		if(slot->modelId != 0 && slot->lastUsed == frame)
-			return nil;	// every slot is in use this frame
-		slot->modelId = modelIndex + 1;
-		slot->lastUsed = frame;
-		BuildGrassModel(slot, geo);
-	}
-	if(slot->tris.empty()){
-		slot->modelId = 0;
+
+	BuildGrassModel(&s_scratchModel, geo);
+	if(s_scratchModel.tris.empty()){
 		bare->modelId = modelIndex + 1;
 		bare->geo = geo;
 		return nil;
 	}
+	if(slot == nil)
+		return nil;	// every slot is in use this frame; the model is read again next frame
+	slot->tris.swap(s_scratchModel.tris);
+	slot->modelId = modelIndex + 1;
+	slot->geo = geo;
+	slot->numVertices = s_scratchModel.numVertices;
+	slot->maxZ = s_scratchModel.maxZ;
+	slot->lastUsed = frame;
 	return slot;
 }
 
@@ -854,6 +865,7 @@ CGrass::Shutdown(void)
 		s_aModels[i].modelId = 0;
 		std::vector<GrassTri>().swap(s_aModels[i].tris);
 	}
+	std::vector<GrassTri>().swap(s_scratchModel.tris);
 	memset(s_aBare, 0, sizeof(s_aBare));
 	std::vector<GrassVertex>().swap(s_cellVerts);
 	s_nGround = 0;
@@ -887,7 +899,9 @@ CGrass::Render(void)
 	const uint32 frame = CTimer::GetFrameCounter();
 	const CVector cam = TheCamera.GetPosition();
 
-	ScanBuildings(cam, set.range + GRASS_CELL);
+	// A cell counts as in range by its nearest point; a building touching its farthest
+	// corner can be one cell diagonal (16 * sqrt 2 m) further out.
+	ScanBuildings(cam, set.range + 2.0f * GRASS_CELL);
 	if(s_nNear == 0)
 		return;
 

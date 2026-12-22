@@ -3721,8 +3721,19 @@ CPed::SetCarJack(CVehicle* car)
 	eDoors door;
 	CPed *pedInSeat = nil;
 
-	if (car->IsBoat() || (!IsPlayer() && CGroundVehicleMgr::HasSealedCabin(car)))
+	if (car->IsBoat())
 		return;
+	if (!IsPlayer() && CGroundVehicleMgr::HasSealedCabin(car)) {
+		// Nobody pulls the crew out of a sealed cabin. Give up the seek instead of retrying
+		// every frame from SeekCar(), the way vanilla handles a car it cannot enter.
+		if (m_nPedState == PED_SEEK_CAR) {
+			RestorePreviousState();
+			if (CharCreatedBy == RANDOM_CHAR)
+				m_carJackTimer = CTimer::GetTimeInMilliseconds() + 30000;
+			SetMoveState(PEDMOVE_STILL);
+		}
+		return;
+	}
 
 	if (car->IsBike()) {
 		switch (m_vehDoor) {
@@ -4040,7 +4051,11 @@ CPed::SetEnterCar_AllClear(CVehicle *car, uint32 doorNode, uint32 doorFlag)
 	m_pSeekTarget->RegisterReference((CEntity **) &m_pSeekTarget);
 	m_vehDoor = doorNode;
 	SetPedState(PED_ENTER_CAR);
-	if (m_vehDoor == CAR_DOOR_RF && m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER && !car->IsBike()) {
+	const bool bUseInstantEntry = !car->IsBoat() && !car->IsBike() &&
+		((CVehicle::GetAircraftSpec(car) && CVehicle::GetAircraftSpec(car)->bInstantEntry) ||
+		 CGroundVehicleMgr::HasInstantEntry(car)) &&
+		car->CanPedOpenLocks(this) && car->CanPedEnterCar() && !car->bIsBeingCarJacked;
+	if (!bUseInstantEntry && m_vehDoor == CAR_DOOR_RF && m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER && !car->IsBike()) {
 		car->bIsBeingCarJacked = true;
 	}
 
@@ -4070,9 +4085,7 @@ CPed::SetEnterCar_AllClear(CVehicle *car, uint32 doorNode, uint32 doorFlag)
 		PedAnimAlignCB(0, this);
 		car->AutoPilot.m_nCruiseSpeed = 0;
 
-	} else if (((CVehicle::GetAircraftSpec(car) && CVehicle::GetAircraftSpec(car)->bInstantEntry) ||
-	            CGroundVehicleMgr::HasInstantEntry(car)) &&
-	           car->CanPedOpenLocks(this) && car->CanPedEnterCar() && !car->bIsBeingCarJacked) {
+	} else if (bUseInstantEntry) {
 		RemoveWeaponWhenEnteringVehicle();
 		bIsInTheAir = false;
 		RpAnimBlendClumpSetBlendDeltas(GetClump(), ASSOC_PARTIAL, -1000.0f);

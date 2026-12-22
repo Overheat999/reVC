@@ -1022,8 +1022,8 @@ void PublishHudFrame(CAutomobile *car, const CVehicleWeaponSpec &spec, float dt)
 		if (!s_hud.ready)
 			s_hud.progress = (float)(now - slot->lastFireMs) / (float)spec.fireIntervalMs;
 	}
-	// Never advance the game's random stream or advertise a truncated preview.
-	if (spec.spreadDeg > 0.01f || !std::isfinite(dt) || dt <= 0.0f)
+	// Trace the nominal (zero-spread) centerline trajectory without touching the random stream.
+	if (!std::isfinite(dt) || dt <= 0.0f)
 		return;
 	CVector pivot, start, dir;
 	ComputeTurretMuzzleWorld(car, spec, pivot, start, dir);
