@@ -30,6 +30,7 @@ public:
 	void SetEntityStatus(int32 audioEntity, bool8 status);
 	void PlayOneShot(int32 audioEntity, uint16 oneShot, float volume);
 	bool8 PlayGroundOneShotWav(const char *wavPath, const CVector &worldPos, bool playerShot, float pitchScale, float mixGain, float maxDist);
+	bool8 HasFcsSeekerAudio(void);
 	void DestroyAllGameCreatedEntities(void);
 	
 	void SetOutputMode(bool8 surround);

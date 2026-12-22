@@ -421,3 +421,13 @@ cDMAudio::PlayGroundOneShotWav(const char *wavPath, const CVector &worldPos, boo
 	return SampleManager.PlayGroundOneShotWav(wavPath, camRelPos.x, camRelPos.y, camRelPos.z,
 		playerShot, pitchScale, mixGain * globalScale, maxDist);
 }
+
+bool8
+cDMAudio::HasFcsSeekerAudio(void)
+{
+#ifdef JET_ENGINE_SFX
+	return SampleManager.HasFcsSeekerAudio();
+#else
+	return FALSE;
+#endif
+}

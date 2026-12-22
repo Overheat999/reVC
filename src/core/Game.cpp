@@ -33,6 +33,12 @@
 #ifdef ACE_SKY_WEATHER
 #include "SkyFx.h"
 #endif
+#ifdef ACE_LENS_FLARE
+#include "LensFlare.h"
+#endif
+#ifdef ACE_GRASS
+#include "Grass.h"
+#endif
 #include "Collision.h"
 #include "Console.h"
 #include "Coronas.h"
@@ -713,6 +719,12 @@ bool CGame::ShutDown(void)
 	CClouds::Shutdown();
 #ifdef ACE_SKY_WEATHER
 	CSkyFx::Shutdown();
+#endif
+#ifdef ACE_LENS_FLARE
+	CLensFlare::Shutdown();
+#endif
+#ifdef ACE_GRASS
+	CGrass::Shutdown();
 #endif
 	CShadows::Shutdown();
 	CCoronas::Shutdown();

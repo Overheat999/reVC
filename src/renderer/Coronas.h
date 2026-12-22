@@ -103,6 +103,8 @@ public:
 	static void RenderReflections(void);
 	static void RenderSunReflection(void);
 	static void DoSunAndMoon(void);
+	// Current fade of the sun's corona sprite, 0..1; 0 when it is not registered.
+	static float GetSunCoronaFade(void);
 };
 
 #endif // __GTA_CORONAS_H__

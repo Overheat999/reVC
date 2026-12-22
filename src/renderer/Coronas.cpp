@@ -21,6 +21,9 @@
 #if defined(ACE_OCEAN_SHADER) && defined(LIBRW) && defined(RW_D3D9)
 #include "custompipes.h"
 #endif
+#ifdef ACE_LENS_FLARE
+#include "LensFlare.h"
+#endif
 
 struct FlareDef
 {
@@ -686,11 +689,18 @@ CCoronas::DoSunAndMoon(void)
 			255, sunCoors, size,
 			999999.88f, TYPE_STAR, FLARE_NONE, REFLECTION_OFF, LOSCHECK_OFF, STREAK_OFF, 0.0f);
 
-		if(CTimeCycle::GetSunDirection().z > 0.0f && !CGame::IsInInterior())
+		if(CTimeCycle::GetSunDirection().z > 0.0f && !CGame::IsInInterior()){
+#ifdef ACE_LENS_FLARE
+			// CLensFlare draws its own elements in place of the vanilla flare sprites.
+			const int8 sunFlare = CLensFlare::IsActive() ? FLARE_NONE : FLARE_SUN;
+#else
+			const int8 sunFlare = FLARE_SUN;
+#endif
 			RegisterCorona(SUN_CORONA,
 				CTimeCycle::GetSunCoronaRed(), CTimeCycle::GetSunCoronaGreen(), CTimeCycle::GetSunCoronaBlue(),
 				255, sunCoors, 25.0f * CTimeCycle::GetSunSize(),
-				999999.88f, TYPE_STAR, FLARE_SUN, REFLECTION_OFF, LOSCHECK_ON, STREAK_OFF, 0.0f);
+				999999.88f, TYPE_STAR, sunFlare, REFLECTION_OFF, LOSCHECK_ON, STREAK_OFF, 0.0f);
+		}
 	}
 
 	CVector spriteCoors;
@@ -704,12 +714,37 @@ CCoronas::DoSunAndMoon(void)
 	}
 }
 
+float
+CCoronas::GetSunCoronaFade(void)
+{
+	for(int i = 0; i < NUMCORONAS; i++)
+		if(aCoronas[i].id == SUN_CORONA)
+			return aCoronas[i].fadeAlpha / 255.0f;
+	return 0.0f;
+}
+
 void
 CRegisteredCorona::Update(void)
 {
 	if(!registeredThisFrame)
 		alpha = 0;
 
+#ifdef ACE_LENS_FLARE
+	if(id == CCoronas::SUN_CORONA && CLensFlare::HasMeasuredSun()){
+		// Follow the measured share of the sun in view instead of one ray against buildings:
+		// it is continuous and counts vehicles, peds and the player's own aircraft.
+		const float target = CCoronas::SunBlockedByClouds ? 0.0f : alpha * CLensFlare::GetSunInView();
+		const float step = 15.0f*CTimer::GetTimeStep();
+		if(target > fadeAlpha)
+			fadeAlpha = (uint8)(CCoronas::bChangeBrightnessImmediately ? target : Min(fadeAlpha + step, target));
+		else
+			fadeAlpha = (uint8)Max(fadeAlpha - step, target);
+
+		// darken scene when the sun is visible
+		if(alpha != 0 && target > 0.5f*alpha)
+			CCoronas::LightsMult = Max(CCoronas::LightsMult - CTimer::GetTimeStep()*0.06f, 0.6f);
+	}else
+#endif
 	if(offScreen){
 		// Same when off screen (skip expensive LOS raycast)
 		fadeAlpha = Max(fadeAlpha - 15.0f*CTimer::GetTimeStep(), 0.0f);

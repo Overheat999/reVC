@@ -309,6 +309,9 @@ public:
 	void  UpdateJetRwrAudio(int32 threatLevel, float missileUrgency01, bool triggerLockVoice, bool triggerMissileVoice);
 	void  PlayJetFlareDispenseAudio(void);
 	void  StopJetRwrAudio(bool bPauseOnly = false);
+	bool8 HasFcsSeekerAudio(void);
+	void  UpdateFcsSeekerAudio(int32 lockState, float lockProgress);
+	void  StopFcsSeekerAudio(bool bPauseOnly = false);
 	bool  PlayGuardCommsAudio(const char *wavPath, bool allowInterrupt);
 	void  UpdateGuardCommsAudio(bool isPaused, bool isInvalid, bool rwrPriorityActive);
 	bool  IsGuardCommsPlaying(void);
@@ -329,6 +332,9 @@ public:
 	inline void UpdateJetRwrAudio(int32, float, bool, bool) {}
 	inline void PlayJetFlareDispenseAudio(void) {}
 	inline void StopJetRwrAudio(bool = false) {}
+	inline bool8 HasFcsSeekerAudio(void) { return FALSE; }
+	inline void UpdateFcsSeekerAudio(int32, float) {}
+	inline void StopFcsSeekerAudio(bool = false) {}
 	inline bool PlayGuardCommsAudio(const char *, bool) { return false; }
 	inline void UpdateGuardCommsAudio(bool, bool, bool) {}
 	inline bool IsGuardCommsPlaying(void) { return false; }

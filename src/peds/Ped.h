@@ -1161,6 +1161,9 @@ public:
 
 	static bool bNastyLimbsCheat;
 	static bool bFannyMagnetCheat;
+	// While above zero, RegisterThreatWithGangPeds() does not send nearby random drivers to ram
+	// the player. CWorld::TriggerExplosion raises it, so splash damage never causes road rage.
+	static int32 ms_nNoRoadRageDepth;
 	static bool bPedCheat3;
 	static CVector2D ms_vec2DFleePosition;
 

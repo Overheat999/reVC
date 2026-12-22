@@ -294,6 +294,7 @@ bool Property(Section &s, const char *key, char *value, SeenKeys &seen)
 		{"bHostileAirPriority", &g.bHostileAirPriority}, {"bMuteStockEngine", &g.bMuteStockEngine},
 		{"bOverrideCarcols", &g.bOverrideCarcols}, {"bLawEnforcement", &g.bLawEnforcement},
 		{"bLockInitially", &g.bLockInitially}, {"bHasSiren", &g.bHasSiren},
+		{"bInstantEntry", &g.bInstantEntry}, {"bSealedCabin", &g.bSealedCabin},
 		{"Full360Yaw", &w.full360Yaw}, {"InvertYaw", &w.invertTurretNodeYaw},
 		{"PlayServoAudio", &w.playTurretServoAudio}, {"AutoFire", &w.automaticFire},
 		{"UseMouseFreeCam", &w.useMouseFreeCam}
@@ -713,6 +714,18 @@ bool CGroundVehicleMgr::HasSiren(const CVehicle *v)
 {
 	const CGroundVehicleSpec *g = GetSpec(v);
 	return g && g->bHasSiren;
+}
+
+bool CGroundVehicleMgr::HasInstantEntry(const CVehicle *v)
+{
+	const CGroundVehicleSpec *g = GetSpec(v);
+	return g && g->bInstantEntry;
+}
+
+bool CGroundVehicleMgr::HasSealedCabin(const CVehicle *v)
+{
+	const CGroundVehicleSpec *g = GetSpec(v);
+	return g && g->bSealedCabin;
 }
 
 #ifdef DEBUGMENU

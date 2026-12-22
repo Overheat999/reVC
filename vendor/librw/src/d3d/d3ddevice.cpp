@@ -1392,7 +1392,7 @@ beginUpdate(Camera *cam)
 	d3dShaderState.fogDirty = true;
 
 	if(sceneActive){
-		OutputDebugStringA("librw d3d9: nested beginUpdate detected, ending active scene first\n");
+		reportFailure("beginUpdate:nested", D3D_OK, "ending the active scene first");
 		d3ddevice->EndScene();
 		sceneActive = false;
 	}

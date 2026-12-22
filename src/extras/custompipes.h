@@ -201,6 +201,36 @@ bool IsSkyLowQuality(int32 quality);
 }
 #endif
 
+#if defined(ACE_GRASS) && defined(RW_D3D9)
+namespace CustomPipes {
+struct GrassVertex
+{
+	float x, y, z;
+	uint32 prelit;	// rgb = ground prelight, a = sway weight
+	uint32 tint;	// rgb = ground colour, a = thinning rank
+	float u, v;
+	uint32 offset;	// rgb = vertex minus root packed into bytes, a = phase
+};
+struct GrassFrameParams
+{
+	float eye[4];		// camera position; w = draw distance
+	float wind[4];		// xy = direction, z = amplitude in metres, w = time in seconds
+	float fade[4];		// 1 / fade span, thinning share, offset range in metres, root brightness
+	float light[4];		// ambient rgb, overall brightness
+	float pusher[4];	// position; w = 1 / radius
+	rw::Texture *tuft;
+};
+// A cell buffer lives in the managed pool: it survives a device reset.
+void *CreateGrassCellBuffer(const GrassVertex *verts, int32 numVerts);
+void DestroyGrassCellBuffer(void *buffer);
+// Returns false if the shaders or the shared index buffer are unavailable.
+bool BeginGrass(const GrassFrameParams &params, int32 maxQuadsPerCell);
+void DrawGrassCell(void *buffer, int32 numQuads);
+void EndGrass(void);
+void DestroyGrassResources(void);
+}
+#endif
+
 #endif // LIBRW
 
 #endif // __GTA_CUSTOMPIPES_H__

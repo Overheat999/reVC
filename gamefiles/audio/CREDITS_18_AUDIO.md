@@ -7,8 +7,8 @@
 | `ifv_25mm_shot.wav` | *Autocannon Three Shot Burst* — qubodup (#854186) | CC0 |
 | `ifv_25mm_impact.wav` | *m1a1_abrams_canon_shot_1_no_echo.flac* — qubodup (#67520) 缩时加工 + 合成碎石/冲击层 | CC0 |
 | `m1a1_120mm_shot.wav` | *m1a1_abrams_canon_shot_1_no_echo.flac* — qubodup (#67520) | CC0 |
-| `m1a1_turbine_idle.wav` | *M1 Abrams Tank Idle Sound* — SoundFX.studio (#456275) | CC-BY-NC 4.0 |
-| `m1a1_turbine_high.wav` | *M1A2 Abrams Accelerating.wav* — flyguy85 (#156919) | CC-BY 3.0 |
+| `m1a1_turbine_idle.wav` | *S28-19 Engine room; high whine from turbines.wav* — craigsmith (#675727) | CC0 |
+| `m1a1_turbine_high.wav` | *T-80 Turbine Sound* — SoundFX.studio (#456277) | CC-BY-NC 4.0 |
 | `tank_tracks_loop.wav` | *tank bulldozer tracked vehicle sound effect atmo* — Garuda1982 (#541240) | CC-BY 4.0 |
 | `turret_servo_loop.wav` | *ServoMotor.wav* — derjuli (#824121) + *FR- Truck Hydraulics pump.wav* — Dan_AudioFile (#610061) | CC0 + CC-BY 4.0 |
 | `jdm4_idle.wav` | *4A-GE Engine Starting and Loop* — qopsinonstudios (#509628) | CC-BY 4.0 |
@@ -16,10 +16,10 @@
 | `flat6_idle.wav` | *Porsche 911 GT3 Cup Car Engine Ticking Over* — FritzSounds (#570258) | CC-BY-NC 4.0 |
 | `flat6_high.wav` | *vehicle car porsche 911 revving engine motor boxer* — jerry.berumen (#772802) | CC-BY 4.0 |
 | `rotary_idle.wav` | *SFX_Car_Engine_Outside_Idle.wav* — GiocoSound (#401552) | CC0 |
-| `rotary_high.wav` | *rotary engine.wav* — Fuser10 (#100791) | Sampling+ |
+| `rotary_high.wav` | *Motorcyle Engine_80Km/h.wav* — Cmart94 (#518176) 升调/EQ 改编 | CC-BY 4.0 |
 | `diesel_idle.wav` | *engine_idle_loop.wav* — ReadeOnly (#186935) | CC0 |
 | `diesel_high.wav` | *Truck Revving Idling Engine Sound* — wesleywestmusic (#680686) | CC0 |
 | `v8_muscle_idle.wav` | *Classic Car Idle.wav* — jackthemurray (#348430) | CC0 |
-| `v8_muscle_high.wav` | *v8 engine rev.wav* — overmedium (#651534) | CC0 |
+| `v8_muscle_high.wav` | *med.wav (Corvette LS6 V8 at 3000 rpm)* — cr4sht3st (#157144) | CC0 |
 | `exotic_v12_idle.wav` | *Ferrari_motor_idle* — jtvdb (#857147) | CC0 |
-| `exotic_v12_high.wav` | *Car Engine: Maserati GranTurismo Switch to Sport Mode and Launch* — myeclecticself (#585215) | CC0 |
+| `exotic_v12_high.wav` | *R03-47-Fast Auto Engine, Constant.wav* — craigsmith (#481688) | CC0 |

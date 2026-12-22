@@ -790,6 +790,7 @@ cSampleManager::StopAircraftAudio(void)
 	StopJetEngineAudio();
 	StopJetCannonAudio(false);
 	StopJetRwrAudio();
+	StopFcsSeekerAudio();
 	StopGuardCommsAudio();
 }
 #endif
@@ -1158,6 +1159,7 @@ cSampleManager::Initialise(void)
 static void DestroyJetEngineAudio(bool resetTriedInit);
 static void DestroyJetCannonAudio(bool resetTriedInit);
 static void DestroyJetRwrAudio(bool resetTriedInit);
+static void DestroyFcsSeekerAudio(bool releaseBuffers);
 static void DestroyGuardCommsAudio(bool resetTriedInit);
 #endif
 static void DestroySlowMoAudio(bool resetTriedInit);
@@ -1205,6 +1207,8 @@ cSampleManager::Terminate(void)
 	DestroyJetCannonAudio(true);
 	StopJetRwrAudio();
 	DestroyJetRwrAudio(true);
+	StopFcsSeekerAudio();
+	DestroyFcsSeekerAudio(true);
 	StopGuardCommsAudio();
 	DestroyGuardCommsAudio(true);
 #endif
@@ -3198,6 +3202,144 @@ cSampleManager::UpdateJetRwrAudio(int32 threatLevel, float missileUrgency01, boo
 		if (st != AL_PLAYING)
 			alSourcePlay(s_alRwrToneSrc);
 	}
+}
+
+// ============================================================================
+// AIM-9 Sidewinder FCS Seeker Audio (growl -> solid lock tone)
+// ============================================================================
+static ALuint s_alFcsSrc       = AL_NONE;
+static ALuint s_alFcsAcqBuf    = AL_NONE;
+static ALuint s_alFcsLockBuf   = AL_NONE;
+static bool8  s_bFcsTried      = FALSE;
+static bool8  s_bFcsReady      = FALSE;
+static bool8  s_bFcsPaused     = FALSE;
+static int32  s_nCurFcsMode    = 0; // 0=off, 2=acquiring growl, 3=solid lock tone
+
+static void DestroyFcsSeekerAudio(bool releaseBuffers)
+{
+	const bool hasContext = ALContext && alcGetCurrentContext() == ALContext;
+	if (s_alFcsSrc != AL_NONE) {
+		if (hasContext) {
+			alSourceStop(s_alFcsSrc);
+			alSourcei(s_alFcsSrc, AL_BUFFER, 0);
+			alDeleteSources(1, &s_alFcsSrc);
+		}
+		s_alFcsSrc = AL_NONE;
+	}
+	if (releaseBuffers) {
+		if (s_alFcsAcqBuf != AL_NONE) {
+			if (hasContext) alDeleteBuffers(1, &s_alFcsAcqBuf);
+			s_alFcsAcqBuf = AL_NONE;
+		}
+		if (s_alFcsLockBuf != AL_NONE) {
+			if (hasContext) alDeleteBuffers(1, &s_alFcsLockBuf);
+			s_alFcsLockBuf = AL_NONE;
+		}
+		s_bFcsTried = FALSE;
+	}
+	s_bFcsReady = FALSE;
+	s_bFcsPaused = FALSE;
+	s_nCurFcsMode = 0;
+}
+
+static bool InitFcsSeekerAudio(void)
+{
+	if (s_bFcsReady)
+		return true;
+	if (s_bFcsTried || !ALDevice || !ALContext || alcGetCurrentContext() != ALContext)
+		return false;
+	s_bFcsTried = TRUE;
+	LoadPcmWavToALBuffer("audio/fcs_acquiring_loop.wav", &s_alFcsAcqBuf);
+	LoadPcmWavToALBuffer("audio/fcs_locked_loop.wav", &s_alFcsLockBuf);
+	if (s_alFcsAcqBuf == AL_NONE || s_alFcsLockBuf == AL_NONE) {
+		DestroyFcsSeekerAudio(false);
+		return false;
+	}
+	alGetError();
+	alGenSources(1, &s_alFcsSrc);
+	if (alGetError() != AL_NO_ERROR || s_alFcsSrc == AL_NONE) {
+		s_alFcsSrc = AL_NONE;
+		return false;
+	}
+	alSourcei(s_alFcsSrc, AL_LOOPING, AL_TRUE);
+	alSourcei(s_alFcsSrc, AL_SOURCE_RELATIVE, AL_TRUE);
+	alSource3f(s_alFcsSrc, AL_POSITION, 0.0f, 0.0f, 0.0f);
+	alSourcef(s_alFcsSrc, AL_ROLLOFF_FACTOR, 0.0f);
+	alSourcef(s_alFcsSrc, AL_GAIN, 0.0f);
+	alSourcef(s_alFcsSrc, AL_PITCH, 1.0f);
+	s_bFcsReady = TRUE;
+	return true;
+}
+
+bool8
+cSampleManager::HasFcsSeekerAudio(void)
+{
+	if (!_bSampmanInitialised)
+		return FALSE;
+	return InitFcsSeekerAudio() ? TRUE : FALSE;
+}
+
+void
+cSampleManager::StopFcsSeekerAudio(bool bPauseOnly)
+{
+	if (!s_bFcsReady || s_alFcsSrc == AL_NONE)
+		return;
+	if (bPauseOnly && s_bFcsPaused)
+		return;
+	StopOrPauseALSource(s_alFcsSrc, bPauseOnly);
+	if (bPauseOnly) {
+		s_bFcsPaused = TRUE;
+	} else {
+		s_bFcsPaused = FALSE;
+		s_nCurFcsMode = 0;
+	}
+}
+
+void
+cSampleManager::UpdateFcsSeekerAudio(int32 lockState, float lockProgress)
+{
+	if (!_bSampmanInitialised || !ALContext || alcGetCurrentContext() != ALContext)
+		return;
+	const bool wantTone = (lockState == 2 || lockState == 3);
+	if (!wantTone) {
+		if (s_nCurFcsMode != 0 || s_bFcsPaused)
+			StopFcsSeekerAudio(false);
+		return;
+	}
+	if (!InitFcsSeekerAudio())
+		return;
+	const float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
+	if (masterScale <= 0.002f) {
+		StopFcsSeekerAudio(false);
+		return;
+	}
+	s_bFcsPaused = FALSE;
+	const float prog = Clamp(lockProgress, 0.0f, 1.0f);
+	if (lockState == 3) {
+		// Solid AIM-9 lock tone
+		if (s_nCurFcsMode != 3) {
+			alSourceStop(s_alFcsSrc);
+			alSourcei(s_alFcsSrc, AL_BUFFER, (ALint)s_alFcsLockBuf);
+			alSourcei(s_alFcsSrc, AL_LOOPING, AL_TRUE);
+			s_nCurFcsMode = 3;
+		}
+		alSourcef(s_alFcsSrc, AL_PITCH, 1.00f);
+		alSourcef(s_alFcsSrc, AL_GAIN, 0.58f * masterScale);
+	} else {
+		// Acquiring growl rises subtly in pitch & urgency as lock completes
+		if (s_nCurFcsMode != 2) {
+			alSourceStop(s_alFcsSrc);
+			alSourcei(s_alFcsSrc, AL_BUFFER, (ALint)s_alFcsAcqBuf);
+			alSourcei(s_alFcsSrc, AL_LOOPING, AL_TRUE);
+			s_nCurFcsMode = 2;
+		}
+		alSourcef(s_alFcsSrc, AL_PITCH, 0.94f + 0.24f * prog);
+		alSourcef(s_alFcsSrc, AL_GAIN, (0.48f + 0.14f * prog) * masterScale);
+	}
+	ALint st = AL_INITIAL;
+	alGetSourcei(s_alFcsSrc, AL_SOURCE_STATE, &st);
+	if (st != AL_PLAYING)
+		alSourcePlay(s_alFcsSrc);
 }
 
 #define GUARD_COMMS_CACHE_CAP 32

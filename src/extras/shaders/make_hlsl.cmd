@@ -16,6 +16,7 @@ if not defined FXC (
 if not exist obj mkdir obj
 if /i "%~1"=="terrain" goto terrain
 if /i "%~1"=="sky" goto sky
+if /i "%~1"=="grass" goto grass
 
 for %%f in (*PS.hlsl) do (
 	if /i not "%%~nxf"=="ocean_PS.hlsl" if /i not "%%~nxf"=="terrain_PS.hlsl" if /i not "%%~nxf"=="sky_PS.hlsl" (
@@ -44,6 +45,11 @@ if /i "%~1"=="terrain" exit /b 0
 call :compileSM3 sky_VS vs_3_0 sky_VS || exit /b 1
 call :compileSM3 sky_PS ps_3_0 sky_PS || exit /b 1
 call :compileSM3 sky_PS ps_3_0 sky_lo_PS /DSKY_LOW || exit /b 1
+if /i "%~1"=="sky" exit /b 0
+
+:grass
+call :compileSM3 grass_VS vs_2_0 grass_VS || exit /b 1
+call :compileSM3 grass_PS ps_2_0 grass_PS || exit /b 1
 exit /b 0
 
 :compileSM3

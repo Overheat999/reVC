@@ -46,6 +46,12 @@
 #ifdef ACE_SKY_WEATHER
 #include "SkyFx.h"
 #endif
+#ifdef ACE_LENS_FLARE
+#include "LensFlare.h"
+#endif
+#ifdef ACE_GRASS
+#include "Grass.h"
+#endif
 #include "MemoryHeap.h"
 #include "FileMgr.h"
 #include "Camera.h"
@@ -607,6 +613,19 @@ bool LoadINISettings()
 	if(CSkyFx::Quality < CSkyFx::QUALITY_AUTO || CSkyFx::Quality > CSkyFx::QUALITY_HIGH)
 		CSkyFx::Quality = CSkyFx::QUALITY_AUTO;
 #endif
+#ifdef ACE_LENS_FLARE
+	ReadIniIfExists("Rendering", "AceLensFlare", &CLensFlare::Mode);
+	if(CLensFlare::Mode < CLensFlare::MODE_OFF || CLensFlare::Mode > CLensFlare::MODE_FULL)
+		CLensFlare::Mode = CLensFlare::MODE_FULL;
+	ReadIniIfExists("Rendering", "AceLensFlareIntensity", &CLensFlare::Intensity);
+	CLensFlare::Intensity = Clamp(CLensFlare::Intensity, 0.0f, 2.0f);
+#endif
+#ifdef ACE_GRASS
+	ReadIniIfExists("Rendering", "AceGrass", &CGrass::Enable);
+	ReadIniIfExists("Rendering", "AceGrassQuality", &CGrass::Quality);
+	if(CGrass::Quality < CGrass::QUALITY_AUTO || CGrass::Quality > CGrass::QUALITY_HIGH)
+		CGrass::Quality = CGrass::QUALITY_AUTO;
+#endif
 
 #ifdef PROPER_SCALING
 	ReadIniIfExists("Draw", "ProperScaling", &CDraw::ms_bProperScaling);	
@@ -843,6 +862,14 @@ void SaveINISettings()
 #endif
 #ifdef ACE_SKY_WEATHER
 	StoreIni("Rendering", "AceSkyQuality", CSkyFx::Quality);
+#endif
+#ifdef ACE_LENS_FLARE
+	StoreIni("Rendering", "AceLensFlare", CLensFlare::Mode);
+	StoreIni("Rendering", "AceLensFlareIntensity", CLensFlare::Intensity);
+#endif
+#ifdef ACE_GRASS
+	StoreIni("Rendering", "AceGrass", (int32)CGrass::Enable);
+	StoreIni("Rendering", "AceGrassQuality", CGrass::Quality);
 #endif
 
 #ifdef PROPER_SCALING	
@@ -1630,6 +1657,21 @@ extern bool gbRenderWorld2;
 		DebugMenuAddVar("Render", "Rain strength", &CSkyFx::RainStrength, nil, 0.1f, 0, 2.0f);
 		DebugMenuAddVarBool8("Render", "Ace Clouds", (int8*)&CSkyFx::CloudEnable, nil);
 		DebugMenuAddVar("Render", "Cloud amount", &CSkyFx::CloudAmount, nil, 0.1f, 0, 2.0f);
+#endif
+#ifdef ACE_LENS_FLARE
+		static const char *lensflarenames[] = { "Off", "Lite", "Full" };
+		DebugMenuEntry *lensflare = DebugMenuAddVar("Render", "Ace Lens Flare", &CLensFlare::Mode, nil,
+			1, CLensFlare::MODE_OFF, CLensFlare::MODE_FULL, lensflarenames);
+		DebugMenuEntrySetWrap(lensflare, true);
+		DebugMenuAddVar("Render", "Lens flare intensity", &CLensFlare::Intensity, nil, 0.1f, 0, 2.0f);
+#endif
+#if defined(ACE_GRASS) && defined(LIBRW) && defined(RW_D3D9)
+		DebugMenuAddVarBool8("Render", "Ace Grass", (int8*)&CGrass::Enable, nil);
+		static const char *grassqualitynames[] = { "Auto", "Low", "High" };
+		DebugMenuEntry *grassquality = DebugMenuAddVar("Render", "Ace Grass quality", &CGrass::Quality, nil,
+			1, CGrass::QUALITY_AUTO, CGrass::QUALITY_HIGH, grassqualitynames);
+		DebugMenuEntrySetWrap(grassquality, true);
+		DebugMenuAddVar("Render", "Grass brightness", &CGrass::Brightness, nil, 0.02f, 0.6f, 1.8f);
 #endif
 		DebugMenuAddVarBool8("Debug Render", "Show Ped Paths", &gbShowPedPaths, nil);
 		DebugMenuAddVarBool8("Debug Render", "Show Car Paths", &gbShowCarPaths, nil);

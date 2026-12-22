@@ -2717,7 +2717,7 @@ CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded, bool switch
 				s_fcs.m_fLockProgress = 1.0f;
 				s_fcs.m_eState = FIGHTER_LOCK_LOCKED;
 				s_fcs.m_nHoldGraceStartMs = 0;
-				if(bCanAudio){
+				if(bCanAudio && !DMAudio.HasFcsSeekerAudio()){
 					DMAudio.PlayFrontEndSound(SOUND_FRONTEND_ENTER_OR_ADJUST, 0);
 					s_fcs.m_nLastToneMs = now;
 				}
@@ -2731,8 +2731,8 @@ CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded, bool switch
 		}
 	}
 
-	// Minimalist lock-on audio tones using vanilla frontend SFX
-	if(bCanAudio){
+	// Fallback lock-on audio tones using vanilla frontend SFX only when AIM-9 seeker WAVs are unavailable
+	if(bCanAudio && !DMAudio.HasFcsSeekerAudio()){
 		if(s_fcs.m_eState == FIGHTER_LOCK_ACQUIRING){
 			uint32 toneInterval = (uint32)(280.0f - 140.0f * Clamp(s_fcs.m_fLockProgress, 0.0f, 1.0f));
 			if(prevState != FIGHTER_LOCK_ACQUIRING || now < s_fcs.m_nLastToneMs || (now - s_fcs.m_nLastToneMs) >= toneInterval){

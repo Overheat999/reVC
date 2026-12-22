@@ -72,6 +72,8 @@ struct CGroundVehicleSpec
 	bool   bLawEnforcement;      // IsLawEnforcementVehicle() & ScanForCrimes()
 	bool   bLockInitially;       // CARLOCK_LOCKED_INITIALLY on spawn
 	bool   bHasSiren;            // UsesSiren()
+	bool   bInstantEntry;        // Warp directly in/out without enter/exit or door animation
+	bool   bSealedCabin;         // Block NPCs/cops from pulling occupants out (SetCarJack)
 };
 
 class CGroundVehicleMgr
@@ -113,6 +115,8 @@ public:
 	static bool  IsLawEnforcement(const CVehicle *pVeh);
 	static bool  LocksInitially(int32 modelId);
 	static bool  HasSiren(const CVehicle *pVeh);
+	static bool  HasInstantEntry(const CVehicle *pVeh);
+	static bool  HasSealedCabin(const CVehicle *pVeh);
 
 	// Dynamic enumeration API (shared by Debug Menu & future 1986 Tactical Pager FLEET menu)
 	static int32 GetCustomVehicleCount(void);

@@ -472,6 +472,19 @@ cAudioManager::ServiceJetRwrAudio()
 	bool bPaused = (m_bIsPaused || CReplay::IsPlayingBack());
 	bool bValidFixedWing = (pPlayerVeh && CVehicle::IsFixedWingAircraft(pPlayerVeh));
 	const CAircraftSpec *pSpec = pPlayerVeh ? CVehicle::GetAircraftSpec(pPlayerVeh) : nil;
+	// Drive AIM-9 Sidewinder FCS seeker growl/lock tone on any armed fixed-wing jet
+	if (!bValidFixedWing) {
+		SampleManager.StopFcsSeekerAudio(false);
+	} else if (bPaused) {
+		SampleManager.StopFcsSeekerAudio(true);
+	} else {
+		eFighterLockState lockSt = FIGHTER_LOCK_NONE;
+		float lockProg = 0.0f;
+		if (CFighterMissiles::GetFCSHudInfo(pPlayerVeh, &lockSt, nil, nil, &lockProg))
+			SampleManager.UpdateFcsSeekerAudio((int32)lockSt, lockProg);
+		else
+			SampleManager.StopFcsSeekerAudio(false);
+	}
 	if (!bValidFixedWing || !pSpec || !pSpec->bHasRwr) {
 		SampleManager.StopJetRwrAudio(false);
 		SampleManager.UpdateGuardCommsAudio(bPaused, !bValidFixedWing, false);

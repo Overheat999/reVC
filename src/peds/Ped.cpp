@@ -55,6 +55,7 @@ uint16 CPed::nEnterCarRangeMultiplier = 1;
 
 bool CPed::bNastyLimbsCheat;
 bool CPed::bFannyMagnetCheat;
+int32 CPed::ms_nNoRoadRageDepth;
 bool CPed::bPedCheat3;
 CVector2D CPed::ms_vec2DFleePosition;
 

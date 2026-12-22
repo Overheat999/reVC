@@ -2230,6 +2230,13 @@ CWorld::TriggerExplosion(const CVector &position, float fRadius, float fPower, C
 #ifdef MODERN_TPS_COMBAT
 	ScopedTpsGunSource noInheritedShot(nil);
 #endif
+	// Splash damage from any weapon still scares nearby peds, raises the wanted level and makes
+	// gangs hostile, but never sends nearby random drivers to ram the player. Everything that can
+	// reach RegisterThreatWithGangPeds runs before this function returns.
+	struct NoRoadRageScope {
+		NoRoadRageScope() { ++CPed::ms_nNoRoadRageDepth; }
+		~NoRoadRageScope() { --CPed::ms_nNoRoadRageDepth; }
+	} noRoadRage;
 #ifdef AIR_VIGILANTE_MISSION
 	const bool vigilanteBlast = CAirUnitMgr::IsVigilanteExplosionSource(pSource) ||
 		CAirUnitMgr::IsVigilanteExplosionSource(pCreator);

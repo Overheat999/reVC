@@ -8,6 +8,7 @@
 #include "DMAudio.h"
 #include "ModelIndices.h"
 #include "Vehicle.h"
+#include "GroundVehicleMgr.h"
 #include "RpAnimBlend.h"
 #include "AnimBlendAssociation.h"
 #include "General.h"
@@ -1123,7 +1124,8 @@ CCopPed::ProcessControl(void)
 					} else if (1.5f + GetPosition().z <= m_vecSeekPos.z || GetPosition().z - 0.3f >= m_vecSeekPos.z) {
 						SetMoveState(PEDMOVE_STILL);
 					} else if (playerVeh && m_fDistanceToTarget < playerVeh->GetColModel()->boundingSphere.radius + 1.0f &&
-					           playerVeh->CanPedEnterCar() && playerVeh->m_nNumGettingIn == 0) {
+					           playerVeh->CanPedEnterCar() && playerVeh->m_nNumGettingIn == 0 &&
+					           !CGroundVehicleMgr::HasSealedCabin(playerVeh)) {
 						SetCarJack(playerVeh);
 					} else {
 						SetIdle();

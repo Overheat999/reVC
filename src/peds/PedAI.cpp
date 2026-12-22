@@ -1,4 +1,5 @@
 #include "common.h"
+#include "GroundVehicleMgr.h"
 #include "VehicleConfig.h"
 #include "NpcCombatAI.h"
 #include "PedConfig.h"
@@ -3720,7 +3721,7 @@ CPed::SetCarJack(CVehicle* car)
 	eDoors door;
 	CPed *pedInSeat = nil;
 
-	if (car->IsBoat())
+	if (car->IsBoat() || (!IsPlayer() && CGroundVehicleMgr::HasSealedCabin(car)))
 		return;
 
 	if (car->IsBike()) {
@@ -4069,7 +4070,8 @@ CPed::SetEnterCar_AllClear(CVehicle *car, uint32 doorNode, uint32 doorFlag)
 		PedAnimAlignCB(0, this);
 		car->AutoPilot.m_nCruiseSpeed = 0;
 
-	} else if (CVehicle::GetAircraftSpec(car) && CVehicle::GetAircraftSpec(car)->bInstantEntry &&
+	} else if (((CVehicle::GetAircraftSpec(car) && CVehicle::GetAircraftSpec(car)->bInstantEntry) ||
+	            CGroundVehicleMgr::HasInstantEntry(car)) &&
 	           car->CanPedOpenLocks(this) && car->CanPedEnterCar() && !car->bIsBeingCarJacked) {
 		RemoveWeaponWhenEnteringVehicle();
 		bIsInTheAir = false;
@@ -4484,9 +4486,11 @@ CPed::SetExitCar(CVehicle *veh, uint32 wantedDoorNode)
 		bool bRestoreAirborneEject = false;
 		CVector ejectVel(0.0f, 0.0f, 0.0f);
 		const CAircraftSpec *spec = CVehicle::GetAircraftSpec(veh);
-		if (!teleportNeeded && spec && spec->bInstantEntry) {
+		const bool bAircraftInstant = spec && spec->bInstantEntry;
+		const bool bGroundInstant = CGroundVehicleMgr::HasInstantEntry(veh);
+		if (!teleportNeeded && (bAircraftInstant || bGroundInstant)) {
 			m_vehDoor = optedDoorNode;
-			if (bAirborneBailout) {
+			if (bAircraftInstant && bAirborneBailout) {
 				const bool useWorldUp = veh->GetUp().z < 0.25f;
 				const CVector ejectUp = useWorldUp ? CVector(0.0f, 0.0f, 1.0f) : veh->GetUp();
 				CVector ejectPos = veh->GetPosition() + ejectUp * (useWorldUp ? 3.4f : 2.4f);
@@ -5613,7 +5617,9 @@ CPed::RegisterThreatWithGangPeds(CEntity *attacker)
 		}
 	}
 
-	if ((IsGangMember() || m_nPedType == PEDTYPE_EMERGENCY || m_nPedType == PEDTYPE_FIREMAN) &&
+	// Vanilla road rage: nearby random drivers of this ped's type ram a player who hurt it from a
+	// vehicle or while carjacking. Never triggered by splash damage (see CWorld::TriggerExplosion).
+	if (ms_nNoRoadRageDepth == 0 &&
 		attackerPed && attackerPed->IsPlayer() && (attackerPed->m_nPedState == PED_CARJACK || attackerPed->bInVehicle)) {
 		if (!attackerPed->m_pMyVehicle || attackerPed->m_pMyVehicle->GetModelIndex() != MI_TOPFUN) {
 			int16 lastVehicle;

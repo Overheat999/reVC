@@ -17,6 +17,12 @@
 #ifdef ACE_SKY_WEATHER
 #include "SkyFx.h"
 #endif
+#ifdef ACE_LENS_FLARE
+#include "LensFlare.h"
+#endif
+#ifdef ACE_GRASS
+#include "Grass.h"
+#endif
 #include "Draw.h"
 #include "Sprite2d.h"
 #include "Renderer.h"
@@ -1273,6 +1279,10 @@ if(gbRenderWorld1)
 	CRenderer::RenderWorld(1);	// opaque
 if(gbRenderRoads)
 	CRenderer::RenderRoads();
+#ifdef ACE_GRASS
+	// After the opaque world, before water and the transparent entities.
+	CGrass::Render();
+#endif
 
 	CRenderer::RenderPeds();
 
@@ -1372,6 +1382,10 @@ if(gbRenderFadingInEntities)
 	CPointLights::RenderFogEffect();
 	CMovingThings::Render();
 	CRenderer::RenderFirstPersonVehicle();
+#ifdef ACE_LENS_FLARE
+	// Last, so the cockpit is in the depth buffer and the flare lies over everything 3D.
+	CLensFlare::Render();
+#endif
 	POP_RENDERGROUP();
 }
 #endif
@@ -1391,6 +1405,10 @@ RenderScene(void)
 	CRenderer::RenderRoads();
 	CCoronas::RenderReflections();
 	CRenderer::RenderEverythingBarRoads();
+#ifdef ACE_GRASS
+	// After the opaque world, before water and the transparent entities.
+	CGrass::Render();
+#endif
 	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
 	CWaterLevel::RenderWater();
 	CRenderer::RenderBoats();
@@ -1452,6 +1470,10 @@ RenderEffects(void)
 	CPointLights::RenderFogEffect();
 	CMovingThings::Render();
 	CRenderer::RenderFirstPersonVehicle();
+#ifdef ACE_LENS_FLARE
+	// Last, so the cockpit is in the depth buffer and the flare lies over everything 3D.
+	CLensFlare::Render();
+#endif
 	POP_RENDERGROUP();
 }
 

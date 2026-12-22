@@ -487,6 +487,8 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #endif
 #define ACE_OCEAN_SHADER
 #define ACE_SKY_WEATHER	// per-pixel sky shader (librw D3D9); the rain and cloud phases build on it
+#define ACE_LENS_FLARE	// sun lens flare with measured occlusion (query needs librw D3D9)
+#define ACE_GRASS	// 3D grass tufts on the vanilla grass surfaces (librw D3D9)
 #define INVERT_FLIGHT_PITCH
 // Global cross-aircraft flight & camera rule constants (per-aircraft physics/specs live in CAircraftSpec & DATA\AIRCRAFT.INI)
 #define ACE_STALL_PITCH_TORQUE  0.0085f
