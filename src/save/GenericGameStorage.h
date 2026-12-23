@@ -28,7 +28,7 @@ int align4bytes(int32 size);
 
 #ifdef FORK_VERSIONED_SAVES
 #define ACE_SAVE_MAGIC   0x31454341u // 'ACE1'
-#define ACE_SAVE_VERSION 3u          // 3: extension chunk table, packed base blocks. Other versions are rejected.
+#define ACE_SAVE_VERSION 4u          // 4: the airport leaves CStats::PropertyOwned for the 'PROP' chunk. Other versions are rejected.
 #endif
 
 #ifdef FIX_INCOMPATIBLE_SAVES

@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""检查 reVC（ACE1 v3）存档文件的结构。
+"""检查 reVC（ACE1 v4）存档文件的结构。
 
 用法:  python check_save.py <存档文件 reVCAcesfN.b> [更多文件...]
 
 只读文件，不修改。检查内容:
   1. 块链能否走到零长度结束标记，校验和是否一致
-  2. 首块的魔数 'ACE1' 与版本号 3
+  2. 首块的魔数 'ACE1' 与版本号 4
   3. 基础块数量是否为 23（首块 + 22 个）
   4. 每个扩展块的标签、版本、长度；已知标签的长度是否符合预期；有无重复标签
 退出码 0 = 全部通过，1 = 有文件未通过。
@@ -14,7 +14,7 @@ import struct
 import sys
 
 MAGIC = 0x31454341          # 'ACE1'
-VERSION = 3
+VERSION = 4
 BASE_BLOCKS = 23            # 首块（简单变量 + 脚本）加 22 个基础块
 CHUNK_HEADER = 8
 MAX_BLOCK = 16 * 1024 * 1024
@@ -32,6 +32,7 @@ KNOWN = {
     "HNGR": ("机库", {1: 8}),
     "AVIG": ("空中义警", {1: 12}),
     "PHON": ("大哥大", {1: 4}),
+    "PROP": ("房产", {}),
 }
 
 
@@ -135,6 +136,14 @@ def check(path):
                 problems.append("扩展块 %s 保留字段不为 0" % tag)
             if version in sizes and payload != sizes[version]:
                 problems.append("扩展块 %s v%d 载荷 %d 字节，应为 %d" % (tag, version, payload, sizes[version]))
+            if tag == "PROP" and version == 1:
+                entries = struct.unpack_from("<H", body, 4 + CHUNK_HEADER)[0] if payload >= 2 else -1
+                if entries < 0 or payload != 2 + 9 * entries:
+                    problems.append("扩展块 PROP v1 载荷 %d 字节，与条目数 %d 不符（应为 2 + 9 × 条目数）" % (payload, entries))
+                elif entries > 64:
+                    problems.append("扩展块 PROP v1 有 %d 条记录，超过上限 64" % entries)
+                else:
+                    note = "  （%d 条房产记录）" % entries
             if tag not in KNOWN:
                 note = "  （本脚本不认识，游戏会跳过或由新模块读取）"
             print("    %-4s %-8s v%d  载荷 %d 字节%s" % (tag, name, version, payload, note))

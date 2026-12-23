@@ -16,6 +16,7 @@
 #define FIX_INCOMPATIBLE_SAVES // try to fix incompatible saves, requires COMPATIBLE_SAVES
 #endif
 #define AIRPORT_SAFEHOUSE // Purchasable $100,000 safehouse + save pickup at (-1776, -890, 15)
+#define PROPERTY_MGR // properties from data/properties.ini: purchase, save points, rent, 'PROP' save chunk
 
 
 enum Config {
@@ -634,6 +635,12 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #endif
 #if defined(BRICK_PHONE) && !defined(FORK_VERSIONED_SAVES)
 #error "BRICK_PHONE saves through the extension chunk table and requires FORK_VERSIONED_SAVES"
+#endif
+#if defined(PROPERTY_MGR) && !defined(FORK_VERSIONED_SAVES)
+#error "PROPERTY_MGR saves through the extension chunk table and requires FORK_VERSIONED_SAVES"
+#endif
+#if defined(AIRPORT_SAFEHOUSE) != defined(PROPERTY_MGR)
+#error "AIRPORT_SAFEHOUSE and PROPERTY_MGR are built together: the hangar is a facility of a property and shares its pickup hooks"
 #endif
 
 #endif // __GTA_CONFIG_H__

@@ -2,6 +2,7 @@
 #define WITHWINDOWS
 #include "common.h"
 #include "BrickPhone.h"
+#include "PropertyMgr.h"
 #include "GroundVehicleMgr.h"
 #if defined DETECT_JOYSTICK_MENU && defined XINPUT
 #include <xinput.h>
@@ -1404,6 +1405,9 @@ DebugMenuPopulate(void)
 	PedConfig::RegisterDebugMenu();
 #ifdef BRICK_PHONE
 	CBrickPhoneUI::RegisterDebugMenu();
+#endif
+#ifdef PROPERTY_MGR
+	CPropertyMgr::RegisterDebugMenu();
 #endif
 #endif
 	if(1){

@@ -9,6 +9,7 @@
 
 #include "RwHelper.h"
 #include "Radar.h"
+#include "PropertyMgr.h"
 #include "Camera.h"
 #include "Hud.h"
 #include "World.h"
@@ -1327,8 +1328,15 @@ INITSAVEBUF
 	for (int i = 0; i < NUMRADARBLIPS; i++) {
 		sRadarTraceSave *saveStruct = (sRadarTraceSave*) buf;
 
+		// Blips a module rebuilds for itself after a load are written as free slots.
+		bool bRuntimeBlip = false;
 #ifdef AIR_VIGILANTE_MISSION
-		if (CAirVigilanteMgr::OwnsRadarBlip(i)) {
+		bRuntimeBlip = CAirVigilanteMgr::OwnsRadarBlip(i);
+#endif
+#ifdef PROPERTY_MGR
+		bRuntimeBlip = bRuntimeBlip || CPropertyMgr::OwnsRadarBlip(i);
+#endif
+		if (bRuntimeBlip) {
 			*saveStruct = {};
 			saveStruct->m_BlipIndex = ms_RadarTrace[i].m_BlipIndex;
 			saveStruct->m_eBlipType = BLIP_NONE;
@@ -1337,7 +1345,6 @@ INITSAVEBUF
 			SkipSaveBuf(buf, sizeof(sRadarTraceSave));
 			continue;
 		}
-#endif
 		saveStruct->m_nColor = ms_RadarTrace[i].m_nColor;
 		saveStruct->m_Radius = ms_RadarTrace[i].m_Radius;
 		saveStruct->m_eBlipType = ms_RadarTrace[i].m_eBlipType;

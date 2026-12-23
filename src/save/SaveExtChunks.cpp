@@ -7,6 +7,7 @@
 #include "SpecialFX.h"
 #include "AirVigilanteMgr.h"
 #include "BrickPhone.h"
+#include "PropertyMgr.h"
 #include "SaveExtRegistry.h"
 
 // The table at the end of this file is the only place that decides what this fork adds to a save.
@@ -120,6 +121,10 @@ static const SaveChunkDesc s_aSaveChunks[] = {
 #ifdef BRICK_PHONE
 	{ CBrickPhoneUI::SAVE_TAG, CBrickPhoneUI::SAVE_VERSION, 16, "BrickPhone",
 	  CBrickPhoneUI::SaveChunk, CBrickPhoneUI::LoadChunk, CBrickPhoneUI::ResetSaveState, CBrickPhoneUI::OnChunkMissing, nil },
+#endif
+#ifdef PROPERTY_MGR
+	{ CPropertyMgr::SAVE_TAG, CPropertyMgr::SAVE_VERSION, CPropertyMgr::SAVE_MAX_BYTES, "Property",
+	  CPropertyMgr::SaveChunk, CPropertyMgr::LoadChunk, CPropertyMgr::ResetSaveState, nil, nil },
 #endif
 };
 

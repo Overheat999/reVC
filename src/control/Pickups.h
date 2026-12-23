@@ -85,7 +85,11 @@ public:
 	static void Init();
 	static void Update();
 #ifdef AIRPORT_SAFEHOUSE
-	static void EnsureAirportSafehouse();
+	// The hangar as a facility of a property, driven by CPropertyMgr
+	static void SetHangarPlace(int32 property, const CVector &bayPos, float bayAngle, const CVector &menuPos);
+	static bool EnsureHangarFacility(bool owned, bool firstSetup);
+	static bool PrepareHangarPurchase();
+	static void OnHangarPurchased();
 	static bool IsAirportSafehouseOwned();
 	static void DrawAirportHangarMenu();
 	static bool IsAirportHangarMenuActive();

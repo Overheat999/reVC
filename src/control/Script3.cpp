@@ -1,5 +1,6 @@
 #include "common.h"
 #include "BrickPhone.h"
+#include "PropertyMgr.h"
 
 #include "Script.h"
 #include "ScriptCommands.h"
@@ -2340,6 +2341,9 @@ int8 CRunningScript::ProcessCommands700To799(int32 command)
 		strncpy(CStats::LastMissionPassedName, name, KEY_LENGTH_IN_SCRIPT);
 #ifdef BRICK_PHONE
 		CBrickPhoneUI::OnMissionPassed(name);
+#endif
+#ifdef PROPERTY_MGR
+		CPropertyMgr::OnMissionPassed(name);
 #endif
 		++CStats::MissionsPassed;
 		CStats::CheckPointReachedSuccessfully();

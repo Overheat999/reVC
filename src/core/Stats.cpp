@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "Stats.h"
+#include "PropertyMgr.h"
 #include "Text.h"
 #include "World.h"
 #include "Pad.h"
@@ -1448,12 +1449,11 @@ CStats::ConstructStatLine(int rowIdx)
 		if (PropertyOwned[12]) TEXT_ON_RIGHT(TheText.Get("STPR_13"));
 		if (PropertyOwned[13]) TEXT_ON_RIGHT(TheText.Get("STPR_14"));
 		if (PropertyOwned[14]) TEXT_ON_RIGHT(TheText.Get("STPR_15"));
-#ifdef AIRPORT_SAFEHOUSE
-#ifdef FORK_VERSIONED_SAVES
-		if (PropertyOwned[15]) TEXT_ON_RIGHT(TheText.Get("STPR_16"));
-#else
-		if (bAirportHangarOwned) TEXT_ON_RIGHT(TheText.Get("STPR_16"));
-#endif
+#ifdef PROPERTY_MGR
+		// The fork's own properties, the airport among them, by the names in data/properties.ini.
+		for (int32 i = 0; i < CPropertyMgr::GetCount(); i++) {
+			if (CPropertyMgr::IsOwned(i)) TEXT_ON_RIGHT(CPropertyMgr::GetName(i));
+		}
 #endif
 	}
 	STAT_LINE_1(int, "CHASE", HighestChaseValue, 0);

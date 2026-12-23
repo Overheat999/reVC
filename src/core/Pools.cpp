@@ -2,6 +2,7 @@
 
 #include "Pools.h"
 #include "PedConfig.h"
+#include "PropertyMgr.h"
 
 #include "Bike.h"
 #include "Boat.h"
@@ -508,6 +509,11 @@ INITSAVEBUF
 		CObject* pObject = GetObjectPool()->GetSlot(i);
 		if (!pObject)
 			continue;
+#ifdef PROPERTY_MGR
+		// Its icon is written as a free pickup slot and built again after a load; the object goes the same way.
+		if (CPropertyMgr::OwnsObject(pObject))
+			continue;
+#endif
 		if (pObject->ObjectCreatedBy == MISSION_OBJECT)
 			++nObjects;
 	}
@@ -522,6 +528,11 @@ INITSAVEBUF
 		CObject* pObject = GetObjectPool()->GetSlot(i);
 		if (!pObject)
 			continue;
+#ifdef PROPERTY_MGR
+		// Its icon is written as a free pickup slot and built again after a load; the object goes the same way.
+		if (CPropertyMgr::OwnsObject(pObject))
+			continue;
+#endif
 		if (pObject->ObjectCreatedBy == MISSION_OBJECT) {
 			bool bIsPickup = pObject->bIsPickup;
 			bool bPickupObjWithMessage = pObject->bPickupObjWithMessage;

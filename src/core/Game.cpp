@@ -1,5 +1,6 @@
 #include "common.h"
 #include "BrickPhone.h"
+#include "PropertyMgr.h"
 #include "GroundVehicleMgr.h"
 #include "VehicleConfig.h"
 #include "PedConfig.h"
@@ -629,6 +630,9 @@ bool CGame::Initialise(const char* datFile)
 #ifdef BRICK_PHONE
 	CBrickPhoneUI::Init();
 #endif
+#ifdef PROPERTY_MGR
+	CPropertyMgr::Init();
+#endif
 	CCredits::Init();
 	CRecordDataForChase::Init();
 	CReplay::Init();
@@ -642,7 +646,7 @@ bool CGame::Initialise(const char* datFile)
 		CTheScripts::Process();
 		TheCamera.Process();
 #ifdef AIRPORT_SAFEHOUSE
-		CPickups::EnsureAirportSafehouse();
+		CPropertyMgr::EnsureAll();
 #endif
 	}
 
@@ -857,7 +861,7 @@ void CGame::ReInitGameObjectVariables(void)
 		CBrickPhoneUI::Init();
 #endif
 #ifdef AIRPORT_SAFEHOUSE
-		CPickups::EnsureAirportSafehouse();
+		CPropertyMgr::EnsureAll();
 #endif
 	}
 	
@@ -967,7 +971,7 @@ void CGame::InitialiseWhenRestarting(void)
 #endif
 			CVehicleWeaponMgr::Init();
 #ifdef AIRPORT_SAFEHOUSE
-			CPickups::EnsureAirportSafehouse();
+			CPropertyMgr::EnsureAll();
 #endif
 		}
 		else
