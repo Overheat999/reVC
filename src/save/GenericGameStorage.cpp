@@ -1,5 +1,6 @@
 #define WITHWINDOWS
 #include "common.h"
+#include "BrickPhone.h"
 #include "NpcCombatAI.h"
 #include "CarAI.h"
 #include "debugmenu.h"
@@ -429,6 +430,9 @@ GenericSave(int file)
 
 #ifdef FORK_VERSIONED_SAVES
 	WriteSaveDataBlock(SaveAceExtensions, "AceExtSize");
+#ifdef BRICK_PHONE
+	WriteSaveDataBlock(CBrickPhoneUI::SaveExtensionData, "PhoneExtSize");
+#endif
 	// Write zero-length end-of-blocks sentinel instead of fixed-size padding
 	if (!PcSaveHelper.PcClassSaveRoutine(file, SAVE_IO_BASE, 0))
 		return false;
@@ -680,6 +684,9 @@ GenericLoad()
 	ReadDataFromBlock("Loading PedType Stuff \n", CPedType::Load);
 #ifdef FORK_VERSIONED_SAVES
 	bool bLoadedTerminator = false;
+#ifdef BRICK_PHONE
+	bool bPhoneBlockLoaded = false;
+#endif
 	AirVig::Progress loadedProgress{};
 	for (int32 extIdx = 0; extIdx < 64; extIdx++) {
 		uint32 extSize = 0;
@@ -706,6 +713,10 @@ GenericLoad()
 			CloseFile(file);
 			return false;
 		}
+#ifdef BRICK_PHONE
+		if (CBrickPhoneUI::LoadExtensionData(extBuf + sizeof(uint32), payloadLen))
+			bPhoneBlockLoaded = true;
+#endif
 	}
 	if (!bLoadedTerminator) {
 		PcSaveHelper.nErrorCode = SAVESTATUS_ERR_LOAD_READ;
@@ -723,6 +734,10 @@ GenericLoad()
 
 #ifdef FORK_VERSIONED_SAVES
 	CAirVigilanteMgr::RestoreProgress(loadedProgress);
+#ifdef BRICK_PHONE
+	if (!bPhoneBlockLoaded)
+		CBrickPhoneUI::OnLegacySaveLoaded();
+#endif
 #endif
 #ifdef MODERN_TPS_COMBAT
 	ResetTpsCombat();

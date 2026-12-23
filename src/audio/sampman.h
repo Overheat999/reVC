@@ -200,7 +200,7 @@ public:
 	void StopCustomWeaponAudio(bool8 releaseResources = FALSE);
 	bool8 HasGroundWav(const char *wavPath);
 	bool8 HasGroundEngineAudio(const char *idleWav, const char *highWav);
-	bool8 PlayGroundOneShotWav(const char *wavPath, float camRelX, float camRelY, float camRelZ, bool playerShot, float pitchScale, float mixGain, float maxDistance);
+	bool8 PlayGroundOneShotWav(const char *wavPath, float camRelX, float camRelY, float camRelZ, bool playerShot, float pitchScale, float mixGain, float maxDistance, float refDistance = 14.0f);
 	bool8 UpdateGroundEngineAudio(int32 slot, const char *idleWav, const char *highWav, const char *trackWav, float load01, float speed01, bool onGround, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp);
 	void  StopGroundEngineAudio(int32 slot);
 	void  UpdateGroundServoAudio(const char *servoWav, float rate01, float camRelX, float camRelY, float camRelZ, bool isInteriorView, float waterDamp);
@@ -211,7 +211,7 @@ public:
 	inline void StopCustomWeaponAudio(bool8 = FALSE) {}
 	inline bool8 HasGroundWav(const char *) { return FALSE; }
 	inline bool8 HasGroundEngineAudio(const char *, const char *) { return FALSE; }
-	inline bool8 PlayGroundOneShotWav(const char *, float, float, float, bool, float, float, float) { return FALSE; }
+	inline bool8 PlayGroundOneShotWav(const char *, float, float, float, bool, float, float, float, float = 14.0f) { return FALSE; }
 	inline bool8 UpdateGroundEngineAudio(int32, const char *, const char *, const char *, float, float, bool, float, float, float, bool, float) { return FALSE; }
 	inline void  StopGroundEngineAudio(int32) {}
 	inline void  UpdateGroundServoAudio(const char *, float, float, float, float, bool, float) {}
@@ -346,9 +346,11 @@ public:
 #ifdef AUDIO_OAL
 	void  PlaySlowMoAudio(bool entering);
 	void  StopSlowMoAudio(void);
+	bool8 PlayPhoneUiWav(const char *wavName, float gain = 0.85f);
 #else
 	inline void PlaySlowMoAudio(bool) {}
 	inline void StopSlowMoAudio(void) {}
+	inline bool8 PlayPhoneUiWav(const char *, float = 0.85f) { return FALSE; }
 #endif
 };
 

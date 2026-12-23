@@ -1,4 +1,5 @@
 #include "common.h"
+#include "BrickPhone.h"
 
 #include "Script.h"
 #include "ScriptCommands.h"
@@ -2337,6 +2338,9 @@ int8 CRunningScript::ProcessCommands700To799(int32 command)
 		strncpy(name, (const char*)&CTheScripts::ScriptSpace[m_nIp], KEY_LENGTH_IN_SCRIPT);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		strncpy(CStats::LastMissionPassedName, name, KEY_LENGTH_IN_SCRIPT);
+#ifdef BRICK_PHONE
+		CBrickPhoneUI::OnMissionPassed(name);
+#endif
 		++CStats::MissionsPassed;
 		CStats::CheckPointReachedSuccessfully();
 		CTheScripts::LastMissionPassedTime = CTimer::GetTimeInMilliseconds();

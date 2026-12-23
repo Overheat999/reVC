@@ -1163,6 +1163,7 @@ static void DestroyFcsSeekerAudio(bool releaseBuffers);
 static void DestroyGuardCommsAudio(bool resetTriedInit);
 #endif
 static void DestroySlowMoAudio(bool resetTriedInit);
+static void DestroyPhoneUiAudio(void);
 
 void
 cSampleManager::Terminate(void)
@@ -1213,6 +1214,7 @@ cSampleManager::Terminate(void)
 	DestroyGuardCommsAudio(true);
 #endif
 	DestroySlowMoAudio(true);
+	DestroyPhoneUiAudio();
 	CChannel::DestroyChannels();
 	
 	if ( ALContext )
@@ -3747,7 +3749,7 @@ cSampleManager::HasGroundEngineAudio(const char *idleWav, const char *highWav)
 }
 
 bool8
-cSampleManager::PlayGroundOneShotWav(const char *wavPath, float x, float y, float z, bool playerShot, float pitchScale, float mixGain, float maxDistance)
+cSampleManager::PlayGroundOneShotWav(const char *wavPath, float x, float y, float z, bool playerShot, float pitchScale, float mixGain, float maxDistance, float refDistance)
 {
 	if (!ALContext || alcGetCurrentContext() != ALContext)
 		return FALSE;
@@ -3780,6 +3782,7 @@ cSampleManager::PlayGroundOneShotWav(const char *wavPath, float x, float y, floa
 	const float baseGain = Clamp(mixGain, 0.0f, 1.5f) * (playerShot ? 1.15f : 0.95f);
 	alSourceStop(src);
 	alSourcei(src, AL_BUFFER, (ALint)buf);
+	alSourcef(src, AL_REFERENCE_DISTANCE, Clamp(refDistance, 1.0f, distLimit));
 	alSourcef(src, AL_MAX_DISTANCE, distLimit);
 	alSource3f(src, AL_POSITION, -x, y, z);
 	alSourcef(src, AL_GAIN, baseGain * masterGain);
@@ -4122,6 +4125,111 @@ cSampleManager::PlaySlowMoAudio(bool entering)
 	alSourcef(s_alSlowMoSrc, AL_GAIN, 0.85f * masterScale);
 	alSourcef(s_alSlowMoSrc, AL_PITCH, 1.0f);
 	alSourcePlay(s_alSlowMoSrc);
+}
+
+// ============================================================================
+// Brick phone UI audio: 2D one-shots on their own two sources and their own
+// 16-entry buffer cache, so they never evict entries of the ground WAV cache.
+// ============================================================================
+namespace {
+enum { PHONE_WAV_CACHE_CAP = 16, MAX_PHONE_SFX_SOURCES = 2 };
+struct PhoneWavEntry
+{
+	char   name[32];
+	ALuint buf;      // AL_NONE = file missing or unreadable (not retried)
+};
+PhoneWavEntry s_aPhoneWav[PHONE_WAV_CACHE_CAP];
+int32  s_nPhoneWavCount = 0;
+ALuint s_aPhoneSrc[MAX_PHONE_SFX_SOURCES] = { AL_NONE, AL_NONE };
+int32  s_nPhoneNextSrc = 0;
+bool8  s_bPhoneSrcReady = FALSE;
+bool8  s_bPhoneSrcTried = FALSE;
+} // namespace
+
+static void
+DestroyPhoneUiAudio(void)
+{
+	const bool hasContext = ALContext && alcGetCurrentContext() == ALContext;
+	for (int32 i = 0; i < MAX_PHONE_SFX_SOURCES; i++) {
+		if (s_aPhoneSrc[i] != AL_NONE && hasContext) {
+			alSourceStop(s_aPhoneSrc[i]);
+			alSourcei(s_aPhoneSrc[i], AL_BUFFER, 0);
+			alDeleteSources(1, &s_aPhoneSrc[i]);
+		}
+		s_aPhoneSrc[i] = AL_NONE;
+	}
+	for (int32 i = 0; i < s_nPhoneWavCount; i++) {
+		if (s_aPhoneWav[i].buf != AL_NONE && hasContext)
+			alDeleteBuffers(1, &s_aPhoneWav[i].buf);
+		s_aPhoneWav[i].buf = AL_NONE;
+	}
+	s_nPhoneWavCount = 0;
+	s_nPhoneNextSrc = 0;
+	s_bPhoneSrcReady = FALSE;
+	s_bPhoneSrcTried = FALSE;
+}
+
+bool8
+cSampleManager::PlayPhoneUiWav(const char *wavName, float gain)
+{
+	if (!wavName || !wavName[0])
+		return FALSE;
+	if (!_bSampmanInitialised || !ALContext || alcGetCurrentContext() != ALContext || s_bDigitalHandleReleased)
+		return FALSE;
+
+	if (!s_bPhoneSrcReady) {
+		if (s_bPhoneSrcTried)
+			return FALSE;
+		s_bPhoneSrcTried = TRUE;
+		alGetError();
+		alGenSources(MAX_PHONE_SFX_SOURCES, s_aPhoneSrc);
+		if (alGetError() != AL_NO_ERROR) {
+			for (int32 i = 0; i < MAX_PHONE_SFX_SOURCES; i++)
+				s_aPhoneSrc[i] = AL_NONE;
+			return FALSE;
+		}
+		for (int32 i = 0; i < MAX_PHONE_SFX_SOURCES; i++) {
+			alSourcei(s_aPhoneSrc[i], AL_SOURCE_RELATIVE, AL_TRUE);
+			alSource3f(s_aPhoneSrc[i], AL_POSITION, 0.0f, 0.0f, 0.0f);
+			alSource3f(s_aPhoneSrc[i], AL_VELOCITY, 0.0f, 0.0f, 0.0f);
+			alSourcef(s_aPhoneSrc[i], AL_ROLLOFF_FACTOR, 0.0f);
+			alSourcei(s_aPhoneSrc[i], AL_LOOPING, AL_FALSE);
+		}
+		s_bPhoneSrcReady = TRUE;
+	}
+
+	PhoneWavEntry *entry = nil;
+	for (int32 i = 0; i < s_nPhoneWavCount; i++) {
+		if (strcmp(s_aPhoneWav[i].name, wavName) == 0) {
+			entry = &s_aPhoneWav[i];
+			break;
+		}
+	}
+	if (!entry) {
+		if (s_nPhoneWavCount >= PHONE_WAV_CACHE_CAP || strlen(wavName) >= sizeof(entry->name))
+			return FALSE;
+		entry = &s_aPhoneWav[s_nPhoneWavCount++];
+		strcpy(entry->name, wavName);
+		entry->buf = AL_NONE;
+		char path[48];
+		sprintf(path, "audio/%s", wavName);
+		LoadPcmWavToALBuffer(path, &entry->buf);
+	}
+	if (entry->buf == AL_NONE)
+		return FALSE;
+
+	const float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
+	if (masterScale <= 0.005f)
+		return FALSE;
+
+	const ALuint src = s_aPhoneSrc[s_nPhoneNextSrc];
+	s_nPhoneNextSrc = (s_nPhoneNextSrc + 1) % MAX_PHONE_SFX_SOURCES;
+	alSourceStop(src);
+	alSourcei(src, AL_BUFFER, (ALint)entry->buf);
+	alSourcef(src, AL_GAIN, Clamp(gain, 0.0f, 1.0f) * masterScale);
+	alSourcef(src, AL_PITCH, 1.0f);
+	alSourcePlay(src);
+	return TRUE;
 }
 
 #endif

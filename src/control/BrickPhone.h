@@ -1,0 +1,93 @@
+#pragma once
+
+#include "common.h"
+
+#ifdef BRICK_PHONE
+
+// 1986 brick phone (phase 1): shell UI, input ownership, unlock, save block, UI audio
+// and a contact registry. Phase 1 ships one working contact (police insider) and one
+// placeholder (mechanic). Later contacts only register a PhoneServiceDesc.
+
+struct PhoneSubItem
+{
+	char        id[24];       // passed back to onInvoke, e.g. "down1"
+	const wchar *labelZh;     // keep it short: about 6 CJK glyphs fit beside a badge
+	const wchar *labelEn;
+	wchar       badge[12];    // right-aligned text such as "$2000" (0-terminated, may be empty)
+	uint32      cost;         // 0 = free; informational, the service does the charging
+	bool        enabled;      // false = dimmed; confirming it plays phone_error.wav
+};
+
+struct PhoneServiceDesc
+{
+	const char  *id;                      // unique: "mechanic" / "bribe" / ...
+	const wchar *nameZh;
+	const wchar *nameEn;
+	bool        hideWhenLocked;           // true = not listed while locked, false = listed with [N/A]
+	bool        (*isUnlocked)(void);      // nil = always locked
+	const wchar *(*getStatusBadge)(bool bZh);                 // home screen badge, may be nil
+	int32       (*getPageCount)(void);                        // nil or 0 = invoke directly with itemId ""
+	const wchar *(*getPageTitle)(int32 pageIdx, bool bZh);    // nil = use the service name
+	int32       (*buildPageItems)(int32 pageIdx, PhoneSubItem *outItems, int32 maxItems);
+	// Return true when the order is accepted: the phone shows outLine1/outLine2 for 1.2 s and closes.
+	// Return false to reject: outLine1 (if set) is shown in the footer with phone_error.wav.
+	bool        (*onInvoke)(const char *itemId, bool bZh, wchar *outLine1, int32 l1Cap, wchar *outLine2, int32 l2Cap);
+};
+
+class CPhoneServiceMgr
+{
+public:
+	enum {
+		kMaxServices = 8,
+		kMaxSubItems = 8,
+		kMaxDeliveries = 4,
+	};
+
+	static void Init(void);       // clears the registry, deliveries and cooldowns, then registers the built-ins
+	static void Shutdown(void);
+	static void Update(void);     // runs the delivery queue (game clock, so it pauses with the game)
+
+	static bool RegisterService(const PhoneServiceDesc &desc);
+	static int32 GetServiceCount(void);
+	static const PhoneServiceDesc *GetService(int32 idx);
+
+	// cb runs once after delayMs of game time. payload is copied (max 23 chars).
+	static bool ScheduleDelivery(uint32 delayMs, void (*cb)(const char *payload), const char *payload);
+	static void SetCooldown(const char *serviceId, uint32 durationMs);
+	static uint32 GetCooldownMs(const char *serviceId);   // remaining, 0 = ready
+	static void PlayUiSound(const char *wavName);         // file name under audio/, e.g. "phone_open.wav"
+};
+
+class CBrickPhoneUI
+{
+public:
+	enum {
+		SAVE_TAG = 0x4E4F4850u,   // 'PHON'
+		SAVE_VERSION = 1,
+	};
+
+	static void Init(void);       // idempotent resource load + full state reset (new game / before a load)
+	static void Shutdown(void);
+	static void Update(void);     // CGame::Process, only while the game is not paused
+	static void Draw(void);       // CHud::Draw
+
+	// CPad::UpdatePads, right after the keyboard and mouse states are refreshed.
+	// While the phone is open it takes its keys out of the pad state so no other system sees them.
+	static void FilterPadInput(void);
+
+	static bool IsOpen(void);
+	static bool IsUnlocked(void);
+	static void OnMissionPassed(const char *missionKey);   // Script3.cpp COMMAND_REGISTER_MISSION_PASSED
+	static void Close(void);        // slide out with sound
+	static void ForceClose(void);   // instantly, no sound
+
+	static void SaveExtensionData(uint8 *buf, uint32 *size);         // WriteSaveDataBlock callback
+	static bool LoadExtensionData(const uint8 *buf, uint32 size);    // true only for a valid 'PHON' block
+	static void OnLegacySaveLoaded(void);                            // save without a 'PHON' block
+
+#ifdef DEBUGMENU
+	static void RegisterDebugMenu(void);
+#endif
+};
+
+#endif // BRICK_PHONE

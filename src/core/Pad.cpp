@@ -1,5 +1,6 @@
 #define WITHDINPUT
 #include "common.h"
+#include "BrickPhone.h"
 #include "crossplatform.h"
 #include "platform.h"
 #ifdef XINPUT
@@ -1807,6 +1808,9 @@ void CPad::UpdatePads(void)
 #ifdef FIX_BUGS
 	OldKeyState = NewKeyState;
 	NewKeyState = TempKeyState;
+#endif
+#ifdef BRICK_PHONE
+	CBrickPhoneUI::FilterPadInput();
 #endif
 
 #ifdef DETECT_PAD_INPUT_SWITCH

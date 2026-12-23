@@ -1,6 +1,7 @@
 #include <csignal>
 #define WITHWINDOWS
 #include "common.h"
+#include "BrickPhone.h"
 #include "GroundVehicleMgr.h"
 #if defined DETECT_JOYSTICK_MENU && defined XINPUT
 #include <xinput.h>
@@ -1395,6 +1396,9 @@ DebugMenuPopulate(void)
 #ifdef DEBUGMENU
 	CGroundVehicleMgr::RegisterDebugMenu();
 	PedConfig::RegisterDebugMenu();
+#ifdef BRICK_PHONE
+	CBrickPhoneUI::RegisterDebugMenu();
+#endif
 #endif
 	if(1){
 		static const char *weathers[] = {

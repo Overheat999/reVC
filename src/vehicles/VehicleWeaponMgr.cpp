@@ -660,8 +660,9 @@ void PlayAutocannonImpactAudio(const CVector &hitPos, bool playerShot, bool hitW
 #ifdef USE_TIME_SCALE_FOR_AUDIO
 	pitchScale = CTimer::GetIsPaused() ? 1.0f : CTimer::GetTimeScale();
 #endif
-	const float gain = hitWater ? 0.58f : 0.92f;
-	if (DMAudio.PlayGroundOneShotWav("audio/ifv_25mm_impact.wav", hitPos, playerShot, pitchScale, gain, 230.0f)) {
+	const float gain = hitWater ? 0.72f : 1.25f;
+	const float refDist = hitWater ? 26.0f : 38.0f;
+	if (DMAudio.PlayGroundOneShotWav("audio/ifv_25mm_impact.wav", hitPos, playerShot, pitchScale, gain, 250.0f, refDist)) {
 		s_live.lastAutoImpactSfxMs = now;
 		s_live.lastAutoImpactSfxPos = hitPos;
 	}

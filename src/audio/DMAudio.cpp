@@ -410,7 +410,7 @@ cDMAudio::ShutUpPlayerTalking(bool8 state)
 }
 
 bool8
-cDMAudio::PlayGroundOneShotWav(const char *wavPath, const CVector &worldPos, bool playerShot, float pitchScale, float mixGain, float maxDist)
+cDMAudio::PlayGroundOneShotWav(const char *wavPath, const CVector &worldPos, bool playerShot, float pitchScale, float mixGain, float maxDist, float refDist)
 {
 	if (!wavPath || !wavPath[0])
 		return FALSE;
@@ -419,7 +419,7 @@ cDMAudio::PlayGroundOneShotWav(const char *wavPath, const CVector &worldPos, boo
 	AudioManager.TranslateEntity(&pos, &camRelPos);
 	const float globalScale = AudioManager.m_nGlobalSfxVolumeMultiplier / 127.0f;
 	return SampleManager.PlayGroundOneShotWav(wavPath, camRelPos.x, camRelPos.y, camRelPos.z,
-		playerShot, pitchScale, mixGain * globalScale, maxDist);
+		playerShot, pitchScale, mixGain * globalScale, maxDist, refDist);
 }
 
 bool8

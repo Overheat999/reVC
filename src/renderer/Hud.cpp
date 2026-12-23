@@ -1,4 +1,5 @@
 #include "common.h"
+#include "BrickPhone.h"
 #include "TpsCombat.h"
 
 #include "Camera.h"
@@ -1357,6 +1358,9 @@ void CHud::Draw()
 			DrawSlowMoEnergyBar();
 		}
 		CVehicleWeaponMgr::DrawMinimalistHud();
+#ifdef BRICK_PHONE
+		CBrickPhoneUI::Draw();
+#endif
 #ifdef MODERN_TPS_COMBAT
 		if(FrontEndMenuManager.m_PrefsShowHud)
 			DrawTpsHitMarker();

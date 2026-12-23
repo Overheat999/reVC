@@ -1,4 +1,5 @@
 #include "common.h"
+#include "BrickPhone.h"
 #include "GroundVehicleMgr.h"
 #include "VehicleConfig.h"
 #include "PedConfig.h"
@@ -620,6 +621,9 @@ bool CGame::Initialise(const char* datFile)
 	CNimitzMgr::Init();
 #endif
 	CVehicleWeaponMgr::Init();
+#ifdef BRICK_PHONE
+	CBrickPhoneUI::Init();
+#endif
 	CCredits::Init();
 	CRecordDataForChase::Init();
 	CReplay::Init();
@@ -675,6 +679,9 @@ bool CGame::ShutDown(void)
 #endif
 #ifdef USS_NIMITZ_CARRIER
 	CNimitzMgr::Shutdown();
+#endif
+#ifdef BRICK_PHONE
+	CBrickPhoneUI::Shutdown();
 #endif
 	CVehicleWeaponMgr::Shutdown();
 	CHeli::ShutdownGunship();
@@ -839,6 +846,9 @@ void CGame::ReInitGameObjectVariables(void)
 		CNimitzMgr::Init();
 #endif
 		CVehicleWeaponMgr::Init();
+#ifdef BRICK_PHONE
+		CBrickPhoneUI::Init();
+#endif
 #ifdef AIRPORT_SAFEHOUSE
 		CPickups::EnsureAirportSafehouse();
 #endif
@@ -1044,6 +1054,9 @@ void CGame::Process(void)
 		CNimitzMgr::Update();
 #endif
 		CVehicleWeaponMgr::Update();
+#ifdef BRICK_PHONE
+		CBrickPhoneUI::Update();
+#endif
 #ifdef AIR_VIGILANTE_MISSION
 		CAirVigilanteMgr::Update();
 #endif
