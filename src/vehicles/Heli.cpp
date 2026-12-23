@@ -548,7 +548,7 @@ CHeli::ProcessControl(void)
 					shotTarget += 3.0f * direction;
 					CVector shotSource = GetPosition();
 					shotSource += 3.0f * direction;
-					FireOneInstantHitRound(&shotSource, &shotTarget, 20);
+					FireOneInstantHitRound(&shotSource, &shotTarget, 20, this);
 					DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
 					m_nLastShotTime = CTimer::GetTimeInMilliseconds();
 				}

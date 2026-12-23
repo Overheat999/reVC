@@ -662,7 +662,7 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 	CTheZones::GetZoneInfoForTimeOfDay(&playerCentreOfWorld, &zoneInfo);
 	CWanted *wantedInfo = playerInfo->m_pPed->m_pWanted;
 
-	if (wantedInfo->GetWantedLevel() > 2) {
+	if (wantedInfo->GetWantedLevel() > 2 && wantedInfo->CanDispatchPolice()) {
 		uint32 maxCops = CGame::IsInInterior() ? wantedInfo->m_MaxCops * 1.6f : wantedInfo->m_MaxCops;
 		CVehicle *playerVeh = FindPlayerVehicle();
 		if (!CGame::IsInInterior() && (CGeneral::GetRandomNumber() % 32 == 0) &&
@@ -1711,7 +1711,7 @@ CPopulation::PlaceGangMembersInFormation(ePedType pedType, int pedAmount, CVecto
 										memberPed->SetPosition(finalFormationPos);
 										createdPeds[pedIdx++] = memberPed;
 										if (CGangs::GetWillAttackPlayerWithCops(pedType))
-											leader->bCanAttackPlayerWithCops = true;
+											memberPed->bCanAttackPlayerWithCops = true;
 
 										CVisibilityPlugins::SetClumpAlpha(memberPed->GetClump(), 0);
 										continue;

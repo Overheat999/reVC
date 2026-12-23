@@ -6,6 +6,7 @@
 #include "CopPed.h"
 #include "GenericGameStorage.h"
 #include "PlayerPed.h"
+#include "Pools.h"
 #include "Timer.h"
 #include "Vehicle.h"
 #include "Wanted.h"
@@ -82,6 +83,16 @@ void CSetPiece::Update(void)
 	if (pos.x < m_vTriggerInf.x || pos.x > m_vTriggerSup.x ||
 		pos.y < m_vTriggerInf.y || pos.y > m_vTriggerSup.y)
 		return;
+	CWanted *wanted = FindPlayerPed()->m_pWanted;
+	if (!wanted->CanDispatchPolice())
+		return;
+	const bool onFoot = m_nType == SETPIECE_CREATECOPPERONFOOT || m_nType == SETPIECE_CREATETWOCOPPERSONFOOT;
+	const int units = (m_nType == SETPIECE_TWOCOPCARSINALLEY || m_nType == SETPIECE_CREATETWOCOPPERSONFOOT ||
+	                   m_nType == SETPIECE_TWOCARSBLOCKINGPLAYERFROMSIDE || m_nType == SETPIECE_TWOCARSRAMMINGPLAYERFROMSIDE) ? 2 : 1;
+	const int crew = onFoot || wanted->GetWantedLevel() == 1 ? 1 : 2;
+	if ((!onFoot && CPools::GetVehiclePool()->GetNoOfFreeSpaces() < units) ||
+	    CPools::GetPedPool()->GetNoOfFreeSpaces() < units * crew)
+		return;
 	switch (m_nType) {
 	case SETPIECE_TWOCOPCARSINALLEY:
 	{
@@ -154,7 +165,7 @@ void CSetPiece::Update(void)
 		pVehicle1->SetStatus(STATUS_PHYSICS);
 		pVehicle1->AutoPilot.m_fMaxTrafficSpeed = pVehicle1->AutoPilot.m_nCruiseSpeed = 16;
 		pVehicle1->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
-		pVehicle1->AutoPilot.m_nCarMission = MISSION_RAMCAR_CLOSE;
+		pVehicle1->AutoPilot.m_nCarMission = MISSION_RAMPLAYER_CLOSE;
 		pVehicle1->AutoPilot.m_nTempAction = TEMPACT_GOFORWARD;
 		pVehicle1->AutoPilot.m_nTimeTempAction = CTimer::GetTimeInMilliseconds() + 100;
 		pVehicle1->m_nSetPieceExtendedRangeTime = CTimer::GetTimeInMilliseconds() + 10000;
@@ -220,7 +231,6 @@ void CSetPiece::Update(void)
 		pVehicle1->AutoPilot.m_nTimeTempAction = CTimer::GetTimeInMilliseconds() + 100;
 		pVehicle1->m_nSetPieceExtendedRangeTime = CTimer::GetTimeInMilliseconds() + 10000;
 		pVehicle1->SetMoveSpeed(2.0f * pVehicle1->GetForward() / 3.0f);
-		CCarAI::AddPoliceCarOccupants(pVehicle1);
 		CVehicle* pVehicle2 = TryToGenerateCopCar(m_vSpawn2, m_vTarget2);
 		if (!pVehicle2) {
 			CWorld::Remove(pVehicle1);
@@ -228,13 +238,14 @@ void CSetPiece::Update(void)
 			return;
 		}
 		pVehicle2->SetStatus(STATUS_PHYSICS);
-		pVehicle2->AutoPilot.m_fMaxTrafficSpeed = pVehicle1->AutoPilot.m_nCruiseSpeed = 16;
+		pVehicle2->AutoPilot.m_fMaxTrafficSpeed = pVehicle2->AutoPilot.m_nCruiseSpeed = 16;
 		pVehicle2->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_PLOUGH_THROUGH;
 		pVehicle2->AutoPilot.m_nCarMission = MISSION_BLOCKPLAYER_FORWARDANDBACK;
 		pVehicle2->AutoPilot.m_nTempAction = TEMPACT_GOFORWARD;
 		pVehicle2->AutoPilot.m_nTimeTempAction = CTimer::GetTimeInMilliseconds() + 100;
 		pVehicle2->m_nSetPieceExtendedRangeTime = CTimer::GetTimeInMilliseconds() + 10000;
 		pVehicle2->SetMoveSpeed(2.0f * pVehicle2->GetForward() / 3.0f);
+		CCarAI::AddPoliceCarOccupants(pVehicle1);
 		CCarAI::AddPoliceCarOccupants(pVehicle2);
 		m_nLastTimeCreated = CTimer::GetTimeInMilliseconds();
 		return;
@@ -253,12 +264,11 @@ void CSetPiece::Update(void)
 		pVehicle1->SetStatus(STATUS_PHYSICS);
 		pVehicle1->AutoPilot.m_fMaxTrafficSpeed = pVehicle1->AutoPilot.m_nCruiseSpeed = 16;
 		pVehicle1->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
-		pVehicle1->AutoPilot.m_nCarMission = MISSION_RAMCAR_CLOSE;
+		pVehicle1->AutoPilot.m_nCarMission = MISSION_RAMPLAYER_CLOSE;
 		pVehicle1->AutoPilot.m_nTempAction = TEMPACT_GOFORWARD;
 		pVehicle1->AutoPilot.m_nTimeTempAction = CTimer::GetTimeInMilliseconds() + 100;
 		pVehicle1->m_nSetPieceExtendedRangeTime = CTimer::GetTimeInMilliseconds() + 10000;
 		pVehicle1->SetMoveSpeed(2.0f * pVehicle1->GetForward() / 3.0f);
-		CCarAI::AddPoliceCarOccupants(pVehicle1);
 		CVehicle* pVehicle2 = TryToGenerateCopCar(m_vSpawn2, m_vTarget2);
 		if (!pVehicle2) {
 			CWorld::Remove(pVehicle1);
@@ -268,11 +278,12 @@ void CSetPiece::Update(void)
 		pVehicle2->SetStatus(STATUS_PHYSICS);
 		pVehicle2->AutoPilot.m_fMaxTrafficSpeed = pVehicle2->AutoPilot.m_nCruiseSpeed = 16;
 		pVehicle2->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
-		pVehicle2->AutoPilot.m_nCarMission = MISSION_RAMCAR_CLOSE;
+		pVehicle2->AutoPilot.m_nCarMission = MISSION_RAMPLAYER_CLOSE;
 		pVehicle2->AutoPilot.m_nTempAction = TEMPACT_GOFORWARD;
 		pVehicle2->AutoPilot.m_nTimeTempAction = CTimer::GetTimeInMilliseconds() + 100;
 		pVehicle2->m_nSetPieceExtendedRangeTime = CTimer::GetTimeInMilliseconds() + 10000;
 		pVehicle2->SetMoveSpeed(2.0f * pVehicle2->GetForward() / 3.0f);
+		CCarAI::AddPoliceCarOccupants(pVehicle1);
 		CCarAI::AddPoliceCarOccupants(pVehicle2);
 		m_nLastTimeCreated = CTimer::GetTimeInMilliseconds();
 		return;
@@ -283,6 +294,10 @@ void CSetPiece::Update(void)
 CVehicle* CSetPiece::TryToGenerateCopCar(CVector2D vSpawn, CVector2D vTarget)
 {
 	CVehicle* pVehicle = new CAutomobile(MI_POLICE, RANDOM_VEHICLE);
+	if (!pVehicle) {
+		debug("SetPieces: police car allocation failed\n");
+		return nil;
+	}
 	CVector pos(vSpawn.x, vSpawn.y, 1000.0f);
 	CColPoint point;
 	CEntity* pEntity;
@@ -308,6 +323,10 @@ CVehicle* CSetPiece::TryToGenerateCopCar(CVector2D vSpawn, CVector2D vTarget)
 CCopPed* CSetPiece::TryToGenerateCopPed(CVector2D vSpawn)
 {
 	CCopPed* pCop = new CCopPed(COP_STREET);
+	if (!pCop) {
+		debug("SetPieces: cop allocation failed\n");
+		return nil;
+	}
 	CVector pos(vSpawn.x, vSpawn.y, 1000.0f);
 	CColPoint point;
 	CEntity* pEntity;

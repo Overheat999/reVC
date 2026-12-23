@@ -63,6 +63,7 @@ public:
 	void Suspend();
 
 	bool IsIgnored(void) { return m_bIgnoredByCops || m_bIgnoredByEveryone; }
+	bool CanDispatchPolice();
 
 	static int32 WorkOutPolicePresence(CVector posn, float radius);
 	static void SetMaximumWantedLevel(int32 level);

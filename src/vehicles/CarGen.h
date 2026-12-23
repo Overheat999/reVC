@@ -5,6 +5,17 @@
 
 class CVehicle;
 
+#ifdef AIRPORT_SAFEHOUSE
+// Why a hangar aircraft could not be placed; shown to the player by the hangar menu.
+enum eHangarSpawnFailure
+{
+	HANGAR_SPAWN_OK,
+	HANGAR_SPAWN_NOT_READY,		// model, textures or collision of the aircraft are not usable
+	HANGAR_SPAWN_BAY_BLOCKED,	// a vehicle, ped or object stands in the bay
+	HANGAR_SPAWN_UNAVAILABLE,	// world collision not streamed in, no ground, pools full
+};
+#endif
+
 enum {
 	CARGEN_MAXACTUALLIMIT = 100
 };
@@ -28,7 +39,7 @@ class CCarGenerator
 	bool m_bIsBlocking;
 #ifdef AIRPORT_SAFEHOUSE
 	bool IsAirportHangar() const;
-	CVehicle *SpawnHangarAircraft(int32 mi, bool automatic);
+	CVehicle *SpawnHangarAircraft(int32 mi, bool automatic, int32 *outFailure);
 #endif
 public:
 	void SwitchOff();
@@ -56,7 +67,7 @@ public:
 #ifdef AIRPORT_SAFEHOUSE
 	static int32 FindAirportHangar();
 	static int32 EnsureCarGenerator(float x, float y, float z, float angle, int32 mi, bool switchOn);
-	static CVehicle *SpawnOrReplaceAtCarGenerator(int32 genIdx, int32 mi);
+	static CVehicle *SpawnOrReplaceAtCarGenerator(int32 genIdx, int32 mi, int32 *outFailure = nil);
 #endif
 	static void Init();
 	static void SaveAllCarGenerators(uint8 *, uint32 *);

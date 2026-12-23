@@ -64,7 +64,7 @@ void CCarGenerator::DoInternalProcessing()
 		return;
 #ifdef AIRPORT_SAFEHOUSE
 	if (IsAirportHangar()) {
-		if (!SpawnHangarAircraft(m_nModelIndex, true))
+		if (!SpawnHangarAircraft(m_nModelIndex, true, nil))
 			m_nTimer = CTimer::GetTimeInMilliseconds() + 1000;
 		return;
 	}
@@ -378,15 +378,15 @@ HangarBoundsOverlap(const CBox &a, const CBox &b)
 		a.min.z <= b.max.z + gap && b.min.z <= a.max.z + gap;
 }
 
+// Tested before the aircraft is created, so a blocked bay costs no vehicle construction.
 static bool
-HangarBayBlocked(CVehicle &candidate, CVehicle *replacing)
+HangarBayBlocked(const CMatrix &matrix, const CColModel &col, CVehicle *replacing)
 {
-	const CColModel &col = *candidate.GetColModel();
-	const CBox bay = HangarWorldBounds(candidate.GetMatrix(), col.boundingBox);
+	const CBox bay = HangarWorldBounds(matrix, col.boundingBox);
 	CVehiclePool *vehicles = CPools::GetVehiclePool();
 	for (int32 i = 0; i < vehicles->GetSize(); i++) {
 		CVehicle *other = vehicles->GetSlot(i);
-		if (!other || other == &candidate || other == replacing || !other->m_entryInfoList.first)
+		if (!other || other == replacing || !other->m_entryInfoList.first)
 			continue;
 		if (HangarBoundsOverlap(bay, HangarWorldBounds(other->GetMatrix(), other->GetColModel()->boundingBox)))
 			return true;
@@ -400,45 +400,80 @@ HangarBayBlocked(CVehicle &candidate, CVehicle *replacing)
 	}
 	for (int32 i = 0; i < col.numSpheres; i++) {
 		const CColSphere &sphere = col.spheres[i];
-		if (CWorld::TestSphereAgainstWorld(candidate.GetMatrix() * sphere.center, sphere.radius, nil,
+		if (CWorld::TestSphereAgainstWorld(matrix * sphere.center, sphere.radius, nil,
 		    false, false, false, true, false, false))
 			return true;
 	}
 	return false;
 }
 
-CVehicle *CCarGenerator::SpawnHangarAircraft(int32 mi, bool automatic)
+static CVehicle *
+HangarSpawnFailed(int32 *outFailure, int32 reason)
 {
-	if (!CPickups::PrepareHangarAircraft(mi, !automatic) || !CColStore::HasCollisionLoaded(CVector2D(m_vecPos)))
-		return nil;
+	if (outFailure)
+		*outFailure = reason;
+	return nil;
+}
+
+CVehicle *CCarGenerator::SpawnHangarAircraft(int32 mi, bool automatic, int32 *outFailure)
+{
+	if (!CPickups::PrepareHangarAircraft(mi, !automatic))
+		return HangarSpawnFailed(outFailure, HANGAR_SPAWN_NOT_READY);
+	if (!CColStore::HasCollisionLoaded(CVector2D(m_vecPos)))
+		return HangarSpawnFailed(outFailure, HANGAR_SPAWN_UNAVAILABLE);
 	bool groundFound = false;
 	const float ground = CWorld::FindGroundZFor3DCoord(m_vecPos.x, m_vecPos.y, m_vecPos.z + 2.0f, &groundFound);
 	if (!groundFound || !std::isfinite(ground) || Abs(ground - m_vecPos.z) > 6.0f)
-		return nil;
+		return HangarSpawnFailed(outFailure, HANGAR_SPAWN_UNAVAILABLE);
 
 	CVehiclePool *pool = CPools::GetVehiclePool();
 	if (!pool || !CPools::GetPedPool())
-		return nil;
+		return HangarSpawnFailed(outFailure, HANGAR_SPAWN_UNAVAILABLE);
 	CVehicle *old = pool->GetAt(m_nVehicleHandle);
 	if (!CanRemoveHangarVehicle(old, m_vecPos))
 		old = nil; // Still an obstacle if it intersects the bay.
+
+	// Same placement the aircraft gets below: base of the COL box on the ground, nose to m_fAngle.
+	// PrepareHangarAircraft has checked that the model's collision is complete.
+	const CColModel &col = *CModelInfo::GetModelInfo(mi)->GetColModel();
+	const float baseBefore = -col.boundingBox.min.z;
+	CMatrix bayMatrix;
+	bayMatrix.SetRotate(0.0f, 0.0f, DEGTORAD(m_fAngle));
+	bayMatrix.Translate(CVector(m_vecPos.x, m_vecPos.y, ground + baseBefore));
+	if (!std::isfinite(bayMatrix.GetPosition().z))
+		return HangarSpawnFailed(outFailure, HANGAR_SPAWN_UNAVAILABLE);
+	if (HangarBayBlocked(bayMatrix, col, old))
+		return HangarSpawnFailed(outFailure, HANGAR_SPAWN_BAY_BLOCKED);
 	if (pool->GetNoOfFreeSpaces() < (old ? 1 : 2))
-		return nil;
+		return HangarSpawnFailed(outFailure, HANGAR_SPAWN_UNAVAILABLE);
 
 	CVehicle *candidate = new CAutomobile(mi, PARKED_VEHICLE);
 	if (!candidate)
-		return nil;
+		return HangarSpawnFailed(outFailure, HANGAR_SPAWN_UNAVAILABLE);
 	candidate->bLightsOn = false;
 	candidate->bIsStatic = false;
 	candidate->bEngineOn = false;
-	candidate->SetPosition(m_vecPos.x, m_vecPos.y, ground + candidate->GetDistanceFromCentreOfMassToBaseOfModel());
-	candidate->SetOrientation(0.0f, 0.0f, DEGTORAD(m_fAngle));
+	// The first CAutomobile of a model sets up its suspension lines and gear in the shared COL,
+	// which can lower the box. Place and test again with the box the vehicle will really use.
+	const float baseAfter = candidate->GetDistanceFromCentreOfMassToBaseOfModel();
+	if (baseAfter != baseBefore) {
+		bayMatrix.SetRotate(0.0f, 0.0f, DEGTORAD(m_fAngle));
+		bayMatrix.Translate(CVector(m_vecPos.x, m_vecPos.y, ground + baseAfter));
+		if (!std::isfinite(bayMatrix.GetPosition().z)) {
+			delete candidate; // Not yet in CWorld.
+			return HangarSpawnFailed(outFailure, HANGAR_SPAWN_UNAVAILABLE);
+		}
+		if (HangarBayBlocked(bayMatrix, *candidate->GetColModel(), old)) {
+			delete candidate; // Not yet in CWorld.
+			return HangarSpawnFailed(outFailure, HANGAR_SPAWN_BAY_BLOCKED);
+		}
+	}
+	candidate->SetMatrix(bayMatrix);
 	candidate->SetStatus(STATUS_ABANDONED);
 	candidate->m_nDoorLock = CARLOCK_UNLOCKED;
-	if (!std::isfinite(candidate->GetPosition().z) || HangarBayBlocked(*candidate, old) ||
-	    !CPickups::CanPlaceAirportEntity(*candidate)) {
+	if (!CPickups::CanPlaceAirportEntity(*candidate)) {
 		delete candidate; // Not yet in CWorld.
-		return nil;
+		return HangarSpawnFailed(outFailure, HANGAR_SPAWN_UNAVAILABLE);
 	}
 
 	if (old) {
@@ -457,14 +492,16 @@ CVehicle *CCarGenerator::SpawnHangarAircraft(int32 mi, bool automatic)
 			--CTheCarGenerators::CurrentActiveCount;
 	} else if (m_nUsesRemaining == 0)
 		SwitchOn();
+	if (outFailure)
+		*outFailure = HANGAR_SPAWN_OK;
 	return candidate;
 }
 
-CVehicle *CTheCarGenerators::SpawnOrReplaceAtCarGenerator(int32 genIdx, int32 mi)
+CVehicle *CTheCarGenerators::SpawnOrReplaceAtCarGenerator(int32 genIdx, int32 mi, int32 *outFailure)
 {
 	if (genIdx < 0 || (uint32)genIdx >= NumOfCarGenerators || !CarGeneratorArray[genIdx].IsAirportHangar())
-		return nil;
-	return CarGeneratorArray[genIdx].SpawnHangarAircraft(mi, false);
+		return HangarSpawnFailed(outFailure, HANGAR_SPAWN_UNAVAILABLE);
+	return CarGeneratorArray[genIdx].SpawnHangarAircraft(mi, false, outFailure);
 }
 #endif
 

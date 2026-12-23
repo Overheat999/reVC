@@ -26,10 +26,43 @@
 
 #define DISTANCE_TO_SWITCH_DISTANCE_GOTO 20.0f
 
+static bool IsGroundPursuit(uint8 mission)
+{
+	switch (mission) {
+	case MISSION_RAMPLAYER_FARAWAY: case MISSION_BLOCKPLAYER_FARAWAY:
+	case MISSION_RAMPLAYER_CLOSE: case MISSION_BLOCKPLAYER_CLOSE:
+	case MISSION_BLOCKPLAYER_HANDBRAKESTOP: case MISSION_BLOCKPLAYER_FORWARDANDBACK:
+		return true;
+	default:
+		return false;
+	}
+}
+
 #ifdef TACTICAL_NPC_COMBAT
 #include "CutsceneMgr.h"
 #include "Replay.h"
 #include "WaterLevel.h"
+
+bool CCarAI::PatrolRoadSafe(CVehicle *v, CVector pos)
+{
+	CColPoint col;
+	CEntity *ent = nil;
+	const float topZ = v->GetPosition().z + 0.8f;
+	if (!CWorld::ProcessVerticalLine(CVector(pos.x, pos.y, topZ), topZ - 5.0f,
+	        col, ent, true, false, false, true, false, false, nil))
+		return false;
+	const float z = col.point.z;
+	if (Abs(z - (v->GetPosition().z - v->GetHeightAboveRoad())) > 0.95f)
+		return false;
+	float water;
+	return !CWaterLevel::GetWaterLevel(pos.x, pos.y, z + 0.5f, &water, false) || water < z;
+}
+
+bool CCarAI::PatrolDoorClear(CVehicle *v, uint32 door)
+{
+	return !((v->m_nGettingInFlags | v->m_nGettingOutFlags) & GetCarDoorFlag(door)) &&
+		v->IsRoomForPedToLeaveCar(door, nil) && PatrolRoadSafe(v, CPed::GetPositionToOpenCarDoor(v, door));
+}
 
 namespace {
 // Sidecar indexed by pool slot, validated by generation. Never part of vehicle saves.
@@ -37,7 +70,7 @@ struct PatrolApproach {
 	int32 ref;
 	uint32 lastUpdate, slowSince, stationarySince, nextProbe, retryAt, reverseUntil;
 	uint32 blockedDeploySince, handBackUntil, pedWaitSince, exitWaitSince;
-	bool slowing, stopped, deploying, bayClear, reversing, braking;
+	bool slowing, stopped, deploying, bayClear, reversing, braking, waitingForPed, orderedExit;
 };
 
 PatrolApproach patrols[NUMVEHICLES];
@@ -56,21 +89,6 @@ bool IsTrafficPatrol(CVehicle *v)
 	return true;
 }
 
-bool PatrolRoadSafe(CVehicle *v, CVector pos)
-{
-	CColPoint col;
-	CEntity *ent = nil;
-	const float topZ = v->GetPosition().z + 0.8f;
-	if (!CWorld::ProcessVerticalLine(CVector(pos.x, pos.y, topZ), topZ - 5.0f,
-	        col, ent, true, false, false, true, false, false, nil))
-		return false;
-	const float z = col.point.z;
-	if (Abs(z - (v->GetPosition().z - v->GetHeightAboveRoad())) > 0.95f)
-		return false;
-	float water;
-	return !CWaterLevel::GetWaterLevel(pos.x, pos.y, z + 0.5f, &water, false) || water < z;
-}
-
 bool HasExitSpace(CVehicle *v)
 {
 	if (v->GetUp().z < 0.75f || v->m_nGettingInFlags)
@@ -79,8 +97,7 @@ bool HasExitSpace(CVehicle *v)
 	for (int i = 0; i < 4; ++i) {
 		if (i && !v->pPassengers[i-1])
 			continue;
-		if (!v->IsRoomForPedToLeaveCar(doors[i], nil) ||
-		    !PatrolRoadSafe(v, CPed::GetPositionToOpenCarDoor(v, doors[i])))
+		if (!CCarAI::PatrolDoorClear(v, doors[i]))
 			return false;
 	}
 	return true;
@@ -91,15 +108,11 @@ bool AnyExitDoorClear(CVehicle *v)
 {
 	if (v->m_nGettingInFlags)
 		return false;
-	const bool frontOk =
-		(v->IsRoomForPedToLeaveCar(CAR_DOOR_LF, nil) && PatrolRoadSafe(v, CPed::GetPositionToOpenCarDoor(v, CAR_DOOR_LF))) ||
-		(v->IsRoomForPedToLeaveCar(CAR_DOOR_RF, nil) && PatrolRoadSafe(v, CPed::GetPositionToOpenCarDoor(v, CAR_DOOR_RF)));
+	const bool frontOk = CCarAI::PatrolDoorClear(v, CAR_DOOR_LF) || CCarAI::PatrolDoorClear(v, CAR_DOOR_RF);
 	if (!frontOk)
 		return false;
 	if (v->pPassengers[1] || v->pPassengers[2]) {
-		const bool rearOk =
-			(v->IsRoomForPedToLeaveCar(CAR_DOOR_LR, nil) && PatrolRoadSafe(v, CPed::GetPositionToOpenCarDoor(v, CAR_DOOR_LR))) ||
-			(v->IsRoomForPedToLeaveCar(CAR_DOOR_RR, nil) && PatrolRoadSafe(v, CPed::GetPositionToOpenCarDoor(v, CAR_DOOR_RR)));
+		const bool rearOk = CCarAI::PatrolDoorClear(v, CAR_DOOR_LR) || CCarAI::PatrolDoorClear(v, CAR_DOOR_RR);
 		if (!rearOk)
 			return false;
 	}
@@ -130,7 +143,7 @@ bool PatrolPedAhead(CVehicle *v, float reach)
 bool PatrolCanBackUp(CVehicle *v)
 {
 	const CVector rear = v->GetPosition() + v->GetForward() * (v->GetColModel()->boundingBox.min.y - 1.6f);
-	return PatrolRoadSafe(v, rear) &&
+	return CCarAI::PatrolRoadSafe(v, rear) &&
 		!CWorld::TestSphereAgainstWorld(rear, 1.5f, v, false, true, true, true, false, false) &&
 		CWorld::GetIsLineOfSightClear(v->GetPosition(), rear, true, false, false, true, true, false);
 }
@@ -157,17 +170,9 @@ bool CCarAI::ControlsPatrol(CVehicle *v)
 	if (!IsTrafficPatrol(v) || v->GetUp().z < 0.75f || CReplay::IsPlayingBack() || CCutsceneMgr::IsRunning())
 		return false;
 	CWanted *wanted = FindPlayerPed()->m_pWanted;
-	if (!wanted->GetWantedLevel() || wanted->m_bIgnoredByEveryone || wanted->m_bIgnoredByCops ||
-	    CCullZones::NoPolice() || CCullZones::PoliceAbandonCars() || v->AutoPilot.m_bIgnorePathfinding)
+	if (!wanted->CanDispatchPolice() || CCullZones::PoliceAbandonCars() || v->AutoPilot.m_bIgnorePathfinding ||
+	    !IsGroundPursuit(v->AutoPilot.m_nCarMission))
 		return false;
-	switch (v->AutoPilot.m_nCarMission) {
-	case MISSION_RAMPLAYER_FARAWAY: case MISSION_BLOCKPLAYER_FARAWAY:
-	case MISSION_RAMPLAYER_CLOSE: case MISSION_BLOCKPLAYER_CLOSE:
-	case MISSION_BLOCKPLAYER_HANDBRAKESTOP: case MISSION_BLOCKPLAYER_FORWARDANDBACK:
-		break;
-	default:
-		return false;
-	}
 	CVehicle *target = FindPlayerVehicle();
 	return !target || target->GetVehicleAppearance() == VEHICLE_APPEARANCE_CAR ||
 		target->GetVehicleAppearance() == VEHICLE_APPEARANCE_BIKE;
@@ -192,17 +197,27 @@ bool CCarAI::ProcessPatrolApproach(CVehicle *v)
 		s.lastUpdate = now;
 		if (v->m_nGettingOutFlags || !s.exitWaitSince)
 			s.exitWaitSince = now;
-		if (!v->m_nGettingOutFlags && now >= s.exitWaitSince && now - s.exitWaitSince >= 3500) {
-			if (v->pDriver->m_objective == OBJECTIVE_LEAVE_CAR)
+		const bool pursue = FindPlayerPed()->m_pWanted->CanDispatchPolice();
+		const bool cancelOrder = !pursue && s.orderedExit;
+		if (!v->m_nGettingOutFlags && (cancelOrder || (pursue && now - s.exitWaitSince >= 3500))) {
+			if (v->pDriver->m_objective == OBJECTIVE_LEAVE_CAR && v->pDriver->m_carInObjective == v)
 				v->pDriver->RestorePreviousObjective();
 			for (int i = 0; i < v->m_nNumMaxPassengers; ++i)
-				if (v->pPassengers[i] && v->pPassengers[i]->m_objective == OBJECTIVE_LEAVE_CAR)
+				if (v->pPassengers[i] && v->pPassengers[i]->m_objective == OBJECTIVE_LEAVE_CAR &&
+				    v->pPassengers[i]->m_carInObjective == v)
 					v->pPassengers[i]->RestorePreviousObjective();
 			v->m_nTimeBlocked = 0;
 			v->AutoPilot.m_nTempAction = TEMPACT_NONE;
+			if (cancelOrder) {
+				s = PatrolApproach{};
+				v->AutoPilot.m_nCruiseSpeed = 17;
+				BackToCruisingIfNoWantedLevel(v);
+				return false;
+			}
 			v->AutoPilot.m_nCruiseSpeed = FindPoliceCarSpeedForWantedLevel(v);
 			v->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
 			s.exitWaitSince = 0;
+			s.orderedExit = false;
 			const float distToPlayer = (FindPlayerCoors() - v->GetPosition()).Magnitude2D();
 			if (distToPlayer < 12.f && v->GetUp().z > 0.75f && PatrolCanBackUp(v)) {
 				v->AutoPilot.m_nCarMission = MISSION_BLOCKPLAYER_FARAWAY;
@@ -223,8 +238,10 @@ bool CCarAI::ProcessPatrolApproach(CVehicle *v)
 		ParkPatrol(v);
 		return true;
 	}
-	if (!ControlsPatrol(v))
+	if (!ControlsPatrol(v)) {
+		s = PatrolApproach{};
 		return false;
+	}
 
 	if (s.ref != ref || now - s.lastUpdate > 500) {
 		s = PatrolApproach{};
@@ -232,6 +249,7 @@ bool CCarAI::ProcessPatrolApproach(CVehicle *v)
 	}
 	s.lastUpdate = now;
 	s.exitWaitSince = 0;
+	s.orderedExit = false;
 
 	CVehicle *target = FindPlayerVehicle();
 	const CVector playerPos = FindPlayerCoors();
@@ -242,9 +260,14 @@ bool CCarAI::ProcessPatrolApproach(CVehicle *v)
 		s.deploying = true;
 		s.slowing = false;
 	} else if (targetSpeed > 0.08f) {
+		// Target motion cancels deployment, not a continuous obstruction in front of this car.
+		const bool waiting = s.waitingForPed;
+		const uint32 waitingSince = s.pedWaitSince;
 		s = PatrolApproach{};
 		s.ref = ref;
 		s.lastUpdate = now;
+		s.waitingForPed = waiting;
+		s.pedWaitSince = waitingSince;
 	} else if (targetSpeed < 0.04f) {
 		if (!s.slowing) {
 			s.slowing = true;
@@ -259,12 +282,13 @@ bool CCarAI::ProcessPatrolApproach(CVehicle *v)
 	const float reach = Clamp(3.5f + speed * 22.f, 4.f, 16.f);
 	const bool pedestrian = distance < 75.f && PatrolPedAhead(v, reach);
 	if (pedestrian) {
-		if (!s.pedWaitSince)
+		if (!s.waitingForPed)
 			s.pedWaitSince = now;
 	} else {
 		s.pedWaitSince = 0;
 	}
-	const bool pedBlockedLong = pedestrian && s.pedWaitSince && now >= s.pedWaitSince && now - s.pedWaitSince >= 1500;
+	s.waitingForPed = pedestrian;
+	const bool pedBlockedLong = pedestrian && now - s.pedWaitSince >= 1500;
 
 	if (distance > 60.f || (!s.deploying && !s.slowing)) {
 		s.stopped = s.reversing = s.braking = false;
@@ -326,7 +350,8 @@ bool CCarAI::ProcessPatrolApproach(CVehicle *v)
 		return true;
 	}
 	s.reversing = false;
-	if (!near && stuck) {
+	const bool waitingForDepth = pedestrian && distance <= 52.f && s.deploying && !pedBlockedLong;
+	if (!near && stuck && !waitingForDepth) {
 		s.stopped = s.braking = false;
 		if (!pedestrian && now >= s.retryAt && v->GetUp().z > 0.75f && PatrolCanBackUp(v)) {
 			s.retryAt = now + 3500;
@@ -369,6 +394,7 @@ bool CCarAI::ProcessPatrolApproach(CVehicle *v)
 			s.ref = ref;
 			s.lastUpdate = now;
 			s.exitWaitSince = now;
+			s.orderedExit = true;
 		} else if (stuck && now - s.stationarySince >= 5000) {
 			s.stopped = s.braking = false;
 			s.stationarySince = 0;
@@ -432,8 +458,8 @@ float CCarAI::FindSwitchDistanceFar(CVehicle* pVehicle)
 
 void CCarAI::BackToCruisingIfNoWantedLevel(CVehicle* pVehicle)
 {
-	if (FindPlayerPed()->m_pWanted->m_bIgnoredByEveryone || pVehicle->bIsLawEnforcer &&
-		(FindPlayerPed()->m_pWanted->GetWantedLevel() == 0 || FindPlayerPed()->m_pWanted->m_bIgnoredByCops || CCullZones::NoPolice())) {
+	CWanted *wanted = FindPlayerPed()->m_pWanted;
+	if (wanted->m_bIgnoredByEveryone || (pVehicle->bIsLawEnforcer && !wanted->CanDispatchPolice())) {
 		CCarCtrl::JoinCarWithRoadSystem(pVehicle);
 		pVehicle->AutoPilot.m_nCarMission = MISSION_CRUISE;
 		pVehicle->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_STOP_FOR_CARS;
@@ -445,7 +471,8 @@ void CCarAI::BackToCruisingIfNoWantedLevel(CVehicle* pVehicle)
 
 void CCarAI::UpdateCarAI(CVehicle* pVehicle)
 {
-	if (pVehicle->bIsLawEnforcer){
+	const bool pursue = pVehicle->bIsLawEnforcer && FindPlayerPed()->m_pWanted->CanDispatchPolice();
+	if (pursue) {
 		if (pVehicle->AutoPilot.m_nCarMission == MISSION_BLOCKCAR_FARAWAY ||
 			pVehicle->AutoPilot.m_nCarMission == MISSION_RAMPLAYER_FARAWAY ||
 			pVehicle->AutoPilot.m_nCarMission == MISSION_BLOCKPLAYER_CLOSE ||
@@ -464,6 +491,17 @@ void CCarAI::UpdateCarAI(CVehicle* pVehicle)
 		break;
 	case STATUS_SIMPLE:
 	case STATUS_PHYSICS:
+		// Withdraw before close-range tasks can order a dismount or another ram.
+		if (pVehicle->bIsLawEnforcer && !pursue) {
+			const uint8 mission = pVehicle->AutoPilot.m_nCarMission;
+			if (IsGroundPursuit(mission) || mission == MISSION_ATTACKPLAYER ||
+			    mission == MISSION_SLOWLY_DRIVE_TOWARDS_PLAYER_1 || mission == MISSION_SLOWLY_DRIVE_TOWARDS_PLAYER_2) {
+				pVehicle->m_nTimeBlocked = 0;
+				pVehicle->AutoPilot.m_nTempAction = TEMPACT_NONE;
+				pVehicle->AutoPilot.m_nCruiseSpeed = 17;
+				BackToCruisingIfNoWantedLevel(pVehicle);
+			}
+		}
 #ifdef EXTENDED_RENDER_DISTANCE
 		if (pVehicle->GetStatus() == STATUS_SIMPLE && pVehicle->bIsLawEnforcer &&
 		    (pVehicle->AutoPilot.m_nCarMission == MISSION_RAMPLAYER_FARAWAY ||
@@ -753,7 +791,7 @@ void CCarAI::UpdateCarAI(CVehicle* pVehicle)
 			break;
 		}
 		default:
-			if (pVehicle->bIsLawEnforcer && FindPlayerPed()->m_pWanted->GetWantedLevel() > 0 && !CCullZones::NoPolice()){
+			if (pursue) {
 				if (ABS(FindPlayerCoors().x - pVehicle->GetPosition().x) > 10.0f ||
 				  ABS(FindPlayerCoors().y - pVehicle->GetPosition().y) > 10.0f){
 					pVehicle->AutoPilot.m_nCruiseSpeed = FindPoliceCarSpeedForWantedLevel(pVehicle);
@@ -780,7 +818,7 @@ void CCarAI::UpdateCarAI(CVehicle* pVehicle)
 		pVehicle->AutoPilot.m_nCruiseSpeed = 0;
 		break;
 	}
-	if (pVehicle->bIsLawEnforcer && FindPlayerPed()->m_pWanted->GetWantedLevel() >= 1 && CCullZones::PoliceAbandonCars()) {
+	if (pursue && CCullZones::PoliceAbandonCars()) {
 		TellOccupantsToLeaveCar(pVehicle);
 		pVehicle->AutoPilot.m_nCruiseSpeed = 0;
 		pVehicle->AutoPilot.m_nCarMission = MISSION_NONE;
@@ -888,7 +926,7 @@ void CCarAI::UpdateCarAI(CVehicle* pVehicle)
 	else
 		pVehicle->AutoPilot.m_fCruiseSpeedMultiplier += change;
 
-	if (pVehicle->bIsLawEnforcer && FindPlayerPed()->m_pWanted->GetWantedLevel() > 0) {
+	if (pursue) {
 		if (!FindPlayerVehicle() ||
 			FindPlayerVehicle()->GetVehicleAppearance() == VEHICLE_APPEARANCE_CAR ||
 			FindPlayerVehicle()->GetVehicleAppearance() == VEHICLE_APPEARANCE_BIKE) {

@@ -1532,7 +1532,7 @@ CPlayerPed::ProcessPlayerWeapon(CPad *padUsed)
 		ClearWeaponTarget();
 	}
 
-	if (m_pPointGunAt) {
+	if (m_pPointGunAt && (!m_pPointGunAt->IsPed() || ((CPed*)m_pPointGunAt)->HasPedNode(PED_MID))) {
 		CVector markPos;
 		if (m_pPointGunAt->IsPed()) {
 			((CPed*)m_pPointGunAt)->m_pedIK.GetComponentPosition(markPos, PED_MID);
@@ -2229,8 +2229,10 @@ CPlayerPed::UpdateMeleeAttackers(void)
 			if (victim->m_nPedState != PED_DEAD && victim->m_pedInObjective == this)  {
 				if (victim->m_objective == OBJECTIVE_KILL_CHAR_ON_FOOT || victim->m_objective == OBJECTIVE_KILL_CHAR_ANY_MEANS || victim->m_objective == OBJECTIVE_KILL_CHAR_ON_BOAT) {
 					GetMeleeAttackCoords(attackCoord, i, 2.0f);
-					if ((attackCoord - GetPosition()).MagnitudeSqr() > 12.25f)
+					if ((attackCoord - victim->GetPosition()).MagnitudeSqr() > sq(3.5f)) {
+						victim->CleanUpOldReference((CEntity**)&m_pMeleeList[i]);
 						m_pMeleeList[i] = nil;
+					}
 				} else {
 					m_pMeleeList[i] = nil;
 				}
@@ -2301,7 +2303,7 @@ CPlayerPed::FindMeleeAttackPoint(CPed *victim, CVector &dist, uint32 &endOfAttac
 		if (pedAtThisDir) {
 			if (pedAtThisDir == victim) {
 				dirToAttack = i;
-			} else {
+			} else if (pedAtThisDir != this) {
 				if (pedAtThisDir->m_attackTimer > endOfAttackOut)
 					endOfAttackOut = pedAtThisDir->m_attackTimer;
 			}
@@ -2318,6 +2320,7 @@ CPlayerPed::FindMeleeAttackPoint(CPed *victim, CVector &dist, uint32 &endOfAttac
 			adjustedAngle += TWOPI;
 
 		int wantedDir = Floor(adjustedAngle / DEGTORAD(60.0f));
+		wantedDir %= ARRAY_SIZE(m_pMeleeList);
 
 		// And we have another ped at the direction of victim ped, so store victim to next empty direction to it's real direction. (Bollocks)
 		if (m_pMeleeList[wantedDir]) {
@@ -2330,7 +2333,7 @@ CPlayerPed::FindMeleeAttackPoint(CPed *victim, CVector &dist, uint32 &endOfAttac
 						closestDirToPreferred = i;
 				}
 			}
-			if (closestDirToPreferred > 0)
+			if (closestDirToPreferred >= 0)
 				dirToAttack = closestDirToPreferred;
 		} else {
 

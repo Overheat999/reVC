@@ -56,14 +56,14 @@ const Timing *Window(eWeaponType type)
 	}
 }
 
-enum Sight { CLEAR_LINE, RIM_LINE, SOLID, ALLY };
+enum Sight { CLEAR_LINE, RIM_LINE, SOLID, ALLY, COVER_CAR };
 
 struct State {
 	bool used, ownsCrouch, cached, cachedDucking, cachedTargetDucking, focused, reloading, coverPeeked, seen;
 	int32 owner, target, vehicle;
 	int32 coverVehicle = -1;
 	eWeaponType weapon;
-	uint32 touched, checked, firstShot, lastShot, lastSeen, suppressUntil, nextDuck, pauseEnd, coverPeekUntil;
+	uint32 touched, checked, firstShot, lastShot, lastSeen, suppressUntil, nextDuck, pauseEnd, pendingShotEnd, coverPeekUntil;
 	Sight sight;
 	float rimOffset;
 	float hitDistSq;
@@ -87,11 +87,21 @@ bool Fixed(CPed *p)
 	return p->bKindaStayInSamePlace || p->bStopAndShoot || p->m_attachedTo;
 }
 
+bool TacticalShooter(CPed *p)
+{
+	return !p->IsPlayer() && !p->bInVehicle && !p->DyingOrDead() &&
+		Window(p->GetWeapon()->m_eWeaponType) && !CReplay::IsPlayingBack() && !CCutsceneMgr::IsRunning();
+}
+
+bool HasCombatTarget(CPed *p)
+{
+	return p->m_pedInObjective &&
+		(p->m_objective == OBJECTIVE_KILL_CHAR_ON_FOOT || p->m_objective == OBJECTIVE_KILL_CHAR_ANY_MEANS);
+}
+
 bool Eligible(CPed *p)
 {
-	return !p->IsPlayer() && !p->bInVehicle && !p->DyingOrDead() && p->m_pedInObjective &&
-		(p->m_objective == OBJECTIVE_KILL_CHAR_ON_FOOT || p->m_objective == OBJECTIVE_KILL_CHAR_ANY_MEANS) &&
-		Window(p->GetWeapon()->m_eWeaponType) && !CReplay::IsPlayingBack() && !CCutsceneMgr::IsRunning();
+	return HasCombatTarget(p) && p->m_pedInObjective->HasPedNode(PED_MID) && TacticalShooter(p);
 }
 
 void Stand(CPed *p, State &s)
@@ -127,11 +137,9 @@ State *Acquire(CPed *p)
 		slot->touched = Now();
 		return slot;
 	}
-	int32 keepCover = -1;
 	if (slot) {
+		p->LeaveTemporaryCover(0);
 		Stand(p, *slot);
-		if (p->bDuckAndCover && p->m_pedInObjective && slot->target == CPools::GetPedRef(p->m_pedInObjective))
-			keepCover = slot->coverVehicle;
 	} else {
 		for (State &s : slots) {
 			if (!s.used || (!s.ownsCrouch && s.coverVehicle < 0 && Now() - s.touched > 5000)) {
@@ -148,14 +156,13 @@ State *Acquire(CPed *p)
 	slot->target = CPools::GetPedRef(p->m_pedInObjective);
 	slot->vehicle = VehicleRef(p->m_pedInObjective);
 	slot->weapon = p->GetWeapon()->m_eWeaponType;
-	slot->coverVehicle = keepCover;
 	slot->touched = Now();
 	return slot;
 }
 
 bool Friendly(CPed *p, CPed *other)
 {
-	if (other == p || other == p->m_pedInObjective || other->DyingOrDead() ||
+	if (other == p || other->DyingOrDead() ||
 	    (other->m_pedInObjective == p && (other->m_objective == OBJECTIVE_KILL_CHAR_ON_FOOT ||
 	     other->m_objective == OBJECTIVE_KILL_CHAR_ANY_MEANS)))
 		return false;
@@ -167,17 +174,19 @@ bool Friendly(CPed *p, CPed *other)
 		(p->IsGangMember() && p->m_threatEntity != other && other->m_threatEntity != p);
 }
 
-Sight RayTrace(CPed *p, CPed *target, CVehicle *vehicle, const CVector &start, const CVector &end,
+Sight RayTrace(CPed *p, CEntity *target, CVehicle *vehicle, const CVector &start, const CVector &end,
 	CEntity *cover, float &hitDistSq)
 {
 	hitDistSq = 0.f;
 	CColPoint point;
 	CEntity *hit = nil;
 	CEntity *previous = CWorld::pIgnoreEntity;
+	const bool bikers = CWorld::bIncludeBikers;
 	CWorld::pIgnoreEntity = p;
-	bool blocked = CWorld::ProcessLineOfSight(start, end, point, hit, true, true, true, true, true, true, false, true);
+	CWorld::bIncludeBikers = true;
+	bool blocked = CWorld::ProcessLineOfSight(start, end, point, hit, true, true, true, true, true, false, false, true);
 	if (blocked && cover && hit == cover) {
-		// A cover holder peeks over its own car: continue the ray behind it.
+		// Only gunship gunners have the same attachment exception on the real shot.
 		CVector dir = end - start;
 		const float lenSq = dir.MagnitudeSqr();
 		if (lenSq > 0.0001f) {
@@ -193,7 +202,7 @@ Sight RayTrace(CPed *p, CPed *target, CVehicle *vehicle, const CVector &start, c
 				const float advance = (step == 0) ? Min(0.1f, rem * 0.5f) : Min(0.40f, rem * 0.5f);
 				const CVector resume = point.point + dir * advance;
 				hit = nil;
-				blocked = CWorld::ProcessLineOfSight(resume, end, point, hit, true, true, true, true, true, true, false, true);
+				blocked = CWorld::ProcessLineOfSight(resume, end, point, hit, true, true, true, true, true, false, false, true);
 				if (!blocked || hit != p)
 					break;
 			}
@@ -204,11 +213,12 @@ Sight RayTrace(CPed *p, CPed *target, CVehicle *vehicle, const CVector &start, c
 		}
 	}
 	CWorld::pIgnoreEntity = previous;
+	CWorld::bIncludeBikers = bikers;
 	if (!blocked || !hit || hit == target || hit == vehicle)
 		return CLEAR_LINE;
 	if (!hit->IsPed()) {
 		hitDistSq = (point.point - start).MagnitudeSqr();
-		return SOLID;
+		return CNpcCombatAI::IsProtectedHit(p, hit) ? COVER_CAR : SOLID;
 	}
 	return Friendly(p, (CPed*)hit) ? ALLY : CLEAR_LINE;
 }
@@ -227,7 +237,7 @@ Sight Trace(CPed *p, CVector start, float &rimOffset, float &hitDistSq, CEntity 
 	Sight s = RayTrace(p, target, vehicle, start, end, cover, hitDistSq);
 	// If low cover hides PED_MID (and is not right against the shooter's muzzle),
 	// probe +0.35 m and +0.55 m so shots skim right over the cover lip and catch peeks instantly.
-	if (s == SOLID && !vehicle && hitDistSq > sq(1.2f)) {
+	if ((s == SOLID || s == COVER_CAR) && !vehicle && hitDistSq > sq(1.2f)) {
 		static const float probeHeights[] = { 0.35f, 0.55f };
 		for (float dz : probeHeights) {
 			float rimHitSq = 0.f;
@@ -253,8 +263,6 @@ Sight Evaluate(CPed *p, State &s)
 		s.cachedTargetDucking = targetDucking;
 		s.checked = Now();
 		CEntity *cover = (p->m_attachedTo && CHeli::IsGunshipGunner(p)) ? p->m_attachedTo : nil;
-		if (!cover && !ducking && p->bDuckAndCover && p->bKindaStayInSamePlace && s.coverVehicle >= 0)
-			cover = CPools::GetVehicle(s.coverVehicle);
 		s.sight = Trace(p, p->GetPosition() + p->GetForward() * 0.35f +
 			p->GetUp() * (ducking ? 0.15f : 0.45f), s.rimOffset, s.hitDistSq, cover);
 		if (s.sight == CLEAR_LINE || s.sight == RIM_LINE) {
@@ -263,6 +271,13 @@ Sight Evaluate(CPed *p, State &s)
 		}
 	}
 	return s.sight;
+}
+
+bool OpenFireLine(CPed *p, State &s)
+{
+	const Sight sight = Evaluate(p, s);
+	return sight == CLEAR_LINE || sight == RIM_LINE ||
+		(sight == SOLID && s.seen && s.hitDistSq > sq(2.2f) && Now() < s.suppressUntil);
 }
 
 bool CanSuppress(const State &s, CWeaponInfo *info, float distance, Sight sight)
@@ -329,17 +344,21 @@ void CNpcCombatAI::Update(CPed *p)
 	if (p->IsPlayer() || CReplay::IsPlayingBack())
 		return;
 	State *s = Find(p);
-	if (!s)
+	if (!s) {
+		if (p->bDuckAndCover)
+			p->LeaveTemporaryCover(0);
 		return;
+	}
 	if (p->bDuckAndCover)
 		s->touched = Now();
-	else if (s->coverVehicle >= 0) {
+	else {
 		s->coverVehicle = -1;
 		s->coverPeeked = false;
 		s->coverPeekUntil = 0;
 	}
 	if (!Eligible(p) || !Matches(p, *s) || p->m_pedInObjective->DyingOrDead() ||
 	    !p->IsPedInControl() || Now() - s->touched > 5000) {
+		p->LeaveTemporaryCover(0);
 		Stand(p, *s);
 		s->used = false;
 		return;
@@ -364,7 +383,7 @@ bool CNpcCombatAI::UsesCover(CPed *p)
 		return false;
 	State *s = Find(p);
 	// Establish fire first instead of scattering for cover on the very first frame after dismounting.
-	return s && s->focused;
+	return s && Matches(p, *s) && s->focused;
 }
 
 bool CNpcCombatAI::HasFireLine(CPed *p)
@@ -372,11 +391,7 @@ bool CNpcCombatAI::HasFireLine(CPed *p)
 	if (!Eligible(p))
 		return false;
 	State *s = Find(p);
-	if (!s || !Matches(p, *s))
-		return false;
-	const Sight sight = Evaluate(p, *s);
-	return sight == CLEAR_LINE || sight == RIM_LINE ||
-		(s->seen && s->hitDistSq > sq(2.2f) && Now() < s->suppressUntil);
+	return s && Matches(p, *s) && OpenFireLine(p, *s);
 }
 
 bool CNpcCombatAI::IgnoreCoverObstacleHit(CPed *ped, CEntity *victim, const CVector &source, const CVector &hitPos)
@@ -394,30 +409,51 @@ bool CNpcCombatAI::IgnoreCoverObstacleHit(CPed *ped, CEntity *victim, const CVec
 	return (hitPos - targetPos).MagnitudeSqr() <= sq(4.5f);
 }
 
-bool CNpcCombatAI::CanFire(CPed *p)
+bool CNpcCombatAI::CanFire(CPed *p, const CVector &muzzle)
 {
-	if (!Eligible(p))
+	if (!TacticalShooter(p))
 		return true;
-	CPed *t = p->m_pedInObjective;
-	CEntity *target = t->bInVehicle && t->m_pMyVehicle ? (CEntity*)t->m_pMyVehicle : (CEntity*)t;
-	if (p->m_pPointGunAt && p->m_pPointGunAt != target)
-		return true;
-	State *s = Find(p);
-	if (!s || !Matches(p, *s)) {
-		// No slot (pool full or just switched): vanilla walls are allowed, friendly fire is not.
-		float unusedRim, unusedDistSq;
-		CEntity *attachCover = (p->m_attachedTo && CHeli::IsGunshipGunner(p)) ? p->m_attachedTo : nil;
-		return Trace(p, p->GetPosition() + p->GetForward() * 0.35f +
-			p->GetUp() * (p->bIsDucking ? 0.15f : 0.45f), unusedRim, unusedDistSq, attachCover) != ALLY;
+	CEntity *aim = p->m_pPointGunAt;
+	State *s = nil;
+	if (HasCombatTarget(p)) {
+		CPed *t = p->m_pedInObjective;
+		CEntity *expected = t->InVehicle() ? (CEntity*)t->m_pMyVehicle : (CEntity*)t;
+		if (aim != expected || t->DyingOrDead() || !t->HasPedNode(PED_MID))
+			return false;
+		s = Find(p);
+		if (s && !Matches(p, *s))
+			s = nil;
+	} else if (!aim) {
+		aim = p->m_pSeekTarget;
+		if (!aim)
+			return !p->bStopAndShoot && !p->bKindaStayInSamePlace && !p->m_leader;
 	}
-	if (Now() - s->checked >= 100)   // firing uses a fresher result than movement decisions
-		s->cached = false;
-	const Sight sight = Evaluate(p, *s);
-	if (sight == CLEAR_LINE || sight == RIM_LINE)
-		return true;
-	if (sight == ALLY)
+	if (p->bDuckAndCover && (!s || !IsCoverVehicleStillValid(p)))
 		return false;
-	return s->seen && s->hitDistSq > sq(2.2f) && Now() < s->suppressUntil;
+	if (s) {
+		if (Now() - s->checked >= 100)
+			s->cached = false;
+		if (!OpenFireLine(p, *s))
+			return false;
+		if (s->coverVehicle < 0)
+			return true;
+	}
+
+	// Direct attacks and slot exhaustion still need safety, not a new movement objective.
+	CVector end = aim->GetPosition();
+	if (aim->IsPed()) {
+		CPed *ped = (CPed*)aim;
+		if (!ped->HasPedNode(PED_MID))
+			return false;
+		ped->m_pedIK.GetComponentPosition(end, PED_MID);
+		if (s && s->sight == RIM_LINE)
+			end.z += s->rimOffset;
+	}
+	float distanceSq;
+	CEntity *attachment = p->m_attachedTo && CHeli::IsGunshipGunner(p) ? p->m_attachedTo : nil;
+	const Sight sight = RayTrace(p, aim, nil, muzzle, end, attachment, distanceSq);
+	// A direct attack has no sight history. Only an already approved suppression may hit a wall.
+	return sight == CLEAR_LINE || (s && s->sight == SOLID && sight == SOLID && distanceSq > sq(2.2f));
 }
 
 bool CNpcCombatAI::PrepareAttack(CPed *p, CWeaponInfo *info, float distance, bool restricted)
@@ -428,13 +464,16 @@ bool CNpcCombatAI::PrepareAttack(CPed *p, CWeaponInfo *info, float distance, boo
 		const uint32 now = Now();
 		const uint32 readyAt = p->GetWeapon()->m_nTimer;
 		p->m_attackTimer = readyAt > now ? readyAt : now;
-		if (State *s = Find(p))
+		if (State *s = Find(p)) {
+			s->pendingShotEnd = 0;
 			s->pauseEnd = p->m_attackTimer;
+		}
 		return false;
 	}
 	State *s = Acquire(p);
 	if (!s)
 		return true;
+	s->pendingShotEnd = 0;
 	const Sight sight = Evaluate(p, *s);
 	if (sight != CLEAR_LINE && sight != RIM_LINE) {
 		Stand(p, *s);
@@ -515,6 +554,7 @@ bool CNpcCombatAI::ScheduleBurst(CPed *p, bool close)
 		const uint32 readyAt = p->GetWeapon()->m_nTimer;
 		p->m_shootTimer = now;
 		p->m_attackTimer = readyAt > now ? readyAt : now;
+		s->pendingShotEnd = 0;
 		s->pauseEnd = p->m_attackTimer;
 		return true;
 	}
@@ -528,16 +568,39 @@ bool CNpcCombatAI::ScheduleBurst(CPed *p, bool close)
 		: (close ? CGeneral::GetRandomNumberInRange(t.minClose, t.maxClose) :
 			CGeneral::GetRandomNumberInRange(t.minPause, t.maxPause));
 	const int shootMs = Clamp(int(duration / profiles[Tier(p)].discipline), t.minFire, t.maxFire);
+	const uint32 oldShoot = p->m_shootTimer, oldAttack = p->m_attackTimer;
 	p->SetShootTimer(shootMs);
 	p->SetAttackTimer(pause);
+	s->pendingShotEnd = p->m_shootTimer != oldShoot && p->m_attackTimer != oldAttack ? p->m_shootTimer : 0;
 	s->pauseEnd = p->m_attackTimer;
 	if (s->sight == RIM_LINE || solidSuppress)
 		s->suppressUntil = Now() + shootMs + 150u;
+	return true;
+}
+
+void CNpcCombatAI::ShotResult(CPed *p, bool fired)
+{
+	if (!Eligible(p))
+		return;
+	State *s = Find(p);
+	if (!s || !Matches(p, *s))
+		return;
+	const bool firstAttempt = s->pendingShotEnd && s->pendingShotEnd == p->m_shootTimer;
+	s->pendingShotEnd = 0;
+	if (!fired) {
+		// Never shorten a real burst, a reload or an unrelated script timer.
+		if (firstAttempt && s->pauseEnd == p->m_attackTimer && s->pauseEnd > Now() &&
+		    p->GetWeapon()->m_eWeaponState != WEAPONSTATE_RELOADING) {
+			p->m_shootTimer = Now();
+			p->m_attackTimer = s->pauseEnd = Now() + 100;
+		}
+		return;
+	}
+	RecordShotFocus(*s);
 	if (p->bDuckAndCover && p->bKindaStayInSamePlace && !p->bIsDucking) {
 		s->coverPeeked = true;
 		s->coverPeekUntil = 0;
 	}
-	return true;
 }
 
 bool CNpcCombatAI::ShouldReDuckInCover(CPed *p)
@@ -570,6 +633,7 @@ void CNpcCombatAI::RegisterCoverVehicle(CPed *p, CVehicle *veh)
 		return;
 	if (State *s = Acquire(p)) {
 		s->coverVehicle = veh ? CPools::GetVehicleRef(veh) : -1;
+		s->cached = false;
 		s->coverPeeked = false;
 		s->coverPeekUntil = 0;
 	}
@@ -578,16 +642,26 @@ void CNpcCombatAI::RegisterCoverVehicle(CPed *p, CVehicle *veh)
 bool CNpcCombatAI::IsCoverVehicleStillValid(CPed *p)
 {
 	State *s = Find(p);
-	if (!s || s->coverVehicle < 0)
+	if (!s || !Matches(p, *s))
+		return false;
+	if (s->coverVehicle < 0)
 		return true;
 	CVehicle *veh = CPools::GetVehicle(s->coverVehicle);
-	if (!veh || !veh->IsCar() || veh->m_vecMoveSpeed.MagnitudeSqr() > sq(0.02f) ||
-	    veh->m_fHealth <= 350.0f || veh->m_pCarFire || veh->GetStatus() == STATUS_WRECKED ||
-	    (veh->GetPosition() - p->GetPosition()).MagnitudeSqr2D() > sq(4.0f)) {
-		s->coverVehicle = -1;
+	return veh && veh->IsCar() && veh->m_vecMoveSpeed.MagnitudeSqr() <= sq(0.02f) &&
+		veh->m_fHealth > 350.0f && !veh->m_pCarFire && veh->GetStatus() != STATUS_WRECKED &&
+		(!p->bKindaStayInSamePlace || (veh->GetPosition() - p->GetPosition()).MagnitudeSqr2D() <= sq(4.0f));
+}
+
+bool CNpcCombatAI::IsProtectedHit(CPed *p, CEntity *hit)
+{
+	if (!hit)
 		return false;
-	}
-	return true;
+	if (hit->IsPed())
+		return hit != p->m_pPointGunAt && TacticalShooter(p) && Friendly(p, (CPed*)hit);
+	if (!p->bDuckAndCover || !hit->IsVehicle())
+		return false;
+	State *s = Find(p);
+	return s && s->coverVehicle >= 0 && CPools::GetVehicle(s->coverVehicle) == hit;
 }
 
 bool CNpcCombatAI::HoldPause(CPed *p, float distance, bool restricted)
@@ -633,12 +707,12 @@ bool CNpcCombatAI::ApplySpread(CPed *p, const CVector &source, CVector &end, int
 			axis = rimDir;
 	}
 	axis.Normalise();
-	RecordShotFocus(*s);
 	if (accuracyLoss <= 0) {
 		end = source + axis * range;
 		return true;
 	}
-	float scale = 1.65f - 0.65f * Min(1.f, float(Now() - s->firstShot) / profiles[Tier(p)].focusMs);
+	const uint32 elapsed = s->focused && Now() - s->lastShot <= 2200 ? Now() - s->firstShot : 0;
+	float scale = 1.65f - 0.65f * Min(1.f, float(elapsed) / profiles[Tier(p)].focusMs);
 	if (s->sight == SOLID)
 		scale *= 1.15f;
 	if (t->IsPlayer()) {
@@ -668,7 +742,6 @@ void CNpcCombatAI::AdjustShotgunTarget(CPed *p, CVector &targetPos)
 	State *s = Find(p);
 	if (!s || !Matches(p, *s) || p->m_pPointGunAt != p->m_pedInObjective)
 		return;
-	RecordShotFocus(*s);
 	if (s->sight == RIM_LINE && s->vehicle < 0 && s->rimOffset > 0.f &&
 	    s->cachedTargetDucking == !!p->m_pedInObjective->bIsDucking)
 		targetPos.z += s->rimOffset;

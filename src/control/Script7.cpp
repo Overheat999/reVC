@@ -751,7 +751,16 @@ int8 CRunningScript::ProcessCommands1300To1399(int32 command)
 		CollectParameters(&m_nIp, 3);
 		CPed* pTarget = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 		script_assert(pTarget);
-		uint8 flag = 1 << (uint8)ScriptParams[1];
+		const int32 gang = ScriptParams[1];
+		if (!pTarget || gang < 0 || gang > PEDTYPE_GANG9 - PEDTYPE_GANG1) {
+			debug("Invalid ped or gang in SET_CHAR_CAN_BE_DAMAGED_BY_MEMBERS_OF_GANG: %d, %d\n", ScriptParams[0], gang);
+			return 0;
+		}
+		if (gang == PEDTYPE_GANG9 - PEDTYPE_GANG1) {
+			pTarget->m_gang9DamageAllowed = ScriptParams[2] != 0;
+			return 0;
+		}
+		const uint8 flag = 1u << gang;
 		if (ScriptParams[2])
 			pTarget->m_gangFlags |= flag;
 		else

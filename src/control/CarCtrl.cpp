@@ -39,7 +39,6 @@
 #include "Zones.h"
 #include "Pickups.h"
 
-#define DISTANCE_TO_SPAWN_ROADBLOCK_PEDS (51.0f)
 #define DISTANCE_TO_SCAN_FOR_DANGER (14.0f)
 #define DISTANCE_TO_SCAN_FOR_PED_DANGER (11.0f)
 #define SAFE_DISTANCE_TO_PED (3.0f)
@@ -201,7 +200,7 @@ CCarCtrl::GenerateOneRandomCar()
 	int carModel;
 	const int level = pWanted->GetWantedLevel();
 	int patrolSeats = 0;
-	if (level > 1 && NumLawEnforcerCars < pWanted->m_MaximumLawEnforcerVehicles &&
+	if (level > 1 && pWanted->CanDispatchPolice() && NumLawEnforcerCars < pWanted->m_MaximumLawEnforcerVehicles &&
 	    pWanted->m_CurrentCops < pWanted->m_MaxCops && !CGame::IsInInterior()) {
 		uint32 interval = level == 2 ? 8000 : level == 3 ? 5000 : 0;
 #ifdef TACTICAL_NPC_COMBAT
@@ -394,6 +393,14 @@ CCarCtrl::GenerateOneRandomCar()
 	bool bBoatGenerated = false;
 	if ((CGeneral::GetRandomNumber() & 0xF) > Min(pCurNode->spawnRate, pNextNode->spawnRate))
 		return;
+	// Do not spend a pursuit slot on a unit that UpdateCarAI would immediately park.
+	if (carClass == COPS && level > 0) {
+		if (pCurNode->bWaterPath && (!pPlayerVehicle || pPlayerVehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_CAR ||
+		    pPlayerVehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_BIKE))
+			return;
+		if (!pCurNode->bWaterPath && pPlayerVehicle && pPlayerVehicle->GetVehicleAppearance() == VEHICLE_APPEARANCE_BOAT)
+			return;
+	}
 	if (pCurNode->bWaterPath) {
 		bBoatGenerated = true;
 		if (carClass == COPS) {
@@ -809,7 +816,7 @@ CCarCtrl::GenerateOneRandomCar()
 		pVehicle->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
 		pVehicle->AutoPilot.m_nCruiseSpeed += 10;
 	}
-	if (carClass == COPS)
+	if (carClass == COPS || carClass == COPS_BOAT)
 		LastTimeLawEnforcerCreated = CTimer::GetTimeInMilliseconds();
 	if (withinPhysicsRange && pVehicle->GetModelIndex() == MI_CADDY) {
 		pVehicle->SetStatus(STATUS_PHYSICS);
@@ -1025,7 +1032,7 @@ CCarCtrl::ChoosePoliceCarModel(void)
 	}
 	if (FindPlayerPed()->m_pWanted->AreSwatRequired() &&
 		CStreaming::HasModelLoaded(MI_ENFORCER) &&
-		CStreaming::HasModelLoaded(MI_POLICE))
+		CStreaming::IsPedReady(MI_SWAT))
 		return ((CGeneral::GetRandomNumber() & 0xF) == 0) ? MI_ENFORCER : MI_POLICE;
 	if (FindPlayerPed()->m_pWanted->AreFbiRequired() &&
 		CStreaming::HasModelLoaded(MI_FBIRANCH) &&
@@ -1082,12 +1089,8 @@ CCarCtrl::RemoveDistantCars()
 		PossiblyRemoveVehicle(pVehicle);
 		if (CPools::GetVehiclePool()->GetSlot(i) != pVehicle)
 			continue;   // removed: the slot is free now, do not touch the object
-		if (pVehicle->bCreateRoadBlockPeds){
-			if ((pVehicle->GetPosition() - FindPlayerCentreOfWorld(CWorld::PlayerInFocus)).Magnitude2D() < DISTANCE_TO_SPAWN_ROADBLOCK_PEDS) {
-				if (CRoadBlocks::GenerateRoadBlockCopsForCar(pVehicle, pVehicle->m_nRoadblockType))
-					pVehicle->bCreateRoadBlockPeds = false;   // keep retrying until both posts are filled
-			}
-		}
+		if (pVehicle->bCreateRoadBlockPeds)
+			CRoadBlocks::UpdateRoadBlockPeds(pVehicle);
 	}
 }
 
@@ -2836,7 +2839,7 @@ void CCarCtrl::SteerAIBoatWithPhysicsAttackingPlayer(CVehicle* pVehicle, float* 
 	*pBrake = 0.0f;
 	*pSwerve = steerAngle;
 	*pHandbrake = false;
-	if (pVehicle->GetModelIndex() == MI_PREDATOR && distanceToPlayer < 40.0f && steerAngle < 0.15f)
+	if (pVehicle->GetModelIndex() == MI_PREDATOR && distanceToPlayer < 40.0f && Abs(steerAngle) < 0.15f)
 		pVehicle->FireFixedMachineGuns();
 }
 

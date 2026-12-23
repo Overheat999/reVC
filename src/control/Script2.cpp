@@ -799,7 +799,7 @@ int8 CRunningScript::ProcessCommands400To499(int32 command)
 		CPed* pPed = CPools::GetPedPool()->GetAt(ScriptParams[0]);
 		script_assert(pPed);
 		pPed->bScriptObjectiveCompleted = false;
-		pPed->SetObjective(OBJECTIVE_FLEE_CHAR_ON_FOOT_TILL_SAFE);
+		pPed->SetObjective(OBJECTIVE_FLEE_ON_FOOT_TILL_SAFE);
 		return 0;
 	}
 	case COMMAND_SET_CHAR_OBJ_GUARD_SPOT:

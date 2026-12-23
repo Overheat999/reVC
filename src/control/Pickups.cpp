@@ -163,6 +163,8 @@ static int32 s_hangarSelectedModel = MI_F18;
 static uint32 s_hangarUnlockedMask = 0;
 static bool s_bWaitHangarMenuStepOut = false;
 static bool s_bHangarMenuActive = false;
+static int32 s_hangarFailure = HANGAR_SPAWN_OK;	// last failed selection, shown in the menu's help box
+static uint32 s_hangarFailureEndMs = 0;
 static bool s_bHangarShowcaseHold = false;
 static uint32 s_hangarShowcaseEndMs = 0;
 static bool s_bWasFrontendBusyForHangar = false;
@@ -326,6 +328,8 @@ ResetHangarUI()
 	s_hangarShowcaseEndMs = 0;
 	s_bWasFrontendBusyForHangar = false;
 	s_hangarMenuCursor = 0;
+	s_hangarFailure = HANGAR_SPAWN_OK;
+	s_hangarFailureEndMs = 0;
 	CPad::GetPad(0)->SetEnablePlayerControls(PLAYERCONTROL_HANGAR);
 }
 
@@ -465,24 +469,37 @@ CPickups::PrepareHangarAircraft(int32 modelId, bool synchronous)
 	return false;
 }
 
+static void
+SetHangarFailure(int32 reason)
+{
+	s_hangarFailure = reason;
+	s_hangarFailureEndMs = CTimer::GetTimeInMilliseconds() + 3500;
+}
+
 bool
 CPickups::SetSelectedHangarAircraft(int32 modelId, bool spawnNow)
 {
 	const bool owned = IsAirportSafehouseOwned();
 	if (!IsHangarAircraftUnlocked(modelId) || !HasHangarAircraftSource(modelId) || (spawnNow && !owned)) {
+		SetHangarFailure(HasHangarAircraftSource(modelId) ? HANGAR_SPAWN_UNAVAILABLE : HANGAR_SPAWN_NOT_READY);
 		LogHangarSelectFailure("invalid_or_locked", modelId, -1);
 		return false;
 	}
 	if (spawnNow) {
+		int32 failure = HANGAR_SPAWN_UNAVAILABLE;
 		const int32 genIdx = CTheCarGenerators::FindAirportHangar();
-		if (genIdx < 0 || CTheCarGenerators::SpawnOrReplaceAtCarGenerator(genIdx, modelId) == nil) {
-			LogHangarSelectFailure("cargen_spawn_failed", modelId, genIdx);
+		if (genIdx < 0 || CTheCarGenerators::SpawnOrReplaceAtCarGenerator(genIdx, modelId, &failure) == nil) {
+			SetHangarFailure(failure == HANGAR_SPAWN_OK ? HANGAR_SPAWN_UNAVAILABLE : failure);
+			LogHangarSelectFailure(failure == HANGAR_SPAWN_BAY_BLOCKED ? "bay_blocked" : "cargen_spawn_failed", modelId, genIdx);
 			return false;
 		}
 	} else if (owned && EnsureAirportHangarCarGen(true, modelId) < 0) {
+		SetHangarFailure(HANGAR_SPAWN_UNAVAILABLE);
 		LogHangarSelectFailure("cargen_unavailable", modelId, -1);
 		return false;
 	}
+	s_hangarFailure = HANGAR_SPAWN_OK;
+	s_hangarFailureEndMs = 0;
 	s_hangarSelectedModel = modelId;
 	return true;
 }
@@ -559,6 +576,13 @@ CPickups::DrawAirportHangarMenu()
 	static const wchar s_lockedEn[] = { '[','L','O','C','K','E','D',']', 0 };
 	static const wchar s_missingZh[] = { '[', 0x672A, 0x5B89, 0x88C5, ']', 0 }; // [Not installed]
 	static const wchar s_missingEn[] = { '[','N','/','A',']', 0 };
+	// Why the last selection failed (eHangarSpawnFailure)
+	static const wchar s_failBlockedZh[] = { 0x673A, 0x4F4D, 0x88AB, 0x5360, 0x7528, 0xFF0C, 0x8BF7, 0x5148, 0x628A, 0x673A, 0x4F4D, 0x4E0A, 0x7684, 0x8F7D, 0x5177, 0x5F00, 0x8D70, 0 };
+	static const wchar s_failBlockedEn[] = { 'B', 'a', 'y', ' ', 'o', 'c', 'c', 'u', 'p', 'i', 'e', 'd', '.', ' ', 'M', 'o', 'v', 'e', ' ', 't', 'h', 'e', ' ', 'v', 'e', 'h', 'i', 'c', 'l', 'e', ' ', 'o', 'u', 't', ' ', 'f', 'i', 'r', 's', 't', '.', 0 };
+	static const wchar s_failNotReadyZh[] = { 0x8BE5, 0x673A, 0x578B, 0x6682, 0x672A, 0x5C31, 0x7EEA, 0xFF0C, 0x8BF7, 0x6362, 0x4E00, 0x67B6, 0 };
+	static const wchar s_failNotReadyEn[] = { 'A', 'i', 'r', 'c', 'r', 'a', 'f', 't', ' ', 'n', 'o', 't', ' ', 'r', 'e', 'a', 'd', 'y', '.', ' ', 'P', 'i', 'c', 'k', ' ', 'a', 'n', 'o', 't', 'h', 'e', 'r', '.', 0 };
+	static const wchar s_failUnavailableZh[] = { 0x673A, 0x5E93, 0x6682, 0x65F6, 0x65E0, 0x6CD5, 0x653E, 0x7F6E, 0x98DE, 0x673A, 0xFF0C, 0x8BF7, 0x7A0D, 0x540E, 0x518D, 0x8BD5, 0 };
+	static const wchar s_failUnavailableEn[] = { 'H', 'a', 'n', 'g', 'a', 'r', ' ', 'b', 'u', 's', 'y', '.', ' ', 'T', 'r', 'y', ' ', 'a', 'g', 'a', 'i', 'n', ' ', 's', 'h', 'o', 'r', 't', 'l', 'y', '.', 0 };
 
 	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
 	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
@@ -582,8 +606,18 @@ CPickups::DrawAirportHangarMenu()
 	CFont::SetScale(SCREEN_SCALE_X(0.48f), SCREEN_SCALE_Y(0.92f));
 	CFont::SetDropShadowPosition(1);
 	CFont::SetDropColor(CRGBA(0, 0, 0, 255));
-	CFont::SetColor(CRGBA(205, 205, 205, 255));
-	CFont::PrintString(SCREEN_SCALE_X(34.0f), SCREEN_SCALE_Y(29.0f), (wchar *)(bZh ? s_helpZh : s_helpEn));
+	const wchar *helpText = bZh ? s_helpZh : s_helpEn;
+	if (s_hangarFailure != HANGAR_SPAWN_OK && (int32)(CTimer::GetTimeInMilliseconds() - s_hangarFailureEndMs) < 0) {
+		if (s_hangarFailure == HANGAR_SPAWN_BAY_BLOCKED)
+			helpText = bZh ? s_failBlockedZh : s_failBlockedEn;
+		else if (s_hangarFailure == HANGAR_SPAWN_NOT_READY)
+			helpText = bZh ? s_failNotReadyZh : s_failNotReadyEn;
+		else
+			helpText = bZh ? s_failUnavailableZh : s_failUnavailableEn;
+		CFont::SetColor(CRGBA(255, 190, 90, 255));
+	} else
+		CFont::SetColor(CRGBA(205, 205, 205, 255));
+	CFont::PrintString(SCREEN_SCALE_X(34.0f), SCREEN_SCALE_Y(29.0f), (wchar *)helpText);
 
 	// 2. Left-side authentic Vice City tilted trapezoid menu panel (max 8 visible rows with auto-scroll)
 	const int32 maxVisRows = 8;

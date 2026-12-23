@@ -499,7 +499,7 @@ public:
 #endif
 
 	uint8 m_gangFlags;
-	uint8 m_unused15D; // these 3 can't be padding but had to actually have been members ...
+	uint8 m_gang9DamageAllowed;
 	uint8 m_unused15E;
 	uint8 m_unused15F;
 	uint8 CharCreatedBy;
@@ -772,7 +772,7 @@ public:
 	void SetEvasiveStep(CPhysical*, uint8);
 	void GrantAmmo(eWeaponType, uint32);
 	void SetEvasiveDive(CPhysical*, uint8);
-	void SetAttack(CEntity*);
+	bool SetAttack(CEntity*); // True only when an attack animation started or continued.
 	void StartFightAttack(uint8);
 	void SetWaitState(eWaitState, void*);
 	bool FightStrike(CVector&, bool);
@@ -867,6 +867,7 @@ public:
 	void RequestDelayedWeapon();
 	void AddInCarAnims(CVehicle* car, bool isDriver);
 	bool CanBeDamagedByThisGangMember(CPed*);
+	bool CanFightPlayerWithCops(void);
 	void AnswerMobile(void);
 	void BuyIceCream(void);
 	void CheckThreatValidity(void);
@@ -994,6 +995,7 @@ public:
 	bool Dead(void) { return m_nPedState == PED_DEAD; }
 	bool Dying(void) { return m_nPedState == PED_DIE; }
 	bool DyingOrDead(void) { return m_nPedState == PED_DIE || m_nPedState == PED_DEAD; }
+	bool HasPedNode(uint32 node) const { return m_rwObject && node < PED_NODE_MAX && m_pFrames[node]; }
 	bool OnGround(void) { return m_nPedState == PED_FALL || m_nPedState == PED_DIE || m_nPedState == PED_DEAD; }
 	bool OnGroundOrGettingUp(void) { return OnGround() || m_nPedState == PED_GETUP; }
 	

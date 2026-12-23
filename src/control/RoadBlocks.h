@@ -22,10 +22,10 @@ public:
 	static CScriptRoadblock aScriptRoadBlocks[NUM_SCRIPT_ROADBLOCKS];
 
 	static void Init(void);
-	static bool GenerateRoadBlockCopsForCar(CVehicle* pVehicle, int32 roadBlockType);   // true = both posts manned
+	static void UpdateRoadBlockPeds(CVehicle *vehicle);
 	static void GenerateRoadBlocks(void);
 
-	static void CreateRoadBlockBetween2Points(CVector, CVector, bool scripted = false);
+	static bool CreateRoadBlockBetween2Points(CVector, CVector, bool scripted = false);
 	static void RegisterScriptRoadBlock(CVector, CVector);
 	static void ClearScriptRoadBlocks();
 };

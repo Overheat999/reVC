@@ -15,6 +15,8 @@ public:
 	static void UpdateCarAI(CVehicle*);
 #ifdef TACTICAL_NPC_COMBAT
 	static void ResetPatrols();
+	static bool PatrolRoadSafe(CVehicle *v, CVector pos);
+	static bool PatrolDoorClear(CVehicle *v, uint32 door);
 	static bool ControlsPatrol(CVehicle*);
 	static bool ProcessPatrolApproach(CVehicle*);
 #endif

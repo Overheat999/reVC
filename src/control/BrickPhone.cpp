@@ -323,14 +323,19 @@ BribeDeliver(const char *payload)
 	CWanted *wanted = GetPlayerWanted();
 	// The money is taken here, not when the order is placed, so an order that gets lost
 	// (wasted, busted, game saved and reloaded during the call) costs nothing.
-	if (!wanted || pi.m_WBState != WBSTATE_PLAYING || pi.m_nMoney < (int32)cost) {
+	if (!wanted || !pi.m_pPed || pi.m_WBState != WBSTATE_PLAYING || pi.m_pPed->DyingOrDead() ||
+	    pi.m_pPed->GetPedState() == PED_ARRESTED || pi.m_nMoney < (int32)cost) {
 		CPhoneServiceMgr::ShowHelp(kTxtHelpBribeFailZh, kTxtHelpBribeFailEn);
 		return;
 	}
-	pi.m_nMoney -= (int32)cost;
 	const int32 level = wanted->GetWantedLevel();
+	if (level == 0) {
+		CPhoneServiceMgr::ShowHelp(kTxtErrNoWantedZh, kTxtErrNoWantedEn);
+		return;
+	}
 	const int32 newLevel = strcmp(payload, "clear") == 0 ? 0 : Max(level - 1, 0);
 	wanted->CheatWantedLevel(newLevel);
+	pi.m_nMoney -= (int32)cost;
 	CPhoneServiceMgr::SetCooldown("bribe", kBribeCooldownMs);
 	CPhoneServiceMgr::PlayUiSound("phone_delivered.wav");
 	CPhoneServiceMgr::ShowHelp(kTxtHelpBribeDoneZh, kTxtHelpBribeDoneEn);

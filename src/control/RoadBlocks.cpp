@@ -20,6 +20,10 @@
 
 #define ROADBLOCKDIST (90.0f)
 #define ROADBLOCK_OBJECT_WIDTH (4.0f)
+#define DISTANCE_TO_SPAWN_ROADBLOCK_PEDS (51.0f)
+
+// m_nRoadblockType: low two bits are the post layout, upper bits the dispatch level (0 = scripted).
+static const int ROADBLOCK_LAYOUT_BITS = 2;
 
 int16 CRoadBlocks::NumRoadBlocks;
 int16 CRoadBlocks::RoadBlockNodes[NUMROADBLOCKS];
@@ -54,8 +58,8 @@ CRoadBlocks::Init(void)
 	ClearScriptRoadBlocks();
 }
 
-bool
-CRoadBlocks::GenerateRoadBlockCopsForCar(CVehicle* pVehicle, int32 roadBlockType)
+static bool
+FillRoadBlockPosts(CVehicle* pVehicle, int32 roadBlockType)
 {
 	static const CVector vecRoadBlockOffets[6] = { CVector(-1.5, 1.8f, 0.0f), CVector(-1.5f, -1.8f, 0.0f), CVector(1.5f, 1.8f, 0.0f),
 	CVector(1.5f, -1.8f, 0.0f), CVector(-1.5f, 0.0f, 0.0f), CVector(1.5, 0.0, 0.0) };
@@ -93,10 +97,11 @@ CRoadBlocks::GenerateRoadBlockCopsForCar(CVehicle* pVehicle, int32 roadBlockType
 			copType = COP_ARMY;
 			break;
 		}
-		if (!CStreaming::HasModelLoaded(modelInfoId))
+		if (!CStreaming::IsPedReady(modelInfoId)) {
+			if (modelInfoId == MI_COP || !CStreaming::IsPedReady(MI_COP))
+				return false;
 			copType = COP_STREET;
-		if (copType == COP_STREET && !CStreaming::HasModelLoaded(MI_COP))
-			return false;
+		}
 		const bool ambient = pVehicle->bCreatedAsPoliceVehicle && pVehicle->VehicleCreatedBy == RANDOM_VEHICLE;
 		const int variant = ambient ? PedConfig::PickCopModel(copType, -1) : -1;
 		CCopPed* pCopPed = new CCopPed(copType, 0, variant);
@@ -131,16 +136,34 @@ CRoadBlocks::GenerateRoadBlockCopsForCar(CVehicle* pVehicle, int32 roadBlockType
 	return true;
 }
 
-void 
-CRoadBlocks::GenerateRoadBlocks(void) 
-{ 
-	CMatrix tmp1, tmp2;
-	static int16 unk;
+void
+CRoadBlocks::UpdateRoadBlockPeds(CVehicle *vehicle)
+{
+	const int level = vehicle->m_nRoadblockType >> ROADBLOCK_LAYOUT_BITS;
+	const int layout = vehicle->m_nRoadblockType & ((1 << ROADBLOCK_LAYOUT_BITS) - 1);
+	CWanted *wanted = FindPlayerPed()->m_pWanted;
+	// Retire a stale dispatch even while outside the spawn radius, before stars can rise again.
+	if (layout > 2 || (level && (!wanted->CanDispatchPolice() || wanted->GetWantedLevel() < level ||
+	    vehicle->VehicleCreatedBy != RANDOM_VEHICLE)) || vehicle->GetStatus() != STATUS_ABANDONED ||
+	    vehicle->pDriver || vehicle->m_nNumPassengers || vehicle->m_nGettingInFlags ||
+	    vehicle->m_fHealth <= 0.f || vehicle->m_pCarFire || vehicle->bIsInWater ||
+	    vehicle->bRemoveFromWorld || vehicle->bFadeOut) {
+		vehicle->bCreateRoadBlockPeds = false;
+		return;
+	}
+	if ((vehicle->GetPosition() - FindPlayerCentreOfWorld(CWorld::PlayerInFocus)).Magnitude2D() < DISTANCE_TO_SPAWN_ROADBLOCK_PEDS)
+		vehicle->bCreateRoadBlockPeds = !FillRoadBlockPosts(vehicle, layout);
+}
+
+void
+CRoadBlocks::GenerateRoadBlocks(void)
+{
+	CWanted *wanted = FindPlayerPed()->m_pWanted;
+	uint32 frame = CTimer::GetFrameCounter() & 0xF;
 #ifdef SQUEEZE_PERFORMANCE
-	if (FindPlayerPed()->m_pWanted->m_RoadblockDensity == 0)
+	if (wanted->m_RoadblockDensity == 0 && !aScriptRoadBlocks[frame].m_bInUse)
 		return;
 #endif
-	uint32 frame = CTimer::GetFrameCounter() & 0xF;
 	int16 nRoadblockNode = (int16)(NUMROADBLOCKS * frame) / 16;
 	const int16 maxRoadBlocks = (int16)(NUMROADBLOCKS * (frame + 1)) / 16;
 	for (; nRoadblockNode < Min(NumRoadBlocks, maxRoadBlocks); nRoadblockNode++) {
@@ -151,7 +174,8 @@ CRoadBlocks::GenerateRoadBlocks(void)
 			vecDistance.Magnitude() < ROADBLOCKDIST) {
 			if (!InOrOut[nRoadblockNode]) {
 				InOrOut[nRoadblockNode] = true;
-				if (FindPlayerVehicle() && (CGeneral::GetRandomNumber() & 0x7F) < FindPlayerPed()->m_pWanted->m_RoadblockDensity) {
+				if (wanted->CanDispatchPolice() && wanted->GetWantedLevel() >= 3 && FindPlayerVehicle() &&
+				    (CGeneral::GetRandomNumber() & 0x7F) < wanted->m_RoadblockDensity) {
 					CCarPathLink* pLink1 = &ThePaths.m_carPathLinks[ThePaths.m_carPathConnections[ThePaths.m_pathNodes[node].firstLink]];
 					CCarPathLink* pLink2 = &ThePaths.m_carPathLinks[ThePaths.m_carPathConnections[ThePaths.m_pathNodes[node].firstLink + 1]];
 					int lanes = Min(pLink1->numRightLanes + pLink1->numLeftLanes, pLink2->numLeftLanes + pLink2->numRightLanes);
@@ -178,13 +202,10 @@ CRoadBlocks::GenerateRoadBlocks(void)
 			InOrOut[nRoadblockNode] = false;
 		}
 	}
-	int i = CTimer::GetFrameCounter() & 0xF;
-	if (!aScriptRoadBlocks[i].m_bInUse)
-		return;
-	if ((aScriptRoadBlocks[i].GetPosition() - FindPlayerCoors()).Magnitude() < 100.0f) {
-		CreateRoadBlockBetween2Points(aScriptRoadBlocks[i].m_vInf, aScriptRoadBlocks[i].m_vSup, true);
-		aScriptRoadBlocks[i].m_bInUse = false;
-	}
+	CScriptRoadblock &request = aScriptRoadBlocks[frame];
+	if (request.m_bInUse && (request.GetPosition() - FindPlayerCoors()).Magnitude() < 100.0f &&
+	    CreateRoadBlockBetween2Points(request.m_vInf, request.m_vSup, true))
+		request.m_bInUse = false;
 }
 
 void
@@ -209,7 +230,7 @@ CRoadBlocks::RegisterScriptRoadBlock(CVector vInf, CVector vSup)
 	aScriptRoadBlocks[i].m_vSup = vSup;
 }
 
-void 
+bool
 CRoadBlocks::CreateRoadBlockBetween2Points(CVector point1, CVector point2, bool scripted)
 {
 #ifdef SECUROM
@@ -229,18 +250,27 @@ CRoadBlocks::CreateRoadBlockBetween2Points(CVector point1, CVector point2, bool 
 	if (DotProduct(FindPlayerCoors() - pos, right) < 0.0f) {
 		right *= -1.0f;
 	}
+	CWanted *wanted = FindPlayerPed()->m_pWanted;
+	const int dispatchLevel = scripted ? 0 : wanted->GetWantedLevel();
+	if (!scripted && (dispatchLevel < 3 || !wanted->CanDispatchPolice()))
+		return false;
 	int32 vehicleId = MI_POLICE;
-	if (FindPlayerPed()->m_pWanted->AreArmyRequired())
+	if (wanted->AreArmyRequired())
 		vehicleId = MI_BARRACKS;
-	else if (FindPlayerPed()->m_pWanted->AreFbiRequired())
-		vehicleId = MI_FBICAR;
-	else if (FindPlayerPed()->m_pWanted->AreSwatRequired())
+	else if (wanted->AreFbiRequired())
+		vehicleId = MI_FBIRANCH;
+	else if (wanted->AreSwatRequired())
 		vehicleId = MI_ENFORCER;
 	if (!CStreaming::HasModelLoaded(vehicleId))
 		vehicleId = MI_POLICE;
+	if (!CStreaming::HasModelLoaded(vehicleId))
+		return false;
 	CColModel *pVehicleColModel = CModelInfo::GetColModel(vehicleId);
 	float fModelRadius = 2.0f * pVehicleColModel->boundingSphere.radius + 0.25f;
 	int16 numRoadblockVehicles = Min(6, (int16)(distBetween / fModelRadius));
+	if (CPools::GetVehiclePool()->GetNoOfFreeSpaces() < numRoadblockVehicles)
+		return false;
+	bool placedVehicle = false;
 	for (int16 i = 0; i < numRoadblockVehicles; i++) {
 		float offset = fModelRadius * (i - numRoadblockVehicles / 2);
 		tmp.SetTranslate(0.0f, 0.0f, 0.0f);
@@ -257,6 +287,12 @@ CRoadBlocks::CreateRoadBlockBetween2Points(CVector point1, CVector point2, bool 
 		CWorld::FindObjectsKindaColliding(tmp.GetPosition(), fModelRadius, 0, &colliding, 2, nil, false, true, true, false, false);
 		if (!colliding) {
 			CAutomobile* pVehicle = new CAutomobile(vehicleId, RANDOM_VEHICLE);
+			if (!pVehicle) {
+				debug("RoadBlocks: vehicle allocation failed for %d\n", vehicleId);
+				if (!placedVehicle)
+					return false;
+				break;
+			}
 			pVehicle->SetStatus(STATUS_ABANDONED);
 			// pVehicle->GetHeightAboveRoad(); // called but return value is ignored?
 			tmp.GetPosition().z += fModelRadius - 0.6f;
@@ -277,10 +313,12 @@ CRoadBlocks::CreateRoadBlockBetween2Points(CVector point1, CVector point2, bool 
 			if (pVehicle->GetUp().z > 0.94f) {
 				CVisibilityPlugins::SetClumpAlpha(pVehicle->GetClump(), 0);
 				CWorld::Add(pVehicle);
+				placedVehicle = true;
 				// Occupants are created later, possibly after a wanted-level change.
 				pVehicle->bCreatedAsPoliceVehicle = !scripted && vehicleId == MI_BARRACKS && FindPlayerPed()->m_pWanted->UseSixStarPatrols();
 				pVehicle->bCreateRoadBlockPeds = true;
-				pVehicle->m_nRoadblockType = DotProduct(pVehicle->GetRight(), pVehicle->GetPosition() - FindPlayerCoors()) >= 0.0f;
+				const int layout = DotProduct(pVehicle->GetRight(), pVehicle->GetPosition() - FindPlayerCoors()) >= 0.0f;
+				pVehicle->m_nRoadblockType = (dispatchLevel << ROADBLOCK_LAYOUT_BITS) | layout;
 				pVehicle->m_nSetPieceExtendedRangeTime = CTimer::GetTimeInMilliseconds() + 7000;
 			}
 			else {
@@ -291,7 +329,7 @@ CRoadBlocks::CreateRoadBlockBetween2Points(CVector point1, CVector point2, bool 
 	int numBarriers = distBetween / ROADBLOCK_OBJECT_WIDTH;
 	CStreaming::RequestModel(MI_ROADWORKBARRIER1, STREAMFLAGS_DONT_REMOVE);
 	if (!CStreaming::HasModelLoaded(MI_ROADWORKBARRIER1))
-		return;
+		return true; // Barriers are optional; never retry an already placed convoy.
 	for (int i = 0; i < numBarriers; i++) {
 		float offset = ROADBLOCK_OBJECT_WIDTH * (i - numBarriers / 2);
 		tmp.SetTranslate(0.0f, 0.0f, 0.0f);
@@ -311,11 +349,18 @@ CRoadBlocks::CreateRoadBlockBetween2Points(CVector point1, CVector point2, bool 
 		tmp.GetPosition().z -= pMI->GetColModel()->boundingBox.min.z;
 		CWorld::FindObjectsKindaColliding(tmp.GetPosition(), pMI->GetColModel()->boundingSphere.radius, 0, &colliding, 2, nil, false, true, true, false, false);
 		if (colliding == 0) {
+			if (!CPools::GetObjectPool()->GetNoOfFreeSpaces())
+				break;
 			CObject* pObject = new CObject(MI_ROADWORKBARRIER1, true);
+			if (!pObject) {
+				debug("RoadBlocks: barrier allocation failed\n");
+				break;
+			}
 			pObject->GetMatrix() = tmp;
 			pObject->ObjectCreatedBy = TEMP_OBJECT;
 			pObject->m_nEndOfLifeTime = CTimer::GetTimeInMilliseconds() + 600000;
 			CWorld::Add(pObject);
 		}
 	}
+	return true;
 }

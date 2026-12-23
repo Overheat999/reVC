@@ -377,7 +377,8 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
 				case WEAPONTYPE_LASERSCOPE:
 				case WEAPONTYPE_M60:
 				case WEAPONTYPE_MINIGUN:
-					CStats::RoundsFiredByPlayer++;
+					if (isPlayer)
+						CStats::RoundsFiredByPlayer++;
 					break;
 					
 				case WEAPONTYPE_GRENADE:
@@ -387,7 +388,8 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
 				case WEAPONTYPE_ROCKETLAUNCHER:
 				case WEAPONTYPE_DETONATOR:
 				case WEAPONTYPE_HELICANNON:
-					CStats::KgsOfExplosivesUsed++;
+					if (isPlayer)
+						CStats::KgsOfExplosivesUsed++;
 					break;
 			}
 	  
@@ -1021,6 +1023,40 @@ GetTaskHeliBulletDamage(eWeaponType weapon, bool firstPerson = false)
 }
 
 static bool
+GunTargetReady(CEntity *shooter)
+{
+	CEntity *target = shooter->IsPed() ? ((CPed*)shooter)->m_pPointGunAt : nil;
+	return !target || !target->IsPed() || ((CPed*)target)->HasPedNode(PED_MID);
+}
+
+static bool
+AllowsPedShot(CPed *shooter, CPed *victim)
+{
+	return victim != shooter->m_leader &&
+		(!shooter->IsGangMember() || victim->CanBeDamagedByThisGangMember(shooter));
+}
+
+static bool
+SameGunTeam(CPed *shooter, CPed *victim)
+{
+	return shooter->m_nPedType == victim->m_nPedType &&
+		(shooter->m_nPedType == PEDTYPE_COP || shooter->IsGangMember());
+}
+
+static bool
+CountPlayerHit(CEntity *shooter, CEntity *victim)
+{
+	if (shooter->IsVehicle())
+		shooter = ((CVehicle*)shooter)->pDriver;
+	if (!shooter || !shooter->IsPed() || !((CPed*)shooter)->IsPlayer())
+		return false;
+	if (!victim->IsPed() && !victim->IsVehicle() && !victim->IsObject())
+		return false;
+	++CStats::BulletsThatHit;
+	return true;
+}
+
+static bool
 TraceWeaponShotLine(CPed *shooterPed, const CVector &start, const CVector &end, CColPoint &point,
 	CEntity *&victim, eWeaponType wepType, CEntity *shooter)
 {
@@ -1066,6 +1102,8 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 {
 	ASSERT(shooter!=nil);
 	ASSERT(fireSource!=nil);
+	if (!GunTargetReady(shooter))
+		return false;
 #ifdef MODERN_TPS_COMBAT
 	ScopedTpsGunSource shot(shooter);
 	CPlayerPed *player = FindPlayerPed();
@@ -1200,7 +1238,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 		}
 #ifdef FIX_BUGS
 		// fix muzzleflash rotation
-		heading = CGeneral::GetAngleBetweenPoints(source.x, source.y, target.x, target.y);
+		heading = CGeneral::GetAngleBetweenPoints(fireSource->x, fireSource->y, target.x, target.y);
 		angle = DEGTORAD(heading);
 
 		ahead = CVector2D(-Sin(angle), Cos(angle));
@@ -1661,10 +1699,12 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 
 	if ( shooter->IsPed() && victim)
 	{
-		if (victim == ((CPed*)shooter)->m_leader)
+		CPed *ped = (CPed*)shooter;
+#ifdef TACTICAL_NPC_COMBAT
+		if (CNpcCombatAI::IsProtectedHit(ped, victim))
 			return false;
-
-		if (victim->IsPed() && ((CPed*)shooter)->IsGangMember() && !((CPed*)victim)->CanBeDamagedByThisGangMember((CPed*)shooter))
+#endif
+		if (victim->IsPed() && !AllowsPedShot(ped, (CPed*)victim))
 			return false;
 	}
 
@@ -2040,15 +2080,14 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 		if (customDamage <= 0.0f)
 			CBulletTraces::AddTrace(source, &traceTarget, m_eWeaponType, shooter);
 
+		CountPlayerHit(shooter, victim);
 #ifdef MODERN_TPS_COMBAT
 		CEntity *originalShooter = shooter;
 #endif
 		if (victim->IsPed() && shooter->IsVehicle() && ((CVehicle*)shooter)->pDriver)
 			shooter = ((CVehicle*)shooter)->pDriver;
 
-		if ( victim->IsPed() && shooter->IsPed() &&
-			(((CPed*)shooter)->m_nPedType != ((CPed*)victim)->m_nPedType || ((CPed*)shooter)->m_nPedType == PEDTYPE_PLAYER2 ||
-				!((CPed*)shooter)->IsGangMember() && ((CPed*)shooter)->m_nPedType != PEDTYPE_COP))
+		if (victim->IsPed() && shooter->IsPed() && !SameGunTeam((CPed*)shooter, (CPed*)victim))
 		{
 #ifdef MODERN_TPS_COMBAT
 			ScopedTpsGunSource driverAlias(originalShooter, originalShooter != shooter);
@@ -2279,20 +2318,17 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 			}
 			case ENTITY_TYPE_VEHICLE:
 			{
-				CStats::BulletsThatHit++;
 				DMAudio.PlayOneShot(((CPhysical*)victim)->m_audioEntityId, SOUND_WEAPON_HIT_VEHICLE, 1.0f);
 				break;
 			}
 			case ENTITY_TYPE_PED:
 			{
-				CStats::BulletsThatHit++;
 				DMAudio.PlayOneShot(((CPhysical*)victim)->m_audioEntityId, SOUND_WEAPON_HIT_PED, 1.0f);
 				((CPed*)victim)->Say(SOUND_PED_BULLET_HIT);
 				break;
 			}
 			case ENTITY_TYPE_OBJECT:
 			{
-				CStats::BulletsThatHit++;
 				PlayOneShotScriptObject(SCRIPT_SOUND_BULLET_HIT_GROUND_2, point->point);
 				break;
 			}
@@ -2318,6 +2354,8 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 bool
 CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 {
+	if (!GunTargetReady(shooter))
+		return false;
 #ifdef MODERN_TPS_COMBAT
 	ScopedTpsGunSource shot(shooter);
 	CPlayerPed *player = FindPlayerPed();
@@ -2514,6 +2552,21 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 
 		if ( victim )
 		{
+			// A blocked pellet ends at the first contact. Do not retrace through a teammate.
+			if (shooter->IsPed()) {
+				CPed *ped = (CPed*)shooter;
+				bool blocked = victim->IsPed() && (victim == shooter ||
+					!AllowsPedShot(ped, (CPed*)victim) || SameGunTeam(ped, (CPed*)victim));
+#ifdef TACTICAL_NPC_COMBAT
+				blocked = blocked || CNpcCombatAI::IsProtectedHit(ped, victim);
+#endif
+				if (blocked) {
+					CBulletTraces::AddTrace(fireSource, &point.point, m_eWeaponType, shooter);
+					continue;
+				}
+			}
+			if (!statUpdated)
+				statUpdated = CountPlayerHit(shooter, victim);
 			CGlass::WasGlassHitByBullet(victim, point.point);
 			CWeapon::BlowUpExplosiveThings(victim);
 			if (i == checkObstacleOnShootNo)
@@ -2747,29 +2800,17 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 				}
 				case ENTITY_TYPE_VEHICLE:
 				{
-					if (!statUpdated) {
-						CStats::BulletsThatHit++;
-						statUpdated = true;
-					}
 					DMAudio.PlayOneShot(((CPhysical*)victim)->m_audioEntityId, SOUND_WEAPON_HIT_VEHICLE, 1.0f);
 					break;
 				}
 				case ENTITY_TYPE_PED:
 				{
-					if (!statUpdated) {
-						CStats::BulletsThatHit++;
-						statUpdated = true;
-					}
 					DMAudio.PlayOneShot(((CPhysical*)victim)->m_audioEntityId, SOUND_WEAPON_HIT_PED, 1.0f);
 					((CPed*)victim)->Say(SOUND_PED_BULLET_HIT);
 					break;
 				}
 				case ENTITY_TYPE_OBJECT:
 				{
-					if (!statUpdated) {
-						CStats::BulletsThatHit++;
-						statUpdated = true;
-					}
 					PlayOneShotScriptObject(SCRIPT_SOUND_BULLET_HIT_GROUND_2, point.point);
 					break;
 				}
@@ -3781,7 +3822,7 @@ CWeapon::Update(int32 audioEntity, CPed *pedToAdjustSound)
 }
 
 void
-FireOneInstantHitRound(CVector *source, CVector *target, int32 damage)
+FireOneInstantHitRound(CVector *source, CVector *target, int32 damage, CEntity *shooter)
 {
 	ASSERT(source!=nil);
 	ASSERT(target!=nil);
@@ -3842,6 +3883,7 @@ FireOneInstantHitRound(CVector *source, CVector *target, int32 damage)
 			((CVehicle *)victim)->InflictDamage(nil, WEAPONTYPE_UZI, damage);
 		//BUG ? no CGlass::WasGlassHitByBullet
 
+		CountPlayerHit(shooter, victim);
 		switch ( victim->GetType() )
 		{
 			case ENTITY_TYPE_BUILDING:
@@ -3852,20 +3894,17 @@ FireOneInstantHitRound(CVector *source, CVector *target, int32 damage)
 			}
 			case ENTITY_TYPE_VEHICLE:
 			{
-				CStats::BulletsThatHit++;
 				DMAudio.PlayOneShot(((CPhysical*)victim)->m_audioEntityId, SOUND_WEAPON_HIT_VEHICLE, 1.0f);
 				break;
 			}
 			case ENTITY_TYPE_PED:
 			{
-				CStats::BulletsThatHit++;
 				DMAudio.PlayOneShot(((CPhysical*)victim)->m_audioEntityId, SOUND_WEAPON_HIT_PED, 1.0f);
 				((CPed*)victim)->Say(SOUND_PED_BULLET_HIT);
 				break;
 			}
 			case ENTITY_TYPE_OBJECT:
 			{
-				CStats::BulletsThatHit++;
 				PlayOneShotScriptObject(SCRIPT_SOUND_BULLET_HIT_GROUND_2, point.point);
 				break;
 			}
@@ -4057,7 +4096,7 @@ CWeapon::CheckForShootingVehicleOccupant(CEntity **victim, CColPoint *point, eWe
 	bool found = false;
 	CColLine shootLine(source, target);
 
-	if (veh->pDriver && veh->pDriver->bCanBeShotInVehicle) {
+	if (veh->pDriver && veh->pDriver->bCanBeShotInVehicle && veh->pDriver->HasPedNode(PED_HEAD)) {
 		CVector pos(0.f, 0.f, 0.f);
 		veh->pDriver->TransformToNode(pos, PED_HEAD);
 		headSphere.Set(0.2f, pos + CVector(0.f, 0.f, 0.1f), 0, PEDPIECE_HEAD);
@@ -4069,7 +4108,7 @@ CWeapon::CheckForShootingVehicleOccupant(CEntity **victim, CColPoint *point, eWe
 	
 	for(int i = 0; i < ARRAY_SIZE(veh->pPassengers); i++) {
 		CPed *passenger = veh->pPassengers[i];
-		if (passenger && passenger->bCanBeShotInVehicle) {
+		if (passenger && passenger->bCanBeShotInVehicle && passenger->HasPedNode(PED_HEAD)) {
 			CVector pos(0.f, 0.f, 0.f);
 			passenger->TransformToNode(pos, PED_HEAD);
 			headSphere.Set(0.2f, pos + CVector(0.f, 0.f, 0.1f), 0, PEDPIECE_HEAD);

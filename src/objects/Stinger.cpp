@@ -4,6 +4,7 @@
 #include "ModelIndices.h"
 #include "RpAnimBlend.h"
 #include "World.h"
+#include "Pools.h"
 #include "Automobile.h"
 #include "Bike.h"
 #include "Particle.h"
@@ -34,9 +35,8 @@ CStingerSegment::~CStingerSegment()
 
 /* --  CStinger  -- */
 
-CStinger::CStinger()
+CStinger::CStinger() : bIsDeployed(false), pSpikes{}, pOwner(nil), m_nSpikeState(STINGERSTATE_NONE)
 {
-	bIsDeployed = false;
 }
 
 void
@@ -44,18 +44,23 @@ CStinger::Init(CPed *pPed)
 {
 	int32 i;
 
-	pOwner = pPed;
+	if (CPools::GetObjectPool()->GetNoOfFreeSpaces() < NUM_STINGER_SEGMENTS)
+		return;
 	for (i = 0; i < NUM_STINGER_SEGMENTS; i++) {
 		pSpikes[i] = new CStingerSegment();
-#ifdef FIX_BUGS
 		if (!pSpikes[i]) {
-			// Abort!! Pool is full
-			Remove();
+			debug("Stinger: allocation failed after %d segments\n", i);
+			// No segment has been added to CWorld yet. Destructors balance the global count.
+			while (i > 0) {
+				--i;
+				delete pSpikes[i];
+				pSpikes[i] = nil;
+			}
 			return;
 		}
-#endif
 		pSpikes[i]->bUsesCollision = false;
 	}
+	pOwner = pPed;
 	bIsDeployed = true;
 	m_vPos = pPed->GetPosition();
 	m_vPos.z -= 1.0f;
@@ -85,7 +90,8 @@ CStinger::Remove()
 
 #ifdef FIX_BUGS
 		if (spikeSegment) {
-			CWorld::Remove(spikeSegment);
+			if (m_nSpikeState != STINGERSTATE_NONE)
+				CWorld::Remove(spikeSegment);
 			delete spikeSegment;
 			pSpikes[i] = nil;
 		}
@@ -97,20 +103,19 @@ CStinger::Remove()
 #endif
 	}
 	bIsDeployed = false;
+	pOwner = nil;
+	m_nSpikeState = STINGERSTATE_NONE;
 }
 
 void
 CStinger::Deploy(CPed *pPed)
 {
 	// So total number of stingers allowed at the same time is 2, each by different CCopPed.
-	if (NumOfStingerSegments < NUM_STINGER_SEGMENTS*2 && !pPed->bInVehicle && pPed->IsPedInControl()) {
+	if (NumOfStingerSegments + NUM_STINGER_SEGMENTS <= NUM_STINGER_SEGMENTS*2 && !pPed->bInVehicle && pPed->IsPedInControl()) {
 		if (!bIsDeployed && RpAnimBlendClumpGetAssociation(pPed->GetClump(), ANIM_STD_THROW_UNDER) == nil) {
 			Init(pPed);
-#ifdef FIX_BUGS
-			// Above call won't set it to true no more when object pool is full
 			if (!bIsDeployed)
 				return;
-#endif
 			pPed->SetPedState(PED_DEPLOY_STINGER);
 			CAnimManager::AddAnimation(pPed->GetClump(), ASSOCGRP_STD, ANIM_STD_THROW_UNDER);
 		}
@@ -146,7 +151,7 @@ CStinger::CheckForBurstTyres()
 
 		if (pAutomobile == nil && pBike == nil) continue;
 		
-		float maxWheelDistToSpike = sq(((CVehicleModelInfo*)CModelInfo::GetModelInfo(vehsInRange[i]->GetModelIndex()))->m_wheelScale + 0.1f);
+		const float maxWheelDistSqr = sq(((CVehicleModelInfo*)CModelInfo::GetModelInfo(vehsInRange[i]->GetModelIndex()))->m_wheelScale + 0.1f);
 
 		for (int wheelId = 0; wheelId < 4; wheelId++) {
 			if ((pAutomobile != nil && pAutomobile->m_aSuspensionSpringRatioPrev[wheelId] < 1.0f) ||
@@ -158,7 +163,7 @@ CStinger::CheckForBurstTyres()
 					vecWheelPos = pBike->m_aWheelColPoints[wheelId].point;
 
 				for (int32 spike = 0; spike < NUM_STINGER_SEGMENTS; spike++) {
-					if ((pSpikes[spike]->GetPosition() - vecWheelPos).Magnitude() < maxWheelDistToSpike) {
+					if ((pSpikes[spike]->GetPosition() - vecWheelPos).MagnitudeSqr() < maxWheelDistSqr) {
 						if (pBike) {
 							if (wheelId < 2)
 								vehsInRange[i]->BurstTyre(CAR_PIECE_WHEEL_LF, true);
@@ -190,17 +195,23 @@ CStinger::Process()
 	switch (m_nSpikeState)
 	{
 	case STINGERSTATE_NONE:
-		if (pOwner != nil
-			&& !pOwner->bInVehicle
-			&& pOwner->GetPedState() == PED_DEPLOY_STINGER
-			&& RpAnimBlendClumpGetAssociation(pOwner->GetClump(), ANIM_STD_THROW_UNDER)->currentTime > 0.39f)
-		{
+	{
+		CAnimBlendAssociation *anim = pOwner && !pOwner->bInVehicle && pOwner->GetPedState() == PED_DEPLOY_STINGER ?
+			RpAnimBlendClumpGetAssociation(pOwner->GetClump(), ANIM_STD_THROW_UNDER) : nil;
+		if (!anim) {
+			if (pOwner && pOwner->GetPedState() == PED_DEPLOY_STINGER)
+				pOwner->SetIdle();
+			Remove();
+			return;
+		}
+		if (anim->currentTime > 0.39f) {
 			m_nSpikeState = STINGERSTATE_DEPLOYING;
 			for (int i = 0; i < NUM_STINGER_SEGMENTS; i++)
 				CWorld::Add(pSpikes[i]);
 			pOwner->SetIdle();
 		}
 		break;
+	}
 	case STINGERSTATE_DEPLOYED:
 		if (pOwner != nil && pOwner->m_nPedType == PEDTYPE_COP)
 			((CCopPed*)pOwner)->m_bThrowsSpikeTrap = false;

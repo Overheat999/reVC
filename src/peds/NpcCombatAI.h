@@ -18,7 +18,8 @@ public:
 	static bool UsesCover(CPed *ped);
 	static bool HasFireLine(CPed *ped);
 	static bool IgnoreCoverObstacleHit(CPed *ped, CEntity *victim, const CVector &source, const CVector &hitPos);
-	static bool CanFire(CPed *ped);
+	static bool CanFire(CPed *ped, const CVector &muzzle);
+	static void ShotResult(CPed *ped, bool fired);
 	static bool PrepareAttack(CPed *ped, CWeaponInfo *info, float distance, bool restricted);
 	static bool ScheduleBurst(CPed *ped, bool close);
 	static bool HoldPause(CPed *ped, float distance, bool restricted);
@@ -28,5 +29,6 @@ public:
 	static bool ShouldReDuckInCover(CPed *ped);
 	static void RegisterCoverVehicle(CPed *ped, CVehicle *veh);
 	static bool IsCoverVehicleStillValid(CPed *ped);
+	static bool IsProtectedHit(CPed *ped, CEntity *hit);
 };
 #endif

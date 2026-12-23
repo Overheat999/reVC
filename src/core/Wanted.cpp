@@ -44,6 +44,12 @@ CWanted::Initialise()
 }
 
 bool
+CWanted::CanDispatchPolice()
+{
+	return m_nWantedLevel > 0 && !IsIgnored() && !CCullZones::NoPolice();
+}
+
+bool
 CWanted::AreMiamiViceRequired()
 {
 	return m_nWantedLevel >= 3;
@@ -319,44 +325,40 @@ CWanted::UpdateWantedLevel()
 		m_MaxCops = 0;
 		m_RoadblockDensity = 0;
 	} else if (m_nChaos >= 50 && m_nChaos < 180) {
-		CStats::WantedStarsAttained += 1 - m_nWantedLevel;
 		m_nWantedLevel = 1;
 		m_MaximumLawEnforcerVehicles = 1;
 		m_MaxCops = 1;
 		m_RoadblockDensity = 0;
 	} else if (m_nChaos >= 180 && m_nChaos < 550) {
-		CStats::WantedStarsAttained += 2 - m_nWantedLevel;
 		m_nWantedLevel = 2;
 		m_MaximumLawEnforcerVehicles = 2;
 		m_MaxCops = 3;
 		m_RoadblockDensity = 0;
 	} else if (m_nChaos >= 550 && m_nChaos < 1200) {
-		CStats::WantedStarsAttained += 3 - m_nWantedLevel;
 		m_nWantedLevel = 3;
 		m_MaximumLawEnforcerVehicles = 2;
 		m_MaxCops = 4;
 		m_RoadblockDensity = 12;
 	} else if (m_nChaos >= 1200 && m_nChaos < 2400) {
-		CStats::WantedStarsAttained += 4 - m_nWantedLevel;
 		m_nWantedLevel = 4;
 		m_MaximumLawEnforcerVehicles = 2;
 		m_MaxCops = 6;
 		m_RoadblockDensity = 18;
 	} else if (m_nChaos >= 2400 && m_nChaos < 4800) {
-		CStats::WantedStarsAttained += 5 - m_nWantedLevel;
 		m_nWantedLevel = 5;
 		m_MaximumLawEnforcerVehicles = 3;
 		m_MaxCops = 8;
 		m_RoadblockDensity = 24;
 	} else if (m_nChaos >= 4800) {
-		CStats::WantedStarsAttained += 6 - m_nWantedLevel;
 		m_nWantedLevel = 6;
 		m_MaximumLawEnforcerVehicles = 3;
 		m_MaxCops = 10;
 		m_RoadblockDensity = 30;
 	}
 
-	if (m_nWantedLevel < CurrWantedLevel)
+	if (m_nWantedLevel > CurrWantedLevel)
+		CStats::WantedStarsAttained += m_nWantedLevel - CurrWantedLevel;
+	else if (m_nWantedLevel < CurrWantedLevel)
 		RefreshPursuit();
 	if (CurrWantedLevel != m_nWantedLevel)
 		m_nLastWantedLevelChange = CTimer::GetTimeInMilliseconds();
@@ -373,7 +375,7 @@ CWanted::WorkOutPolicePresence(CVector posn, float radius)
 	i = CPools::GetPedPool()->GetSize();
 	while(--i >= 0){
 		ped = CPools::GetPedPool()->GetSlot(i);
-		if(ped &&
+		if(ped && !ped->bRemoveFromWorld && !ped->DyingOrDead() && ped->m_fHealth > 0.f &&
 		   IsPolicePedModel(ped->GetModelIndex()) &&
 		   (posn - ped->GetPosition()).Magnitude() < radius)
 			numPolice++;
@@ -436,7 +438,7 @@ CWanted::RemovePursuer(CCopPed *cop)
 bool
 CWanted::AddPursuer(CCopPed *cop)
 {
-	if (!m_nWantedLevel || IsIgnored() || cop->DyingOrDead() || cop->m_fHealth <= 0.f)
+	if (!CanDispatchPolice() || cop->DyingOrDead() || cop->m_fHealth <= 0.f)
 		return false;
 	for (CCopPed *entry : m_pCops)
 		if (entry == cop) {
@@ -548,5 +550,7 @@ CWanted::Suspend(void)
 	m_nChaos = 0;
 	m_nWantedLevel = 0;
 	m_MaxCops = 0;
+	m_MaximumLawEnforcerVehicles = 0;
+	m_RoadblockDensity = 0;
 	ResetPolicePursuit();
 }

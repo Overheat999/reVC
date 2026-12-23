@@ -2,6 +2,8 @@
 #define __GTA_COPPED_H__
 #include "Ped.h"
 
+class CPlayerPed;
+
 enum eCopType
 {
 	COP_STREET = 0,
@@ -47,8 +49,10 @@ public:
 	bool IsSeekingElevatedView() const;
 #endif
 	void SelectPatrolWeapon(void);
-	void ClearPursuit(void);
+	void ClearPursuit(bool resumeAI = true);
 	void ProcessControl(void);
+	static bool CanArrestPlayer(CPed *target);
+	bool ValidatePendingArrest(CPlayerPed *player);
 	void SetArrestPlayer(CPed*);
 	void SetPursuit();
 	void ReleasePursuitSlot();

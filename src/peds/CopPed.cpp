@@ -235,7 +235,7 @@ void CCopPed::ResetPatrolPlanning()
 int CCopPed::PatrolSeatsAvailable()
 {
 	CWanted *wanted = FindPlayerPed()->m_pWanted;
-	if (wanted->IsIgnored() || !wanted->GetWantedLevel() || CCullZones::NoPolice())
+	if (!wanted->CanDispatchPolice())
 		return 0;
 	const uint32 frame = CTimer::GetFrameCounter();
 	PatrolCount &s = patrolCount;
@@ -451,14 +451,26 @@ CCopPed::CCopPed(eCopType copType, int32 modifier, int32 variant) : CPed(PEDTYPE
 	SetWeaponLockOnTarget(nil);
 }
 
+static void
+CancelPendingArrest(CCopPed *cop, CPlayerPed *player)
+{
+	if (!player || player->m_pArrestingCop != cop || player->m_nPedState == PED_ARRESTED)
+		return;
+	player->bGonnaKillTheCarJacker = false;
+	cop->CleanUpOldReference((CEntity**)&player->m_pArrestingCop);
+	player->m_pArrestingCop = nil;
+}
+
 void
 CCopPed::ReleasePursuitSlot()
 {
 #ifdef TACTICAL_NPC_COMBAT
 	ForgetElevatedView(this);
 #endif
-	if (m_bIsInPursuit && FindPlayerPed() && FindPlayerPed()->m_pWanted)
-		FindPlayerPed()->m_pWanted->RemovePursuer(this);
+	CPlayerPed *player = FindPlayerPed();
+	CancelPendingArrest(this, player);
+	if (m_bIsInPursuit && player && player->m_pWanted)
+		player->m_pWanted->RemovePursuer(this);
 }
 
 CCopPed::~CCopPed()
@@ -506,11 +518,35 @@ CCopPed::SelectPatrolWeapon(void)
 	SelectGunIfArmed();
 }
 
-// Parameter should always be CPlayerPed, but it seems they considered making civilians arrestable at some point
+bool
+CCopPed::CanArrestPlayer(CPed *target)
+{
+	CPlayerPed *player = FindPlayerPed();
+	return player && target == player && player->m_pWanted && player->m_pWanted->CanDispatchPolice() &&
+	       !player->DyingOrDead() && player->m_fHealth > 0.f && player->m_nPedState != PED_ARRESTED;
+}
+
+bool
+CCopPed::ValidatePendingArrest(CPlayerPed *player)
+{
+	if (!player || player->m_pArrestingCop != this)
+		return false;
+	if (m_nPedState == PED_ARREST_PLAYER && m_pSeekTarget == player && m_fHealth > 0.f &&
+	    !bRemoveFromWorld && (player->m_nPedState == PED_ARRESTED ||
+	    (player->bGonnaKillTheCarJacker && CanArrestPlayer(player))))
+		return true;
+	CancelPendingArrest(this, player);
+	return false;
+}
+
 void
 CCopPed::SetArrestPlayer(CPed *player)
 {
-	if (!IsPedInControl() || !player)
+	if (!IsPedInControl() || !CanArrestPlayer(player))
+		return;
+	CPlayerPed *suspect = FindPlayerPed();
+	if (suspect->m_pArrestingCop && suspect->m_pArrestingCop != this &&
+	    suspect->m_pArrestingCop->ValidatePendingArrest(suspect))
 		return;
 
 	player->Say(SOUND_PED_PLAYER_REACTTOCOP);
@@ -520,22 +556,15 @@ CCopPed::SetArrestPlayer(CPed *player)
 		if (CTimer::GetTimeInMilliseconds() > m_nPedStateTimer)
 			return;
 
-		// why?
+		// The entry animation has not committed the arrest. Do not take the damage lock yet.
 		player->bGonnaKillTheCarJacker = true;
-
-		// Genius
-		FindPlayerPed()->m_bCanBeDamaged = false;
-		((CPlayerPed*)player)->m_pArrestingCop = this;
-		this->RegisterReference((CEntity**) &((CPlayerPed*)player)->m_pArrestingCop);
-
-	} else if (player->m_nPedState != PED_DIE && player->m_nPedState != PED_DEAD && player->m_nPedState != PED_ARRESTED) {
+	} else {
 		player->m_nLastPedState = player->m_nPedState;
 		player->SetPedState(PED_ARRESTED);
-
-		FindPlayerPed()->m_bCanBeDamaged = false;
-		((CPlayerPed*)player)->m_pArrestingCop = this;
-		this->RegisterReference((CEntity**) &((CPlayerPed*)player)->m_pArrestingCop);
+		suspect->m_bCanBeDamaged = false;
 	}
+	suspect->m_pArrestingCop = this;
+	RegisterReference((CEntity**)&suspect->m_pArrestingCop);
 
 	SetPedState(PED_ARREST_PLAYER);
 	SetObjective(OBJECTIVE_NONE);
@@ -544,7 +573,7 @@ CCopPed::SetArrestPlayer(CPed *player)
 	m_pSeekTarget = player;
 	m_pSeekTarget->RegisterReference((CEntity**) &m_pSeekTarget);
 	SelectPatrolWeapon();
-	if (player->InVehicle()) {
+	if (player->m_nPedState == PED_ARRESTED && player->InVehicle()) {
 		player->m_pMyVehicle->m_nNumGettingIn = 0;
 		player->m_pMyVehicle->m_nGettingInFlags = 0;
 		player->m_pMyVehicle->bIsHandbrakeOn = true;
@@ -553,7 +582,7 @@ CCopPed::SetArrestPlayer(CPed *player)
 }
 
 void
-CCopPed::ClearPursuit(void)
+CCopPed::ClearPursuit(bool resumeAI)
 {
 	CPlayerPed *player = FindPlayerPed();
 	if (!player)
@@ -577,7 +606,7 @@ CCopPed::ClearPursuit(void)
 	m_bDragsPlayerFromCar = false;
 	m_bZoneDisabled = false;
 	ClearObjective();
-	if (IsPedInControl()) {
+	if (resumeAI && IsPedInControl()) {
 #ifdef TACTICAL_NPC_COMBAT
 		if (wanted->GetWantedLevel() && !wanted->IsIgnored() && CanJoinFootPatrol(this)) {
 			SetIdle();
@@ -620,10 +649,13 @@ void
 CCopPed::ArrestPlayer(void)
 {
 	m_pVehicleAnim = nil;
-	CPed *suspect = (CPed*)m_pSeekTarget;
-	if (suspect) {
-		if (suspect->CanSetPedState())
+	CPlayerPed *suspect = FindPlayerPed();
+	if (ValidatePendingArrest(suspect)) {
+		if (suspect->CanSetPedState()) {
+			suspect->m_bCanBeDamaged = false;
+			suspect->bGonnaKillTheCarJacker = false;
 			suspect->SetPedState(PED_ARRESTED);
+		}
 
 		if (suspect->bInVehicle && m_pMyVehicle && suspect->m_pMyVehicle == m_pMyVehicle) {
 
@@ -631,14 +663,15 @@ CCopPed::ArrestPlayer(void)
 			LineUpPedWithCar(LINE_UP_TO_CAR_2);
 		}
 
-		if (suspect && (suspect->m_nPedState == PED_ARRESTED || suspect->DyingOrDead() || suspect->EnteringCar())) {
+		if (suspect->m_nPedState == PED_ARRESTED || suspect->DyingOrDead() || suspect->EnteringCar()) {
 
 			CAnimBlendAssociation *arrestAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_ARREST);
 			if (!arrestAssoc || arrestAssoc->blendDelta < 0.0f)
 				CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_ARREST, 4.0f);
 
-			CVector suspMidPos;
-			suspect->m_pedIK.GetComponentPosition(suspMidPos, PED_MID);
+			CVector suspMidPos = suspect->GetPosition();
+			if (suspect->HasPedNode(PED_MID))
+				suspect->m_pedIK.GetComponentPosition(suspMidPos, PED_MID);
 			m_fRotationDest = CGeneral::GetRadianAngleBetweenPoints(suspMidPos.x, suspMidPos.y,
 				GetPosition().x, GetPosition().y);
 
@@ -648,7 +681,11 @@ CCopPed::ArrestPlayer(void)
 			ClearPursuit();
 		}
 	} else {
-		ClearPursuit();
+		if (m_pSeekTarget)
+			m_pSeekTarget->CleanUpOldReference(&m_pSeekTarget);
+		m_pSeekTarget = nil;
+		SetIdle();
+		ClearPursuit(false);
 	}
 }
 
@@ -691,7 +728,21 @@ CCopPed::CopAI(void)
 	int wantedLevel = wanted->GetWantedLevel();
 	CPhysical *playerOrHisVeh = FindPlayerVehicle() ? (CPhysical*)FindPlayerVehicle() : (CPhysical*)FindPlayerPed();
 
-	if (wanted->m_bIgnoredByEveryone || wanted->m_bIgnoredByCops) {
+	if (m_bZoneDisabled && (!CCullZones::NoPolice() || !wantedLevel || wanted->IsIgnored())) {
+		m_bZoneDisabled = false;
+		m_bIsDisabledCop = false;
+		m_bStopAndShootDisabledZone = false;
+		bKindaStayInSamePlace = false;
+		bStopAndShoot = false;
+		bCrouchWhenShooting = false;
+		bDuckAndCover = false;
+		if (bIsDucking)
+			ClearDuck();
+		ClearPointGunAt();
+		SetWeaponLockOnTarget(nil);
+		SetIdle();
+	}
+	if (wanted->IsIgnored()) {
 		if (m_nPedState != PED_ARREST_PLAYER)
 			ClearPursuit();
 
@@ -699,34 +750,19 @@ CCopPed::CopAI(void)
 	}
 	if (CCullZones::NoPolice() && m_bIsInPursuit && !m_bIsDisabledCop) {
 		if (bHitSomethingLastFrame) {
+			ClearPursuit(false);
 			m_bZoneDisabled = true;
 			m_bIsDisabledCop = true;
 			bKindaStayInSamePlace = true;
-			bIsRunning = false;
-			bNotAllowedToDuck = false;
 			bCrouchWhenShooting = false;
-			SetIdle();
-			ClearObjective();
-			ClearPursuit();
-			m_prevObjective = OBJECTIVE_NONE;
-			m_nLastPedState = PED_NONE;
 			SetAttackTimer(0);
-
-			// Safe distance for disabled zone? Or to just make game easier?
-			if (m_fDistanceToTarget > 15.0f)
-				m_bStopAndShootDisabledZone = true;
+			m_bStopAndShootDisabledZone = m_fDistanceToTarget > 15.0f;
 		}
-	} else if (m_bZoneDisabled && !CCullZones::NoPolice()) {
-		m_bZoneDisabled = false;
-		m_bIsDisabledCop = false;
-		m_bStopAndShootDisabledZone = false;
-		bKindaStayInSamePlace = false;
-		bCrouchWhenShooting = false;
-		bDuckAndCover = false;
-		ClearPursuit();
 	}
 	if (wantedLevel > 0) {
 		if (!m_bIsDisabledCop) {
+			if (!m_bIsInPursuit && CCullZones::NoPolice())
+				return;
 			// Turn and shoot the player's vehicle, if possible
 			if (!m_bIsInPursuit && !GetWeapon()->IsTypeMelee() && FindPlayerVehicle() && m_fDistanceToTarget < CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_fRange) {
 				if (FindPlayerVehicle()->m_vecMoveSpeed.Magnitude2D() > 0.1f) {
@@ -738,8 +774,8 @@ CCopPed::CopAI(void)
 					if (DotProduct2D(distToVeh, vehSpeed) > 0.8f) {
 						SetLookFlag(playerOrHisVeh, true);
 						SetMoveState(PEDMOVE_STILL);
-						if (TurnBody()) {
-							SetAttack(FindPlayerVehicle());
+						if (TurnBody() && SetAttack(playerOrHisVeh)) {
+							SetWeaponLockOnTarget(playerOrHisVeh);
 							SetShootTimer(CGeneral::GetRandomNumberInRange(500.0f, 1000.0f));
 							SetAttackTimer(CGeneral::GetRandomNumberInRange(200.0f, 300.0f));
 						}
@@ -783,7 +819,8 @@ CCopPed::CopAI(void)
 			}
 #endif
 
-			if (wantedLevel > 1 && GetWeapon()->m_eWeaponType == WEAPONTYPE_UNARMED)
+			if (wantedLevel > 1 && (GetWeapon()->m_eWeaponType == WEAPONTYPE_UNARMED ||
+			    (m_nCopType == COP_STREET && CharCreatedBy == RANDOM_CHAR && GetWeapon()->m_eWeaponType == WEAPONTYPE_NIGHTSTICK)))
 				SelectPatrolWeapon();
 			else if (wantedLevel == 1 && GetWeapon()->m_eWeaponType == WEAPONTYPE_UNARMED && !FindPlayerPed()->m_pCurrentPhysSurface) {
 				// i.e. if player is on top of car, cop will still use colt45.
@@ -818,13 +855,15 @@ CCopPed::CopAI(void)
 						if (bIsDucking)
 							ClearDuck();
 
-						// Target is coming onto us
+						// A roadblock post can become mobile only after acquiring a pursuit slot.
 						if (DotProduct(playerOrHisVeh->m_vecMoveSpeed, targetDist) > 0.0f) {
+							SetPursuit();
+							if (!m_bIsInPursuit)
+								return;
 							m_bIsDisabledCop = false;
 							bKindaStayInSamePlace = false;
 							bNotAllowedToDuck = false;
 							bDuckAndCover = false;
-							SetPursuit();
 							SetObjective(OBJECTIVE_KILL_CHAR_ANY_MEANS, FindPlayerPed());
 						}
 					} else if (m_fDistanceToTarget < 5.0f
@@ -841,6 +880,9 @@ CCopPed::CopAI(void)
 							dotProd = -1.0f;
 
 						if(dotProd < 0.0f) {
+							SetPursuit();
+							if (!m_bIsInPursuit)
+								return;
 							if (bIsDucking)
 								ClearDuck();
 							m_bIsDisabledCop = false;
@@ -848,7 +890,6 @@ CCopPed::CopAI(void)
 							bNotAllowedToDuck = false;
 							bCrouchWhenShooting = false;
 							bDuckAndCover = false;
-							SetPursuit();
 						} else {
 							bIsPointingGunAt = true;
 						}
@@ -865,9 +906,10 @@ CCopPed::CopAI(void)
 						false, true, false, false, true, false, false)
 						|| foundEnt && foundEnt == playerOrHisVeh) {
 
-						SetWeaponLockOnTarget(playerOrHisVeh);
-						SetAttack(playerOrHisVeh);
-						SetShootTimer(CGeneral::GetRandomNumberInRange(500, 1000));
+						if (SetAttack(playerOrHisVeh)) {
+							SetWeaponLockOnTarget(playerOrHisVeh);
+							SetShootTimer(CGeneral::GetRandomNumberInRange(500, 1000));
+						}
 					}
 					SetAttackTimer(CGeneral::GetRandomNumberInRange(200, 300));
 				}
@@ -986,6 +1028,24 @@ CCopPed::ProcessControl(void)
 	UpdatePatrolGait(this);
 #endif
 	CPed::ProcessControl();
+	CPlayerPed *player = FindPlayerPed();
+	if (m_nPedState != PED_ARREST_PLAYER && player && player->m_pArrestingCop == this)
+		CancelPendingArrest(this, player);
+
+	// Only the wait and wind-up can be cancelled. DEPLOYING segments are already in the world.
+	if (m_bThrowsSpikeTrap && (!m_pStinger->bIsDeployed || m_pStinger->m_nSpikeState == STINGERSTATE_NONE)) {
+		CWanted *wanted = player ? player->m_pWanted : nil;
+		if (DyingOrDead() || m_fHealth <= 0.f || !wanted || wanted->GetWantedLevel() < 3 || !wanted->CanDispatchPolice()) {
+			m_bThrowsSpikeTrap = false;
+			m_pStinger->Remove();
+			if (m_nPedState == PED_DEPLOY_STINGER) {
+				CAnimBlendAssociation *anim = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_THROW_UNDER);
+				if (anim)
+					anim->blendDelta = -8.f;
+				SetIdle();
+			}
+		}
+	}
 
 	// A strip already on the road keeps working after its owner falls; a dead owner never deploys a new one.
 	if (m_pStinger && m_pStinger->bIsDeployed && CGame::currArea != AREA_MALL &&
@@ -1018,7 +1078,6 @@ CCopPed::ProcessControl(void)
 		Avoid();
 
 	CPhysical *playerOrHisVeh = FindPlayerVehicle() ? (CPhysical*)FindPlayerVehicle() : (CPhysical*)FindPlayerPed();
-	CPlayerPed *player = FindPlayerPed();
 
 	m_fDistanceToTarget = (playerOrHisVeh->GetPosition() - GetPosition()).Magnitude();
 	if (player->m_nPedState == PED_ARRESTED || player->DyingOrDead()) {
@@ -1156,7 +1215,8 @@ CCopPed::ProcessControl(void)
 	if (m_pPointGunAt)
 		Say(SOUND_PED_COP_TARGETING);
 
-	if (m_bStopAndShootDisabledZone) {
+	if (m_bStopAndShootDisabledZone && player->m_pWanted->GetWantedLevel() &&
+	    !player->m_pWanted->IsIgnored() && (!m_bZoneDisabled || CCullZones::NoPolice())) {
 		bool dontShoot = false;
 		if (GetIsOnScreen()) {
 			if (((CTimer::GetFrameCounter() + m_randomSeed) & 0x1F) == 17) {
@@ -1180,10 +1240,13 @@ CCopPed::ProcessControl(void)
 		}
 
 		if (!dontShoot) {
+			CEntity *aim = m_bZoneDisabled || m_pedInObjective == player ? playerOrHisVeh : m_pedInObjective;
+			if (m_pPointGunAt != aim)
+				SetWeaponLockOnTarget(aim);
 			bStopAndShoot = true;
 			bKindaStayInSamePlace = true;
 			bIsPointingGunAt = true;
-			SetAttack(m_pedInObjective);
+			SetAttack(m_bZoneDisabled ? playerOrHisVeh : m_pedInObjective);
 		}
 	}
 

@@ -368,7 +368,7 @@ UsesTpsAimedFlameLoop(eWeaponType weapon)
 }
 #endif
 
-void
+bool
 CPed::SetAttack(CEntity *victim)
 {
 	CPed *victimPed = nil;
@@ -383,8 +383,11 @@ CPed::SetAttack(CEntity *victim)
 	if (victim && victim->IsPed())
 		victimPed = (CPed*)victim;
 
+	if (victimPed && !victimPed->HasPedNode(PED_MID))
+		return false;
+
 	if (m_attackTimer > CTimer::GetTimeInMilliseconds() || m_nWaitState == WAITSTATE_SURPRISE || (bIsDucking && !bCrouchWhenShooting))
-		return;
+		return false;
 
 	if ((!IsPlayer() && GetWeapon()->m_eWeaponState == WEAPONSTATE_RELOADING) ||
 		(curWeapon->IsFlagSet(WEAPONFLAG_RELOAD) &&
@@ -394,7 +397,7 @@ CPed::SetAttack(CEntity *victim)
 		else
 			bIsAttacking = true;
 
-		return;
+		return false;
 	}
 
 	if (GetWeapon()->m_eWeaponType == WEAPONTYPE_UNARMED || curWeapon->IsFlagSet(WEAPONFLAG_FIGHTMODE) || GetWeapon()->m_eWeaponType == WEAPONTYPE_BRASSKNUCKLE) {
@@ -416,7 +419,7 @@ CPed::SetAttack(CEntity *victim)
 		} else {
 			StartFightAttack(CGeneral::GetRandomNumber());
 		}
-		return;
+		return m_nPedState == PED_ATTACK;
 	}
 
 	if (curWeapon->IsFlagSet(WEAPONFLAG_PARTIALATTACK) &&
@@ -433,7 +436,7 @@ CPed::SetAttack(CEntity *victim)
 
 			animAssoc->SetFinishCallback(FinishedAttackCB, this);
 		}
-		return;
+		return true;
 	}
 
 	if (m_pSeekTarget)
@@ -455,7 +458,7 @@ CPed::SetAttack(CEntity *victim)
 					SetAttackTimer(1500);
 					m_shotTime = CTimer::GetTimeInMilliseconds();
 				}
-				return;
+				return false;
 			}
 		}
 
@@ -490,7 +493,7 @@ CPed::SetAttack(CEntity *victim)
 #endif
 	if (m_nPedState == PED_ATTACK) {
 		bIsAttacking = true;
-		return;
+		return true;
 	}
 
 	if (IsPlayer() || (!victimPed || victimPed->IsPedInControl())) {
@@ -510,10 +513,11 @@ CPed::SetAttack(CEntity *victim)
 			// This condition is pointless
 			if (pointBlankStatus == POINT_BLANK_FOR_WANTED_PED || !victimPed && (IsPlayer() || !m_carInObjective))
 				StartFightAttack(200);
+			return false;
 		} else {
 			if (bCrouchWhenShooting && bIsDucking && curWeapon->IsFlagSet(WEAPONFLAG_CROUCHFIRE)) {
 				if (!EnsureWeaponAnimReady(curWeapon->m_AnimToPlay, GetCrouchFireAnim(curWeapon)))
-					return;
+					return false;
 				if (!curWeapon->IsFlagSet(WEAPONFLAG_CANAIM))
 					m_pSeekTarget = nil;
 				if (m_nPedState != PED_AIM_GUN)
@@ -550,7 +554,7 @@ CPed::SetAttack(CEntity *victim)
 				}
 
 				if (!EnsureWeaponAnimReady(curWeapon->m_AnimToPlay, fireAnim))
-					return;
+					return false;
 				if (!curWeapon->IsFlagSet(WEAPONFLAG_CANAIM))
 					m_pSeekTarget = nil;
 				if (m_nPedState != PED_AIM_GUN)
@@ -583,7 +587,7 @@ CPed::SetAttack(CEntity *victim)
 
 			animAssoc->SetFinishCallback(FinishedAttackCB, this);
 		}
-		return;
+		return true;
 	}
 
 	if (GetWeapon()->m_eWeaponType == WEAPONTYPE_BASEBALLBAT && victimPed->m_nPedState == PED_GETUP)
@@ -591,6 +595,7 @@ CPed::SetAttack(CEntity *victim)
 
 	SetLookFlag(victim, true, true);
 	SetLookTimer(100);
+	return false;
 }
 
 void
@@ -1078,7 +1083,10 @@ CPed::Attack(void)
 			}
 			
 #ifdef TACTICAL_NPC_COMBAT
-			if (!CNpcCombatAI::CanFire(this)) {
+			const bool allowed = CNpcCombatAI::CanFire(this, firePos);
+			const bool fired = allowed && GetWeapon()->Fire(this, &firePos);
+			CNpcCombatAI::ShotResult(this, fired);
+			if (!allowed) {
 				m_shootTimer = CTimer::GetTimeInMilliseconds();
 				bIsAttacking = false;
 				weaponAnimAssoc->callbackType = CAnimBlendAssociation::CB_NONE;
@@ -1090,8 +1098,9 @@ CPed::Attack(void)
 					SetIdle();
 				return;
 			}
-#endif
+#else
 			GetWeapon()->Fire(this, &firePos);
+#endif
 
 			if (GetWeapon()->m_eWeaponType == WEAPONTYPE_MOLOTOV || GetWeapon()->m_eWeaponType == WEAPONTYPE_GRENADE || GetWeapon()->m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE ||
 				GetWeapon()->m_eWeaponType == WEAPONTYPE_TEARGAS) {
@@ -3746,8 +3755,8 @@ CPed::CollideWithPed(CPed *collideWith)
 									if ((GetPosition() - m_vecSeekPos).MagnitudeSqr2D() < (collideWith->GetPosition() - m_vecSeekPos).MagnitudeSqr2D())
 										weAreCloserToTargetThenCollider = true;
 
-									if (ourIndexAtPlayersKillList > 0 && !weAreCloserToTargetThenCollider) {
-										if (colliderIndexAtPlayersKillList > 0) {
+									if (ourIndexAtPlayersKillList >= 0 && !weAreCloserToTargetThenCollider) {
+										if (colliderIndexAtPlayersKillList >= 0) {
 											int time = 300;
 											SetWaitState(WAITSTATE_CROSS_ROAD_LOOK, &time);
 											m_nPedStateTimer = CTimer::GetTimeInMilliseconds() + time;

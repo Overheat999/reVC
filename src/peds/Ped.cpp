@@ -119,6 +119,8 @@ CPed::CPed(uint32 pedType) : m_pedIK(this)
 	m_lookTimer = 0;
 	m_chatTimer = 0;
 	m_shootTimer = 0;
+	m_shotTime = 0;
+	m_duckTimer = 0;
 	m_carJackTimer = 0;
 	m_duckAndCoverTimer = 0;
 	m_moved = CVector2D(0.0f, 0.0f);
@@ -293,6 +295,7 @@ CPed::CPed(uint32 pedType) : m_pedIK(this)
 	bDeadPedInFrontOfCar = false;
 
 	m_gangFlags = ~0;
+	m_gang9DamageAllowed = true;
 	
 	bStayInCarOnJack = false;
 
@@ -1037,7 +1040,7 @@ CPed::ScanForDelayedResponseThreats(void)
 	m_pEventEntity = nil;
 	m_threatFlags = ScanForThreats();
 	if (m_threatFlags) {
-		if (m_threatEntity || m_pEventEntity) {
+		if (m_threatEntity || m_pEventEntity || m_threatFlags == PED_FLAG_EXPLOSION) {
 			m_threatCheckTimer = CTimer::GetTimeInMilliseconds() + m_threatCheckInterval;
 			return;
 		}
@@ -1057,7 +1060,8 @@ CPed::CheckThreatValidity(void)
 		m_threatFlags = 0;
 		m_pEventEntity = nil;
 	}
-	if (!m_threatEntity && !m_pEventEntity)
+	// Explosions and fires registered by position carry a snapshot, not a live entity.
+	if (!m_threatEntity && !m_pEventEntity && (m_threatFlags != PED_FLAG_EXPLOSION || bGonnaInvestigateEvent))
 		m_threatFlags = 0;
 }
 
@@ -1140,6 +1144,8 @@ CPed::MoveHeadToLook(void)
 
 	if (m_pLookTarget) {
 		if (m_pLookTarget->IsPed()) {
+			if (!((CPed*)m_pLookTarget)->HasPedNode(PED_MID))
+				return;
 			((CPed*)m_pLookTarget)->m_pedIK.GetComponentPosition(lookPos, PED_MID);
 		} else {
 			lookPos = m_pLookTarget->GetPosition();
@@ -1279,6 +1285,11 @@ CPed::AimGun(void)
 
 	if (m_pSeekTarget) {
 		if (m_pSeekTarget->IsPed()) {
+			if (!((CPed*)m_pSeekTarget)->HasPedNode(PED_MID)) {
+				bCanPointGunAtTarget = false;
+				m_pedIK.m_flags &= ~CPedIK::GUN_POINTED_SUCCESSFULLY;
+				return;
+			}
 			((CPed*)m_pSeekTarget)->m_pedIK.GetComponentPosition(vector, PED_MID);
 		} else {
 			vector = m_pSeekTarget->GetPosition();
@@ -5395,6 +5406,8 @@ CPed::SetFall(int extraTime, AnimationId animId, uint8 evenIfNotInControl)
 	if (!IsPedInControl() && (!evenIfNotInControl || DyingOrDead()))
 		return;
 
+	if (bDuckAndCover)
+		LeaveTemporaryCover(0);
 	ClearLookFlag();
 	ClearAimFlag();
 	SetStoredState();
@@ -6093,9 +6106,12 @@ CPed::Flee(void)
 		if (mayFinishFleeing) {
 			bMakeFleeScream = false;
 			eMoveState moveState = m_nMoveState;
+			const bool freeFlee = m_objective == OBJECTIVE_FLEE_ON_FOOT_TILL_SAFE && m_nPedState == PED_FLEE_POS;
 			ClearFlee();
 
-			if (m_objective == OBJECTIVE_FLEE_CHAR_ON_FOOT_TILL_SAFE || m_objective == OBJECTIVE_FLEE_CHAR_ON_FOOT_ALWAYS) {
+			if (freeFlee || m_objective == OBJECTIVE_FLEE_CHAR_ON_FOOT_TILL_SAFE || m_objective == OBJECTIVE_FLEE_CHAR_ON_FOOT_ALWAYS) {
+				if (freeFlee)
+					bScriptObjectiveCompleted = true;
 				bBeingChasedByPolice = false;
 				RestorePreviousObjective();
 			}
