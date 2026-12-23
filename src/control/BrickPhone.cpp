@@ -15,6 +15,7 @@
 #include "PlayerInfo.h"
 #include "PlayerPed.h"
 #include "Replay.h"
+#include "SaveExtRegistry.h"
 #include "Script.h"
 #include "Sprite2d.h"
 #include "Text.h"
@@ -1247,46 +1248,35 @@ CBrickPhoneUI::Draw(void)
 }
 
 // ============================================================================
-// Save block 'PHON' v1: tag(4) version(2) reserved(2) unlockFlags(4) = 12 bytes.
-// Later versions append fields; LoadExtensionData reads what it knows.
+// Save chunk 'PHON' v1: unlockFlags (u32) = 4 bytes.
+// Later versions append fields; LoadChunk reads what the saved version has.
 // ============================================================================
 void
-CBrickPhoneUI::SaveExtensionData(uint8 *buf, uint32 *size)
+CBrickPhoneUI::SaveChunk(CSaveWriter &w)
 {
-	const uint32 tag = SAVE_TAG;
-	const uint16 version = SAVE_VERSION;
-	const uint16 reserved = 0;
-	const uint32 flags = s_unlockFlags;
-	memcpy(buf, &tag, sizeof(tag)); buf += sizeof(tag);
-	memcpy(buf, &version, sizeof(version)); buf += sizeof(version);
-	memcpy(buf, &reserved, sizeof(reserved)); buf += sizeof(reserved);
-	memcpy(buf, &flags, sizeof(flags));
-	*size = 12;
+	w.PutU32(s_unlockFlags);
 }
 
 bool
-CBrickPhoneUI::LoadExtensionData(const uint8 *buf, uint32 size)
+CBrickPhoneUI::LoadChunk(uint16 version, CSaveReader &r)
 {
-	if (!buf || size < 12)
-		return false;
-	uint32 tag = 0;
-	uint16 version = 0;
 	uint32 flags = 0;
-	memcpy(&tag, buf, sizeof(tag));
-	if (tag != SAVE_TAG)
+	if (!r.GetU32(flags))
 		return false;
-	memcpy(&version, buf + 4, sizeof(version));
-	if (version == 0)
-		return false;
-	memcpy(&flags, buf + 8, sizeof(flags));
 	s_unlockFlags = flags;
 	return true;
 }
 
 void
-CBrickPhoneUI::OnLegacySaveLoaded(void)
+CBrickPhoneUI::ResetSaveState(void)
 {
-	// Saves made before the phone existed carry no 'PHON' block and are treated as unlocked.
+	s_unlockFlags = 0;
+}
+
+void
+CBrickPhoneUI::OnChunkMissing(void)
+{
+	// A save without a usable phone chunk keeps the phone available.
 	s_unlockFlags |= PHONE_UNLOCK_LAW2;
 }
 

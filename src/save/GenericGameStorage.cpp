@@ -1,6 +1,5 @@
 #define WITHWINDOWS
 #include "common.h"
-#include "BrickPhone.h"
 #include "NpcCombatAI.h"
 #include "CarAI.h"
 #include "debugmenu.h"
@@ -25,6 +24,7 @@
 #if defined(AIR_VIGILANTE_MISSION) || defined(FORK_VERSIONED_SAVES)
 #include "AirVigilanteMgr.h"
 #endif
+#include "ModelInfo.h"
 #include "Pad.h"
 #include "Particle.h"
 #include "ParticleObject.h"
@@ -37,6 +37,7 @@
 #include "Pools.h"
 #include "Radar.h"
 #include "Restart.h"
+#include "SaveBuf.h"
 #include "Script.h"
 #include "SetPieces.h"
 #include "Stats.h"
@@ -49,8 +50,7 @@
 #include "Timecycle.h"
 #include "Fluff.h"
 #ifdef FORK_VERSIONED_SAVES
-#include "DistantCars.h"
-#include "SpecialFX.h"
+#include "SaveExtRegistry.h"
 #include <vector>
 #endif
 
@@ -104,6 +104,37 @@ PopulateRadioStationPositionList()
 		RadioStationPosition[i] = DMAudio.GetRadioPosition(i);
 }
 
+static bool s_bSaveLoadFailed;
+
+void
+SaveLoadFail(const char *what)
+{
+	if (!s_bSaveLoadFailed)
+		debug("Loading the save failed: %s\n", what);
+	s_bSaveLoadFailed = true;
+}
+
+bool
+SaveLoadHasFailed(void)
+{
+	return s_bSaveLoadFailed;
+}
+
+void
+SaveLoadClearFailure(void)
+{
+	s_bSaveLoadFailed = false;
+}
+
+bool
+SaveIsVehicleModel(int32 id)
+{
+	if (id < 0 || id >= MODELINFOSIZE)
+		return false;
+	CBaseModelInfo *mi = CModelInfo::GetModelInfo(id);
+	return mi != nil && mi->GetModelType() == MITYPE_VEHICLE;
+}
+
 #define ReadDataFromBufferPointer(buf, to) memcpy(&to, buf, sizeof(to)); buf += align4bytes(sizeof(to));
 #define WriteDataToBufferPointer(buf, from) memcpy(buf, &from, sizeof(from)); buf += align4bytes(sizeof(from));
 
@@ -116,102 +147,6 @@ EnsureSaveIoBuffer(size_t minBytes)
 	if (s_saveIoBuf.size() < minBytes)
 		s_saveIoBuf.resize(minBytes);
 	return s_saveIoBuf.data();
-}
-
-static void
-SaveAceExtensions(uint8 *buf, uint32 *size)
-{
-	uint8 *bufStart = buf;
-	const uint32 tag = 0x45454341u; // 'ACEE'
-	const uint16 chunkVer = 2;
-	const uint16 reserved = 0;
-	memcpy(buf, &tag, sizeof(tag)); buf += sizeof(tag);
-	memcpy(buf, &chunkVer, sizeof(chunkVer)); buf += sizeof(chunkVer);
-	memcpy(buf, &reserved, sizeof(reserved)); buf += sizeof(reserved);
-
-	uint8 distantCars = 1;
-#ifdef EXTENDED_RENDER_DISTANCE
-	distantCars = CDistantCars::gbEnabled ? 1 : 0;
-#endif
-	*buf++ = distantCars;
-
-	int32 gunVehRef = -1;
-	int32 gunAmmo = 0;
-	bool gunReloading = false;
-	uint32 gunElapsedReloadMs = 0;
-	CFighterVulcanTracers::GetGunSaveState(&gunVehRef, &gunAmmo, &gunReloading, &gunElapsedReloadMs);
-	uint8 gunReloadFlag = gunReloading ? 1 : 0;
-	memcpy(buf, &gunVehRef, sizeof(gunVehRef)); buf += sizeof(gunVehRef);
-	memcpy(buf, &gunAmmo, sizeof(gunAmmo)); buf += sizeof(gunAmmo);
-	*buf++ = gunReloadFlag;
-	memcpy(buf, &gunElapsedReloadMs, sizeof(gunElapsedReloadMs)); buf += sizeof(gunElapsedReloadMs);
-
-	int32 hangarSelectedModel = -1;
-	uint32 hangarUnlockedMask = 0;
-#ifdef AIRPORT_SAFEHOUSE
-	CPickups::GetHangarSaveState(&hangarSelectedModel, &hangarUnlockedMask);
-#endif
-	memcpy(buf, &hangarSelectedModel, sizeof(hangarSelectedModel)); buf += sizeof(hangarSelectedModel);
-	memcpy(buf, &hangarUnlockedMask, sizeof(hangarUnlockedMask)); buf += sizeof(hangarUnlockedMask);
-
-	assert(static_cast<size_t>(buf - bufStart) == AirVig::AceV1Bytes);
-	AirVig::WriteProgress(buf, CAirVigilanteMgr::GetProgress());
-	buf += AirVig::ProgressBytes;
-	*size = (uint32)(buf - bufStart);
-}
-
-static bool
-LoadAceExtensions(const uint8 *buf, uint32 size, AirVig::Progress &progress)
-{
-	if (size < sizeof(uint32))
-		return false;
-	uint32 tag = 0;
-	memcpy(&tag, buf, sizeof(tag));
-	if (tag != 0x45454341u)
-		return true; // Extension blocks with other tags are forward-compatible.
-	if (size < 8)
-		return false;
-	uint16 chunkVer = 0;
-	memcpy(&chunkVer, buf + sizeof(tag), sizeof(chunkVer));
-	if (!AirVig::ReadAceProgress(chunkVer, buf, size, progress))
-		return false;
-	buf += 8;
-
-	uint32 remaining = size - 8;
-	if (remaining >= 1) {
-		uint8 distantCars = *buf++;
-		remaining -= 1;
-#ifdef EXTENDED_RENDER_DISTANCE
-		CDistantCars::gbEnabled = (distantCars != 0);
-#else
-		(void)distantCars;
-#endif
-	}
-	const uint32 gunBlockBytes = sizeof(int32) + sizeof(int32) + 1 + sizeof(uint32);
-	if (remaining >= gunBlockBytes) {
-		int32 gunVehRef = -1;
-		int32 gunAmmo = 0;
-		memcpy(&gunVehRef, buf, sizeof(gunVehRef)); buf += sizeof(gunVehRef);
-		memcpy(&gunAmmo, buf, sizeof(gunAmmo)); buf += sizeof(gunAmmo);
-		bool gunReloading = (*buf++ != 0);
-		uint32 gunElapsedReloadMs = 0;
-		memcpy(&gunElapsedReloadMs, buf, sizeof(gunElapsedReloadMs)); buf += sizeof(gunElapsedReloadMs);
-		remaining -= gunBlockBytes;
-		CFighterVulcanTracers::RestoreGunSaveState(gunVehRef, gunAmmo, gunReloading, gunElapsedReloadMs);
-	}
-	if (remaining >= sizeof(int32) + sizeof(uint32)) {
-		int32 hangarSelectedModel = -1;
-		uint32 hangarUnlockedMask = 0;
-		memcpy(&hangarSelectedModel, buf, sizeof(hangarSelectedModel)); buf += sizeof(hangarSelectedModel);
-		memcpy(&hangarUnlockedMask, buf, sizeof(hangarUnlockedMask)); buf += sizeof(hangarUnlockedMask);
-		remaining -= (sizeof(int32) + sizeof(uint32));
-#ifdef AIRPORT_SAFEHOUSE
-		CPickups::RestoreHangarSaveState(hangarSelectedModel, hangarUnlockedMask);
-#else
-		(void)hangarSelectedModel; (void)hangarUnlockedMask;
-#endif
-	}
-	return true;
 }
 
 #define SAVE_IO_BASE EnsureSaveIoBuffer(1024 * 1024)
@@ -258,6 +193,11 @@ do {\
 		return false;\
 	}\
 	load_func(buf, size);\
+	if (SaveLoadHasFailed()) {\
+		PcSaveHelper.nErrorCode = SAVESTATUS_ERR_LOAD_READ;\
+		CloseFile(file);\
+		return false;\
+	}\
 	size = align4bytes(size);\
 	buf += size;\
 } while (0)
@@ -429,10 +369,24 @@ GenericSave(int file)
 	WriteSaveDataBlock(CPedType::Save, "PedTypeSize");
 
 #ifdef FORK_VERSIONED_SAVES
-	WriteSaveDataBlock(SaveAceExtensions, "AceExtSize");
-#ifdef BRICK_PHONE
-	WriteSaveDataBlock(CBrickPhoneUI::SaveExtensionData, "PhoneExtSize");
-#endif
+	// One block per entry of the chunk table in SaveExtChunks.cpp.
+	for (uint32 chunkIdx = 0; chunkIdx < CSaveExtRegistry::GetCount(); chunkIdx++) {
+		uint8 *blockBase = SAVE_IO_BASE;
+		size = 0;
+		buf = blockBase;
+		reserved = 0;
+		MakeSpaceForSizeInBufferPointer(presize, buf, postsize);
+		if (!CSaveExtRegistry::WriteChunk(chunkIdx, buf, SAVE_EXT_BLOCK_CAPACITY, &size)) {
+			PcSaveHelper.nErrorCode = SAVESTATUS_ERR_SAVE_WRITE;
+			return false;
+		}
+		if (align4bytes(size) > (int32)size)
+			memset(postsize + size, 0, (size_t)(align4bytes(size) - size));
+		CopySizeAndPreparePointer(presize, buf, postsize, reserved, size);
+		if (!PcSaveHelper.PcClassSaveRoutine(file, blockBase, buf - blockBase))
+			return false;
+		totalSize += buf - blockBase;
+	}
 	// Write zero-length end-of-blocks sentinel instead of fixed-size padding
 	if (!PcSaveHelper.PcClassSaveRoutine(file, SAVE_IO_BASE, 0))
 		return false;
@@ -473,6 +427,11 @@ GenericLoad()
 #endif
 #ifdef DEBUGMENU
 	DebugMenuResetSession();
+#endif
+	SaveLoadClearFailure();
+#ifdef FORK_VERSIONED_SAVES
+	// Whatever a chunk does not bring back starts from new-game state.
+	CSaveExtRegistry::ResetAll();
 #endif
 	uint8 *buf;
 	int32 file;
@@ -521,7 +480,7 @@ GenericLoad()
 		uint32 verMeta = 0;
 		ReadDataFromBufferPointer(buf, verMeta);
 		uint16 saveVer = (uint16)(verMeta & 0xFFFFu);
-		if (saveVer == 0 || saveVer > ACE_SAVE_VERSION) {
+		if (saveVer != ACE_SAVE_VERSION) {
 			CloseFile(file);
 			return false;
 		}
@@ -684,11 +643,8 @@ GenericLoad()
 	ReadDataFromBlock("Loading PedType Stuff \n", CPedType::Load);
 #ifdef FORK_VERSIONED_SAVES
 	bool bLoadedTerminator = false;
-#ifdef BRICK_PHONE
-	bool bPhoneBlockLoaded = false;
-#endif
-	AirVig::Progress loadedProgress{};
-	for (int32 extIdx = 0; extIdx < 64; extIdx++) {
+	CSaveExtRegistry::BeginLoad();
+	for (int32 extIdx = 0; extIdx <= SAVE_EXT_MAX_BLOCKS; extIdx++) {
 		uint32 extSize = 0;
 		if (!ReadDataFromFile(file, (uint8 *)&extSize, 4))
 			return false;
@@ -708,15 +664,11 @@ GenericLoad()
 		uint32 payloadLen = 0;
 		memcpy(&payloadLen, extBuf, sizeof(payloadLen));
 		if (payloadLen > extSize - sizeof(uint32) ||
-			!LoadAceExtensions(extBuf + sizeof(uint32), payloadLen, loadedProgress)) {
+			!CSaveExtRegistry::ReadChunk(extBuf + sizeof(uint32), payloadLen)) {
 			PcSaveHelper.nErrorCode = SAVESTATUS_ERR_LOAD_READ;
 			CloseFile(file);
 			return false;
 		}
-#ifdef BRICK_PHONE
-		if (CBrickPhoneUI::LoadExtensionData(extBuf + sizeof(uint32), payloadLen))
-			bPhoneBlockLoaded = true;
-#endif
 	}
 	if (!bLoadedTerminator) {
 		PcSaveHelper.nErrorCode = SAVESTATUS_ERR_LOAD_READ;
@@ -733,11 +685,7 @@ GenericLoad()
 	}
 
 #ifdef FORK_VERSIONED_SAVES
-	CAirVigilanteMgr::RestoreProgress(loadedProgress);
-#ifdef BRICK_PHONE
-	if (!bPhoneBlockLoaded)
-		CBrickPhoneUI::OnLegacySaveLoaded();
-#endif
+	CSaveExtRegistry::EndLoad();
 #endif
 #ifdef MODERN_TPS_COMBAT
 	ResetTpsCombat();
@@ -925,7 +873,7 @@ CheckDataNotCorrupt(int32 slot, char *name)
 			uint32 verMeta = 0;
 			memcpy(&verMeta, blockBuf + 0x48 + 3 * sizeof(float), sizeof(verMeta));
 			uint16 ver = (uint16)(verMeta & 0xFFFFu);
-			if (ver == 0 || ver > ACE_SAVE_VERSION) {
+			if (ver != ACE_SAVE_VERSION) {
 				CloseFile(file);
 				return false;
 			}

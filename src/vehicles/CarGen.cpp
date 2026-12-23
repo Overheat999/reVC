@@ -516,6 +516,12 @@ void CTheCarGenerators::Init()
 	CurrentActiveCount = 0;
 }
 
+#ifdef FORK_VERSIONED_SAVES
+// One generator in a save: every member in declaration order, no padding (42 bytes).
+static const uint32 kSavedCarGenBytes = sizeof(int32) + 3 * sizeof(float) + sizeof(float) + 2 * sizeof(int16) +
+	3 * sizeof(uint8) + 2 * sizeof(int16) + sizeof(uint32) + sizeof(int32) + sizeof(uint16) + sizeof(bool);
+#endif
+
 void CTheCarGenerators::SaveAllCarGenerators(uint8 *buffer, uint32 *size)
 {
 #ifdef FORK_VERSIONED_SAVES
@@ -528,8 +534,25 @@ INITSAVEBUF
 	WriteSaveBuf(buffer, ProcessCounter);
 	WriteSaveBuf(buffer, GenerateEvenIfPlayerIsCloseCounter);
 	WriteSaveBuf(buffer, NumOfCarGenerators);
-	for (uint32 i = 0; i < NumOfCarGenerators; i++)
-		WriteSaveBuf(buffer, CarGeneratorArray[i]);
+	for (uint32 i = 0; i < NumOfCarGenerators; i++) {
+		const CCarGenerator &gen = CarGeneratorArray[i];
+		WriteSaveBuf(buffer, gen.m_nModelIndex);
+		WriteSaveBuf(buffer, gen.m_vecPos.x);
+		WriteSaveBuf(buffer, gen.m_vecPos.y);
+		WriteSaveBuf(buffer, gen.m_vecPos.z);
+		WriteSaveBuf(buffer, gen.m_fAngle);
+		WriteSaveBuf(buffer, gen.m_nColor1);
+		WriteSaveBuf(buffer, gen.m_nColor2);
+		WriteSaveBuf(buffer, gen.m_bForceSpawn);
+		WriteSaveBuf(buffer, gen.m_nAlarm);
+		WriteSaveBuf(buffer, gen.m_nDoorlock);
+		WriteSaveBuf(buffer, gen.m_nMinDelay);
+		WriteSaveBuf(buffer, gen.m_nMaxDelay);
+		WriteSaveBuf(buffer, gen.m_nTimer);
+		WriteSaveBuf(buffer, gen.m_nVehicleHandle);
+		WriteSaveBuf(buffer, gen.m_nUsesRemaining);
+		WriteSaveBuf(buffer, gen.m_bIsBlocking);
+	}
 	*size = (uint32)(buffer - bufStart);
 VALIDATESAVEBUF(*size)
 #else
@@ -562,20 +585,46 @@ void CTheCarGenerators::LoadAllCarGenerators(uint8* buffer, uint32 size)
 	const uint32 nGeneralDataSize = sizeof(NumOfCarGenerators) + sizeof(CurrentActiveCount) + sizeof(ProcessCounter) + sizeof(GenerateEvenIfPlayerIsCloseCounter);
 	Init();
 INITSAVEBUF
+	const uint32 kHeadBytes = sizeof(uint32) + nGeneralDataSize + sizeof(uint32);
+	if (size < kHeadBytes) {
+		SaveLoadFail("car generators: block too short");
+		return;
+	}
 	uint32 tmp = 0;
 	ReadSaveBuf(&tmp, buffer);
-	assert(tmp == nGeneralDataSize);
 	ReadSaveBuf(&NumOfCarGenerators, buffer);
 	ReadSaveBuf(&CurrentActiveCount, buffer);
 	ReadSaveBuf(&ProcessCounter, buffer);
 	ReadSaveBuf(&GenerateEvenIfPlayerIsCloseCounter, buffer);
 	uint32 count = 0;
 	ReadSaveBuf(&count, buffer);
+	if (tmp != nGeneralDataSize || count > (size - kHeadBytes) / kSavedCarGenBytes) {
+		Init();
+		SaveLoadFail("car generators: bad header or count");
+		return;
+	}
 	uint32 toLoad = Min(count, (uint32)NUM_CARGENS);
-	for (uint32 i = 0; i < toLoad; i++)
-		ReadSaveBuf(&CarGeneratorArray[i], buffer);
-	if (count > toLoad)
-		SkipSaveBuf(buffer, (int32)((count - toLoad) * sizeof(CCarGenerator)));
+	for (uint32 i = 0; i < count; i++) {
+		// Generators beyond what this build holds are read and dropped.
+		CCarGenerator dropped;
+		CCarGenerator &gen = i < toLoad ? CarGeneratorArray[i] : dropped;
+		ReadSaveBuf(&gen.m_nModelIndex, buffer);
+		ReadSaveBuf(&gen.m_vecPos.x, buffer);
+		ReadSaveBuf(&gen.m_vecPos.y, buffer);
+		ReadSaveBuf(&gen.m_vecPos.z, buffer);
+		ReadSaveBuf(&gen.m_fAngle, buffer);
+		ReadSaveBuf(&gen.m_nColor1, buffer);
+		ReadSaveBuf(&gen.m_nColor2, buffer);
+		ReadSaveBuf(&gen.m_bForceSpawn, buffer);
+		ReadSaveBuf(&gen.m_nAlarm, buffer);
+		ReadSaveBuf(&gen.m_nDoorlock, buffer);
+		ReadSaveBuf(&gen.m_nMinDelay, buffer);
+		ReadSaveBuf(&gen.m_nMaxDelay, buffer);
+		ReadSaveBuf(&gen.m_nTimer, buffer);
+		ReadSaveBuf(&gen.m_nVehicleHandle, buffer);
+		ReadSaveBuf(&gen.m_nUsesRemaining, buffer);
+		ReadSaveBuf(&gen.m_bIsBlocking, buffer);
+	}
 	NumOfCarGenerators = toLoad;
 VALIDATESAVEBUF(size)
 #else

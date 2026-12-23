@@ -48,17 +48,10 @@ void WriteProgress(std::uint8_t *output, const Progress &progress)
 	WriteLE32(output + 8, static_cast<std::uint32_t>(progress.totalKills));
 }
 
-bool ReadAceProgress(std::uint16_t version, const std::uint8_t *payload, std::size_t size, Progress &progress)
+bool ReadProgress(const std::uint8_t *data, std::size_t size, Progress &progress)
 {
-	if (version == 1) {
-		if (size != AceV1WithoutHangarBytes && size != AceV1Bytes)
-			return false;
-		progress = {};
-		return true;
-	}
-	if (version < 2 || !payload || size < AceV1Bytes + ProgressBytes)
+	if (!data || size < ProgressBytes)
 		return false;
-	const std::uint8_t *data = payload + AceV1Bytes;
 	const std::uint32_t level = ReadLE32(data + 4);
 	const std::uint32_t kills = ReadLE32(data + 8);
 	const auto limit = static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max());

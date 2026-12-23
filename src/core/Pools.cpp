@@ -146,15 +146,89 @@ CPools::MakeSureSlotInObjectPoolIsEmpty(int32 slot)
 void CPools::LoadVehiclePool(uint8* buf, uint32 size)
 {
 INITSAVEBUF
+#ifdef FORK_VERSIONED_SAVES
+	const uint8 *bufEnd = buf + size;
+	const uint32 kCountBytes = 3 * sizeof(int);
+	// type, model, handle, record length
+	const uint32 kRecordHeadBytes = sizeof(uint32) + sizeof(int16) + sizeof(int32) + sizeof(uint32);
+	if (size < kCountBytes) {
+		SaveLoadFail("vehicle pool: block too short");
+		return;
+	}
+#endif
 	int nNumCars, nNumBoats, nNumBikes;
 	ReadSaveBuf(&nNumCars, buf);
 	ReadSaveBuf(&nNumBoats, buf);
 	ReadSaveBuf(&nNumBikes, buf);
+#ifdef FORK_VERSIONED_SAVES
+	const uint32 maxRecords = (size - kCountBytes) / kRecordHeadBytes;
+	if (nNumCars < 0 || nNumBoats < 0 || nNumBikes < 0 ||
+	    (uint32)nNumCars > maxRecords || (uint32)nNumBoats > maxRecords || (uint32)nNumBikes > maxRecords ||
+	    (uint32)nNumCars + (uint32)nNumBoats + (uint32)nNumBikes > maxRecords) {
+		SaveLoadFail("vehicle pool: counts");
+		return;
+	}
+#endif
 	for (int i = 0; i < nNumCars + nNumBoats + nNumBikes; i++) {
 		uint32 type;
 		int16 model;
 		int32 slot;
 
+#ifdef FORK_VERSIONED_SAVES
+		if ((uint32)(bufEnd - buf) < kRecordHeadBytes) {
+			SaveLoadFail("vehicle pool: record cut short");
+			return;
+		}
+		uint32 recordBytes = 0;
+		ReadSaveBuf(&type, buf);
+		ReadSaveBuf(&model, buf);
+		ReadSaveBuf(&slot, buf);
+		ReadSaveBuf(&recordBytes, buf);
+		if (recordBytes > (uint32)(bufEnd - buf)) {
+			SaveLoadFail("vehicle pool: record runs past the block");
+			return;
+		}
+		uint8 *recordEnd = buf + recordBytes;
+
+		// A vehicle this build cannot rebuild is stepped over; the rest of the save still loads.
+		bool bUsable = SaveIsVehicleModel(model) &&
+			slot >= 0 && (slot >> 8) < GetVehiclePool()->GetSize() && GetVehiclePool()->GetSlot(slot >> 8) == nil;
+		if (bUsable) {
+			if (type == VEHICLE_TYPE_BOAT)
+				bUsable = CModelInfo::IsBoatModel(model);
+			else if (type == VEHICLE_TYPE_BIKE)
+				bUsable = CModelInfo::IsBikeModel(model);
+			else if (type == VEHICLE_TYPE_CAR)
+				bUsable = !CModelInfo::IsBoatModel(model) && !CModelInfo::IsBikeModel(model);
+			else
+				bUsable = false;
+		}
+		if (bUsable) {
+			CStreaming::RequestModel(model, STREAMFLAGS_DEPENDENCY);
+			CStreaming::LoadAllRequestedModels(false);
+			bUsable = CStreaming::HasModelLoaded(model);
+		}
+		if (!bUsable) {
+			debug("LoadVehiclePool: vehicle skipped (type %u, model %d, handle %d)\n", type, (int)model, slot);
+			SkipSaveBuf(buf, (int32)(recordEnd - buf));
+			continue;
+		}
+
+		CVehicle* pVehicle;
+		if (type == VEHICLE_TYPE_BOAT)
+			pVehicle = new(slot) CBoat(model, RANDOM_VEHICLE);
+		else if (type == VEHICLE_TYPE_CAR)
+			pVehicle = new(slot) CAutomobile(model, RANDOM_VEHICLE);
+		else
+			pVehicle = new(slot) CBike(model, RANDOM_VEHICLE);
+		--CCarCtrl::NumRandomCars;
+		pVehicle->Load(buf);
+		CWorld::Add(pVehicle);
+		if (buf != recordEnd) {
+			SaveLoadFail("vehicle pool: record length does not match this build");
+			return;
+		}
+#else
 		ReadSaveBuf(&type, buf);
 		ReadSaveBuf(&model, buf);
 		CStreaming::RequestModel(model, STREAMFLAGS_DEPENDENCY);
@@ -245,6 +319,7 @@ INITSAVEBUF
 		CWorld::Add(pVehicle);
 		delete[] vbuf;
 #endif
+#endif
 	}
 VALIDATESAVEBUF(size)
 }
@@ -298,9 +373,11 @@ INITSAVEBUF
 #endif
 		}
 	}
+#ifndef FORK_VERSIONED_SAVES
 	*size = nNumCars * (sizeof(uint32) + sizeof(int16) + sizeof(int32) + CAutomobile::nSaveStructSize) + sizeof(int) +
 		nNumBoats * (sizeof(uint32) + sizeof(int16) + sizeof(int32) + CBoat::nSaveStructSize) + sizeof(int) +
 		nNumBikes * (sizeof(uint32) + sizeof(int16) + sizeof(int32) + CBike::nSaveStructSize) + sizeof(int);
+#endif
 	WriteSaveBuf(buf, nNumCars);
 	WriteSaveBuf(buf, nNumBoats);
 	WriteSaveBuf(buf, nNumBikes);
@@ -338,7 +415,17 @@ INITSAVEBUF
 				WriteSaveBuf(buf, pVehicle->m_vehType);
 				WriteSaveBuf(buf, pVehicle->GetModelIndex());
 				WriteSaveBuf(buf, GetVehicleRef(pVehicle));
+#ifdef FORK_VERSIONED_SAVES
+				// Record length, so a loader can step over a vehicle it cannot rebuild.
+				uint8 *pRecordBytes = buf;
+				SkipSaveBuf(buf, sizeof(uint32));
+				uint8 *recordStart = buf;
 				pVehicle->Save(buf);
+				const uint32 recordBytes = (uint32)(buf - recordStart);
+				memcpy(pRecordBytes, &recordBytes, sizeof(recordBytes));
+#else
+				pVehicle->Save(buf);
+#endif
 			}
 #else
 #ifdef MISSION_REPLAY
@@ -383,9 +470,36 @@ INITSAVEBUF
 VALIDATESAVEBUF(*size)
 }
 
+#ifdef FORK_VERSIONED_SAVES
+// A compressed matrix in a save: the position and the six axis bytes (18 bytes).
+// The padding and the alignment word that follow them in memory are not written.
+static const uint32 kSavedMatrixBytes = sizeof(CVector) + 6 * sizeof(int8);
+
+// One object in a save (76 bytes): the terms of the vanilla size formula with the two matrices packed.
+static const uint32 kSavedObjectBytes = sizeof(int16) + sizeof(int) + kSavedMatrixBytes +
+	sizeof(float) + kSavedMatrixBytes + sizeof(int8) + 7 * sizeof(bool) + sizeof(int16) +
+	sizeof(int8) * 2 + sizeof(float) + sizeof(int8) + sizeof(int8) +
+	sizeof(uint32) + 2 * sizeof(uint32);
+
+static void WriteSavedMatrix(uint8 *&buf, const CCompressedMatrix &matrix)
+{
+	memcpy(buf, &matrix, kSavedMatrixBytes);
+	SkipSaveBuf(buf, kSavedMatrixBytes);
+}
+
+static void ReadSavedMatrix(CCompressedMatrix &matrix, uint8 *&buf)
+{
+	memcpy(&matrix, buf, kSavedMatrixBytes);
+	SkipSaveBuf(buf, kSavedMatrixBytes);
+}
+#endif
+
 void CPools::SaveObjectPool(uint8* buf, uint32* size)
 {
 INITSAVEBUF
+#ifdef FORK_VERSIONED_SAVES
+	uint8 *bufStart = buf;
+#endif
 	CProjectileInfo::RemoveAllProjectiles();
 	CObject::DeleteAllTempObjects();
 	int nObjects = 0;
@@ -397,10 +511,12 @@ INITSAVEBUF
 		if (pObject->ObjectCreatedBy == MISSION_OBJECT)
 			++nObjects;
 	}
+#ifndef FORK_VERSIONED_SAVES
 	*size = nObjects * (sizeof(int16) + sizeof(int) + sizeof(CCompressedMatrix) +
 		sizeof(float) + sizeof(CCompressedMatrix) + sizeof(int8) + 7 * sizeof(bool) + sizeof(int16) +
 		+ sizeof(int8) * 2 + sizeof(float) + sizeof(int8) + sizeof(int8) +
 		sizeof(uint32) + 2 * sizeof(uint32)) + sizeof(int);
+#endif
 	CopyToBuf(buf, nObjects);
 	for (int i = 0; i < nPoolSize; i++) {
 		CObject* pObject = GetObjectPool()->GetSlot(i);
@@ -419,10 +535,18 @@ INITSAVEBUF
 			int32 ref = GetObjectRef(pObject);
 			CopyToBuf(buf, ref);
 			tmp.CompressFromFullMatrix(pObject->GetMatrix());
+#ifdef FORK_VERSIONED_SAVES
+			WriteSavedMatrix(buf, tmp);
+#else
 			CopyToBuf(buf, tmp);
+#endif
 			CopyToBuf(buf, pObject->m_fUprootLimit);
 			tmp.CompressFromFullMatrix(pObject->m_objectMatrix);
+#ifdef FORK_VERSIONED_SAVES
+			WriteSavedMatrix(buf, tmp);
+#else
 			CopyToBuf(buf, tmp);
+#endif
 			CopyToBuf(buf, pObject->ObjectCreatedBy);
 			CopyToBuf(buf, bIsPickup);
 			CopyToBuf(buf, bPickupObjWithMessage);
@@ -433,7 +557,11 @@ INITSAVEBUF
 			CopyToBuf(buf, bUseVehicleColours);
 			CopyToBuf(buf, pObject->m_nCostValue);
 			CopyToBuf(buf, pObject->m_nBonusValue);
+#ifdef FORK_VERSIONED_SAVES
+			ZeroSaveBuf(buf, 1);
+#else
 			SkipSaveBuf(buf, 1);
+#endif
 			CopyToBuf(buf, pObject->m_fCollisionDamageMultiplier);
 			CopyToBuf(buf, pObject->m_nCollisionDamageEffect);
 			CopyToBuf(buf, pObject->m_nSpecialCollisionResponseCases);
@@ -446,6 +574,9 @@ INITSAVEBUF
 #endif
 		}
 	}
+#ifdef FORK_VERSIONED_SAVES
+	*size = (uint32)(buf - bufStart);
+#endif
 VALIDATESAVEBUF(*size)
 }
 
@@ -453,7 +584,19 @@ void CPools::LoadObjectPool(uint8* buf, uint32 size)
 {
 INITSAVEBUF
 	int nObjects;
+#ifdef FORK_VERSIONED_SAVES
+	if (size < sizeof(nObjects)) {
+		SaveLoadFail("object pool: block too short");
+		return;
+	}
+#endif
 	CopyFromBuf(buf, nObjects);
+#ifdef FORK_VERSIONED_SAVES
+	if (nObjects < 0 || (uint32)nObjects > (size - sizeof(nObjects)) / kSavedObjectBytes) {
+		SaveLoadFail("object pool: count");
+		return;
+	}
+#endif
 	for (int i = 0; i < nObjects; i++) {
 		int16 mi;
 		CopyFromBuf(buf, mi);
@@ -462,10 +605,18 @@ INITSAVEBUF
 		char* obuf = new char[sizeof(CObject)];
 		CObject* pBufferObject = (CObject*)obuf;
 		CCompressedMatrix tmp;
+#ifdef FORK_VERSIONED_SAVES
+		ReadSavedMatrix(tmp, buf);
+#else
 		CopyFromBuf(buf, tmp);
+#endif
 		tmp.DecompressIntoFullMatrix(pBufferObject->GetMatrix());
 		CopyFromBuf(buf, pBufferObject->m_fUprootLimit);
+#ifdef FORK_VERSIONED_SAVES
+		ReadSavedMatrix(tmp, buf);
+#else
 		CopyFromBuf(buf, tmp);
+#endif
 		tmp.DecompressIntoFullMatrix(pBufferObject->m_objectMatrix);
 		CopyFromBuf(buf, pBufferObject->ObjectCreatedBy);
 		int8 bitFlag;
@@ -494,7 +645,14 @@ INITSAVEBUF
 		CopyFromBuf(buf, (pBufferObject->GetAddressOfEntityProperties())[0]);
 		CopyFromBuf(buf, (pBufferObject->GetAddressOfEntityProperties())[1]);
 #endif
+#ifdef FORK_VERSIONED_SAVES
+		// Also dropped: a model this build does not have, a handle outside the pool.
+		if ((IsExtendedWeaponModel(mi) && !CWeaponInfo::IsExtendedModelAvailable(mi)) ||
+		    mi < 0 || mi >= MODELINFOSIZE || CModelInfo::GetModelInfo(mi) == nil ||
+		    ref < 0 || (ref >> 8) >= GetObjectPool()->GetSize()) {
+#else
 		if (IsExtendedWeaponModel(mi) && !CWeaponInfo::IsExtendedModelAvailable(mi)) {
+#endif
 #ifdef COMPATIBLE_SAVES
 			pBufferObject->LoadEntityFlags(buf);
 #endif

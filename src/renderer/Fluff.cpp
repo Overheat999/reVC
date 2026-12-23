@@ -1270,10 +1270,23 @@ bool CScriptPaths::IsOneActive(void) {
 
 void CScriptPaths::Load(uint8 *buf, uint32 size) {
 INITSAVEBUF
+#ifdef FORK_VERSIONED_SAVES
+	// One path node in a save: position, distance, on-ground flag, no padding (17 bytes).
+	const uint32 kSavedNodeBytes = 3 * sizeof(float) + sizeof(float) + sizeof(bool);
+	const uint8 *bufEnd = buf + size;
+#endif
 	for (int32 i = 0; i < 3; i++)
 		aArray[i].Clear();
 
 	for (int32 i = 0; i < 3; i++) {
+#ifdef FORK_VERSIONED_SAVES
+		// Node count, four floats, state and six object slots come before the nodes.
+		const uint32 kSavedPathHeadBytes = sizeof(aArray[i].m_numNodes) + 4 * sizeof(float) + sizeof(aArray[i].m_state) + 6 * sizeof(int32);
+		if (buf > bufEnd || (uint32)(bufEnd - buf) < kSavedPathHeadBytes) {
+			SaveLoadFail("script paths: block cut short");
+			return;
+		}
+#endif
 #ifdef COMPATIBLE_SAVES
 		ReadSaveBuf(&aArray[i].m_numNodes, buf);
 #ifndef FORK_VERSIONED_SAVES
@@ -1293,10 +1306,9 @@ INITSAVEBUF
 			aArray[i].m_pObjects[j] = nil;
 			int32 tmp;
 			ReadSaveBuf(&tmp, buf);
-			if (tmp != 0) {
-				aArray[i].m_pObjects[j] = CPools::GetObjectPool()->GetSlot(tmp - 1);
+			aArray[i].m_pObjects[j] = SavePoolSlot(CPools::GetObjectPool(), tmp);
+			if (aArray[i].m_pObjects[j] != nil)
 				aArray[i].m_pObjects[j]->m_phy_flagA08 = false;
-			}
 #else
 			CScriptPath *pPath = &aArray[i];
 			if (pPath->m_pObjects[j] != nil) {
@@ -1306,10 +1318,27 @@ INITSAVEBUF
 #endif
 		}
 
+#ifdef FORK_VERSIONED_SAVES
+		if (aArray[i].m_numNodes < 0 || (uint32)aArray[i].m_numNodes > (uint32)(bufEnd - buf) / kSavedNodeBytes) {
+			aArray[i].m_numNodes = 0;
+			SaveLoadFail("script paths: node count");
+			return;
+		}
+		aArray[i].m_pNode = new CPlaneNode[aArray[i].m_numNodes];
+		for (int32 j = 0; j < aArray[i].m_numNodes; j++) {
+			CPlaneNode &node = aArray[i].m_pNode[j];
+			ReadSaveBuf(&node.p.x, buf);
+			ReadSaveBuf(&node.p.y, buf);
+			ReadSaveBuf(&node.p.z, buf);
+			ReadSaveBuf(&node.t, buf);
+			ReadSaveBuf(&node.bOnGround, buf);
+		}
+#else
 		aArray[i].m_pNode = new CPlaneNode[aArray[i].m_numNodes];
 		for (int32 j = 0; j < aArray[i].m_numNodes; j++) {
 			ReadSaveBuf(&aArray[i].m_pNode[j], buf);
 		}
+#endif
 	}
 VALIDATESAVEBUF(size)
 }
@@ -1345,8 +1374,15 @@ INITSAVEBUF
 		}
 
 		for (int32 j = 0; j < aArray[i].m_numNodes; j++) {
+#ifdef FORK_VERSIONED_SAVES
+			const CPlaneNode &node = aArray[i].m_pNode[j];
+			WriteSaveBuf(buf, node.p.x);
+			WriteSaveBuf(buf, node.p.y);
+			WriteSaveBuf(buf, node.p.z);
+			WriteSaveBuf(buf, node.t);
+			WriteSaveBuf(buf, node.bOnGround);
+#else
 			WriteSaveBuf(buf, aArray[i].m_pNode[j]);
-#ifndef FORK_VERSIONED_SAVES
 			*size += sizeof(aArray[i].m_pNode[j]);
 #endif
 		}

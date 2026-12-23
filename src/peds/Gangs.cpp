@@ -98,14 +98,32 @@ int8 CGangs::GetGangPedModelOverride(int16 gang)
 	return GetGangInfo(gang)->m_nPedModelOverride;
 }
 
+#ifdef FORK_VERSIONED_SAVES
+// One gang in a save: every member in declaration order, no padding (21 bytes).
+static const uint32 kSavedGangBytes = 3 * sizeof(int32) + sizeof(int8) + 2 * sizeof(int32);
+#endif
+
 void CGangs::SaveAllGangData(uint8 *buf, uint32 *size)
 {
 INITSAVEBUF
 
+#ifdef FORK_VERSIONED_SAVES
+	*size = SAVE_HEADER_SIZE + NUM_GANGS * kSavedGangBytes;
+	WriteSaveHeader(buf, 'G','N','G','\0', *size - SAVE_HEADER_SIZE);
+	for (int i = 0; i < NUM_GANGS; i++) {
+		WriteSaveBuf(buf, Gang[i].m_nVehicleMI);
+		WriteSaveBuf(buf, Gang[i].m_nPedModel1MI);
+		WriteSaveBuf(buf, Gang[i].m_nPedModel2MI);
+		WriteSaveBuf(buf, Gang[i].m_nPedModelOverride);
+		WriteSaveBuf(buf, Gang[i].m_Weapon1);
+		WriteSaveBuf(buf, Gang[i].m_Weapon2);
+	}
+#else
 	*size = SAVE_HEADER_SIZE + sizeof(Gang);
 	WriteSaveHeader(buf, 'G','N','G','\0', *size - SAVE_HEADER_SIZE);
 	for (int i = 0; i < NUM_GANGS; i++)
 		WriteSaveBuf(buf, Gang[i]);
+#endif
 
 VALIDATESAVEBUF(*size);
 }
@@ -115,9 +133,26 @@ void CGangs::LoadAllGangData(uint8 *buf, uint32 size)
 	Initialise();
 
 INITSAVEBUF
+#ifdef FORK_VERSIONED_SAVES
+	if (size != SAVE_HEADER_SIZE + NUM_GANGS * kSavedGangBytes) {
+		SaveLoadFail("gangs: block length");
+		return;
+	}
+	CheckSaveHeader(buf, 'G','N','G','\0', size - SAVE_HEADER_SIZE);
+
+	for (int i = 0; i < NUM_GANGS; i++) {
+		ReadSaveBuf(&Gang[i].m_nVehicleMI, buf);
+		ReadSaveBuf(&Gang[i].m_nPedModel1MI, buf);
+		ReadSaveBuf(&Gang[i].m_nPedModel2MI, buf);
+		ReadSaveBuf(&Gang[i].m_nPedModelOverride, buf);
+		ReadSaveBuf(&Gang[i].m_Weapon1, buf);
+		ReadSaveBuf(&Gang[i].m_Weapon2, buf);
+	}
+#else
 	CheckSaveHeader(buf, 'G','N','G','\0', size - SAVE_HEADER_SIZE);
 
 	for (int i = 0; i < NUM_GANGS; i++)
 		ReadSaveBuf(&Gang[i], buf);
+#endif
 VALIDATESAVEBUF(size);
 }

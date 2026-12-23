@@ -101,6 +101,7 @@ public:
 	static bool SetSelectedHangarAircraft(int32 modelId, bool spawnNow);
 	static void GetHangarSaveState(int32 *outSelectedModel, uint32 *outUnlockMask);
 	static void RestoreHangarSaveState(int32 selectedModel, uint32 unlockMask);
+	static void ResetHangarSaveState();   // new-game selection and unlocks; touches nothing in the world
 #endif
 	static void RenderPickUpText();
 	static void DoCollectableEffects(CEntity *ent);

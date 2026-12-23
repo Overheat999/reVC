@@ -6644,8 +6644,19 @@ void
 CAutomobile::Save(uint8*& buf)
 {
 	CVehicle::Save(buf);
+#ifdef FORK_VERSIONED_SAVES
+	// Damage state: every member in declaration order, no padding (24 bytes).
+	WriteSaveBuf(buf, Damage.m_fWheelDamageEffect);
+	WriteSaveBuf(buf, Damage.m_engineStatus);
+	for (int i = 0; i < (int)ARRAY_SIZE(Damage.m_wheelStatus); i++)
+		WriteSaveBuf(buf, Damage.m_wheelStatus[i]);
+	for (int i = 0; i < (int)ARRAY_SIZE(Damage.m_doorStatus); i++)
+		WriteSaveBuf(buf, Damage.m_doorStatus[i]);
+	WriteSaveBuf(buf, Damage.m_lightStatus);
+	WriteSaveBuf(buf, Damage.m_panelStatus);
+	WriteSaveBuf(buf, Damage.field_18);
+#else
 	WriteSaveBuf(buf, Damage);
-#ifndef FORK_VERSIONED_SAVES
 	ZeroSaveBuf(buf, 1500 - 672 - sizeof(CDamageManager));
 #endif
 }
@@ -6654,8 +6665,18 @@ void
 CAutomobile::Load(uint8*& buf)
 {
 	CVehicle::Load(buf);
+#ifdef FORK_VERSIONED_SAVES
+	ReadSaveBuf(&Damage.m_fWheelDamageEffect, buf);
+	ReadSaveBuf(&Damage.m_engineStatus, buf);
+	for (int i = 0; i < (int)ARRAY_SIZE(Damage.m_wheelStatus); i++)
+		ReadSaveBuf(&Damage.m_wheelStatus[i], buf);
+	for (int i = 0; i < (int)ARRAY_SIZE(Damage.m_doorStatus); i++)
+		ReadSaveBuf(&Damage.m_doorStatus[i], buf);
+	ReadSaveBuf(&Damage.m_lightStatus, buf);
+	ReadSaveBuf(&Damage.m_panelStatus, buf);
+	ReadSaveBuf(&Damage.field_18, buf);
+#else
 	ReadSaveBuf(&Damage, buf);
-#ifndef FORK_VERSIONED_SAVES
 	SkipSaveBuf(buf, 1500 - 672 - sizeof(CDamageManager));
 #endif
 	SetupDamageAfterLoad();

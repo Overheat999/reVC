@@ -698,9 +698,9 @@ void CCranes::Load(uint8* buf, uint32 size)
 #ifdef COMPATIBLE_SAVES
 		int32 tmp;
 		ReadSaveBuf(&tmp, buf);
-		aCranes[i].m_pCraneEntity = tmp != 0 ? CPools::GetBuildingPool()->GetSlot(tmp - 1) : nil;
+		aCranes[i].m_pCraneEntity = SavePoolSlot(CPools::GetBuildingPool(), tmp);
 		ReadSaveBuf(&tmp, buf);
-		aCranes[i].m_pHook = tmp != 0 ? CPools::GetObjectPool()->GetSlot(tmp - 1) : nil;
+		aCranes[i].m_pHook = SavePoolSlot(CPools::GetObjectPool(), tmp);
 		ReadSaveBuf(&aCranes[i].m_fPickupX1, buf);
 		ReadSaveBuf(&aCranes[i].m_fPickupX2, buf);
 		ReadSaveBuf(&aCranes[i].m_fPickupY1, buf);
@@ -720,7 +720,7 @@ void CCranes::Load(uint8* buf, uint32 size)
 		ReadSaveBuf(&aCranes[i].m_vecHookCurPos, buf);
 		ReadSaveBuf(&aCranes[i].m_vecHookVelocity, buf);
 		ReadSaveBuf(&tmp, buf);
-		aCranes[i].m_pVehiclePickedUp = tmp != 0 ? CPools::GetVehiclePool()->GetSlot(tmp - 1) : nil;
+		aCranes[i].m_pVehiclePickedUp = SavePoolSlot(CPools::GetVehiclePool(), tmp);
 		ReadSaveBuf(&aCranes[i].m_nTimeForNextCheck, buf);
 		ReadSaveBuf(&aCranes[i].m_nCraneStatus, buf);
 		ReadSaveBuf(&aCranes[i].m_nCraneState, buf);

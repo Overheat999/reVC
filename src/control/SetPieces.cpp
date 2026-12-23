@@ -56,22 +56,75 @@ void CSetPieces::Update(void)
 #endif // !MASTER
 }
 
+#ifdef FORK_VERSIONED_SAVES
+// One set piece in a save: every member in declaration order, no padding (53 bytes).
+static const uint32 kSavedSetPieceBytes = sizeof(uint8) + sizeof(uint32) + 6 * 2 * sizeof(float);
+
+static void WriteSavedVector2D(uint8 *&buf, const CVector2D &v)
+{
+	WriteSaveBuf(buf, v.x);
+	WriteSaveBuf(buf, v.y);
+}
+
+static void ReadSavedVector2D(CVector2D &v, uint8 *&buf)
+{
+	ReadSaveBuf(&v.x, buf);
+	ReadSaveBuf(&v.y, buf);
+}
+#endif
+
 void CSetPieces::Save(uint8* buf, uint32* size)
 {
 INITSAVEBUF
 	WriteSaveBuf(buf, NumSetPieces);
+#ifdef FORK_VERSIONED_SAVES
+	for (int i = 0; i < NUM_SETPIECES; i++) {
+		const CSetPiece &piece = aSetPieces[i];
+		WriteSaveBuf(buf, piece.m_nType);
+		WriteSaveBuf(buf, piece.m_nLastTimeCreated);
+		WriteSavedVector2D(buf, piece.m_vTriggerInf);
+		WriteSavedVector2D(buf, piece.m_vTriggerSup);
+		WriteSavedVector2D(buf, piece.m_vSpawn1);
+		WriteSavedVector2D(buf, piece.m_vSpawn2);
+		WriteSavedVector2D(buf, piece.m_vTarget1);
+		WriteSavedVector2D(buf, piece.m_vTarget2);
+	}
+	*size = sizeof(NumSetPieces) + NUM_SETPIECES * kSavedSetPieceBytes;
+#else
 	for (int i = 0; i < NUM_SETPIECES; i++)
 		WriteSaveBuf(buf, aSetPieces[i]);
 	*size = sizeof(NumSetPieces) + NUM_SETPIECES * sizeof(CSetPiece);
+#endif
 VALIDATESAVEBUF(*size)
 }
 
 void CSetPieces::Load(uint8* buf, uint32 size)
 {
 INITSAVEBUF
+#ifdef FORK_VERSIONED_SAVES
+	if (size != sizeof(NumSetPieces) + NUM_SETPIECES * kSavedSetPieceBytes) {
+		SaveLoadFail("set pieces: block length");
+		return;
+	}
+	ReadSaveBuf(&NumSetPieces, buf);
+	if (NumSetPieces > NUM_SETPIECES)
+		NumSetPieces = NUM_SETPIECES;
+	for (int i = 0; i < NUM_SETPIECES; i++) {
+		CSetPiece &piece = aSetPieces[i];
+		ReadSaveBuf(&piece.m_nType, buf);
+		ReadSaveBuf(&piece.m_nLastTimeCreated, buf);
+		ReadSavedVector2D(piece.m_vTriggerInf, buf);
+		ReadSavedVector2D(piece.m_vTriggerSup, buf);
+		ReadSavedVector2D(piece.m_vSpawn1, buf);
+		ReadSavedVector2D(piece.m_vSpawn2, buf);
+		ReadSavedVector2D(piece.m_vTarget1, buf);
+		ReadSavedVector2D(piece.m_vTarget2, buf);
+	}
+#else
 	ReadSaveBuf(&NumSetPieces, buf);
 	for (int i = 0; i < NUM_SETPIECES; i++)
 		ReadSaveBuf(&aSetPieces[i], buf);
+#endif
 VALIDATESAVEBUF(size)
 }
 

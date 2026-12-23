@@ -632,5 +632,8 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #if defined(FORK_VERSIONED_SAVES) && (!defined(COMPATIBLE_SAVES) || !defined(PC_MENU))
 #error "FORK_VERSIONED_SAVES requires COMPATIBLE_SAVES and PC_MENU"
 #endif
+#if defined(BRICK_PHONE) && !defined(FORK_VERSIONED_SAVES)
+#error "BRICK_PHONE saves through the extension chunk table and requires FORK_VERSIONED_SAVES"
+#endif
 
 #endif // __GTA_CONFIG_H__

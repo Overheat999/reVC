@@ -216,7 +216,7 @@ INITSAVEBUF
 		int32 tmp;
 		ReadSaveBuf(&tmp, buf);
 		// It's saved as building pool index in save file, convert it to true entity
-		m_aPhones[i].m_pEntity = tmp != 0 ? CPools::GetBuildingPool()->GetSlot(tmp - 1) : nil;
+		m_aPhones[i].m_pEntity = SavePoolSlot(CPools::GetBuildingPool(), tmp);
 		ReadSaveBuf(&m_aPhones[i].m_nState, buf);
 		ReadSaveBuf(&m_aPhones[i].m_visibleToCam, buf);
 #ifndef FORK_VERSIONED_SAVES

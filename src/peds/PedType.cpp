@@ -184,14 +184,36 @@ CPedType::FindPedFlag(const char *type)
 	return 0;
 }
 
+#ifdef FORK_VERSIONED_SAVES
+// One ped type in a save: every member in declaration order (32 bytes).
+static const uint32 kSavedPedTypeBytes = sizeof(uint32) + 5 * sizeof(float) + 2 * sizeof(uint32);
+#endif
+
 void
 CPedType::Save(uint8 *buf, uint32 *size)
 {
+#ifdef FORK_VERSIONED_SAVES
+	*size = kSavedPedTypeBytes * NUM_PEDTYPES + SAVE_HEADER_SIZE;
+INITSAVEBUF
+	WriteSaveHeader(buf, 'P','T','P','\0', *size - SAVE_HEADER_SIZE);
+	for(int i = 0; i < NUM_PEDTYPES; i++){
+		const CPedType *type = ms_apPedType[i];
+		WriteSaveBuf(buf, type->m_flag);
+		WriteSaveBuf(buf, type->unknown1);
+		WriteSaveBuf(buf, type->unknown2);
+		WriteSaveBuf(buf, type->unknown3);
+		WriteSaveBuf(buf, type->unknown4);
+		WriteSaveBuf(buf, type->unknown5);
+		WriteSaveBuf(buf, type->m_threats);
+		WriteSaveBuf(buf, type->m_avoid);
+	}
+#else
 	*size = sizeof(CPedType) * NUM_PEDTYPES + SAVE_HEADER_SIZE;
 INITSAVEBUF
 	WriteSaveHeader(buf, 'P','T','P','\0', *size - SAVE_HEADER_SIZE);
 	for(int i = 0; i < NUM_PEDTYPES; i++)
 		WriteSaveBuf(buf, *ms_apPedType[i]);
+#endif
 VALIDATESAVEBUF(*size)
 }
 
@@ -199,11 +221,31 @@ void
 CPedType::Load(uint8 *buf, uint32 size)
 {
 INITSAVEBUF
+#ifdef FORK_VERSIONED_SAVES
+	if (size != kSavedPedTypeBytes * NUM_PEDTYPES + SAVE_HEADER_SIZE) {
+		SaveLoadFail("ped types: block length");
+		return;
+	}
+	CheckSaveHeader(buf, 'P', 'T', 'P', '\0', size - SAVE_HEADER_SIZE);
+
+	for(int i = 0; i < NUM_PEDTYPES; i++){
+		CPedType *type = ms_apPedType[i];
+		ReadSaveBuf(&type->m_flag, buf);
+		ReadSaveBuf(&type->unknown1, buf);
+		ReadSaveBuf(&type->unknown2, buf);
+		ReadSaveBuf(&type->unknown3, buf);
+		ReadSaveBuf(&type->unknown4, buf);
+		ReadSaveBuf(&type->unknown5, buf);
+		ReadSaveBuf(&type->m_threats, buf);
+		ReadSaveBuf(&type->m_avoid, buf);
+	}
+#else
 	// original: SkipSaveBuf(buf, SAVE_HEADER_SIZE);
 	CheckSaveHeader(buf, 'P', 'T', 'P', '\0', size - SAVE_HEADER_SIZE);
 
 	for(int i = 0; i < NUM_PEDTYPES; i++)
 		ReadSaveBuf(ms_apPedType[i], buf);
+#endif
 VALIDATESAVEBUF(size)
 }
 

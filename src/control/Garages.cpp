@@ -2281,7 +2281,11 @@ void CGarages::Save(uint8 * buf, uint32 * size)
 	WriteSaveBuf(buf, LastTimeHelpMessage);
 	for (int i = 0; i < NUM_GARAGE_STORED_CARS; i++) {
 		for (int j = 0; j < TOTAL_HIDEOUT_GARAGES; j++) {
+#ifdef FORK_VERSIONED_SAVES
+			aCarsInSafeHouses[j][i].Save(buf);
+#else
 			WriteSaveBuf(buf, aCarsInSafeHouses[j][i]);
+#endif
 		}
 	}
 	for (int i = 0; i < NUM_GARAGES; i++) {
@@ -2360,6 +2364,48 @@ const CStoredCar &CStoredCar::operator=(const CStoredCar & other)
 	return *this;
 }
 
+#ifdef FORK_VERSIONED_SAVES
+// A stored car in a save: every member in declaration order, no padding (38 bytes).
+void CStoredCar::Save(uint8 *&buf) const
+{
+	WriteSaveBuf(buf, m_nModelIndex);
+	WriteSaveBuf(buf, m_vecPos.x);
+	WriteSaveBuf(buf, m_vecPos.y);
+	WriteSaveBuf(buf, m_vecPos.z);
+	WriteSaveBuf(buf, m_vecAngle.x);
+	WriteSaveBuf(buf, m_vecAngle.y);
+	WriteSaveBuf(buf, m_vecAngle.z);
+	WriteSaveBuf(buf, m_nFlags);
+	WriteSaveBuf(buf, m_nPrimaryColor);
+	WriteSaveBuf(buf, m_nSecondaryColor);
+	WriteSaveBuf(buf, m_nRadioStation);
+	WriteSaveBuf(buf, m_nVariationA);
+	WriteSaveBuf(buf, m_nVariationB);
+	WriteSaveBuf(buf, m_nCarBombType);
+}
+
+void CStoredCar::Load(uint8 *&buf)
+{
+	ReadSaveBuf(&m_nModelIndex, buf);
+	ReadSaveBuf(&m_vecPos.x, buf);
+	ReadSaveBuf(&m_vecPos.y, buf);
+	ReadSaveBuf(&m_vecPos.z, buf);
+	ReadSaveBuf(&m_vecAngle.x, buf);
+	ReadSaveBuf(&m_vecAngle.y, buf);
+	ReadSaveBuf(&m_vecAngle.z, buf);
+	ReadSaveBuf(&m_nFlags, buf);
+	ReadSaveBuf(&m_nPrimaryColor, buf);
+	ReadSaveBuf(&m_nSecondaryColor, buf);
+	ReadSaveBuf(&m_nRadioStation, buf);
+	ReadSaveBuf(&m_nVariationA, buf);
+	ReadSaveBuf(&m_nVariationB, buf);
+	ReadSaveBuf(&m_nCarBombType, buf);
+	// A car whose model this build does not have can never be rebuilt: the garage slot is emptied.
+	if (m_nModelIndex != 0 && !SaveIsVehicleModel(m_nModelIndex))
+		Clear();
+}
+#endif
+
 void CGarages::Load(uint8* buf, uint32 size)
 {
 #ifdef FORK_VERSIONED_SAVES
@@ -2383,7 +2429,11 @@ void CGarages::Load(uint8* buf, uint32 size)
 	ReadSaveBuf(&LastTimeHelpMessage, buf);
 	for (int i = 0; i < NUM_GARAGE_STORED_CARS; i++) {
 		for (int j = 0; j < TOTAL_HIDEOUT_GARAGES; j++) {
+#ifdef FORK_VERSIONED_SAVES
+			aCarsInSafeHouses[j][i].Load(buf);
+#else
 			ReadSaveBuf(&aCarsInSafeHouses[j][i], buf);
+#endif
 		}
 	}
 	for (int i = 0; i < NUM_GARAGES; i++) {

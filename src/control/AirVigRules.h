@@ -25,8 +25,6 @@ constexpr float LoadBudgetMs = 45000.0f;
 constexpr float ReentryBudgetMs = 60000.0f;
 constexpr float IntermissionMs = 2200.0f;
 
-constexpr std::size_t AceV1WithoutHangarBytes = 22;
-constexpr std::size_t AceV1Bytes = 30;
 constexpr std::size_t ProgressBytes = 12;
 constexpr std::uint32_t ReachedL12 = 1u << 0;
 constexpr std::uint32_t GrantedL12 = 1u << 1;
@@ -41,7 +39,7 @@ struct Progress {
 };
 
 void WriteProgress(std::uint8_t *output, const Progress &progress);
-bool ReadAceProgress(std::uint16_t version, const std::uint8_t *payload, std::size_t size, Progress &progress);
+bool ReadProgress(const std::uint8_t *data, std::size_t size, Progress &progress);
 
 struct Key {
 	int slot = -1;

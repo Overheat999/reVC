@@ -24,6 +24,9 @@
 #include "NimitzMgr.h"
 #endif
 #include "VehicleWeaponMgr.h"
+#ifdef FORK_VERSIONED_SAVES
+#include "SaveExtRegistry.h"
+#endif
 #if defined(AIR_VIGILANTE_MISSION) || defined(FORK_VERSIONED_SAVES)
 #include "AirVigilanteMgr.h"
 #endif
@@ -597,7 +600,9 @@ bool CGame::Initialise(const char* datFile)
 	CMovingThings::Init();
 	CDarkel::Init();
 	CStats::Init();
-#if defined(AIR_VIGILANTE_MISSION) || defined(FORK_VERSIONED_SAVES)
+#ifdef FORK_VERSIONED_SAVES
+	CSaveExtRegistry::ResetAll();
+#elif defined(AIR_VIGILANTE_MISSION)
 	CAirVigilanteMgr::RestoreProgress({});
 #endif
 	CPacManPickups::Init();
@@ -815,7 +820,9 @@ void CGame::ReInitGameObjectVariables(void)
 	CMovingThings::Init();
 	CDarkel::Init();
 	CStats::Init();
-#if defined(AIR_VIGILANTE_MISSION) || defined(FORK_VERSIONED_SAVES)
+#ifdef FORK_VERSIONED_SAVES
+	CSaveExtRegistry::ResetAll();
+#elif defined(AIR_VIGILANTE_MISSION)
 	CAirVigilanteMgr::RestoreProgress({});
 #endif
 	CPickups::Init();

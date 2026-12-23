@@ -5,6 +5,7 @@
 #include "World.h"
 #include "Pad.h"
 #include "DMAudio.h"
+#include "SaveBuf.h"
 #include "main.h"
 #include "Font.h"
 #include "Frontend.h"
@@ -769,23 +770,7 @@ void CStats::LoadStats(uint8 *buf, uint32 size)
 	CopyFromBuf(buf, NumPropertyOwned);
 	CopyFromBuf(buf, BloodRingKills);
 	CopyFromBuf(buf, BloodRingTime);
-#ifdef FORK_VERSIONED_SAVES
-	// Earlier ACE1 v1 builds without AIRPORT_SAFEHOUSE saved 15 properties.
-	const size_t tailSize = sizeof(HighestChaseValue) + sizeof(FastestTimes) +
-		sizeof(HighestScores) + sizeof(BestPositions) + sizeof(KillsSinceLastCheckpoint) +
-		sizeof(TotalLegitimateKills) + sizeof(LastMissionPassedName) + sizeof(CheatedCount) +
-		sizeof(FavoriteRadioStationList);
-	const size_t propertyOffset = buf - buf_start;
-	const size_t oldPropertySize = sizeof(PropertyOwned) - sizeof(PropertyOwned[0]);
-	if (size == propertyOffset + oldPropertySize + tailSize) {
-		memcpy(PropertyOwned, buf, oldPropertySize);
-		PropertyOwned[TOTAL_PROPERTIES - 1] = false;
-		buf += oldPropertySize;
-	} else
-#endif
-	{
-		CopyFromBuf(buf, PropertyOwned);
-	}
+	CopyFromBuf(buf, PropertyOwned);
 	CopyFromBuf(buf, HighestChaseValue);
 	CopyFromBuf(buf, FastestTimes);
 	CopyFromBuf(buf, HighestScores);
@@ -796,7 +781,12 @@ void CStats::LoadStats(uint8 *buf, uint32 size)
 	CopyFromBuf(buf, CheatedCount);
 	CopyFromBuf(buf, FavoriteRadioStationList);
 
+#ifdef FORK_VERSIONED_SAVES
+	if ((uint32)(buf - buf_start) != size)
+		SaveLoadFail("stats: block length");
+#else
 	assert(buf - buf_start == size);
+#endif
 #undef CopyFromBuf
 }
 

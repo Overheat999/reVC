@@ -123,4 +123,23 @@ ZeroSaveBuf(uint8 *&buf, uint32 length)
 #define CheckSaveHeaderWithLength(buf, len, a, b, c, d, size) SkipSaveBuf(buf, 8);
 #endif
 
+// Block loaders return void, so they report unusable data here.
+// GenericLoad clears the flag first and gives up as soon as a block has set it.
+void SaveLoadFail(const char *what);
+bool SaveLoadHasFailed(void);
+void SaveLoadClearFailure(void);
+
+// True when id is a vehicle model this build has.
+bool SaveIsVehicleModel(int32 id);
+
+// Pool entries are saved as index + 1, with 0 for none. An index outside the pool reads as none.
+template<typename P>
+inline auto
+SavePoolSlot(P *pool, int32 indexPlusOne) -> decltype(pool->GetSlot(0))
+{
+	if (indexPlusOne <= 0 || indexPlusOne > pool->GetSize())
+		return nil;
+	return pool->GetSlot(indexPlusOne - 1);
+}
+
 #endif // __GTA_SAVEBUF_H__

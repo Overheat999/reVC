@@ -62,6 +62,9 @@ public:
 	static void ShowHelp(const wchar *zh, const wchar *en); // help box in the current UI language
 };
 
+class CSaveWriter;
+class CSaveReader;
+
 class CBrickPhoneUI
 {
 public:
@@ -85,9 +88,11 @@ public:
 	static void Close(void);        // slide out with sound
 	static void ForceClose(void);   // instantly, no sound
 
-	static void SaveExtensionData(uint8 *buf, uint32 *size);         // WriteSaveDataBlock callback
-	static bool LoadExtensionData(const uint8 *buf, uint32 size);    // true only for a valid 'PHON' block
-	static void OnLegacySaveLoaded(void);                            // save without a 'PHON' block
+	// 'PHON' entry of the chunk table in SaveExtChunks.cpp
+	static void SaveChunk(CSaveWriter &w);
+	static bool LoadChunk(uint16 version, CSaveReader &r);
+	static void ResetSaveState(void);     // new-game state of everything SaveChunk writes
+	static void OnChunkMissing(void);     // the save has no usable 'PHON' chunk
 
 #ifdef DEBUGMENU
 	static void RegisterDebugMenu(void);

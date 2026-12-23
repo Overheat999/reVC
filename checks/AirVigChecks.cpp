@@ -39,7 +39,8 @@ static void CheckMissionThreads()
 
 static void CheckSaveProgress()
 {
-	std::array<std::uint8_t, AceV1Bytes + ProgressBytes + 4> payload{};
+	// Payload of the 'AVIG' save chunk, with spare bytes behind it as a newer build might append.
+	std::array<std::uint8_t, ProgressBytes + 4> payload{};
 	Progress progress;
 	progress.RecordKill();
 	progress.RecordClear(5);
@@ -51,30 +52,25 @@ static void CheckSaveProgress()
 
 	progress.flags |= 0x80000000u; // Preserve independent flags written by newer builds.
 	progress.totalKills = 0x01020304;
-	WriteProgress(payload.data() + AceV1Bytes, progress);
+	WriteProgress(payload.data(), progress);
 	const std::array<std::uint8_t, ProgressBytes> expected{{1, 0, 0, 0x80, 12, 0, 0, 0, 4, 3, 2, 1}};
-	CHECK(std::equal(expected.begin(), expected.end(), payload.begin() + AceV1Bytes));
+	CHECK(std::equal(expected.begin(), expected.end(), payload.begin()));
 
 	Progress loaded{};
-	CHECK(ReadAceProgress(2, payload.data(), AceV1Bytes + ProgressBytes, loaded));
+	CHECK(ReadProgress(payload.data(), ProgressBytes, loaded));
 	CHECK(loaded.flags == progress.flags && loaded.highestLevel == 12 && loaded.totalKills == 0x01020304);
-	CHECK(ReadAceProgress(3, payload.data(), payload.size(), loaded));
-	CHECK(!ReadAceProgress(2, payload.data(), AceV1Bytes + ProgressBytes - 1, loaded));
-	CHECK(!ReadAceProgress(0, payload.data(), payload.size(), loaded));
-	CHECK(!ReadAceProgress(1, payload.data(), AceV1WithoutHangarBytes - 1, loaded));
+	CHECK(ReadProgress(payload.data(), payload.size(), loaded));
+	CHECK(!ReadProgress(payload.data(), ProgressBytes - 1, loaded));
+	CHECK(!ReadProgress(nullptr, ProgressBytes, loaded));
 
-	payload[AceV1Bytes + 11] = 0x80;
-	CHECK(!ReadAceProgress(2, payload.data(), payload.size(), loaded));
-	payload[AceV1Bytes + 11] = 0;
-	payload[AceV1Bytes + 7] = 0x80;
-	CHECK(!ReadAceProgress(2, payload.data(), payload.size(), loaded));
+	// Level and kill counts above the int32 range are refused and leave the target untouched.
+	payload[11] = 0x80;
+	CHECK(!ReadProgress(payload.data(), payload.size(), loaded));
+	payload[11] = 0;
+	payload[7] = 0x80;
+	CHECK(!ReadProgress(payload.data(), payload.size(), loaded));
 	CHECK(loaded.totalKills == 0x01020304 && loaded.highestLevel == 12);
 
-	CHECK(ReadAceProgress(1, payload.data(), AceV1Bytes, loaded));
-	CHECK(loaded.flags == 0 && loaded.highestLevel == 0 && loaded.totalKills == 0);
-	loaded = progress;
-	CHECK(ReadAceProgress(1, payload.data(), AceV1WithoutHangarBytes, loaded));
-	CHECK(loaded.flags == 0 && loaded.highestLevel == 0 && loaded.totalKills == 0);
 	loaded.totalKills = std::numeric_limits<std::int32_t>::max();
 	loaded.RecordKill();
 	CHECK(loaded.totalKills == std::numeric_limits<std::int32_t>::max());

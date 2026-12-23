@@ -127,7 +127,7 @@ static const uint32 AIRPORT_SAFEHOUSE_PRICE = 100000;
 
 struct HangarAircraftEntry {
 	int32 modelId;          // Vehicle ModelIndex (e.g. MI_FIGHTER, MI_F18, MI_HUNTER...)
-	uint8 unlockBit;        // Persistent bit index [0..31] stored in ACEE save block
+	uint8 unlockBit;        // Persistent bit index [0..31] stored in the 'HNGR' save chunk
 	bool  bDefaultUnlocked; // true = unlocked with hangar purchase; false = requires UnlockHangarAircraft()
 	const char *roleTag;    // Compact right-column code/tag
 };
@@ -519,6 +519,14 @@ CPickups::RestoreHangarSaveState(int32 selectedModel, uint32 unlockMask)
 	s_hangarSelectedModel = GetValidSelectedHangarModel();
 	if (s_bAirportEnsuredThisSession && EnsureAirportHangarCarGen(IsAirportSafehouseOwned(), s_hangarSelectedModel) < 0)
 		RetryAirportSetup("restore_generator");
+}
+
+// What RestoreHangarSaveState takes from a save, back at new-game values.
+void
+CPickups::ResetHangarSaveState()
+{
+	s_hangarSelectedModel = MI_F18;
+	s_hangarUnlockedMask = 0;
 }
 
 bool
@@ -2715,8 +2723,8 @@ INITSAVEBUF
 
 		if (IsExtendedWeaponModel(aPickUps[i].m_eModelIndex) && !CWeaponInfo::IsExtendedModelAvailable(aPickUps[i].m_eModelIndex))
 			aPickUps[i].m_eType = PICKUP_NONE;
-		aPickUps[i].m_pObject = aPickUps[i].m_eType != PICKUP_NONE && tmp_pObject != 0 ? CPools::GetObjectPool()->GetSlot(tmp_pObject - 1) : nil;
-		aPickUps[i].m_pExtraObject = aPickUps[i].m_eType != PICKUP_NONE && tmp_pExtraObject != 0 ? CPools::GetObjectPool()->GetSlot(tmp_pExtraObject - 1) : nil;
+		aPickUps[i].m_pObject = aPickUps[i].m_eType != PICKUP_NONE ? SavePoolSlot(CPools::GetObjectPool(), tmp_pObject) : nil;
+		aPickUps[i].m_pExtraObject = aPickUps[i].m_eType != PICKUP_NONE ? SavePoolSlot(CPools::GetObjectPool(), tmp_pExtraObject) : nil;
 #else
 		ReadSaveBuf(&aPickUps[i], buf);
 		if (IsExtendedWeaponModel(aPickUps[i].m_eModelIndex) && !CWeaponInfo::IsExtendedModelAvailable(aPickUps[i].m_eModelIndex)) {

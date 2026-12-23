@@ -2222,6 +2222,12 @@ INITSAVEBUF
 	uint32 tmp;
 
 	ReadSaveBuf(&varSpace, buf);
+#ifdef FORK_VERSIONED_SAVES
+	if (varSpace > SIZE_SCRIPT_SPACE || varSpace > size) {
+		SaveLoadFail("scripts: variable space");
+		return;
+	}
+#endif
 	for (uint32 i = 0; i < varSpace; i++)
 		ReadSaveBuf(&ScriptSpace[i], buf);
 	ReadSaveBuf(&tmp, buf);
@@ -2236,10 +2242,10 @@ INITSAVEBUF
 			BuildingSwapArray[i].m_pBuilding = nil;
 			break;
 		case 1:
-			BuildingSwapArray[i].m_pBuilding = CPools::GetTreadablePool()->GetSlot(handle - 1);
+			BuildingSwapArray[i].m_pBuilding = SavePoolSlot(CPools::GetTreadablePool(), (int32)handle);
 			break;
 		case 2:
-			BuildingSwapArray[i].m_pBuilding = CPools::GetBuildingPool()->GetSlot(handle - 1);
+			BuildingSwapArray[i].m_pBuilding = SavePoolSlot(CPools::GetBuildingPool(), (int32)handle);
 			break;
 		default:
 			script_assert(false);
@@ -2257,16 +2263,16 @@ INITSAVEBUF
 			InvisibilitySettingArray[i] = nil;
 			break;
 		case 1:
-			InvisibilitySettingArray[i] = CPools::GetTreadablePool()->GetSlot(handle - 1);
+			InvisibilitySettingArray[i] = SavePoolSlot(CPools::GetTreadablePool(), (int32)handle);
 			break;
 		case 2:
-			InvisibilitySettingArray[i] = CPools::GetBuildingPool()->GetSlot(handle - 1);
+			InvisibilitySettingArray[i] = SavePoolSlot(CPools::GetBuildingPool(), (int32)handle);
 			break;
 		case 3:
-			InvisibilitySettingArray[i] = CPools::GetObjectPool()->GetSlot(handle - 1);
+			InvisibilitySettingArray[i] = SavePoolSlot(CPools::GetObjectPool(), (int32)handle);
 			break;
 		case 4:
-			InvisibilitySettingArray[i] = CPools::GetDummyPool()->GetSlot(handle - 1);
+			InvisibilitySettingArray[i] = SavePoolSlot(CPools::GetDummyPool(), (int32)handle);
 			break;
 		default:
 			script_assert(false);
@@ -2290,6 +2296,12 @@ INITSAVEBUF
 	script_assert(tmp16 == NumberOfExclusiveMissionScripts);
 	uint32 runningScripts;
 	ReadSaveBuf(&runningScripts, buf);
+#ifdef FORK_VERSIONED_SAVES
+	if (runningScripts > MAX_NUM_SCRIPTS) {
+		SaveLoadFail("scripts: running script count");
+		return;
+	}
+#endif
 	for (uint32 i = 0; i < runningScripts; i++)
 		StartNewScript(0)->Load(buf);
 VALIDATESAVEBUF(size)

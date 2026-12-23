@@ -606,6 +606,9 @@ bool LoadINISettings()
 	ReadIniIfExists("CustomPipesValues", "GlossMult", &CustomPipes::GlossMult);
 #endif
 	ReadIniIfExists("Rendering", "BackfaceCulling", &gBackfaceCulling);
+#ifdef EXTENDED_RENDER_DISTANCE
+	ReadIniIfExists("Rendering", "AceDistantTraffic", &CDistantCars::gbEnabled);
+#endif
 #ifdef NEW_RENDERER
 	ReadIniIfExists("Rendering", "NewRenderer", &gbNewRenderer);
 #endif
@@ -858,6 +861,9 @@ void SaveINISettings()
 	StoreIni("CustomPipesValues", "GlossMult", CustomPipes::GlossMult);
 #endif
 	StoreIni("Rendering", "BackfaceCulling", gBackfaceCulling);
+#ifdef EXTENDED_RENDER_DISTANCE
+	StoreIni("Rendering", "AceDistantTraffic", CDistantCars::gbEnabled);
+#endif
 #ifdef NEW_RENDERER
 	StoreIni("Rendering", "NewRenderer", gbNewRenderer);
 #endif
