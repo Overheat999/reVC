@@ -213,26 +213,6 @@ WAppendAscii(wchar *dst, int32 cap, const char *src)
 	dst[n] = 0;
 }
 
-// Same test as the hangar menu: the UI is Chinese when the loaded GXT holds CJK text.
-bool
-IsUiChinese(void)
-{
-	wchar *s = TheText.Get("FIGHTER");
-	if (s) {
-		for (int32 i = 0; s[i] != 0; i++) {
-			if (s[i] >= 0x4E00)
-				return true;
-		}
-	}
-	return false;
-}
-
-void
-ShowHelp(const wchar *zh, const wchar *en)
-{
-	CHud::SetHelpMessage((wchar *)(IsUiChinese() ? zh : en), true);
-}
-
 void
 SetFooterMsg(const wchar *msg, uint32 nowUi)
 {
@@ -305,7 +285,7 @@ BribePageCount(void)
 }
 
 int32
-BribeBuildItems(int32 pageIdx, PhoneSubItem *outItems, int32 maxItems)
+BribeBuildItems(int32 pageIdx, bool bZh, PhoneSubItem *outItems, int32 maxItems)
 {
 	if (pageIdx != 0 || maxItems < 2)
 		return 0;
@@ -323,8 +303,7 @@ BribeBuildItems(int32 pageIdx, PhoneSubItem *outItems, int32 maxItems)
 		const uint32 cost = BribeCostFor(rows[i].id);
 		strncpy(it.id, rows[i].id, sizeof(it.id) - 1);
 		it.id[sizeof(it.id) - 1] = '\0';
-		it.labelZh = rows[i].zh;
-		it.labelEn = rows[i].en;
+		WCopy(it.label, ARRAY_SIZE(it.label), bZh ? rows[i].zh : rows[i].en);
 		char ascii[12];
 		sprintf(ascii, "$%u", cost);
 		it.badge[0] = 0;
@@ -345,7 +324,7 @@ BribeDeliver(const char *payload)
 	// The money is taken here, not when the order is placed, so an order that gets lost
 	// (wasted, busted, game saved and reloaded during the call) costs nothing.
 	if (!wanted || pi.m_WBState != WBSTATE_PLAYING || pi.m_nMoney < (int32)cost) {
-		ShowHelp(kTxtHelpBribeFailZh, kTxtHelpBribeFailEn);
+		CPhoneServiceMgr::ShowHelp(kTxtHelpBribeFailZh, kTxtHelpBribeFailEn);
 		return;
 	}
 	pi.m_nMoney -= (int32)cost;
@@ -354,7 +333,7 @@ BribeDeliver(const char *payload)
 	wanted->CheatWantedLevel(newLevel);
 	CPhoneServiceMgr::SetCooldown("bribe", kBribeCooldownMs);
 	CPhoneServiceMgr::PlayUiSound("phone_delivered.wav");
-	ShowHelp(kTxtHelpBribeDoneZh, kTxtHelpBribeDoneEn);
+	CPhoneServiceMgr::ShowHelp(kTxtHelpBribeDoneZh, kTxtHelpBribeDoneEn);
 }
 
 bool
@@ -384,17 +363,25 @@ BribeInvoke(const char *itemId, bool bZh, wchar *outLine1, int32 l1Cap, wchar *o
 	return true;
 }
 
+// An order that was placed but not yet delivered is lost with the delivery queue.
+void
+BribeReset(void)
+{
+	s_bBribePending = false;
+}
+
 void
 RegisterBuiltinServices(void)
 {
 	// Placeholder until phase 2: listed, always locked.
 	static const PhoneServiceDesc mechanic = {
 		"mechanic", kTxtMechanicZh, kTxtMechanicEn, false,
-		nil, nil, nil, nil, nil, nil
+		nil, nil, nil, nil, nil, nil, nil, nil
 	};
 	static const PhoneServiceDesc bribe = {
 		"bribe", kTxtBribeZh, kTxtBribeEn, false,
-		BribeIsUnlocked, BribeBadge, BribePageCount, nil, BribeBuildItems, BribeInvoke
+		BribeIsUnlocked, BribeBadge, BribePageCount, nil, BribeBuildItems, BribeInvoke,
+		nil, BribeReset
 	};
 	CPhoneServiceMgr::RegisterService(mechanic);
 	CPhoneServiceMgr::RegisterService(bribe);
@@ -490,7 +477,7 @@ RefreshLists(void)
 			s_cursor = s_homeCursor;
 			s_firstRow = 0;
 		} else {
-			const int32 n = s_aServices[s_curService].buildPageItems(s_page, s_aItems, CPhoneServiceMgr::kMaxSubItems);
+			const int32 n = s_aServices[s_curService].buildPageItems(s_page, s_bZh, s_aItems, CPhoneServiceMgr::kMaxSubItems);
 			s_numItems = Clamp(n, 0, (int32)CPhoneServiceMgr::kMaxSubItems);
 		}
 	}
@@ -633,7 +620,7 @@ ProcessInput(uint32 pressed, uint32 nowUi)
 void
 OpenPhone(void)
 {
-	s_bZh = IsUiChinese();
+	s_bZh = CPhoneServiceMgr::IsUiChinese();
 	s_screen = SCREEN_HOME;
 	s_shownScreen = SCREEN_HOME;
 	s_cursor = 0;
@@ -693,7 +680,7 @@ ResetState(void)
 	s_lastLockedHintMs = 0;
 	s_lastUiMs = CTimer::GetTimeInMillisecondsPauseMode();
 	s_keysPressed = 0;
-	s_bBribePending = false;
+	// Each service clears its own state in onReset (CPhoneServiceMgr::Init / Shutdown).
 	// s_keysRaw and s_keysLatched describe the physical keys and stay as they are.
 }
 
@@ -769,11 +756,18 @@ CPhoneServiceMgr::Init(void)
 	memset(s_aCooldownEndMs, 0, sizeof(s_aCooldownEndMs));
 	memset(s_aDeliveries, 0, sizeof(s_aDeliveries));
 	RegisterBuiltinServices();
+	// The deliveries were just dropped, so whatever a service was waiting for will not arrive.
+	for (int32 i = 0; i < s_numServices; i++)
+		if (s_aServices[i].onReset)
+			s_aServices[i].onReset();
 }
 
 void
 CPhoneServiceMgr::Shutdown(void)
 {
+	for (int32 i = 0; i < s_numServices; i++)
+		if (s_aServices[i].onReset)
+			s_aServices[i].onReset();
 	s_numServices = 0;
 	memset(s_aDeliveries, 0, sizeof(s_aDeliveries));
 }
@@ -794,6 +788,9 @@ CPhoneServiceMgr::Update(void)
 		if (cb)
 			cb(payload);
 	}
+	for (int32 i = 0; i < s_numServices; i++)
+		if (s_aServices[i].onUpdate)
+			s_aServices[i].onUpdate();
 }
 
 bool
@@ -861,6 +858,26 @@ CPhoneServiceMgr::PlayUiSound(const char *wavName)
 	SampleManager.PlayPhoneUiWav(wavName, kUiSoundGain);
 }
 
+// Same test as the hangar menu: the UI is Chinese when the loaded GXT holds CJK text.
+bool
+CPhoneServiceMgr::IsUiChinese(void)
+{
+	wchar *s = TheText.Get("FIGHTER");
+	if (s) {
+		for (int32 i = 0; s[i] != 0; i++) {
+			if (s[i] >= 0x4E00)
+				return true;
+		}
+	}
+	return false;
+}
+
+void
+CPhoneServiceMgr::ShowHelp(const wchar *zh, const wchar *en)
+{
+	CHud::SetHelpMessage((wchar *)(IsUiChinese() ? zh : en), true);
+}
+
 // ============================================================================
 // CBrickPhoneUI
 // ============================================================================
@@ -911,7 +928,7 @@ CBrickPhoneUI::OnMissionPassed(const char *missionKey)
 		return;
 	s_unlockFlags |= PHONE_UNLOCK_LAW2;
 	CPhoneServiceMgr::PlayUiSound("phone_delivered.wav");
-	ShowHelp(kTxtHelpUnlockedZh, kTxtHelpUnlockedEn);
+	CPhoneServiceMgr::ShowHelp(kTxtHelpUnlockedZh, kTxtHelpUnlockedEn);
 }
 
 void
@@ -1022,7 +1039,7 @@ CBrickPhoneUI::Update(void)
 				OpenPhone();
 			} else if (nowUi - s_lastLockedHintMs > kLockedHintMs || s_lastLockedHintMs == 0) {
 				s_lastLockedHintMs = nowUi;
-				ShowHelp(kTxtHelpLockedZh, kTxtHelpLockedEn);
+				CPhoneServiceMgr::ShowHelp(kTxtHelpLockedZh, kTxtHelpLockedEn);
 			}
 		}
 		// Otherwise ignore it silently: no sound over cutscenes, falls or arrests.
@@ -1162,7 +1179,7 @@ CBrickPhoneUI::Draw(void)
 			bool bEnabled = true;
 			if (bService) {
 				const PhoneSubItem &item = s_aItems[idx];
-				label = s_bZh ? item.labelZh : item.labelEn;
+				label = item.label;
 				badge = item.badge;
 				bEnabled = item.enabled;
 			} else {

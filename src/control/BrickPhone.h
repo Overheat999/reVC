@@ -11,8 +11,7 @@
 struct PhoneSubItem
 {
 	char        id[24];       // passed back to onInvoke, e.g. "down1"
-	const wchar *labelZh;     // keep it short: about 6 CJK glyphs fit beside a badge
-	const wchar *labelEn;
+	wchar       label[32];    // in the language buildPageItems was asked for; about 6 CJK glyphs fit beside a badge
 	wchar       badge[12];    // right-aligned text such as "$2000" (0-terminated, may be empty)
 	uint32      cost;         // 0 = free; informational, the service does the charging
 	bool        enabled;      // false = dimmed; confirming it plays phone_error.wav
@@ -28,10 +27,13 @@ struct PhoneServiceDesc
 	const wchar *(*getStatusBadge)(bool bZh);                 // home screen badge, may be nil
 	int32       (*getPageCount)(void);                        // nil or 0 = invoke directly with itemId ""
 	const wchar *(*getPageTitle)(int32 pageIdx, bool bZh);    // nil = use the service name
-	int32       (*buildPageItems)(int32 pageIdx, PhoneSubItem *outItems, int32 maxItems);
+	int32       (*buildPageItems)(int32 pageIdx, bool bZh, PhoneSubItem *outItems, int32 maxItems);
 	// Return true when the order is accepted: the phone shows outLine1/outLine2 for 1.2 s and closes.
 	// Return false to reject: outLine1 (if set) is shown in the footer with phone_error.wav.
 	bool        (*onInvoke)(const char *itemId, bool bZh, wchar *outLine1, int32 l1Cap, wchar *outLine2, int32 l2Cap);
+	// Optional, may be nil. They come last so an initialiser that stops early leaves them nil.
+	void        (*onUpdate)(void);    // every frame the game is not paused, phone open or closed
+	void        (*onReset)(void);     // new game, before a save is loaded, and at shutdown: drop the service's own state
 };
 
 class CPhoneServiceMgr
@@ -56,6 +58,8 @@ public:
 	static void SetCooldown(const char *serviceId, uint32 durationMs);
 	static uint32 GetCooldownMs(const char *serviceId);   // remaining, 0 = ready
 	static void PlayUiSound(const char *wavName);         // file name under audio/, e.g. "phone_open.wav"
+	static bool IsUiChinese(void);                        // true when the loaded GXT holds CJK text
+	static void ShowHelp(const wchar *zh, const wchar *en); // help box in the current UI language
 };
 
 class CBrickPhoneUI

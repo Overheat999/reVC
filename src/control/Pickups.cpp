@@ -39,12 +39,16 @@
 #include "SaveBuf.h"
 #ifdef AIRPORT_SAFEHOUSE
 #include "CarGen.h"
+#include "CutsceneMgr.h"
 #include "Frontend.h"
 #include "ModelInfo.h"
 #include "Radar.h"
+#include "RwHelper.h"
 #include "Sprite2d.h"
 #include "Stats.h"
 #include "Text.h"
+#include "TxdStore.h"
+#include <cmath>
 #endif
 
 #ifdef COMPATIBLE_SAVES
@@ -152,6 +156,8 @@ static const int32 NUM_HANGAR_AIRCRAFT = (int32)(sizeof(s_aHangarAircraft) / siz
 
 static bool s_bWaitAirportSaveStepOut = false;
 static bool s_bAirportEnsuredThisSession = false;
+static bool s_bAirportRetryPending = false;
+static uint32 s_airportRetryMs = 0;
 
 static int32 s_hangarSelectedModel = MI_F18;
 static uint32 s_hangarUnlockedMask = 0;
@@ -159,7 +165,6 @@ static bool s_bWaitHangarMenuStepOut = false;
 static bool s_bHangarMenuActive = false;
 static bool s_bHangarShowcaseHold = false;
 static uint32 s_hangarShowcaseEndMs = 0;
-static bool s_bHangarCamOwned = false;
 static bool s_bWasFrontendBusyForHangar = false;
 static float s_fHangarMarkerGroundZ = 0.0f;
 static bool s_bHangarMarkerGroundZValid = false;
@@ -203,13 +208,72 @@ IsHangarEntryUnlocked(int32 idx)
 	return (e.unlockBit < 32) && ((s_hangarUnlockedMask & (1u << e.unlockBit)) != 0);
 }
 
+bool
+CPickups::IsAirportHangarSlot(const CVector &pos, float angle, int32 modelId)
+{
+	return (pos - AIRPORT_HANGAR_JET_POS).MagnitudeSqr() < SQR(0.01f) &&
+		Abs(angle - AIRPORT_HANGAR_JET_ANGLE) < 0.01f &&
+		modelId >= 0 && modelId < MODELINFOSIZE && FindHangarAircraftIndex(modelId) >= 0;
+}
+
 static bool
 IsHangarVehicleModelValid(int32 modelId)
 {
 	if (modelId < 0 || modelId >= MODELINFOSIZE)
 		return false;
 	CBaseModelInfo *pInfo = CModelInfo::GetModelInfo(modelId);
-	return (pInfo != nil && pInfo->GetModelType() == MITYPE_VEHICLE);
+	return pInfo && pInfo->GetModelType() == MITYPE_VEHICLE &&
+		((CVehicleModelInfo *)pInfo)->m_vehicleType == VEHICLE_TYPE_CAR;
+}
+
+static bool
+HasHangarAircraftSource(int32 modelId)
+{
+	return IsHangarVehicleModelValid(modelId) && CStreaming::IsObjectInCdImage(modelId) &&
+		CStreaming::HasTxdSource(CModelInfo::GetModelInfo(modelId)->GetTxdSlot());
+}
+
+static bool
+IsHangarAircraftReady(int32 modelId)
+{
+	if (!HasHangarAircraftSource(modelId) || !CStreaming::HasModelLoaded(modelId))
+		return false;
+	CBaseModelInfo *info = CModelInfo::GetModelInfo(modelId);
+	const int32 slot = info->GetTxdSlot();
+	RwObject *obj = info->GetRwObject();
+	if (!obj || RwObjectGetType(obj) != rpCLUMP || !CStreaming::HasTxdLoaded(slot) ||
+	    !CTxdStore::GetSlot(slot)->texDict)
+		return false;
+	RpClump *clump = (RpClump *)obj;
+	const CColModel *col = info->GetColModel();
+	if (!RpClumpGetFrame(clump) || !GetFirstAtomic(clump) || !col || !col->spheres ||
+	    col->numSpheres <= 0 || (col->lines && col->numLines < 4))
+		return false;
+	for (int32 i = 0; i < col->numSpheres; i++) {
+		const CColSphere &s = col->spheres[i];
+		if (!std::isfinite(s.center.MagnitudeSqr()) || !std::isfinite(s.radius) || s.radius <= 0.0f)
+			return false;
+	}
+	const CBox &box = col->boundingBox;
+	return std::isfinite(box.min.MagnitudeSqr()) && std::isfinite(box.max.MagnitudeSqr()) &&
+		box.min.x < box.max.x && box.min.y < box.max.y && box.min.z < box.max.z &&
+		std::isfinite(col->boundingSphere.center.MagnitudeSqr()) &&
+		std::isfinite(col->boundingSphere.radius) && col->boundingSphere.radius > 0.0f;
+}
+
+bool
+CPickups::CanPlaceAirportEntity(CEntity &entity)
+{
+	if (!entity.GetColModel() || !CPools::GetEntryInfoNodePool() || !CPools::GetPtrNodePool())
+		return false;
+	const CRect bounds = entity.GetBoundRect();
+	int x0, x1, y0, y1;
+	if (!CWorld::GetClampedSectorBounds(bounds.left, bounds.top, bounds.right, bounds.bottom, x0, x1, y0, y1))
+		return false;
+	// CPhysical::Add consumes one pair per sector, plus a pointer for the moving list.
+	const int32 sectors = (x1 - x0 + 1) * (y1 - y0 + 1);
+	return CPools::GetEntryInfoNodePool()->GetNoOfFreeSpaces() >= sectors &&
+		CPools::GetPtrNodePool()->GetNoOfFreeSpaces() >= sectors + (entity.GetIsStatic() ? 0 : 1);
 }
 
 static int32
@@ -226,33 +290,63 @@ GetValidSelectedHangarModel()
 }
 
 static int32
-EnsureAirportHangarCarGen(bool owned)
+EnsureAirportHangarCarGen(bool owned, int32 modelId)
 {
-	s_hangarSelectedModel = GetValidSelectedHangarModel();
 	return CTheCarGenerators::EnsureCarGenerator(
 		AIRPORT_HANGAR_JET_POS.x,
 		AIRPORT_HANGAR_JET_POS.y,
 		AIRPORT_HANGAR_JET_POS.z,
 		AIRPORT_HANGAR_JET_ANGLE,
-		s_hangarSelectedModel,
+		modelId,
 		owned);
 }
 
 static void
-CloseAirportHangarMenu(bool restoreCamNow)
+RetryAirportSetup(const char *stage)
 {
-	bool bWasUiOwned = s_bHangarMenuActive || s_bHangarShowcaseHold || s_bHangarCamOwned;
+	if (!s_bAirportRetryPending)
+		debug("[Hangar] Setup deferred: %s\n", stage);
+	s_bAirportEnsuredThisSession = false;
+	s_bAirportRetryPending = true;
+	s_airportRetryMs = CTimer::GetTimeInMilliseconds() + 2000;
+}
+
+static bool
+OwnsHangarCamera()
+{
+	return TheCamera.WhoIsInControlOfTheCamera == CAMCONTROL_HANGAR &&
+		TheCamera.m_bLookingAtVector && TheCamera.m_iModeToGoTo == CCam::MODE_FIXED;
+}
+
+static void
+ResetHangarUI()
+{
 	s_bHangarMenuActive = false;
-	if (restoreCamNow && bWasUiOwned) {
-		s_bHangarShowcaseHold = false;
-		if (s_bHangarCamOwned) {
-			TheCamera.RestoreWithJumpCut();
-			s_bHangarCamOwned = false;
-		}
-		CPad::GetPad(0)->SetEnablePlayerControls(PLAYERCONTROL_CUTSCENE);
-	} else if (restoreCamNow) {
-		s_bHangarShowcaseHold = false;
-	}
+	s_bHangarShowcaseHold = false;
+	s_hangarShowcaseEndMs = 0;
+	s_bWasFrontendBusyForHangar = false;
+	s_hangarMenuCursor = 0;
+	CPad::GetPad(0)->SetEnablePlayerControls(PLAYERCONTROL_HANGAR);
+}
+
+static void
+ResetAirportRuntime()
+{
+	ResetHangarUI();
+	s_bAirportEnsuredThisSession = false;
+	s_bAirportRetryPending = false;
+	s_airportRetryMs = 0;
+	s_bWaitAirportSaveStepOut = false;
+	s_bWaitHangarMenuStepOut = false;
+	s_bHangarMarkerGroundZValid = false;
+}
+
+static void
+CloseAirportHangarMenu()
+{
+	if (OwnsHangarCamera() && FindPlayerPed())
+		TheCamera.RestoreWithJumpCut();
+	ResetHangarUI();
 }
 
 static void
@@ -264,8 +358,7 @@ ActivateHangarShowcaseCamera()
 		camPos = CVector(-1773.5f, -934.8f, 16.5f);
 
 	TheCamera.SetCamPositionForFixedMode(camPos, CVector(0.0f, 0.0f, 0.0f));
-	TheCamera.TakeControlNoEntity(lookAt, JUMP_CUT, CAMCONTROL_SCRIPT);
-	s_bHangarCamOwned = true;
+	TheCamera.TakeControlNoEntity(lookAt, JUMP_CUT, CAMCONTROL_HANGAR);
 }
 
 static bool
@@ -333,11 +426,12 @@ LogHangarSelectFailure(const char *stage, int32 modelId, int32 genIdx)
 {
 	CBaseModelInfo *pInfo = (modelId >= 0 && modelId < MODELINFOSIZE) ? CModelInfo::GetModelInfo(modelId) : nil;
 	int32 txdSlot = pInfo ? pInfo->GetTxdSlot() : -1;
-	int32 txdLoaded = (txdSlot >= 0) ? (CStreaming::HasTxdLoaded(txdSlot) ? 1 : 0) : -1;
+	const bool validTxd = txdSlot >= 0 && txdSlot < TXDSTORESIZE;
+	int32 txdLoaded = validTxd ? (CStreaming::HasTxdLoaded(txdSlot) ? 1 : 0) : -1;
 	int32 cdSize = (modelId >= 0 && modelId < MODELINFOSIZE) ? (int32)CStreaming::ms_aInfoForModel[modelId].GetCdSize() : -1;
 	int32 loadState = (modelId >= 0 && modelId < MODELINFOSIZE) ? (int32)CStreaming::ms_aInfoForModel[modelId].m_loadState : -1;
-	int32 txdCdSize = (txdSlot >= 0) ? (int32)CStreaming::ms_aInfoForModel[txdSlot + STREAM_OFFSET_TXD].GetCdSize() : -1;
-	int32 txdState = (txdSlot >= 0) ? (int32)CStreaming::ms_aInfoForModel[txdSlot + STREAM_OFFSET_TXD].m_loadState : -1;
+	int32 txdCdSize = validTxd ? (int32)CStreaming::ms_aInfoForModel[txdSlot + STREAM_OFFSET_TXD].GetCdSize() : -1;
+	int32 txdState = validTxd ? (int32)CStreaming::ms_aInfoForModel[txdSlot + STREAM_OFFSET_TXD].m_loadState : -1;
 	int32 freePool = CPools::GetVehiclePool() ? (int32)CPools::GetVehiclePool()->GetNoOfFreeSpaces() : -1;
 	debug("[Hangar] Select fail stage=%s model=%d pInfo=%p type=%d loaded=%d state=%d cd=%d txd=%d txdLoaded=%d txdState=%d txdCd=%d gen=%d freeVeh=%d\n",
 		stage, modelId, pInfo, pInfo ? pInfo->GetModelType() : -1,
@@ -346,40 +440,50 @@ LogHangarSelectFailure(const char *stage, int32 modelId, int32 genIdx)
 }
 
 bool
-CPickups::SetSelectedHangarAircraft(int32 modelId, bool spawnNow)
+CPickups::PrepareHangarAircraft(int32 modelId, bool synchronous)
 {
-	int32 idx = FindHangarAircraftIndex(modelId);
-	if (idx < 0 || !IsHangarEntryUnlocked(idx) || !IsHangarVehicleModelValid(modelId)) {
-		LogHangarSelectFailure("invalid_or_locked", modelId, -1);
-		return false;
-	}
-
-	if (spawnNow && IsAirportSafehouseOwned()) {
-		if (!CStreaming::HasModelLoaded(modelId)) {
-			CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_PRIORITY);
-			CStreaming::LoadAllRequestedModels(true);
-		}
+	static int32 lastAutoFailure = -1;
+	const bool available = IsHangarAircraftUnlocked(modelId) && HasHangarAircraftSource(modelId);
+	if (available && !CStreaming::HasModelLoaded(modelId)) {
+		CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY | (synchronous ? STREAMFLAGS_PRIORITY : 0));
+		if (!synchronous)
+			return false;
+		CStreaming::LoadAllRequestedModels(true);
 		if (!CStreaming::HasModelLoaded(modelId)) {
 			CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY | STREAMFLAGS_PRIORITY);
 			CStreaming::LoadAllRequestedModels(false);
 		}
-		if (!CStreaming::HasModelLoaded(modelId)) {
-			LogHangarSelectFailure("streaming_load_failed", modelId, -1);
-			return false;
-		}
+	}
+	if (available && IsHangarAircraftReady(modelId)) {
+		lastAutoFailure = -1;
+		return true;
+	}
+	if (synchronous || lastAutoFailure != modelId)
+		LogHangarSelectFailure(available ? "invalid_loaded_aircraft" : "missing_or_locked", modelId, -1);
+	if (!synchronous)
+		lastAutoFailure = modelId;
+	return false;
+}
 
-		int32 genIdx = EnsureAirportHangarCarGen(true);
+bool
+CPickups::SetSelectedHangarAircraft(int32 modelId, bool spawnNow)
+{
+	const bool owned = IsAirportSafehouseOwned();
+	if (!IsHangarAircraftUnlocked(modelId) || !HasHangarAircraftSource(modelId) || (spawnNow && !owned)) {
+		LogHangarSelectFailure("invalid_or_locked", modelId, -1);
+		return false;
+	}
+	if (spawnNow) {
+		const int32 genIdx = CTheCarGenerators::FindAirportHangar();
 		if (genIdx < 0 || CTheCarGenerators::SpawnOrReplaceAtCarGenerator(genIdx, modelId) == nil) {
 			LogHangarSelectFailure("cargen_spawn_failed", modelId, genIdx);
 			return false;
 		}
-		s_hangarSelectedModel = modelId;
-		return true;
+	} else if (owned && EnsureAirportHangarCarGen(true, modelId) < 0) {
+		LogHangarSelectFailure("cargen_unavailable", modelId, -1);
+		return false;
 	}
-
 	s_hangarSelectedModel = modelId;
-	if (IsAirportSafehouseOwned())
-		EnsureAirportHangarCarGen(true);
 	return true;
 }
 
@@ -396,21 +500,44 @@ CPickups::RestoreHangarSaveState(int32 selectedModel, uint32 unlockMask)
 	s_hangarUnlockedMask = unlockMask;
 	s_hangarSelectedModel = selectedModel;
 	s_hangarSelectedModel = GetValidSelectedHangarModel();
-	if (s_bAirportEnsuredThisSession)
-		EnsureAirportHangarCarGen(IsAirportSafehouseOwned());
+	if (s_bAirportEnsuredThisSession && EnsureAirportHangarCarGen(IsAirportSafehouseOwned(), s_hangarSelectedModel) < 0)
+		RetryAirportSetup("restore_generator");
 }
 
 bool
 CPickups::IsAirportHangarMenuActive()
 {
-	return s_bHangarMenuActive;
+	return s_bHangarMenuActive || s_bHangarShowcaseHold;
 }
 
 void
 CPickups::DrawAirportHangarMenu()
 {
-	if (!s_bHangarMenuActive || NUM_HANGAR_AIRCRAFT <= 0 || FrontEndMenuManager.m_bMenuActive || CReplay::IsPlayingBack())
+	if (!IsAirportHangarMenuActive() || !OwnsHangarCamera() || NUM_HANGAR_AIRCRAFT <= 0 ||
+	    FrontEndMenuManager.m_bMenuActive || FrontEndMenuManager.m_bActivateSaveMenu ||
+	    CTimer::GetIsPaused() || CReplay::IsPlayingBack())
 		return;
+
+	if (s_bHangarShowcaseHold) {
+		const CFontDetails saved = CFont::Details;
+		static wchar fallback[32];
+		const wchar *name = GetHangarEntryDisplayName(s_hangarMenuCursor, fallback);
+		CFont::SetBackgroundOff();
+		CFont::SetJustifyOff();
+		CFont::SetCentreOff();
+		CFont::SetRightJustifyOn();
+		CFont::SetRightJustifyWrap(SCREEN_SCALE_X(32.0f));
+		CFont::SetPropOn();
+		CFont::SetFontStyle(FONT_STANDARD);
+		CFont::SetScale(SCREEN_SCALE_X(0.68f), SCREEN_SCALE_Y(1.25f));
+		CFont::SetAlphaFade(255.0f);
+		CFont::SetDropShadowPosition(2);
+		CFont::SetDropColor(CRGBA(0, 0, 0, 255));
+		CFont::SetColor(CRGBA(255, 150, 225, 255));
+		CFont::PrintString(SCREEN_WIDTH - SCREEN_SCALE_X(34.0f), SCREEN_HEIGHT - SCREEN_SCALE_Y(70.0f), (wchar *)name);
+		CFont::Details = saved;
+		return;
+	}
 
 	const bool bZh = IsHangarUiChinese();
 	// Pure UTF-16 hex constants keep source 100% ASCII-clean across MSVC locales
@@ -532,7 +659,7 @@ CPickups::DrawAirportHangarMenu()
 		int32 idx = firstRow + v;
 		const HangarAircraftEntry &entry = s_aHangarAircraft[idx];
 		const bool bSelected = (idx == s_hangarMenuCursor);
-		const bool bModelValid = IsHangarVehicleModelValid(entry.modelId);
+		const bool bModelValid = HasHangarAircraftSource(entry.modelId);
 		const bool bUnlocked = IsHangarEntryUnlocked(idx);
 		const bool bAvailable = bModelValid && bUnlocked;
 		const bool bStationed = bAvailable && (entry.modelId == activeModel);
@@ -590,22 +717,29 @@ CPickups::DrawAirportHangarMenu()
 	CFont::SetDropShadowPosition(0);
 }
 
-static void
+static bool
 EnsurePickupModelLoaded(int32 modelId)
 {
+	CBaseModelInfo *info = modelId >= 0 && modelId < MODELINFOSIZE ? CModelInfo::GetModelInfo(modelId) : nil;
+	if (!info)
+		return false;
 	if (!CStreaming::HasModelLoaded(modelId)) {
+		if (!CStreaming::IsObjectInCdImage(modelId) || !CStreaming::HasTxdSource(info->GetTxdSlot()))
+			return false;
 		CStreaming::RequestModel(modelId, STREAMFLAGS_DONT_REMOVE);
 		CStreaming::LoadAllRequestedModels(false);
 	}
+	return CStreaming::HasModelLoaded(modelId) && info->GetRwObject() != nil;
 }
 
-static void
+static bool
 EnsureAirportSafehouseBlip(const CVector &pos, bool owned)
 {
 	const int32 sprite = owned ? RADAR_SPRITE_SAVE : RADAR_SPRITE_PROPERTY;
 	for (int32 i = 0; i < NUMRADARBLIPS; i++) {
 		sRadarTrace &trace = CRadar::ms_RadarTrace[i];
-		if (!trace.m_bInUse || trace.m_eBlipType != BLIP_COORD)
+		if (!trace.m_bInUse || trace.m_eBlipType != BLIP_COORD ||
+		    (trace.m_eRadarSprite != RADAR_SPRITE_PROPERTY && trace.m_eRadarSprite != RADAR_SPRITE_SAVE))
 			continue;
 		float dx = trace.m_vecPos.x - pos.x;
 		float dy = trace.m_vecPos.y - pos.y;
@@ -613,80 +747,118 @@ EnsureAirportSafehouseBlip(const CVector &pos, bool owned)
 			trace.m_eRadarSprite = sprite;
 			trace.m_eBlipDisplay = BLIP_DISPLAY_BLIP_ONLY;
 			trace.m_bShortRange = true;
-			return;
+			return true;
 		}
 	}
 	int32 blipId = CRadar::SetShortRangeCoordBlip(BLIP_COORD, pos, RADAR_TRACE_GREEN, BLIP_DISPLAY_BLIP_ONLY);
-	if (blipId != -1)
-		CRadar::SetBlipSprite(blipId, sprite);
+	if (blipId == -1)
+		return false;
+	CRadar::SetBlipSprite(blipId, sprite);
+	return true;
 }
 
 void
 CPickups::EnsureAirportSafehouse()
 {
-	bool found = false;
-	bool owned = false;
-	CVector blipPos = AIRPORT_SAFEHOUSE_POS;
+	if (!s_bAirportEnsuredThisSession && !s_bAirportRetryPending) {
+		CPlayerPed *ped = FindPlayerPed();
+		s_bWaitAirportSaveStepOut = !ped || Distance2D(ped->GetPosition(), AIRPORT_SAFEHOUSE_POS) < 2.2f;
+		s_bWaitHangarMenuStepOut = !ped || Distance2D(ped->GetPosition(), AIRPORT_HANGAR_MENU_POS) < 2.35f;
+	}
 
+	CPickup *pickup = nil;
+	bool freeSlot = false;
+	bool owned = false;
 	for (int32 i = 0; i < NUMPICKUPS; i++) {
 		CPickup &p = aPickUps[i];
-		if (p.m_eType == PICKUP_NONE)
+		if (p.m_eType == PICKUP_NONE) {
+			freeSlot = true;
 			continue;
-		if (strncmp(p.m_sTextKey, "AIRSAVE", 7) == 0) {
-			found = true;
-			owned = true;
-			p.m_vecPos = AIRPORT_SAFEHOUSE_POS;
-			if (p.m_pObject) {
-				p.m_pObject->SetPosition(AIRPORT_SAFEHOUSE_POS);
-				p.m_pObject->GetMatrix().UpdateRW();
-				p.m_pObject->UpdateRwFrame();
-			}
-			blipPos = p.m_vecPos;
-			break;
 		}
-		if (strncmp(p.m_sTextKey, "AIRSH_", 6) == 0) {
-			found = true;
-			owned = false;
-			p.m_vecPos = AIRPORT_SAFEHOUSE_POS;
-			if (p.m_pObject) {
-				p.m_pObject->SetPosition(AIRPORT_SAFEHOUSE_POS);
-				p.m_pObject->GetMatrix().UpdateRW();
-				p.m_pObject->UpdateRwFrame();
-			}
-			blipPos = p.m_vecPos;
+		owned = strncmp(p.m_sTextKey, "AIRSAVE", 7) == 0;
+		if (owned || strncmp(p.m_sTextKey, "AIRSH_", 6) == 0) {
+			pickup = &p;
 			break;
 		}
 	}
 
-	EnsurePickupModelLoaded(MI_PICKUP_PROPERTY_FORSALE);
-	EnsurePickupModelLoaded(MI_PICKUP_SAVEGAME);
-
-	if (!found) {
-		GenerateNewOne(AIRPORT_SAFEHOUSE_POS, MI_PICKUP_PROPERTY_FORSALE, PICKUP_PROPERTY_FORSALE, AIRPORT_SAFEHOUSE_PRICE, 0, true, (char *)"AIRSH_T");
-		owned = false;
-		blipPos = AIRPORT_SAFEHOUSE_POS;
+	const int32 genIdx = EnsureAirportHangarCarGen(owned, GetValidSelectedHangarModel());
+	if (!pickup && !freeSlot) {
+		RetryAirportSetup("pickup_slots_full");
+		return;
 	}
-
-	EnsureAirportSafehouseBlip(blipPos, owned);
-
-	s_bHangarMarkerGroundZValid = false;
-	CVector hangarPos = GetHangarMarkerPos();
-	CPlayerPed *pPed = FindPlayerPed();
-	if (pPed) {
-		float dx = pPed->GetPosition().x - blipPos.x;
-		float dy = pPed->GetPosition().y - blipPos.y;
-		s_bWaitAirportSaveStepOut = (dx * dx + dy * dy < 2.2f * 2.2f);
-
-		float hdx = pPed->GetPosition().x - hangarPos.x;
-		float hdy = pPed->GetPosition().y - hangarPos.y;
-		s_bWaitHangarMenuStepOut = (hdx * hdx + hdy * hdy < 2.35f * 2.35f);
+	if (!EnsurePickupModelLoaded(owned ? MI_PICKUP_SAVEGAME : MI_PICKUP_PROPERTY_FORSALE)) {
+		RetryAirportSetup("pickup_model");
+		return;
+	}
+	if (!pickup) {
+		const int32 id = GenerateNewOne(AIRPORT_SAFEHOUSE_POS, MI_PICKUP_PROPERTY_FORSALE, PICKUP_PROPERTY_FORSALE,
+			AIRPORT_SAFEHOUSE_PRICE, 0, true, (char *)"AIRSH_T");
+		if (id == -1) {
+			RetryAirportSetup("pickup_create");
+			return;
+		}
+		pickup = &aPickUps[id & 0xFFFF];
 	} else {
-		s_bWaitAirportSaveStepOut = false;
-		s_bWaitHangarMenuStepOut = false;
+		pickup->m_vecPos = AIRPORT_SAFEHOUSE_POS;
+		if (!pickup->m_pObject) {
+			pickup->GiveUsAPickUpObject(&pickup->m_pObject, &pickup->m_pExtraObject, -1, -1);
+			if (pickup->m_pObject)
+				CWorld::Add(pickup->m_pObject);
+		} else {
+			pickup->m_pObject->SetPosition(AIRPORT_SAFEHOUSE_POS);
+			pickup->m_pObject->GetMatrix().UpdateRW();
+			pickup->m_pObject->UpdateRwFrame();
+		}
 	}
-	CloseAirportHangarMenu(true);
+	if (!pickup->m_pObject) {
+		RetryAirportSetup("pickup_object");
+		return;
+	}
+	if (!EnsureAirportSafehouseBlip(pickup->m_vecPos, owned)) {
+		RetryAirportSetup("radar_full");
+		return;
+	}
+	if (genIdx < 0) {
+		RetryAirportSetup("generator");
+		return;
+	}
+	s_bAirportRetryPending = false;
 	s_bAirportEnsuredThisSession = true;
-	EnsureAirportHangarCarGen(owned);
+}
+
+static int32
+StageAirportPurchase(CPickup &save)
+{
+	const int32 model = GetValidSelectedHangarModel();
+	if (!EnsurePickupModelLoaded(MI_PICKUP_SAVEGAME) || !CPickups::PrepareHangarAircraft(model, true))
+		return -1;
+	const int32 genIdx = EnsureAirportHangarCarGen(false, model);
+	if (genIdx < 0)
+		return -1;
+
+	save.m_eModelIndex = MI_PICKUP_SAVEGAME;
+	save.m_eType = PICKUP_ONCE;
+	save.m_nQuantity = 0;
+	strncpy(save.m_sTextKey, "AIRSAVE", 8);
+	save.m_bRemoved = false;
+	save.m_bWasControlMessageShown = false;
+	save.m_pObject = save.m_pExtraObject = nil;
+	if (!save.GiveUsAPickUpObject(&save.m_pObject, &save.m_pExtraObject, -1, -1))
+		return -1;
+	return genIdx;
+}
+
+static void
+AirportPurchaseFailed()
+{
+	static wchar zh[] = { 0x673A,0x5E93,0x6682,0x4E0D,0x53EF,0x7528,0xFF0C,0x672A,0x6263,0x6B3E,0 };
+	static wchar en[64];
+	AsciiToUnicode("Hangar unavailable. No money was taken.", en);
+	CHud::SetHelpMessage(IsHangarUiChinese() ? zh : en, true);
+	DMAudio.PlayFrontEndSound(SOUND_FRONTEND_FAIL, 0);
+	CollectPickupBuffer = 0;
+	debug("[Hangar] Purchase aborted before payment\n");
 }
 
 bool
@@ -864,6 +1036,14 @@ CPickup::GiveUsAPickUpObject(CObject **ppObject, CObject **ppExtraObject, int32 
 
 	object = extraObject = nil;
 
+#ifdef AIRPORT_SAFEHOUSE
+	const bool newAirportObject = handle < 0 &&
+		((m_eModelIndex == MI_PICKUP_SAVEGAME && strncmp(m_sTextKey, "AIRSAVE", 7) == 0) ||
+		 (m_eModelIndex == MI_PICKUP_PROPERTY_FORSALE && strncmp(m_sTextKey, "AIRSH_", 6) == 0));
+	if (newAirportObject && (!CPools::GetObjectPool() || CPools::GetObjectPool()->GetNoOfFreeSpaces() == 0))
+		return nil;
+#endif
+
 	int32 modelId = -1;
 	if (CModelInfo::GetModelInfo(m_eModelIndex)->GetModelType() == MITYPE_WEAPON) {
 		CWeaponInfo *weaponInfo = CWeaponInfo::GetWeaponInfo(((CWeaponModelInfo*)CModelInfo::GetModelInfo(m_eModelIndex))->GetWeaponInfo());
@@ -900,6 +1080,15 @@ CPickup::GiveUsAPickUpObject(CObject **ppObject, CObject **ppExtraObject, int32 
 	object->bIsPickup = true;
 	object->bAmmoCollected = m_bWasAmmoCollected;
 	object->bHasPreRenderEffects = true;
+
+#ifdef AIRPORT_SAFEHOUSE
+	if (newAirportObject && !CPickups::CanPlaceAirportEntity(*object)) {
+		delete object;
+		delete extraObject;
+		object = extraObject = nil;
+		return nil;
+	}
+#endif
 
 	if (extraObject) {
 		extraObject->ObjectCreatedBy = MISSION_OBJECT;
@@ -975,6 +1164,12 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 {
 	bool result = false;
 	float waterLevel;
+
+#ifdef AIRPORT_SAFEHOUSE
+	if (!m_pObject && !s_bAirportEnsuredThisSession &&
+	    (strncmp(m_sTextKey, "AIRSAVE", 7) == 0 || strncmp(m_sTextKey, "AIRSH_", 6) == 0))
+		return false; // The throttled setup path owns recreation while the model or pool is unavailable.
+#endif
 
 	if (IsExtendedWeaponModel(m_eModelIndex) && !CStreaming::HasModelLoaded(m_eModelIndex)) {
 		if ((m_eType == PICKUP_ONCE_TIMEOUT || m_eType == PICKUP_ONCE_TIMEOUT_SLOW) &&
@@ -1123,7 +1318,12 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 
 		// if we didn't then we've got nothing to do
 		if (isPickupTouched && CanBePickedUp(player, playerId)) {
-			if (m_pObject->GetModelIndex() != MI_PICKUP_PROPERTY && m_pObject->GetModelIndex() != MI_PICKUP_PROPERTY_FORSALE)
+			bool shake = m_pObject->GetModelIndex() != MI_PICKUP_PROPERTY && m_pObject->GetModelIndex() != MI_PICKUP_PROPERTY_FORSALE;
+#ifdef AIRPORT_SAFEHOUSE
+			const bool airportSave = m_pObject->GetModelIndex() == MI_PICKUP_SAVEGAME && strncmp(m_sTextKey, "AIRSAVE", 7) == 0;
+			shake = shake && !airportSave;
+#endif
+			if (shake)
 				CPad::GetPad(0)->StartShake(120, 100);
 
 			eWeaponType weaponType = CPickups::WeaponForModel(m_pObject->GetModelIndex());
@@ -1206,12 +1406,13 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 			case PICKUP_ONCE_TIMEOUT:
 			case PICKUP_ONCE_TIMEOUT_SLOW:
 #ifdef AIRPORT_SAFEHOUSE
-				if (m_pObject->GetModelIndex() == MI_PICKUP_SAVEGAME && strncmp(m_sTextKey, "AIRSAVE", 7) == 0) {
+				if (airportSave) {
 					if (!CWorld::Players[playerId].IsPlayerInRemoteMode() && !s_bWaitAirportSaveStepOut &&
 					    !FrontEndMenuManager.m_bMenuActive && !FrontEndMenuManager.m_bActivateSaveMenu) {
 						if (!CTheScripts::IsPlayerOnAMission()) {
 							s_bWaitAirportSaveStepOut = true;
 							FrontEndMenuManager.m_bActivateSaveMenu = true;
+							CPad::GetPad(0)->StartShake(120, 100);
 							FindPlayerPed()->SetMoveSpeed(0.0f, 0.0f, 0.0f);
 							FindPlayerPed()->SetTurnSpeed(0.0f, 0.0f, 0.0f);
 						} else if (!CHud::IsHelpMessageBeingDisplayed()) {
@@ -1309,9 +1510,15 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 				else {
 					int32 &money = CWorld::Players[CWorld::PlayerInFocus].m_nMoney;
 					if (money >= 0 && (uint32)money >= m_nQuantity) {
-						money -= (int32)m_nQuantity;
 #ifdef AIRPORT_SAFEHOUSE
 						if (strncmp(m_sTextKey, "AIRSH_", 6) == 0) {
+							CPickup save = *this;
+							const int32 genIdx = StageAirportPurchase(save);
+							if (genIdx < 0) {
+								AirportPurchaseFailed();
+								break;
+							}
+							money -= (int32)m_nQuantity;
 							DMAudio.PlayFrontEndSound(SOUND_PICKUP_BONUS, 0);
 							wchar *pBig = TheText.Get("PROP_A");
 							if (!pBig || pBig[0] == '\0' || strstr(UnicodeToAscii(pBig), "missing") != nil) {
@@ -1328,23 +1535,18 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 							CStats::NumPropertyOwned++;
 #endif
 
-							EnsurePickupModelLoaded(MI_PICKUP_SAVEGAME);
 							GetRidOfObjects();
-							m_eModelIndex = MI_PICKUP_SAVEGAME;
-							m_eType = PICKUP_ONCE;
-							m_nQuantity = 0;
-							strncpy(m_sTextKey, "AIRSAVE", 8);
-							m_bRemoved = false;
-							m_bWasControlMessageShown = false;
-							m_pObject = GiveUsAPickUpObject(&m_pObject, &m_pExtraObject, -1, -1);
-							if (m_pObject)
-								CWorld::Add(m_pObject);
+							*this = save;
+							CWorld::Add(m_pObject);
 							s_bWaitAirportSaveStepOut = true;
-							EnsureAirportSafehouseBlip(m_vecPos, true);
-							EnsureAirportHangarCarGen(true);
+							CTheCarGenerators::CarGeneratorArray[genIdx].SwitchOn();
+							CTheCarGenerators::GenerateEvenIfPlayerIsCloseCounter = 4;
+							if (!EnsureAirportSafehouseBlip(m_vecPos, true))
+								RetryAirportSetup("purchase_blip");
 							break;
 						}
 #endif
+						money -= (int32)m_nQuantity;
 						CHud::SetHelpMessage(nil, true);
 						result = true;
 						Remove();
@@ -1507,15 +1709,9 @@ CPickups::Init(void)
 
 	CollectedPickUpIndex = 0;
 #ifdef AIRPORT_SAFEHOUSE
-	s_bWaitAirportSaveStepOut = false;
-	s_bAirportEnsuredThisSession = false;
-	s_bWaitHangarMenuStepOut = false;
-	s_bWasFrontendBusyForHangar = false;
-	s_bHangarMarkerGroundZValid = false;
+	ResetAirportRuntime();
 	s_hangarSelectedModel = MI_F18;
 	s_hangarUnlockedMask = 0;
-	s_hangarMenuCursor = 0;
-	CloseAirportHangarMenu(true);
 #endif
 }
 
@@ -1824,10 +2020,21 @@ CPickups::Update()
 	if (CReplay::IsPlayingBack())
 		return;
 #endif
+#ifdef AIRPORT_SAFEHOUSE
+	if (!FindPlayerPed()) {
+		if (IsAirportHangarMenuActive())
+			ResetHangarUI();
+		return;
+	}
+	// A temporary loss of the player can outlive the UI. Never restore over a new controller.
+	if (!IsAirportHangarMenuActive() && OwnsHangarCamera())
+		CloseAirportHangarMenu();
+#endif
 	if ((CTimer::GetFrameCounter() & 15u) == 0)
 		EnsurePhilShopStock();
 #ifdef AIRPORT_SAFEHOUSE
-	if (!s_bAirportEnsuredThisSession)
+	if (!s_bAirportEnsuredThisSession &&
+	    (!s_bAirportRetryPending || (int32)(CTimer::GetTimeInMilliseconds() - s_airportRetryMs) >= 0))
 		EnsureAirportSafehouse();
 #endif
 #ifdef CAMERA_PICKUP
@@ -1897,12 +2104,14 @@ CPickups::Update()
 		const bool bFrontendBusy = FrontEndMenuManager.m_bMenuActive || FrontEndMenuManager.m_bActivateSaveMenu;
 		const bool bSuppressFrontendEdge = s_bWasFrontendBusyForHangar;
 		s_bWasFrontendBusyForHangar = bFrontendBusy;
+		const bool cutscene = CCutsceneMgr::IsCutsceneProcessing() || CCutsceneMgr::IsRunning() ||
+			CWorld::bProcessCutsceneOnly || TheCamera.m_WideScreenOn;
 
-		// Safety bail-out if player died, got busted, entered a vehicle, started a mission, or entered RC mode
-		if ((s_bHangarMenuActive || s_bHangarShowcaseHold) &&
-		    (!pPed || pPed->bInVehicle || pPed->DyingOrDead() || pPed->GetPedState() == PED_ARRESTED || CTheScripts::IsPlayerOnAMission() ||
+		if (IsAirportHangarMenuActive() &&
+		    (!OwnsHangarCamera() || pad->DisablePlayerControls != PLAYERCONTROL_HANGAR || cutscene ||
+		     !pPed || pPed->bInVehicle || pPed->DyingOrDead() || pPed->GetPedState() == PED_ARRESTED || CTheScripts::IsPlayerOnAMission() ||
 		     CWorld::Players[CWorld::PlayerInFocus].IsPlayerInRemoteMode())) {
-			CloseAirportHangarMenu(true);
+			CloseAirportHangarMenu();
 		} else if (s_bHangarShowcaseHold && !bFrontendBusy) {
 			// Post-confirm 0.9s showcase hold on newly spawned aircraft (any key skips early)
 			bool bSkip = !bSuppressFrontendEdge && (
@@ -1912,7 +2121,7 @@ CPickups::Update()
 			             pad->GetCharJustDown('S') || pad->GetCharJustDown('s') ||
 			             pad->GetRightMouseJustDown() || pad->GetCrossJustDown() || pad->GetTriangleJustDown());
 			if (bSkip || (int32)(CTimer::GetTimeInMilliseconds() - s_hangarShowcaseEndMs) >= 0)
-				CloseAirportHangarMenu(true);
+				CloseAirportHangarMenu();
 		} else if (s_bHangarMenuActive && !bFrontendBusy) {
 			if (pPed) {
 				pPed->SetMoveSpeed(0.0f, 0.0f, 0.0f);
@@ -1939,9 +2148,6 @@ CPickups::Update()
 					    SetSelectedHangarAircraft(s_aHangarAircraft[s_hangarMenuCursor].modelId, true)) {
 						DMAudio.PlayFrontEndSound(SOUND_FRONTEND_ENTER_OR_ADJUST, 0);
 
-						static wchar s_hangarVehNameFallback[32];
-						CHud::SetVehicleName((wchar *)GetHangarEntryDisplayName(s_hangarMenuCursor, s_hangarVehNameFallback));
-
 						// Close UI immediately, hold camera 900ms on the freshly spawned aircraft inside the bay
 						s_bHangarMenuActive = false;
 						s_bHangarShowcaseHold = true;
@@ -1951,10 +2157,10 @@ CPickups::Update()
 					}
 				} else if (bCancel) {
 					DMAudio.PlayFrontEndSound(SOUND_FRONTEND_BACK, 0);
-					CloseAirportHangarMenu(true);
+					CloseAirportHangarMenu();
 				}
 			}
-		} else if (!bFrontendBusy && !CTheScripts::IsPlayerOnAMission()) {
+		} else if (!bFrontendBusy && !cutscene && !CTheScripts::IsPlayerOnAMission()) {
 			// Render vanilla Vice City pulsing pink mission cylinder when menu is closed
 			CVector markerPos = GetHangarMarkerPos();
 			C3dMarkers::PlaceMarkerSet(
@@ -1972,7 +2178,8 @@ CPickups::Update()
 				if (s_bWaitHangarMenuStepOut) {
 					if (distSq > 2.35f * 2.35f)
 						s_bWaitHangarMenuStepOut = false;
-				} else if (distSq < 1.65f * 1.65f && dz < 3.0f && !pad->ArePlayerControlsDisabled()) {
+				} else if (distSq < 1.65f * 1.65f && dz < 3.0f && !pad->ArePlayerControlsDisabled() &&
+				           TheCamera.WhoIsInControlOfTheCamera == CAMCONTROL_GAME && TheCamera.m_bLookingAtPlayer) {
 					s_bWaitHangarMenuStepOut = true;
 					s_bHangarMenuActive = true;
 					s_bHangarShowcaseHold = false;
@@ -1982,14 +2189,15 @@ CPickups::Update()
 
 					pPed->SetMoveSpeed(0.0f, 0.0f, 0.0f);
 					pPed->SetTurnSpeed(0.0f, 0.0f, 0.0f);
-					pad->SetDisablePlayerControls(PLAYERCONTROL_CUTSCENE);
+					pad->SetDisablePlayerControls(PLAYERCONTROL_HANGAR);
 					CHud::SetHelpMessage(nil, true);
 					ActivateHangarShowcaseCamera();
 					DMAudio.PlayFrontEndSound(SOUND_FRONTEND_MENU_STARTING, 0);
 				}
 			}
 		}
-	}
+	} else if (IsAirportHangarMenuActive())
+		CloseAirportHangarMenu();
 #endif
 }
 
@@ -2499,7 +2707,7 @@ INITSAVEBUF
 		ReadSaveBuf(&aPickUpsCollected[i], buf);
 
 #ifdef AIRPORT_SAFEHOUSE
-	s_bAirportEnsuredThisSession = false;
+	ResetAirportRuntime();
 #endif
 
 VALIDATESAVEBUF(size)

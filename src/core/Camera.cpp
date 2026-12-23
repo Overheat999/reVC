@@ -1479,7 +1479,7 @@ CCamera::CamControl(void)
 	   ReqMode == CCam::MODE_SNIPER_RUNABOUT || ReqMode == CCam::MODE_ROCKETLAUNCHER_RUNABOUT ||
 	   ReqMode == CCam::MODE_1STPERSON_RUNABOUT || ReqMode == CCam::MODE_M16_1STPERSON_RUNABOUT ||
 	   ReqMode == CCam::MODE_FIGHT_CAM_RUNABOUT || ReqMode == CCam::MODE_HELICANNON_1STPERSON || ReqMode == CCam::MODE_CAMERA ||
-	   WhoIsInControlOfTheCamera == CAMCONTROL_SCRIPT ||
+	   HasScriptCameraPriority() ||
 	   m_bJustCameOutOfGarage || m_bPlayerIsInGarage)
 		canUseObbeCam = false;
 
@@ -2103,7 +2103,7 @@ void
 CCamera::TakeControl(CEntity *target, int16 mode, int16 typeOfSwitch, int32 controller)
 {
 	bool doSwitch = true;
-	if(controller == CAMCONTROL_OBBE && WhoIsInControlOfTheCamera == CAMCONTROL_SCRIPT)
+	if(controller == CAMCONTROL_OBBE && HasScriptCameraPriority())
 		doSwitch = false;
 	if(doSwitch){
 		WhoIsInControlOfTheCamera = controller;
@@ -2133,7 +2133,7 @@ void
 CCamera::TakeControlNoEntity(const CVector &position, int16 typeOfSwitch, int32 controller)
 {
 	bool doSwitch = true;
-	if(controller == CAMCONTROL_OBBE && WhoIsInControlOfTheCamera == CAMCONTROL_SCRIPT)
+	if(controller == CAMCONTROL_OBBE && HasScriptCameraPriority())
 		doSwitch = false;
 	if(doSwitch){
 		WhoIsInControlOfTheCamera = controller;
@@ -2149,6 +2149,10 @@ CCamera::TakeControlNoEntity(const CVector &position, int16 typeOfSwitch, int32 
 void
 CCamera::TakeControlWithSpline(int16 typeOfSwitch)
 {
+#ifdef AIRPORT_SAFEHOUSE
+	if(WhoIsInControlOfTheCamera == CAMCONTROL_HANGAR)
+		WhoIsInControlOfTheCamera = CAMCONTROL_SCRIPT;
+#endif
 	m_iModeToGoTo = CCam::MODE_FLYBY;
 	m_bLookingAtPlayer = false;
 	m_bLookingAtVector = false;

@@ -1422,7 +1422,13 @@ void CGarages::PrintMessages()
 
 bool CGarages::IsCarSprayable(CVehicle * pVehicle)
 {
+	if (!pVehicle)
+		return false;
 	if (CGroundVehicleMgr::BlocksPayNSpray(pVehicle))
+		return false;
+	if (pVehicle->m_vehType == VEHICLE_TYPE_PLANE || pVehicle->m_vehType == VEHICLE_TYPE_HELI ||
+		(pVehicle->pHandling != nil && (pVehicle->IsRealPlane() || pVehicle->IsRealHeli())) ||
+		CVehicle::IsFixedWingAircraft(pVehicle))
 		return false;
 	switch (pVehicle->GetModelIndex()) {
 	case MI_FIRETRUCK:

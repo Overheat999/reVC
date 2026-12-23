@@ -18,6 +18,15 @@
 #include "Zones.h"
 #include "Occlusion.h"
 #include "SaveBuf.h"
+#ifdef AIRPORT_SAFEHOUSE
+#include "ColStore.h"
+#include "Pickups.h"
+#include "Replay.h"
+#include <cmath>
+
+// The selected model may change before the next spawn. Only trust a placement from this session.
+static int32 s_hangarParkedModel = -1;
+#endif
 
 uint8 CTheCarGenerators::ProcessCounter;
 uint32 CTheCarGenerators::NumOfCarGenerators;
@@ -53,6 +62,13 @@ void CCarGenerator::DoInternalProcessing()
 	int mi;
 	if (CCarCtrl::NumParkedCars >= 10)
 		return;
+#ifdef AIRPORT_SAFEHOUSE
+	if (IsAirportHangar()) {
+		if (!SpawnHangarAircraft(m_nModelIndex, true))
+			m_nTimer = CTimer::GetTimeInMilliseconds() + 1000;
+		return;
+	}
+#endif
 	if (m_nModelIndex >= 0) {
 		if (CheckForBlockage(m_nModelIndex)) {
 			m_nTimer += 4;
@@ -164,6 +180,11 @@ void CCarGenerator::DoInternalProcessing()
 
 void CCarGenerator::Process()
 {
+#ifdef AIRPORT_SAFEHOUSE
+	// CheckIfWithinRangeOfAnyPlayers calls IsBoatModel, which assumes an IDE entry.
+	if (IsAirportHangar() && (CReplay::IsPlayingBack() || !CModelInfo::GetModelInfo(m_nModelIndex)))
+		return;
+#endif
 	if (m_nVehicleHandle == -1 && 
 		(CTheCarGenerators::GenerateEvenIfPlayerIsCloseCounter || CTimer::GetTimeInMilliseconds() >= m_nTimer) &&
 		m_nUsesRemaining != 0 && CheckIfWithinRangeOfAnyPlayers())
@@ -262,31 +283,30 @@ int32 CTheCarGenerators::CreateCarGenerator(float x, float y, float z, float ang
 }
 
 #ifdef AIRPORT_SAFEHOUSE
-static bool
-CanRemoveHangarVehicle(CVehicle *vehicle)
+bool CCarGenerator::IsAirportHangar() const
 {
-	return vehicle && vehicle != FindPlayerVehicle() && !vehicle->pDriver &&
-		vehicle->m_nNumGettingIn == 0 && vehicle->m_nNumPassengers == 0;
+	return m_bForceSpawn == 1 && m_nColor1 == -1 && m_nColor2 == -1 &&
+		m_nAlarm == 0 && m_nDoorlock == 0 && m_nMinDelay == 0 && m_nMaxDelay == 10000 &&
+		CPickups::IsAirportHangarSlot(m_vecPos, m_fAngle, m_nModelIndex);
+}
+
+int32 CTheCarGenerators::FindAirportHangar()
+{
+	for (uint32 i = 0; i < NumOfCarGenerators; i++)
+		if (CarGeneratorArray[i].IsAirportHangar())
+			return (int32)i;
+	return -1;
 }
 
 int32 CTheCarGenerators::EnsureCarGenerator(float x, float y, float z, float angle, int32 mi, bool switchOn)
 {
-	if (mi < 0 || mi >= MODELINFOSIZE)
+	if (!CPickups::IsAirportHangarSlot(CVector(x, y, z), angle, mi))
 		return -1;
 	CBaseModelInfo *pReqInfo = CModelInfo::GetModelInfo(mi);
 	if (!pReqInfo || pReqInfo->GetModelType() != MITYPE_VEHICLE)
 		return -1;
 
-	int32 foundIdx = -1;
-	for (uint32 i = 0; i < NumOfCarGenerators; i++) {
-		CCarGenerator &gen = CarGeneratorArray[i];
-		float dx = gen.m_vecPos.x - x;
-		float dy = gen.m_vecPos.y - y;
-		if (dx * dx + dy * dy < 4.0f) {
-			foundIdx = (int32)i;
-			break;
-		}
-	}
+	int32 foundIdx = FindAirportHangar();
 	if (foundIdx == -1) {
 		if (NumOfCarGenerators >= NUM_CARGENS)
 			return -1;
@@ -294,16 +314,7 @@ int32 CTheCarGenerators::EnsureCarGenerator(float x, float y, float z, float ang
 	}
 	if (foundIdx >= 0) {
 		CCarGenerator &gen = CarGeneratorArray[foundIdx];
-		gen.m_fAngle = angle;
 		if (gen.m_nModelIndex != mi) {
-			if (gen.m_nVehicleHandle != -1) {
-				CVehicle *pOldVeh = CPools::GetVehiclePool()->GetAt(gen.m_nVehicleHandle);
-				if (CanRemoveHangarVehicle(pOldVeh)) {
-					CWorld::Remove(pOldVeh);
-					delete pOldVeh;
-					gen.m_nVehicleHandle = -1;
-				}
-			}
 			gen.m_nModelIndex = mi;
 			gen.m_nTimer = 0;
 			gen.m_bIsBlocking = false;
@@ -322,128 +333,146 @@ int32 CTheCarGenerators::EnsureCarGenerator(float x, float y, float z, float ang
 	return foundIdx;
 }
 
+static bool
+CanRemoveHangarVehicle(CVehicle *vehicle, const CVector &bay)
+{
+	if (!vehicle || vehicle->GetModelIndex() != s_hangarParkedModel ||
+	    vehicle->VehicleCreatedBy != PARKED_VEHICLE || vehicle->GetStatus() != STATUS_ABANDONED ||
+	    vehicle == FindPlayerVehicle() || vehicle->bHasBeenOwnedByPlayer || vehicle->bIsLocked ||
+	    vehicle->bIsBeingCarJacked || vehicle->m_nDoorLock != CARLOCK_UNLOCKED ||
+	    !vehicle->m_entryInfoList.first || vehicle->bRemoveFromWorld || vehicle->pDriver ||
+	    vehicle->m_nNumPassengers || vehicle->m_nNumGettingIn ||
+	    vehicle->m_nGettingInFlags || vehicle->m_nGettingOutFlags)
+		return false;
+	for (int32 i = 0; i < ARRAY_SIZE(vehicle->pPassengers); i++)
+		if (vehicle->pPassengers[i])
+			return false;
+	const CVector d = vehicle->GetPosition() - bay;
+	return CVector2D(d).MagnitudeSqr() <= SQR(2.0f) && Abs(d.z) < 4.0f &&
+		vehicle->GetMoveSpeed().MagnitudeSqr() <= SQR(0.01f) &&
+		vehicle->GetTurnSpeed().MagnitudeSqr() <= SQR(0.01f) && vehicle->CanBeDeleted();
+}
+
+static CBox
+HangarWorldBounds(const CMatrix &matrix, const CBox &box)
+{
+	// Project the offset local COL box onto world axes, including roll and pitch.
+	const CVector centre = matrix * ((box.min + box.max) * 0.5f);
+	const CVector half = (box.max - box.min) * 0.5f;
+	const CVector r = matrix.GetRight() * half.x;
+	const CVector f = matrix.GetForward() * half.y;
+	const CVector u = matrix.GetUp() * half.z;
+	const CVector extent(Abs(r.x) + Abs(f.x) + Abs(u.x), Abs(r.y) + Abs(f.y) + Abs(u.y),
+		Abs(r.z) + Abs(f.z) + Abs(u.z));
+	CBox bounds;
+	bounds.Set(centre - extent, centre + extent);
+	return bounds;
+}
+
+static bool
+HangarBoundsOverlap(const CBox &a, const CBox &b)
+{
+	const float gap = 0.20f;
+	return a.min.x <= b.max.x + gap && b.min.x <= a.max.x + gap &&
+		a.min.y <= b.max.y + gap && b.min.y <= a.max.y + gap &&
+		a.min.z <= b.max.z + gap && b.min.z <= a.max.z + gap;
+}
+
+static bool
+HangarBayBlocked(CVehicle &candidate, CVehicle *replacing)
+{
+	const CColModel &col = *candidate.GetColModel();
+	const CBox bay = HangarWorldBounds(candidate.GetMatrix(), col.boundingBox);
+	CVehiclePool *vehicles = CPools::GetVehiclePool();
+	for (int32 i = 0; i < vehicles->GetSize(); i++) {
+		CVehicle *other = vehicles->GetSlot(i);
+		if (!other || other == &candidate || other == replacing || !other->m_entryInfoList.first)
+			continue;
+		if (HangarBoundsOverlap(bay, HangarWorldBounds(other->GetMatrix(), other->GetColModel()->boundingBox)))
+			return true;
+	}
+	CPedPool *peds = CPools::GetPedPool();
+	for (int32 i = 0; i < peds->GetSize(); i++) {
+		CPed *ped = peds->GetSlot(i);
+		if (ped && ped->m_entryInfoList.first &&
+		    HangarBoundsOverlap(bay, HangarWorldBounds(ped->GetMatrix(), ped->GetColModel()->boundingBox)))
+			return true;
+	}
+	for (int32 i = 0; i < col.numSpheres; i++) {
+		const CColSphere &sphere = col.spheres[i];
+		if (CWorld::TestSphereAgainstWorld(candidate.GetMatrix() * sphere.center, sphere.radius, nil,
+		    false, false, false, true, false, false))
+			return true;
+	}
+	return false;
+}
+
+CVehicle *CCarGenerator::SpawnHangarAircraft(int32 mi, bool automatic)
+{
+	if (!CPickups::PrepareHangarAircraft(mi, !automatic) || !CColStore::HasCollisionLoaded(CVector2D(m_vecPos)))
+		return nil;
+	bool groundFound = false;
+	const float ground = CWorld::FindGroundZFor3DCoord(m_vecPos.x, m_vecPos.y, m_vecPos.z + 2.0f, &groundFound);
+	if (!groundFound || !std::isfinite(ground) || Abs(ground - m_vecPos.z) > 6.0f)
+		return nil;
+
+	CVehiclePool *pool = CPools::GetVehiclePool();
+	if (!pool || !CPools::GetPedPool())
+		return nil;
+	CVehicle *old = pool->GetAt(m_nVehicleHandle);
+	if (!CanRemoveHangarVehicle(old, m_vecPos))
+		old = nil; // Still an obstacle if it intersects the bay.
+	if (pool->GetNoOfFreeSpaces() < (old ? 1 : 2))
+		return nil;
+
+	CVehicle *candidate = new CAutomobile(mi, PARKED_VEHICLE);
+	if (!candidate)
+		return nil;
+	candidate->bLightsOn = false;
+	candidate->bIsStatic = false;
+	candidate->bEngineOn = false;
+	candidate->SetPosition(m_vecPos.x, m_vecPos.y, ground + candidate->GetDistanceFromCentreOfMassToBaseOfModel());
+	candidate->SetOrientation(0.0f, 0.0f, DEGTORAD(m_fAngle));
+	candidate->SetStatus(STATUS_ABANDONED);
+	candidate->m_nDoorLock = CARLOCK_UNLOCKED;
+	if (!std::isfinite(candidate->GetPosition().z) || HangarBayBlocked(*candidate, old) ||
+	    !CPickups::CanPlaceAirportEntity(*candidate)) {
+		delete candidate; // Not yet in CWorld.
+		return nil;
+	}
+
+	if (old) {
+		CWorld::Remove(old);
+		delete old;
+	}
+	CWorld::Add(candidate);
+	if (automatic)
+		CVisibilityPlugins::SetClumpAlpha(candidate->GetClump(), 0);
+	m_nModelIndex = s_hangarParkedModel = mi;
+	m_nVehicleHandle = pool->GetIndex(candidate);
+	m_nTimer = CalcNextGen();
+	m_bIsBlocking = false;
+	if (automatic && m_nUsesRemaining < UINT16_MAX) {
+		if (--m_nUsesRemaining == 0)
+			--CTheCarGenerators::CurrentActiveCount;
+	} else if (m_nUsesRemaining == 0)
+		SwitchOn();
+	return candidate;
+}
+
 CVehicle *CTheCarGenerators::SpawnOrReplaceAtCarGenerator(int32 genIdx, int32 mi)
 {
-	if (genIdx < 0 || (uint32)genIdx >= NumOfCarGenerators)
+	if (genIdx < 0 || (uint32)genIdx >= NumOfCarGenerators || !CarGeneratorArray[genIdx].IsAirportHangar())
 		return nil;
-
-	CCarGenerator &gen = CarGeneratorArray[genIdx];
-	if (mi < 0 || mi >= MODELINFOSIZE)
-		return nil;
-	CBaseModelInfo *pInfo = CModelInfo::GetModelInfo(mi);
-	if (!pInfo || pInfo->GetModelType() != MITYPE_VEHICLE)
-		return nil;
-
-	// 1. Ensure target aircraft model is loaded synchronously BEFORE removing existing bay vehicle
-	if (!CStreaming::HasModelLoaded(mi)) {
-		CStreaming::RequestModel(mi, STREAMFLAGS_DEPENDENCY);
-		CStreaming::LoadAllRequestedModels(false);
-	}
-	if (!CStreaming::HasModelLoaded(mi))
-		return nil;
-
-	// Check whether pool has a free slot OR an existing removable vehicle in/tracked by the bay
-	CVehicle *pTracked = (gen.m_nVehicleHandle != -1) ? CPools::GetVehiclePool()->GetAt(gen.m_nVehicleHandle) : nil;
-	if (pTracked && !CanRemoveHangarVehicle(pTracked))
-		return nil;
-
-	// An extra aircraft must leave a free slot unless it replaces a vehicle in the bay.
-	if (!pTracked && CPools::GetVehiclePool()->GetNoOfFreeSpaces() <= 1) {
-		bool bHasStrayRemovable = false;
-		int32 poolSz = CPools::GetVehiclePool()->GetSize();
-		for (int32 i = 0; i < poolSz; i++) {
-			CVehicle *pVeh = CPools::GetVehiclePool()->GetSlot(i);
-			if (!CanRemoveHangarVehicle(pVeh) || pVeh->VehicleCreatedBy == MISSION_VEHICLE)
-				continue;
-			float dx = pVeh->GetPosition().x - gen.m_vecPos.x;
-			float dy = pVeh->GetPosition().y - gen.m_vecPos.y;
-			float dz = Abs(pVeh->GetPosition().z - gen.m_vecPos.z);
-			if (dx * dx + dy * dy < 8.5f * 8.5f && dz < 6.0f) {
-				bHasStrayRemovable = true;
-				break;
-			}
-		}
-		if (!bHasStrayRemovable)
-			return nil;
-	}
-
-	// 2. Remove tracked old vehicle if unoccupied
-	if (pTracked) {
-		CWorld::Remove(pTracked);
-		delete pTracked;
-	}
-	gen.m_nVehicleHandle = -1;
-
-	// 3. Sweep any stray driverless non-mission vehicle left inside the hangar bay (8.5m radius)
-	int32 poolSz = CPools::GetVehiclePool()->GetSize();
-	for (int32 i = 0; i < poolSz; i++) {
-		CVehicle *pVeh = CPools::GetVehiclePool()->GetSlot(i);
-		if (!CanRemoveHangarVehicle(pVeh) || pVeh->VehicleCreatedBy == MISSION_VEHICLE)
-			continue;
-		float dx = pVeh->GetPosition().x - gen.m_vecPos.x;
-		float dy = pVeh->GetPosition().y - gen.m_vecPos.y;
-		float dz = Abs(pVeh->GetPosition().z - gen.m_vecPos.z);
-		if (dx * dx + dy * dy < 8.5f * 8.5f && dz < 6.0f) {
-			CWorld::Remove(pVeh);
-			delete pVeh;
-		}
-	}
-
-	if (CPools::GetVehiclePool()->GetNoOfFreeSpaces() == 0)
-		return nil;
-
-	// 4. Spawn directly into bay (bypasses NumParkedCars >= 10 cap and keeps full 255 alpha for camera showcase)
-	CVehicle *pVehicle = nil;
-	CVector pos = gen.m_vecPos;
-	if (CModelInfo::IsBoatModel(mi)) {
-		CBoat *pBoat = new CBoat(mi, PARKED_VEHICLE);
-		if (!pBoat)
-			return nil;
-		if (pos.z <= -100.0f)
-			pos.z = CWorld::FindGroundZForCoord(pos.x, pos.y);
-		pBoat->bExtendedRange = true;
-		pVehicle = pBoat;
-	} else {
-		bool groundFound = false;
-		float gz = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, pos.z + 2.0f, &groundFound);
-		if (groundFound)
-			pos.z = gz;
-		if (((CVehicleModelInfo *)CModelInfo::GetModelInfo(mi))->m_vehicleType == VEHICLE_TYPE_BIKE) {
-			CBike *pBike = new CBike(mi, PARKED_VEHICLE);
-			if (!pBike)
-				return nil;
-			pBike->bIsStanding = true;
-			pVehicle = pBike;
-		} else {
-			pVehicle = new CAutomobile(mi, PARKED_VEHICLE);
-			if (!pVehicle)
-				return nil;
-		}
-		pVehicle->bLightsOn = false;
-	}
-
-	pVehicle->bIsStatic = false;
-	pVehicle->bEngineOn = false;
-	pos.z += pVehicle->GetDistanceFromCentreOfMassToBaseOfModel();
-	pVehicle->SetPosition(pos);
-	pVehicle->SetOrientation(0.0f, 0.0f, DEGTORAD(gen.m_fAngle));
-	pVehicle->SetStatus(STATUS_ABANDONED);
-	pVehicle->m_nDoorLock = CARLOCK_UNLOCKED;
-	CWorld::Add(pVehicle);
-
-	gen.m_nModelIndex = mi;
-	gen.m_nVehicleHandle = CPools::GetVehiclePool()->GetIndex(pVehicle);
-	gen.m_nTimer = gen.CalcNextGen();
-	gen.m_bIsBlocking = false;
-	if (gen.m_nUsesRemaining == 0)
-		gen.SwitchOn();
-
-	return pVehicle;
+	return CarGeneratorArray[genIdx].SpawnHangarAircraft(mi, false);
 }
 #endif
 
 void CTheCarGenerators::Init()
 {
+#ifdef AIRPORT_SAFEHOUSE
+	s_hangarParkedModel = -1;
+#endif
 	GenerateEvenIfPlayerIsCloseCounter = 0;
 	NumOfCarGenerators = 0;
 	ProcessCounter = 0;
@@ -530,5 +559,11 @@ INITSAVEBUF
 	for (int i = 0; i < NUM_CARGENS; i++) 
 		ReadSaveBuf(&CarGeneratorArray[i], buffer);
 VALIDATESAVEBUF(size)
+#endif
+#ifdef AIRPORT_SAFEHOUSE
+	// Parked cars are not restored with the generator block. Never adopt a saved pool reference.
+	for (uint32 i = 0; i < NumOfCarGenerators; i++)
+		if (CarGeneratorArray[i].IsAirportHangar())
+			CarGeneratorArray[i].m_nVehicleHandle = -1;
 #endif
 }

@@ -285,13 +285,22 @@ void CReplay::Update(void)
 {
 	CPad *pad = CPad::GetPad(0);
 	const bool menuOnly = Mode == MODE_RECORD && pad->DisablePlayerControls == PLAYERCONTROL_DEBUGMENU;
-	if (CCutsceneMgr::IsCutsceneProcessing() || (pad->ArePlayerControlsDisabled() && !menuOnly) ||
+#ifdef AIRPORT_SAFEHOUSE
+	const bool hangarOnly = Mode == MODE_RECORD && pad->DisablePlayerControls == PLAYERCONTROL_HANGAR &&
+		CPickups::IsAirportHangarMenuActive();
+#else
+	const bool hangarOnly = false;
+#endif
+	if (CCutsceneMgr::IsCutsceneProcessing() || (pad->ArePlayerControlsDisabled() && !menuOnly && !hangarOnly) ||
 	    CScriptPaths::IsOneActive() || FrontEndMenuManager.GetIsMenuActive()) {
 		if (Mode == MODE_PLAYBACK)
 			FinishPlayback();
 		Init();
 		return;
 	}
+	// Pause recording as well as replay shortcuts; a long selection must not overwrite the ring.
+	if (hangarOnly)
+		return;
 	switch (Mode){
 	case MODE_RECORD:
 		RecordThisFrame();

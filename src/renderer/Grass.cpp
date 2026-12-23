@@ -24,6 +24,7 @@ float CGrass::Brightness = 1.22f;
 
 #if defined(LIBRW) && defined(RW_D3D9)
 #include <vector>
+#include <algorithm>
 
 using CustomPipes::GrassVertex;
 
@@ -426,6 +427,249 @@ struct BareModel
 
 static BareModel s_aBare[BARE_TABLE_SIZE];
 
+// ---------------------------------------------------------------- covered grass
+// Some ground models keep a grass layer under a gravel or concrete copy of the same faces
+// (the mansion drive, a few alleys). The world is drawn with a LESSEQUAL depth test and with
+// back faces culled (CRenderer sets CULLBACK through SetCullMode) unless gBackfaceCulling is
+// off. Of two triangles on the same three points, the player looking down sees:
+//  - when they face the same way, the one drawn later;
+//  - when they face opposite ways, the one whose front faces up (with culling off, the later one).
+// A triangle's front is the side cross(p1 - p0, p2 - p0) points to; every second triangle of a
+// strip is wound the other way. Draw order within a building is mesh order; the new renderer
+// (gbNewRenderer, AtomicFirstPass in custompipes_d3d9.cpp) draws the opaque meshes first and
+// defers the ones that need blending. Both settings are read when a model is cached.
+
+extern bool gBackfaceCulling;	// RwHelper.cpp
+
+struct TriKey
+{
+	rw::Texture *texture;	// borrowed only during the cover scan
+	int32 q[9];		// the three corners on a 1 cm grid, sorted so winding and first corner do not matter
+	uint32 order;		// draw order of the mesh holding the triangle
+	int32 up;		// +1: the front faces up, -1: it faces down
+};
+
+// Any strict weak ordering that agrees with equality will do for sort and lower_bound.
+static bool
+TriKeyLess(const TriKey &a, const TriKey &b)
+{
+	return memcmp(a.q, b.q, sizeof(a.q)) < 0;
+}
+
+static void
+MakeTriKey(TriKey &key, const rw::V3d p[3], uint32 order, int32 up)
+{
+	key.texture = nil;
+	int32 c[3][3];
+	for(int32 n = 0; n < 3; n++){
+		c[n][0] = (int32)floorf(p[n].x * 100.0f + 0.5f);
+		c[n][1] = (int32)floorf(p[n].y * 100.0f + 0.5f);
+		c[n][2] = (int32)floorf(p[n].z * 100.0f + 0.5f);
+	}
+	int32 idx[3] = { 0, 1, 2 };
+	std::sort(idx, idx + 3, [&c](int32 a, int32 b){ return memcmp(c[a], c[b], sizeof(c[a])) < 0; });
+	for(int32 n = 0; n < 3; n++)
+		memcpy(&key.q[n * 3], c[idx[n]], sizeof(c[0]));
+	key.order = order;
+	key.up = up;
+}
+
+// +1 when the front of the triangle, in its drawn winding, faces up.
+static int32
+FrontFacesUp(const rw::V3d &p0, const rw::V3d &p1, const rw::V3d &p2, bool flipped)
+{
+	const float z = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
+	return (z >= 0.0f) != flipped ? 1 : -1;
+}
+
+// Same names FindGround grows tufts on, without registering anything.
+static bool
+IsGrassTexture(const rw::Texture *tex)
+{
+	for(uint32 i = 0; i < ARRAY_SIZE(s_aGroundNames); i++)
+		if(!_strnicmp(tex->name, s_aGroundNames[i].name, sizeof(tex->name)))
+			return s_aGroundNames[i].profile != PROFILE_NONE;
+	return false;
+}
+
+// The flag the D3D9 pipelines use to switch on blending and alpha test for a texture.
+static bool
+RasterHasAlpha(rw::Raster *raster)
+{
+	return raster != nil && GETD3DRASTEREXT(raster)->hasAlpha;
+}
+
+// A texture with an alpha channel whose texels are all (nearly) opaque still hides what is
+// under it. Read once per texture.
+struct SolidTexEntry
+{
+	rw::Raster *raster;	// with the fields below, so a reused address is not mistaken for the old texture
+	int32 width, height, format;
+	char name[32];
+	bool solid;
+};
+static std::vector<SolidTexEntry> s_solidTex;
+
+// librw's D3D9 rasterToImage returns nil without unlocking for some formats (C565, C4444, LUM8),
+// which would leave the texture locked; only formats it reads back are asked for.
+static bool
+CanReadBack(rw::Raster *raster)
+{
+	if(GETD3DRASTEREXT(raster)->customFormat)	// DXT
+		return true;
+	const int32 fmt = raster->format & 0xF00;
+	return fmt == rw::Raster::C8888 || fmt == rw::Raster::C1555;
+}
+
+static bool
+TextureIsSolid(rw::Texture *tex)
+{
+	if(tex == nil || !RasterHasAlpha(tex->raster))
+		return true;
+	rw::Raster *raster = tex->raster;
+	for(uint32 i = 0; i < s_solidTex.size(); i++){
+		const SolidTexEntry &e = s_solidTex[i];
+		if(e.raster == raster && e.width == raster->width && e.height == raster->height &&
+		   e.format == raster->format && !strncmp(e.name, tex->name, sizeof(e.name)))
+			return e.solid;
+	}
+	bool solid = false;	// unreadable: assume holes, so the grass stays
+	rw::Image *img = CanReadBack(raster) ? raster->toImage() : nil;
+	if(img){
+		img->unpalettize();
+		if(img->depth == 24)
+			solid = true;
+		else if(img->depth == 32 && img->pixels && img->width > 0 && img->height > 0){
+			solid = true;
+			const int32 stepX = Max(img->width / 64, 1);
+			const int32 stepY = Max(img->height / 64, 1);
+			for(int32 y = 0; y < img->height && solid; y += stepY)
+				for(int32 x = 0; x < img->width; x += stepX)
+					if(img->pixels[y * img->stride + x * img->bpp + 3] < 250){
+						solid = false;
+						break;
+					}
+		}
+		img->destroy();
+	}
+	if(s_solidTex.size() >= 256)
+		s_solidTex.clear();
+	SolidTexEntry entry;
+	entry.raster = raster;
+	entry.width = raster->width;
+	entry.height = raster->height;
+	entry.format = raster->format;
+	memset(entry.name, 0, sizeof(entry.name));
+	strncpy(entry.name, tex->name, sizeof(entry.name));
+	entry.solid = solid;
+	s_solidTex.push_back(entry);
+	return solid;
+}
+
+// Mirrors the test the new renderer's AtomicFirstPass uses to defer a mesh to the blend pass:
+// material alpha, texture alpha, and vertex alpha over the vertex range the mesh was instanced with.
+static bool
+MeshNeedsBlending(const rw::Geometry *geo, const rw::Mesh *mesh)
+{
+	const rw::Material *mat = mesh->material;
+	if(mat == nil || mat->color.alpha != 255)
+		return true;
+	if(mat->texture && RasterHasAlpha(mat->texture->raster))
+		return true;
+	if(mesh->numIndices == 0)
+		return false;
+	uint32 lo = 0xFFFF, hi = 0;
+	for(uint32 i = 0; i < mesh->numIndices; i++){
+		lo = Min(lo, (uint32)mesh->indices[i]);
+		hi = Max(hi, (uint32)mesh->indices[i]);
+	}
+	for(uint32 v = lo; v <= hi && v < (uint32)geo->numVertices; v++)
+		if(geo->colors[v].alpha != 255)
+			return true;
+	return false;
+}
+
+// While a building fades in or out the new renderer draws all of its meshes in mesh order
+// (AtomicFullyTransparent); those few frames are not modelled.
+static uint32
+MeshDrawOrder(const rw::Geometry *geo, const rw::Mesh *mesh, uint32 meshIndex)
+{
+#ifdef NEW_RENDERER
+	if(gbNewRenderer && MeshNeedsBlending(geo, mesh))
+		return 0x10000u + meshIndex;
+#endif
+	return meshIndex;
+}
+
+// Drops every grass triangle that a fully opaque, non-grass triangle on the same three points
+// hides from a player looking down. grassOrder[t] and grassUp[t] belong to model->tris[t].
+static std::vector<TriKey> s_covers;		// scratch for RemoveCoveredGrass
+static std::vector<uint32> s_grassOrder;	// scratch for BuildGrassModel: draw order per grass triangle
+static std::vector<int32> s_grassUp;		// scratch for BuildGrassModel: facing per grass triangle
+
+static void
+RemoveCoveredGrass(GrassModel *model, rw::Geometry *geo,
+                   const std::vector<uint32> &grassOrder, const std::vector<int32> &grassUp)
+{
+	std::vector<TriKey> &covers = s_covers;
+	covers.clear();
+	const bool culled = gBackfaceCulling;
+	const rw::V3d *verts = geo->morphTargets[0].vertices;
+	const bool strip = (geo->meshHeader->flags & rw::MeshHeader::TRISTRIP) != 0;
+	const uint32 step = strip ? 1 : 3;
+	rw::Mesh *mesh = geo->meshHeader->getMeshes();
+	for(uint32 m = 0; m < geo->meshHeader->numMeshes; m++, mesh++){
+		rw::Material *mat = mesh->material;
+		if(mat == nil || mat->color.alpha != 255)
+			continue;
+		if(mat->texture && IsGrassTexture(mat->texture))
+			continue;
+		const uint32 order = MeshDrawOrder(geo, mesh, m);
+		for(uint32 i = 0; i + 2 < mesh->numIndices; i += step){
+			const uint16 v[3] = { mesh->indices[i], mesh->indices[i + 1], mesh->indices[i + 2] };
+			if(v[0] == v[1] || v[1] == v[2] || v[0] == v[2])
+				continue;
+			if(v[0] >= geo->numVertices || v[1] >= geo->numVertices || v[2] >= geo->numVertices)
+				continue;
+			// A corner that blends lets the grass under it show through.
+			if(geo->colors[v[0]].alpha != 255 || geo->colors[v[1]].alpha != 255 || geo->colors[v[2]].alpha != 255)
+				continue;
+			const rw::V3d p[3] = { verts[v[0]], verts[v[1]], verts[v[2]] };
+			TriKey key;
+			MakeTriKey(key, p, order, FrontFacesUp(p[0], p[1], p[2], strip && (i & 1)));
+			key.texture = mat->texture;
+			covers.push_back(key);
+		}
+	}
+	if(covers.empty())
+		return;
+	std::sort(covers.begin(), covers.end(), TriKeyLess);
+
+	uint32 kept = 0;
+	model->maxZ = -100000.0f;
+	for(uint32 t = 0; t < model->tris.size(); t++){
+		TriKey key;
+		MakeTriKey(key, model->tris[t].p, grassOrder[t], grassUp[t]);
+		bool hidden = false;
+		for(std::vector<TriKey>::const_iterator it = std::lower_bound(covers.begin(), covers.end(), key, TriKeyLess);
+		    it != covers.end() && !TriKeyLess(key, *it) && !hidden; ++it){
+			// Only read/decompress a texture if the matching face could actually win.
+			const bool visible = (it->up == key.up || !culled) ?
+				it->order > key.order : it->up > 0;
+			hidden = visible && TextureIsSolid(it->texture);
+		}
+		if(hidden)
+			continue;
+		if(kept != t)
+			model->tris[kept] = model->tris[t];
+		for(int32 n = 0; n < 3; n++)
+			model->maxZ = Max(model->maxZ, model->tris[kept].p[n].z);
+		kept++;
+	}
+	model->tris.resize(kept);
+	covers.clear();
+}
+
 // Reads what librw renders: the meshes, not the triangle list, whose material ids are stale
 // in some converted models.
 static void
@@ -442,6 +686,10 @@ BuildGrassModel(GrassModel *model, rw::Geometry *geo)
 
 	const rw::V3d *verts = geo->morphTargets[0].vertices;
 	const bool strip = (geo->meshHeader->flags & rw::MeshHeader::TRISTRIP) != 0;
+	std::vector<uint32> &grassOrder = s_grassOrder;	// draw order of the mesh each grass triangle came from
+	std::vector<int32> &grassUp = s_grassUp;	// which way its front faces
+	grassOrder.clear();
+	grassUp.clear();
 	rw::Mesh *mesh = geo->meshHeader->getMeshes();
 	for(uint32 m = 0; m < geo->meshHeader->numMeshes; m++, mesh++){
 		rw::Material *mat = mesh->material;
@@ -450,6 +698,7 @@ BuildGrassModel(GrassModel *model, rw::Geometry *geo)
 		const int32 ground = FindGround(mat->texture);
 		if(ground < 0)
 			continue;
+		const uint32 order = MeshDrawOrder(geo, mesh, m);
 		const uint32 step = strip ? 1 : 3;
 		for(uint32 i = 0; i + 2 < mesh->numIndices; i += step){
 			const uint16 v[3] = { mesh->indices[i], mesh->indices[i + 1], mesh->indices[i + 2] };
@@ -466,8 +715,12 @@ BuildGrassModel(GrassModel *model, rw::Geometry *geo)
 			}
 			tri.ground = ground;
 			model->tris.push_back(tri);
+			grassOrder.push_back(order);
+			grassUp.push_back(FrontFacesUp(tri.p[0], tri.p[1], tri.p[2], strip && (i & 1)));
 		}
 	}
+	if(!model->tris.empty())
+		RemoveCoveredGrass(model, geo, grassOrder, grassUp);
 }
 
 // Unknown models are read here first, so one without grass never takes a cache slot.
@@ -857,6 +1110,20 @@ UseLowGrass(void)
 #endif
 }
 
+// Drops every cached model and cell; they are rebuilt from the loaded geometry as needed.
+static void
+ForgetGrassModels(void)
+{
+	ClearCells();
+	for(int32 i = 0; i < MAX_GRASS_MODELS; i++){
+		s_aModels[i].modelId = 0;
+		s_aModels[i].tris.clear();
+	}
+	memset(s_aBare, 0, sizeof(s_aBare));
+	s_solidTex.clear();
+	s_nNear = 0;
+}
+
 void
 CGrass::Shutdown(void)
 {
@@ -866,6 +1133,10 @@ CGrass::Shutdown(void)
 		std::vector<GrassTri>().swap(s_aModels[i].tris);
 	}
 	std::vector<GrassTri>().swap(s_scratchModel.tris);
+	std::vector<SolidTexEntry>().swap(s_solidTex);
+	std::vector<TriKey>().swap(s_covers);
+	std::vector<uint32>().swap(s_grassOrder);
+	std::vector<int32>().swap(s_grassUp);
 	memset(s_aBare, 0, sizeof(s_aBare));
 	std::vector<GrassVertex>().swap(s_cellVerts);
 	s_nGround = 0;
@@ -892,6 +1163,19 @@ CGrass::Render(void)
 	RwTexture *tuft = GetTuftTexture();
 	if(tuft == nil)
 		return;
+	{
+		int32 renderKey = gBackfaceCulling ? 1 : 0;
+#ifdef NEW_RENDERER
+		if(gbNewRenderer)
+			renderKey |= 2;
+#endif
+		static int32 s_lastRenderKey = -1;
+		if(renderKey != s_lastRenderKey){
+			if(s_lastRenderKey != -1)
+				ForgetGrassModels();
+			s_lastRenderKey = renderKey;
+		}
+	}
 
 	const bool low = UseLowGrass();
 	const GrassSettings &set = s_aSettings[low ? 0 : 1];

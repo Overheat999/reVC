@@ -321,7 +321,10 @@ enum
 {
 	CAMCONTROL_GAME,
 	CAMCONTROL_SCRIPT,
-	CAMCONTROL_OBBE
+	CAMCONTROL_OBBE,
+#ifdef AIRPORT_SAFEHOUSE
+	CAMCONTROL_HANGAR,
+#endif
 };
 
 class CCamera : public CPlaceable
@@ -405,6 +408,13 @@ public:
 	int m_iCheckCullZoneThisNumFrames;
 	int m_iZoneCullFrameNumWereAt;
 	int WhoIsInControlOfTheCamera;
+	bool HasScriptCameraPriority() const {
+#ifdef AIRPORT_SAFEHOUSE
+		if (WhoIsInControlOfTheCamera == CAMCONTROL_HANGAR)
+			return true;
+#endif
+		return WhoIsInControlOfTheCamera == CAMCONTROL_SCRIPT;
+	}
 
 	float CamFrontXNorm;
 	float CamFrontYNorm;

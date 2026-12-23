@@ -942,6 +942,11 @@ void CGame::InitialiseWhenRestarting(void)
 	{
 		FrontEndMenuManager.m_bWantToLoad = false;
 		InitRadioStationPositionList();
+#ifdef BRICK_PHONE
+		// ReInitGameObjectVariables skips the phone while a save is being loaded. Reset it here,
+		// before the 'PHON' block is read, so nothing from the previous session carries over.
+		CBrickPhoneUI::Init();
+#endif
 		if ( GenericLoad() == true )
 		{
 			DMAudio.ResetTimers(CTimer::GetTimeInMilliseconds());

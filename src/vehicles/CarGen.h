@@ -26,6 +26,10 @@ class CCarGenerator
 	int32 m_nVehicleHandle;
 	uint16 m_nUsesRemaining;
 	bool m_bIsBlocking;
+#ifdef AIRPORT_SAFEHOUSE
+	bool IsAirportHangar() const;
+	CVehicle *SpawnHangarAircraft(int32 mi, bool automatic);
+#endif
 public:
 	void SwitchOff();
 	void SwitchOn();
@@ -50,6 +54,7 @@ public:
 	static void Process();
 	static int32 CreateCarGenerator(float x, float y, float z, float angle, int32 mi, int16 color1, int16 color2, uint8 force, uint8 alarm, uint8 lock, uint16 min_delay, uint16 max_delay);
 #ifdef AIRPORT_SAFEHOUSE
+	static int32 FindAirportHangar();
 	static int32 EnsureCarGenerator(float x, float y, float z, float angle, int32 mi, bool switchOn);
 	static CVehicle *SpawnOrReplaceAtCarGenerator(int32 genIdx, int32 mi);
 #endif

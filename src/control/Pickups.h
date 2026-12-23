@@ -89,6 +89,9 @@ public:
 	static bool IsAirportSafehouseOwned();
 	static void DrawAirportHangarMenu();
 	static bool IsAirportHangarMenuActive();
+	static bool IsAirportHangarSlot(const CVector &pos, float angle, int32 modelId);
+	static bool PrepareHangarAircraft(int32 modelId, bool synchronous);
+	static bool CanPlaceAirportEntity(CEntity &entity);
 
 	// Hangar aircraft selection & future mission-unlock API
 	static void UnlockHangarAircraft(int32 modelId);
