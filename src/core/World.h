@@ -188,9 +188,9 @@ public:
 	static void RemoveStaticObjects();
 	static void Process();
 	static void TriggerExplosion(const CVector& position, float fRadius, float fPower, CEntity* pCreator,
-		bool bProcessVehicleBombTimer, int32 explosionType = -1, const CEntity* pSource = nil);
+		bool bProcessVehicleBombTimer, int32 explosionType = -1, const CEntity* pSource = nil, float damageScale = 1.0f);
 	static void TriggerExplosionSectorList(CPtrList& list, const CVector& position, float fRadius, float fPower,
-		CEntity* pCreator, bool bProcessVehicleBombTimer, int32 explosionType = -1, bool vigilanteBlast = false);
+		CEntity* pCreator, bool bProcessVehicleBombTimer, int32 explosionType = -1, bool vigilanteBlast = false, float damageScale = 1.0f);
 	static void UseDetonator(CEntity *pEntity);
 
 	// NB: following functions are unused (TODO?)

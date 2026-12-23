@@ -31,6 +31,7 @@
 #include "Automobile.h"
 #include "AirUnitMgr.h"
 #include "Boat.h"
+#include "VehicleWeaponMgr.h"
 #include "WaterLevel.h"
 #include "WeaponInfo.h"
 #include "World.h"
@@ -1497,9 +1498,9 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			switch (bestKind) {
 			case ACE_HIT_WORLD:
 				if (pHeliGunSpec && pHeliGunSpec->bGunExplosiveVfx) {
-					CParticle::AddParticle(PARTICLE_EXPLOSION_MEDIUM, bestPos, CVector(0.0f, 0.0f, 0.08f), nil, 0.45f);
-					for (int32 s = 0; s < 6; s++)
-						CParticle::AddParticle(PARTICLE_SPARK, bestPos, CVector(0.0f, 0.0f, 0.0f));
+					CWorld::TriggerExplosion(bestPos, 2.8f, 40.0f, shooter, true, EXPLOSION_GRENADE, shooter, 0.08f);
+					CVehicleWeaponMgr::SpawnAutocannonImpact(bestPos, point.normal, victim, false,
+						shooter == FindPlayerVehicle(), 1.18f, 0.86f, 1.06f, 48.0f);
 				}
 				break;
 			case ACE_HIT_WATER: {
@@ -1516,6 +1517,10 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 						CVector(Cos(ang) * r, Sin(ang) * r, vz), nil,
 						CGeneral::GetRandomNumberInRange(0.50f, 0.85f),
 						splashCol, 0, 0, 0, CGeneral::GetRandomNumberInRange(500, 850));
+				}
+				if (pHeliGunSpec && pHeliGunSpec->bGunExplosiveVfx) {
+					CVehicleWeaponMgr::SpawnAutocannonImpact(bestPos, CVector(0.0f, 0.0f, 1.0f), nil, true,
+						shooter == FindPlayerVehicle(), 1.15f, 0.86f, 1.06f, 48.0f);
 				}
 				break;
 			}
@@ -1548,8 +1553,13 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			}
 			case ACE_HIT_HELI:
 				victim = nil;
-				for (int32 s = 0; s < 12; s++)
-					CParticle::AddParticle(PARTICLE_SPARK, bestPos, CVector(0.0f, 0.0f, 0.0f));
+				if (pHeliGunSpec && pHeliGunSpec->bGunExplosiveVfx) {
+					CVehicleWeaponMgr::SpawnAutocannonImpact(bestPos, CVector(0.0f, 0.0f, 1.0f), pHitHeli, false,
+						shooter == FindPlayerVehicle(), 1.12f, 0.86f, 1.06f, 48.0f);
+				} else {
+					for (int32 s = 0; s < 12; s++)
+						CParticle::AddParticle(PARTICLE_SPARK, bestPos, CVector(0.0f, 0.0f, 0.0f));
+				}
 #ifdef MODERN_TPS_COMBAT
 				ApplyTpsTaskHeliDamage(pHitHeli, (int32)fRoundDmg, shooter, bestPos);
 #else
@@ -1609,6 +1619,11 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			CCoronas::RegisterCorona((uint32)(uintptr)shooter + 95, 255, 205, 110, 235,
 				*fireSource + shotDir * 0.22f, 0.52f, 250.0f, CCoronas::TYPE_NORMAL, CCoronas::FLARE_NONE,
 				CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
+			if (pHeliGunSpec && pHeliGunSpec->bGunExplosiveVfx) {
+				CCoronas::RegisterCorona((uint32)(uintptr)shooter + 96, 255, 244, 210, 255,
+					*fireSource + shotDir * 0.30f, 0.36f, 250.0f, CCoronas::TYPE_STAR, CCoronas::FLARE_NONE,
+					CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
+			}
 			CFighterVulcanTracers::Spawn(*fireSource, bestPos, pJet->m_vecMoveSpeed);
 		}
 		else

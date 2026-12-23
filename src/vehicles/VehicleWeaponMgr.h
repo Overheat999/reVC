@@ -86,6 +86,12 @@ public:
 	// Minimalist dual-layer HUD crosshair (called from CHud::Draw)
 	static void DrawMinimalistHud(void);
 
+	// Shared military autocannon HEI-T impact VFX & audio (25mm IFV & 30mm M230)
+	static void SpawnAutocannonImpact(const CVector &hitPos, const CVector &hitNormal,
+	                                  CEntity *hitEntity, bool hitWater,
+	                                  bool playerShot, float sizeScale = 1.0f, float pitchMult = 1.0f,
+	                                  float audioGainScale = 1.0f, float audioRefDist = 38.0f);
+
 	// Audio tag query for AudioLogic.cpp (1.0=cannon, 2.0=MG, 3.0=autocannon)
 	static bool GetAudioTagForVehicle(const CVehicle *pVeh, float &outTag);
 

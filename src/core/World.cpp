@@ -2225,7 +2225,7 @@ CWorld::Process(void)
 
 void
 CWorld::TriggerExplosion(const CVector &position, float fRadius, float fPower, CEntity *pCreator,
-                          bool bProcessVehicleBombTimer, int32 explosionType, const CEntity *pSource)
+                          bool bProcessVehicleBombTimer, int32 explosionType, const CEntity *pSource, float damageScale)
 {
 #ifdef MODERN_TPS_COMBAT
 	ScopedTpsGunSource noInheritedShot(nil);
@@ -2261,18 +2261,18 @@ CWorld::TriggerExplosion(const CVector &position, float fRadius, float fPower, C
 		for(int32 x = nStartX; x <= nEndX; x++) {
 			CSector *pSector = GetSector(x, y);
 			TriggerExplosionSectorList(pSector->m_lists[ENTITYLIST_VEHICLES], position, fRadius,
-			                                   fPower, pCreator, bProcessVehicleBombTimer, explosionType, vigilanteBlast);
+			                                   fPower, pCreator, bProcessVehicleBombTimer, explosionType, vigilanteBlast, damageScale);
 			TriggerExplosionSectorList(pSector->m_lists[ENTITYLIST_PEDS], position, fRadius, fPower,
-			                                   pCreator, bProcessVehicleBombTimer, explosionType, vigilanteBlast);
+			                                   pCreator, bProcessVehicleBombTimer, explosionType, vigilanteBlast, damageScale);
 			TriggerExplosionSectorList(pSector->m_lists[ENTITYLIST_OBJECTS], position, fRadius,
-			                                   fPower, pCreator, bProcessVehicleBombTimer, explosionType);
+			                                   fPower, pCreator, bProcessVehicleBombTimer, explosionType, false, damageScale);
 		}
 	}
 }
 
 void
 CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, float fRadius, float fPower,
-                                   CEntity *pCreator, bool bProcessVehicleBombTimer, int32 explosionType, bool vigilanteBlast)
+                                   CEntity *pCreator, bool bProcessVehicleBombTimer, int32 explosionType, bool vigilanteBlast, float damageScale)
 {
 #ifndef AIR_VIGILANTE_MISSION
 	(void)vigilanteBlast;
@@ -2328,7 +2328,7 @@ CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, floa
 						if(pEntity->GetIsStatic()) {
 							float fDamageMultiplier =
 							    (fRadius - fMagnitude) * 2.0f / fRadius;
-							float fDamage = 300.0f * Min(fDamageMultiplier, 1.0f);
+							float fDamage = 300.0f * Min(fDamageMultiplier, 1.0f) * damageScale;
 							pObject->ObjectDamage(fDamage);
 						}
 					} else {
@@ -2366,7 +2366,7 @@ CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, floa
 							CCarCtrl::SwitchVehicleToRealPhysics(pVehicle);
 						}
 						pVehicle->InflictDamage(pCreator, WEAPONTYPE_EXPLOSION,
-						                        1100.0f * fDamageMultiplier);
+						                        1100.0f * fDamageMultiplier * damageScale);
 						if(bProcessVehicleBombTimer) {
 							if(pVehicle->m_nBombTimer){
 								pVehicle->m_nBombTimer /= 10;
@@ -2381,7 +2381,7 @@ CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, floa
 						int8 direction = pPed->GetLocalDirection(-vecForceDir);
 						pPed->bIsStanding = false;
 						pPed->ApplyMoveForce(0.0, 0.0, 2.0f);
-						float fDamage = 250.0f * fDamageMultiplier;
+						float fDamage = 250.0f * fDamageMultiplier * damageScale;
 						pPed->InflictDamage(pCreator, WEAPONTYPE_EXPLOSION, fDamage,
 						                    PEDPIECE_TORSO, direction);
 						if(pPed->m_nPedState != PED_DIE)
@@ -2397,7 +2397,7 @@ CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, floa
 						break;
 					}
 					case ENTITY_TYPE_OBJECT:
-						pObject->ObjectDamage(300.0f * fDamageMultiplier);
+						pObject->ObjectDamage(300.0f * fDamageMultiplier * damageScale);
 						break;
 					default: break;
 					}
