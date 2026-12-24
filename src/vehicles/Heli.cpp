@@ -1,4 +1,5 @@
 #include "common.h"
+#include "GameHooks.h"
 #include "VehicleConfig.h"
 #include "main.h"
 
@@ -2180,6 +2181,7 @@ CHeli::UpdateHelis(void)
 			pHelis[i]->SpawnFlyingComponent(HELI_TOPROTOR);
 
 			CDarkel::RegisterCarBlownUpByPlayer(pHelis[i]);
+			CGameHooks::VehicleDestroyed(pHelis[i], nil);
 			CWorld::Remove(pHelis[i]);
 			delete pHelis[i];
 			pHelis[i] = nil;

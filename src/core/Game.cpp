@@ -1,10 +1,8 @@
 #include "common.h"
-#include "BrickPhone.h"
-#include "PropertyMgr.h"
+#include "GameHooks.h"
 #include "GroundVehicleMgr.h"
 #include "VehicleConfig.h"
 #include "PedConfig.h"
-#include "NpcCombatAI.h"
 #ifdef MODERN_TPS_COMBAT
 #include "PedIK.h"
 #endif
@@ -18,19 +16,7 @@
 #include "Antennas.h"
 #include "Bridge.h"
 #include "CarCtrl.h"
-#ifdef AIR_UNIT_MANAGER
-#include "AirUnitMgr.h"
-#endif
-#ifdef USS_NIMITZ_CARRIER
-#include "NimitzMgr.h"
-#endif
 #include "VehicleWeaponMgr.h"
-#ifdef FORK_VERSIONED_SAVES
-#include "SaveExtRegistry.h"
-#endif
-#if defined(AIR_VIGILANTE_MISSION) || defined(FORK_VERSIONED_SAVES)
-#include "AirVigilanteMgr.h"
-#endif
 #include "CarGen.h"
 #include "CdStream.h"
 #include "Clock.h"
@@ -601,11 +587,7 @@ bool CGame::Initialise(const char* datFile)
 	CMovingThings::Init();
 	CDarkel::Init();
 	CStats::Init();
-#ifdef FORK_VERSIONED_SAVES
-	CSaveExtRegistry::ResetAll();
-#elif defined(AIR_VIGILANTE_MISSION)
-	CAirVigilanteMgr::RestoreProgress({});
-#endif
+	CGameHooks::Reset();
 	CPacManPickups::Init();
 	CRubbish::Init();
 	CClouds::Init();
@@ -620,19 +602,8 @@ bool CGame::Initialise(const char* datFile)
 
 	CTrain::InitTrains();
 	CPlane::InitPlanes();
-#ifdef AIR_UNIT_MANAGER
-	CAirUnitMgr::Init();
-#endif
-#ifdef USS_NIMITZ_CARRIER
-	CNimitzMgr::Init();
-#endif
-	CVehicleWeaponMgr::Init();
-#ifdef BRICK_PHONE
-	CBrickPhoneUI::Init();
-#endif
-#ifdef PROPERTY_MGR
-	CPropertyMgr::Init();
-#endif
+	CGameHooks::LoadData();
+	CGameHooks::SessionStart();
 	CCredits::Init();
 	CRecordDataForChase::Init();
 	CReplay::Init();
@@ -645,9 +616,7 @@ bool CGame::Initialise(const char* datFile)
 		CTheScripts::StartTestScript();
 		CTheScripts::Process();
 		TheCamera.Process();
-#ifdef AIRPORT_SAFEHOUSE
-		CPropertyMgr::EnsureAll();
-#endif
+		CGameHooks::WorldReady();
 	}
 
 	LoadingScreen("Loading the Game", "Load scene", nil);
@@ -675,26 +644,13 @@ bool CGame::Initialise(const char* datFile)
 bool CGame::ShutDown(void)
 {
 	CPad::ResetSpecialCarCheat();
-#ifdef DEBUGMENU
-	DebugMenuResetSession();
-#endif
 #ifdef USE_TEXTURE_POOL
 	_TexturePoolsUnknown(false);
 #endif
 	CReplay::FinishPlayback();
 	CReplay::EmptyReplayBuffer();
-#ifdef AIR_UNIT_MANAGER
-	CAirUnitMgr::Shutdown();
-#endif
-#ifdef USS_NIMITZ_CARRIER
-	CNimitzMgr::Shutdown();
-#endif
-#ifdef BRICK_PHONE
-	CBrickPhoneUI::Shutdown();
-#endif
-	CVehicleWeaponMgr::Shutdown();
-	CHeli::ShutdownGunship();
-	CVehicle::ResetAceCombatState();
+	CGameHooks::SessionEnd();
+	CGameHooks::Shutdown();
 	CPlane::Shutdown();
 	CTrain::Shutdown();
 	CScriptPaths::Shutdown();
@@ -760,15 +716,7 @@ bool CGame::ShutDown(void)
 
 void CGame::ReInitGameObjectVariables(void)
 {
-#ifdef TACTICAL_NPC_COMBAT
-	CNpcCombatAI::Reset();
-#endif
-#ifdef DEBUGMENU
-	DebugMenuResetSession();
-#endif
-#ifdef MODERN_TPS_COMBAT
-	ResetTpsCombat();
-#endif
+	CGameHooks::Reset();
 	CGameLogic::InitAtStartOfGame();
 #ifdef PS2_MENU
 	if ( !TheMemoryCard.m_bWantToLoad )
@@ -824,11 +772,6 @@ void CGame::ReInitGameObjectVariables(void)
 	CMovingThings::Init();
 	CDarkel::Init();
 	CStats::Init();
-#ifdef FORK_VERSIONED_SAVES
-	CSaveExtRegistry::ResetAll();
-#elif defined(AIR_VIGILANTE_MISSION)
-	CAirVigilanteMgr::RestoreProgress({});
-#endif
 	CPickups::Init();
 	CPacManPickups::Init();
 	CGarages::Init();
@@ -850,19 +793,8 @@ void CGame::ReInitGameObjectVariables(void)
 		TheCamera.Process();
 		CTrain::InitTrains();
 		CPlane::InitPlanes();
-#ifdef AIR_UNIT_MANAGER
-		CAirUnitMgr::Init();
-#endif
-#ifdef USS_NIMITZ_CARRIER
-		CNimitzMgr::Init();
-#endif
-		CVehicleWeaponMgr::Init();
-#ifdef BRICK_PHONE
-		CBrickPhoneUI::Init();
-#endif
-#ifdef AIRPORT_SAFEHOUSE
-		CPropertyMgr::EnsureAll();
-#endif
+		CGameHooks::SessionStart();
+		CGameHooks::WorldReady();
 	}
 	
 	for (int32 i = 0; i < MAX_PADS; i++)
@@ -890,17 +822,8 @@ void CGame::ShutDownForRestart(void)
 	CGarages::SetAllDoorsBackToOriginalHeight();
 	CTheScripts::UndoBuildingSwaps();
 	CTheScripts::UndoEntityInvisibilitySettings();
-#ifdef AIR_UNIT_MANAGER
-	CAirUnitMgr::Shutdown();
-#endif
-#ifdef USS_NIMITZ_CARRIER
-	CNimitzMgr::Shutdown();
-#endif
-	CVehicleWeaponMgr::Shutdown();
-	CHeli::ShutdownGunship();
-	CVehicle::ResetAceCombatState();
+	CGameHooks::SessionEnd();
 	CWorld::ClearForRestart();
-	PedConfig::ResetEventPeds();
 	CGameLogic::ClearShortCut();
 	CTimer::Shutdown();
 	CStreaming::ReInit();
@@ -953,26 +876,13 @@ void CGame::InitialiseWhenRestarting(void)
 	{
 		FrontEndMenuManager.m_bWantToLoad = false;
 		InitRadioStationPositionList();
-#ifdef BRICK_PHONE
-		// ReInitGameObjectVariables skips the phone while a save is being loaded. Reset it here,
-		// before the 'PHON' block is read, so nothing from the previous session carries over.
-		CBrickPhoneUI::Init();
-#endif
 		if ( GenericLoad() == true )
 		{
 			DMAudio.ResetTimers(CTimer::GetTimeInMilliseconds());
 			CTrain::InitTrains();
 			CPlane::InitPlanes();
-#ifdef AIR_UNIT_MANAGER
-			CAirUnitMgr::Init();
-#endif
-#ifdef USS_NIMITZ_CARRIER
-			CNimitzMgr::Init();
-#endif
-			CVehicleWeaponMgr::Init();
-#ifdef AIRPORT_SAFEHOUSE
-			CPropertyMgr::EnsureAll();
-#endif
+			CGameHooks::SessionStart();
+			CGameHooks::WorldReady();
 		}
 		else
 		{
@@ -1063,19 +973,7 @@ void CGame::Process(void)
 		CScriptPaths::Update();
 		CTrain::UpdateTrains();
 		CPlane::UpdatePlanes();
-#ifdef AIR_UNIT_MANAGER
-		CAirUnitMgr::Update();
-#endif
-#ifdef USS_NIMITZ_CARRIER
-		CNimitzMgr::Update();
-#endif
-		CVehicleWeaponMgr::Update();
-#ifdef BRICK_PHONE
-		CBrickPhoneUI::Update();
-#endif
-#ifdef AIR_VIGILANTE_MISSION
-		CAirVigilanteMgr::Update();
-#endif
+		CGameHooks::Update();
 		CHeli::UpdateHelis();
 		CDarkel::Update();
 		CSkidmarks::Update();

@@ -673,7 +673,7 @@ LoadResources(void)
 void
 ResetState(void)
 {
-	s_unlockFlags = 0;
+	// s_unlockFlags is save state: the 'PHON' chunk resets and restores it (ResetSaveState, LoadChunk).
 	s_screen = SCREEN_CLOSED;
 	s_slide = 0.0f;
 	s_cursor = s_firstRow = s_homeCursor = s_page = 0;

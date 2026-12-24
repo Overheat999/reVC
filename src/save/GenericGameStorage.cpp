@@ -1,9 +1,6 @@
 #define WITHWINDOWS
 #include "common.h"
-#include "NpcCombatAI.h"
-#include "CarAI.h"
-#include "debugmenu.h"
-#include "TpsCombat.h"
+#include "GameHooks.h"
 #include "crossplatform.h"
 #include "main.h"
 
@@ -421,18 +418,9 @@ GenericSave(int file)
 bool
 GenericLoad()
 {
-#ifdef TACTICAL_NPC_COMBAT
-	CNpcCombatAI::Reset();
-	CCarAI::ResetPatrols();
-#endif
-#ifdef DEBUGMENU
-	DebugMenuResetSession();
-#endif
 	SaveLoadClearFailure();
-#ifdef FORK_VERSIONED_SAVES
-	// Whatever a chunk does not bring back starts from new-game state.
-	CSaveExtRegistry::ResetAll();
-#endif
+	// Nothing of the session that is being replaced may carry over into the loaded one.
+	CGameHooks::Reset();
 	uint8 *buf;
 	int32 file;
 	uint32 size;
@@ -687,9 +675,7 @@ GenericLoad()
 #ifdef FORK_VERSIONED_SAVES
 	CSaveExtRegistry::EndLoad();
 #endif
-#ifdef MODERN_TPS_COMBAT
-	ResetTpsCombat();
-#endif
+	CGameHooks::AfterLoad();
 	DoGameSpecificStuffAfterSucessLoad();
 	debug("Game successfully loaded \n");
 	return true;

@@ -3,13 +3,13 @@
 #endif
 #include "config.h"
 #include "common.h"
+#include "GameHooks.h"
 #ifdef AIR_VIGILANTE_MISSION
 #include "AirVigilanteMgr.h"
 #endif
 
 #include "RwHelper.h"
 #include "Radar.h"
-#include "PropertyMgr.h"
 #include "Camera.h"
 #include "Hud.h"
 #include "World.h"
@@ -1328,15 +1328,8 @@ INITSAVEBUF
 	for (int i = 0; i < NUMRADARBLIPS; i++) {
 		sRadarTraceSave *saveStruct = (sRadarTraceSave*) buf;
 
-		// Blips a module rebuilds for itself after a load are written as free slots.
-		bool bRuntimeBlip = false;
-#ifdef AIR_VIGILANTE_MISSION
-		bRuntimeBlip = CAirVigilanteMgr::OwnsRadarBlip(i);
-#endif
-#ifdef PROPERTY_MGR
-		bRuntimeBlip = bRuntimeBlip || CPropertyMgr::OwnsRadarBlip(i);
-#endif
-		if (bRuntimeBlip) {
+		// What a module builds again after a load is written as a free slot.
+		if (CGameHooks::IsRuntimeRadarBlip(i)) {
 			*saveStruct = {};
 			saveStruct->m_BlipIndex = ms_RadarTrace[i].m_BlipIndex;
 			saveStruct->m_eBlipType = BLIP_NONE;

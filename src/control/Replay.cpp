@@ -1,17 +1,9 @@
 #include "common.h"
+#include "GameHooks.h"
 #include "VehicleConfig.h"
 #include "PedConfig.h"
 #ifdef GTA_REPLAY
-#ifdef AIR_UNIT_MANAGER
-#include "AirUnitMgr.h"
-#endif
-#ifdef USS_NIMITZ_CARRIER
-#include "NimitzMgr.h"
-#endif
 #include "VehicleWeaponMgr.h"
-#ifdef AIR_VIGILANTE_MISSION
-#include "AirVigilanteMgr.h"
-#endif
 #include "AnimBlendAssocGroup.h"
 #include "AnimBlendAssociation.h"
 #include "Bike.h"
@@ -21,8 +13,6 @@
 #include "CivilianPed.h"
 #include "CopPed.h"
 #include "Wanted.h"
-#include "NpcCombatAI.h"
-#include "CarAI.h"
 #include "Clock.h"
 #include "DMAudio.h"
 #include "Draw.h"
@@ -1406,19 +1396,8 @@ void CReplay::StoreStuffInMem(void)
 		if (ped->m_attractor)
 			GetPedAttractorManager()->DeRegisterPed(ped, ped->m_attractor);
 	}
-	// Clear transient targets before copying either entity reference heads or the reference pool.
-	CVehicle::SaveAceRuntimeForReplay();
-#ifdef AIR_UNIT_MANAGER
-	CAirUnitMgr::SaveForReplay();
-#endif
-#ifdef USS_NIMITZ_CARRIER
-	CNimitzMgr::SaveForReplay();
-#endif
-	CVehicleWeaponMgr::SaveForReplay();
-#ifdef TACTICAL_NPC_COMBAT
-	CNpcCombatAI::SaveForReplay();
-#endif
-	CHeli::SaveGunshipsForReplay();
+	// Modules let go of entities before either the reference heads or the pools are copied.
+	CGameHooks::ReplayStore();
 	CPools::GetVehiclePool()->Store(pBuf0, pBuf1);
 	CPools::GetPedPool()->Store(pBuf2, pBuf3);
 	CPools::GetObjectPool()->Store(pBuf4, pBuf5);
@@ -1490,11 +1469,7 @@ void CReplay::StoreStuffInMem(void)
 	paProjectiles = new uint8[sizeof(CProjectileInfo::ms_apProjectile)];
 	memcpy(paProjectiles, CProjectileInfo::ms_apProjectile, sizeof(CProjectileInfo::ms_apProjectile));
 	CScriptPaths::Save_ForReplay();
-#ifdef FIGHTER_MISSILES
-	CFighterMissiles::SaveForReplay();
-	CFighterFlares::SaveForReplay();
-#endif
-	CFighterVulcanTracers::SaveForReplay();
+	CGameHooks::ReplayStored();
 }
 
 void CReplay::RestoreStuffFromMem(void)
@@ -1711,27 +1686,7 @@ void CReplay::RestoreStuffFromMem(void)
 	delete[] paProjectiles;
 	paProjectiles = nil;
 	CScriptPaths::Load_ForReplay();
-#ifdef TACTICAL_NPC_COMBAT
-	CNpcCombatAI::RestoreAfterReplay();
-	CCarAI::ResetPatrols();
-#endif
-	CHeli::RestoreGunshipsAfterReplay();
-#ifdef AIR_UNIT_MANAGER
-	CAirUnitMgr::RestoreAfterReplay();
-#endif
-#ifdef USS_NIMITZ_CARRIER
-	CNimitzMgr::RestoreAfterReplay();
-#endif
-	CVehicleWeaponMgr::RestoreAfterReplay();
-#ifdef AIR_VIGILANTE_MISSION
-	CAirVigilanteMgr::RestoreAfterReplay();
-#endif
-#ifdef FIGHTER_MISSILES
-	CFighterMissiles::RestoreAfterReplay();
-	CFighterFlares::RestoreAfterReplay();
-#endif
-	CFighterVulcanTracers::RestoreAfterReplay();
-	CVehicle::RestoreAceRuntimeAfterReplay();
+	CGameHooks::ReplayRestore();
 	CExplosion::ClearAllExplosions();
 	DMAudio.ChangeMusicMode(MUSICMODE_FRONTEND);
 	DMAudio.SetRadioInCar(OldRadioStation);

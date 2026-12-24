@@ -3448,7 +3448,7 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 						CDarkel::RegisterKillByPlayer(this, method, headShot);
 					m_threatEntity = FindPlayerPed();
 				} else if (accountFatalHit) {
-					CDarkel::RegisterKillNotByPlayer(this, method);
+					CDarkel::RegisterKillNotByPlayer(this, method, damagedBy);
 				}
 				if (bDone) {
 #ifdef MODERN_TPS_COMBAT
@@ -3482,7 +3482,7 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 			CWorld::Players[CWorld::PlayerInFocus].m_fMediaAttention += 5.f;
 			m_threatEntity = player;
 		} else {
-			CDarkel::RegisterKillNotByPlayer(this, method);
+			CDarkel::RegisterKillNotByPlayer(this, method, damagedBy);
 		}
 		if (method == WEAPONTYPE_DROWNING) {
 			bIsInTheAir = false;

@@ -1,4 +1,5 @@
 #include "common.h"
+#include "GameHooks.h"
 
 #include "main.h"
 #include "Darkel.h"
@@ -259,16 +260,18 @@ CDarkel::RegisterKillByPlayer(CPed *victim, eWeaponType weapon, bool headshot)
 	if (headshot)
 		CStats::HeadsPopped++;
 	CStats::KillsSinceLastCheckpoint++;
+	CGameHooks::PedKilled(victim, FindPlayerPed(), weapon, headshot);
 }
 
 void
-CDarkel::RegisterKillNotByPlayer(CPed* victim, eWeaponType weapontype)
+CDarkel::RegisterKillNotByPlayer(CPed* victim, eWeaponType weapontype, CEntity *killer)
 {
 #ifdef FIX_BUGS
 	if (CReplay::IsPlayingBack())
 		return;
 #endif
 	CStats::PeopleKilledByOthers++;
+	CGameHooks::PedKilled(victim, killer, weapontype, false);
 }
 
 void

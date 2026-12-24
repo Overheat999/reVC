@@ -1,4 +1,5 @@
 #include "common.h"
+#include "GameHooks.h"
 #include "VehicleConfig.h"
 
 #include "Automobile.h"
@@ -1277,6 +1278,7 @@ CPlayerInfo::KillPlayer()
 	CDarkel::ResetOnPlayerDeath();
 	CMessages::AddBigMessage(TheText.Get("DEAD"), 4000, 2);
 	CStats::TimesDied++;
+	CGameHooks::PlayerDown(PLAYERDOWN_WASTED);
 }
 
 void
@@ -1292,6 +1294,7 @@ CPlayerInfo::ArrestPlayer()
 	CDarkel::ResetOnPlayerDeath();
 	CMessages::AddBigMessage(TheText.Get("BUSTED"), 5000, 2);
 	CStats::TimesArrested++;
+	CGameHooks::PlayerDown(PLAYERDOWN_BUSTED);
 }
 
 void
@@ -1302,6 +1305,7 @@ CPlayerInfo::PlayerFailedCriticalMission()
 	m_WBState = WBSTATE_FAILED_CRITICAL_MISSION;
 	m_nWBTime = CTimer::GetTimeInMilliseconds();
 	CDarkel::ResetOnPlayerDeath();
+	CGameHooks::PlayerDown(PLAYERDOWN_FAILED_MISSION);
 }
 
 void

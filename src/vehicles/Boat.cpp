@@ -1,4 +1,5 @@
 #include "common.h"
+#include "GameHooks.h"
 #include "VehicleConfig.h"
 #include "TpsCombat.h"
 
@@ -973,9 +974,7 @@ CBoat::BlowUpCar(CEntity *culprit)
 
 	CExplosion::AddExplosion(this, culprit, EXPLOSION_BOAT, GetPosition(), 0);
 	CDarkel::RegisterCarBlownUpByPlayer(this);
-#ifdef AIR_UNIT_MANAGER
-	CAirUnitMgr::OnVehicleWrecked(this);
-#endif
+	CGameHooks::VehicleDestroyed(this, culprit);
 	if(m_aBoatNodes[BOAT_MOVING] == nil)
 		return;
 

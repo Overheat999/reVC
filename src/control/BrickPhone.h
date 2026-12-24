@@ -33,7 +33,9 @@ struct PhoneServiceDesc
 	bool        (*onInvoke)(const char *itemId, bool bZh, wchar *outLine1, int32 l1Cap, wchar *outLine2, int32 l2Cap);
 	// Optional, may be nil. They come last so an initialiser that stops early leaves them nil.
 	void        (*onUpdate)(void);    // every frame the game is not paused, phone open or closed
-	void        (*onReset)(void);     // new game, before a save is loaded, and at shutdown: drop the service's own state
+	// Session start (new game, restart, after a load) and shutdown: forget the service's own state.
+	// The world already belongs to the new session, so only forget; never act on what the old one held.
+	void        (*onReset)(void);
 };
 
 class CPhoneServiceMgr
@@ -73,9 +75,9 @@ public:
 		SAVE_VERSION = 1,
 	};
 
-	static void Init(void);       // idempotent resource load + full state reset (new game / before a load)
+	static void Init(void);       // GAMESTAGE_SESSION_START: idempotent resource load + reset of everything but the save state
 	static void Shutdown(void);
-	static void Update(void);     // CGame::Process, only while the game is not paused
+	static void Update(void);     // GAMESTAGE_UPDATE
 	static void Draw(void);       // CHud::Draw
 
 	// CPad::UpdatePads, right after the keyboard and mouse states are refreshed.
@@ -84,7 +86,7 @@ public:
 
 	static bool IsOpen(void);
 	static bool IsUnlocked(void);
-	static void OnMissionPassed(const char *missionKey);   // Script3.cpp COMMAND_REGISTER_MISSION_PASSED
+	static void OnMissionPassed(const char *missionKey);   // CGameHooks::MissionPassed
 	static void Close(void);        // slide out with sound
 	static void ForceClose(void);   // instantly, no sound
 

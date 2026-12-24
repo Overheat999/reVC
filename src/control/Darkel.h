@@ -4,6 +4,7 @@
 #include "ModelIndices.h"
 #include "WeaponType.h"
 
+class CEntity;
 class CVehicle;
 class CPed;
 
@@ -47,7 +48,7 @@ public:
 	static uint16 ReadStatus();
 	static void RegisterCarBlownUpByPlayer(CVehicle *vehicle);
 	static void RegisterKillByPlayer(CPed *victim, eWeaponType weapontype, bool headshot = false);
-	static void RegisterKillNotByPlayer(CPed* victim, eWeaponType weapontype);
+	static void RegisterKillNotByPlayer(CPed* victim, eWeaponType weapontype, CEntity *killer = nil);   // killer: what dealt the damage, if known
 	static void ResetModelsKilledByPlayer();
 	static void ResetOnPlayerDeath();
 	static void StartFrenzy(eWeaponType weaponType, int32 time, uint16 kill, int32 modelId0, wchar *text, int32 modelId2, int32 modelId3, int32 modelId4, bool standardSound, bool needHeadShot);

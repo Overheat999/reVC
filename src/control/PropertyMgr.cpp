@@ -15,6 +15,7 @@
 #include "PlayerInfo.h"
 #include "PlayerPed.h"
 #include "Radar.h"
+#include "Replay.h"
 #include "SaveExtRegistry.h"
 #include "Stats.h"
 #include "Streaming.h"
@@ -804,6 +805,10 @@ CPropertyMgr::EnsureAll(void)
 void
 CPropertyMgr::Update(void)
 {
+	// Nothing is built while a replay plays or while there is no player.
+	// These are the two conditions under which CPickups::Update leaves the pickups alone.
+	if (CReplay::IsPlayingBack() || FindPlayerPed() == nil)
+		return;
 	if (!s_bSetupDone) {
 		if ((int32)(CTimer::GetTimeInMilliseconds() - s_retryMs) >= 0)
 			EnsureAll();

@@ -1,4 +1,5 @@
 #include "common.h"
+#include "GameHooks.h"
 #include "GroundVehicleMgr.h"
 #include "TpsCombat.h"
 #include "main.h"
@@ -5523,9 +5524,7 @@ CAutomobile::BlowUpCar(CEntity *culprit)
 		CExplosion::AddExplosion(this, culprit, EXPLOSION_CAR_QUICK, GetPosition(), 0);
 	else
 		CExplosion::AddExplosion(this, culprit, EXPLOSION_CAR, GetPosition(), 0);
-#ifdef AIR_UNIT_MANAGER
-	CAirUnitMgr::OnVehicleWrecked(this);
-#endif
+	CGameHooks::VehicleDestroyed(this, culprit);
 }
 
 bool

@@ -1,4 +1,5 @@
 #include "common.h"
+#include "GameHooks.h"
 #ifdef AIR_VIGILANTE_MISSION
 #include "AirVigilanteMgr.h"
 #endif
@@ -1932,9 +1933,6 @@ CPickups::Update()
 #endif
 	if ((CTimer::GetFrameCounter() & 15u) == 0)
 		EnsurePhilShopStock();
-#ifdef AIRPORT_SAFEHOUSE
-	CPropertyMgr::Update();
-#endif
 #ifdef CAMERA_PICKUP
 	if ( bPickUpcamActivated ) // taken from PS2
 	{
@@ -2615,16 +2613,14 @@ INITSAVEBUF
 	for (int32 i = 0; i < NUMPICKUPS; i++) {
 #ifdef COMPATIBLE_SAVES
 		CPickup saved = aPickUps[i];
-#ifdef PROPERTY_MGR
-		// Icons of CPropertyMgr are rebuilt from its own save chunk; here they go out as free slots.
-		if (CPropertyMgr::OwnsPickup(saved)) {
+		// What a module builds again after a load goes out as a free slot.
+		if (CGameHooks::IsRuntimePickup(saved)) {
 			saved.m_eType = PICKUP_NONE;
 			saved.m_bRemoved = false;
 			saved.m_pObject = saved.m_pExtraObject = nil;
 			saved.m_fRevenue = 0.0f;
 			saved.m_sTextKey[0] = '\0';
 		}
-#endif
 		WriteSaveBuf(buf, saved.m_vecPos);
 		WriteSaveBuf(buf, saved.m_fRevenue);
 		int32 tmp = saved.m_eType != PICKUP_NONE && saved.m_pObject != nil ? CPools::GetObjectPool()->GetJustIndex_NoFreeAssert(saved.m_pObject) + 1 : 0;

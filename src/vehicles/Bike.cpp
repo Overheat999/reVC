@@ -1,4 +1,5 @@
 #include "common.h"
+#include "GameHooks.h"
 #include "TpsCombat.h"
 #include "General.h"
 #include "Pad.h"
@@ -2411,6 +2412,7 @@ CBike::BlowUpCar(CEntity *culprit)
 
 	CExplosion::AddExplosion(this, culprit, EXPLOSION_CAR, GetPosition(), 0);
 	CDarkel::RegisterCarBlownUpByPlayer(this);
+	CGameHooks::VehicleDestroyed(this, culprit);
 }
 
 bool

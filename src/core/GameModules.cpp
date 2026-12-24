@@ -1,0 +1,256 @@
+#include "common.h"
+
+#include "GameHooks.h"
+#include "AirUnitMgr.h"
+#include "AirVigilanteMgr.h"
+#include "BrickPhone.h"
+#include "CarAI.h"
+#include "GroundVehicleMgr.h"
+#include "Heli.h"
+#include "NimitzMgr.h"
+#include "NpcCombatAI.h"
+#include "PedConfig.h"
+#include "PropertyMgr.h"
+#include "SpecialFX.h"
+#include "TpsCombat.h"
+#include "Vehicle.h"
+#include "VehicleWeaponMgr.h"
+#include "debugmenu.h"
+
+// Which module runs at which moment. GameHooks.h says what each stage and signal means.
+//
+// To wire a module in, add its rows here. Within a stage the rows run from top to bottom,
+// and that order is part of the behaviour: put a new row last unless it has to come earlier.
+
+#ifdef AIR_UNIT_MANAGER
+static void
+AirUnitsVehicleDestroyed(CVehicle *vehicle, CEntity *)
+{
+	CAirUnitMgr::OnVehicleWrecked(vehicle);
+}
+#endif
+
+#if defined(AIR_VIGILANTE_MISSION) && !defined(FORK_VERSIONED_SAVES)
+// With the save chunk table the 'AVIG' chunk resets this.
+static void
+ResetAirVigilanteProgress(void)
+{
+	CAirVigilanteMgr::RestoreProgress(AirVig::Progress());
+}
+#endif
+
+const GameStageHook g_aGameStageHooks[] = {
+	// ---- read data files
+#ifdef PROPERTY_MGR
+	{ GAMESTAGE_LOAD_DATA, CPropertyMgr::Init },
+#endif
+
+	// ---- forget the previous session: own variables only
+#ifdef TACTICAL_NPC_COMBAT
+	{ GAMESTAGE_RESET, CNpcCombatAI::Reset },
+	{ GAMESTAGE_RESET, CCarAI::ResetPatrols },
+#endif
+#ifdef DEBUGMENU
+	{ GAMESTAGE_RESET, DebugMenuResetSession },
+#endif
+#ifdef MODERN_TPS_COMBAT
+	{ GAMESTAGE_RESET, ResetTpsCombat },
+#endif
+	{ GAMESTAGE_RESET, PedConfig::ResetEventPeds },
+#if defined(AIR_VIGILANTE_MISSION) && !defined(FORK_VERSIONED_SAVES)
+	{ GAMESTAGE_RESET, ResetAirVigilanteProgress },
+#endif
+
+	// ---- the session's world is set up
+#ifdef AIR_UNIT_MANAGER
+	{ GAMESTAGE_SESSION_START, CAirUnitMgr::Init },
+#endif
+#ifdef USS_NIMITZ_CARRIER
+	{ GAMESTAGE_SESSION_START, CNimitzMgr::Init },
+#endif
+	{ GAMESTAGE_SESSION_START, CVehicleWeaponMgr::Init },
+#ifdef BRICK_PHONE
+	{ GAMESTAGE_SESSION_START, CBrickPhoneUI::Init },
+#endif
+
+	// ---- the player exists
+#ifdef PROPERTY_MGR
+	{ GAMESTAGE_WORLD_READY, CPropertyMgr::EnsureAll },
+#endif
+
+	// ---- a save has been read
+#ifdef MODERN_TPS_COMBAT
+	{ GAMESTAGE_AFTER_LOAD, ResetTpsCombat },
+#endif
+
+	// ---- every unpaused frame
+#ifdef AIR_UNIT_MANAGER
+	{ GAMESTAGE_UPDATE, CAirUnitMgr::Update },
+#endif
+#ifdef USS_NIMITZ_CARRIER
+	{ GAMESTAGE_UPDATE, CNimitzMgr::Update },
+#endif
+	{ GAMESTAGE_UPDATE, CVehicleWeaponMgr::Update },
+#ifdef BRICK_PHONE
+	{ GAMESTAGE_UPDATE, CBrickPhoneUI::Update },
+#endif
+#ifdef AIR_VIGILANTE_MISSION
+	{ GAMESTAGE_UPDATE, CAirVigilanteMgr::Update },
+#endif
+#ifdef PROPERTY_MGR
+	{ GAMESTAGE_UPDATE, CPropertyMgr::Update },
+#endif
+
+	// ---- the session's world is about to go
+#ifdef DEBUGMENU
+	{ GAMESTAGE_SESSION_END, DebugMenuResetSession },
+#endif
+#ifdef AIR_UNIT_MANAGER
+	{ GAMESTAGE_SESSION_END, CAirUnitMgr::Shutdown },
+#endif
+#ifdef USS_NIMITZ_CARRIER
+	{ GAMESTAGE_SESSION_END, CNimitzMgr::Shutdown },
+#endif
+	{ GAMESTAGE_SESSION_END, CVehicleWeaponMgr::Shutdown },
+	{ GAMESTAGE_SESSION_END, CHeli::ShutdownGunship },
+	{ GAMESTAGE_SESSION_END, CVehicle::ResetAceCombatState },
+
+	// ---- CGame::ShutDown: release what was loaded
+#ifdef BRICK_PHONE
+	{ GAMESTAGE_SHUTDOWN, CBrickPhoneUI::Shutdown },
+#endif
+
+#ifdef GTA_REPLAY
+	// ---- a replay starts, before the engine copies its pools
+	// Transient targets go first: nothing below may still point at them when the pools are copied.
+	{ GAMESTAGE_REPLAY_STORE, CVehicle::SaveAceRuntimeForReplay },
+#ifdef AIR_UNIT_MANAGER
+	{ GAMESTAGE_REPLAY_STORE, CAirUnitMgr::SaveForReplay },
+#endif
+#ifdef USS_NIMITZ_CARRIER
+	{ GAMESTAGE_REPLAY_STORE, CNimitzMgr::SaveForReplay },
+#endif
+	{ GAMESTAGE_REPLAY_STORE, CVehicleWeaponMgr::SaveForReplay },
+#ifdef TACTICAL_NPC_COMBAT
+	{ GAMESTAGE_REPLAY_STORE, CNpcCombatAI::SaveForReplay },
+#endif
+	{ GAMESTAGE_REPLAY_STORE, CHeli::SaveGunshipsForReplay },
+
+	// ---- a replay starts, after the engine has copied its state
+#ifdef FIGHTER_MISSILES
+	{ GAMESTAGE_REPLAY_STORED, CFighterMissiles::SaveForReplay },
+	{ GAMESTAGE_REPLAY_STORED, CFighterFlares::SaveForReplay },
+#endif
+	{ GAMESTAGE_REPLAY_STORED, CFighterVulcanTracers::SaveForReplay },
+
+	// ---- the replay is over
+#ifdef TACTICAL_NPC_COMBAT
+	{ GAMESTAGE_REPLAY_RESTORE, CNpcCombatAI::RestoreAfterReplay },
+	{ GAMESTAGE_REPLAY_RESTORE, CCarAI::ResetPatrols },
+#endif
+	{ GAMESTAGE_REPLAY_RESTORE, CHeli::RestoreGunshipsAfterReplay },
+#ifdef AIR_UNIT_MANAGER
+	{ GAMESTAGE_REPLAY_RESTORE, CAirUnitMgr::RestoreAfterReplay },
+#endif
+#ifdef USS_NIMITZ_CARRIER
+	{ GAMESTAGE_REPLAY_RESTORE, CNimitzMgr::RestoreAfterReplay },
+#endif
+	{ GAMESTAGE_REPLAY_RESTORE, CVehicleWeaponMgr::RestoreAfterReplay },
+#ifdef AIR_VIGILANTE_MISSION
+	{ GAMESTAGE_REPLAY_RESTORE, CAirVigilanteMgr::RestoreAfterReplay },
+#endif
+#ifdef FIGHTER_MISSILES
+	{ GAMESTAGE_REPLAY_RESTORE, CFighterMissiles::RestoreAfterReplay },
+	{ GAMESTAGE_REPLAY_RESTORE, CFighterFlares::RestoreAfterReplay },
+#endif
+	{ GAMESTAGE_REPLAY_RESTORE, CFighterVulcanTracers::RestoreAfterReplay },
+	{ GAMESTAGE_REPLAY_RESTORE, CVehicle::RestoreAceRuntimeAfterReplay },
+#endif // GTA_REPLAY
+
+#ifdef DEBUGMENU
+	// ---- debug menu entries, in the order they appear in the menu
+	{ GAMESTAGE_DEBUG_MENU, CHeli::RegisterGunshipDebugMenu },
+	{ GAMESTAGE_DEBUG_MENU, CVehicleWeaponMgr::RegisterDebugMenu },
+	{ GAMESTAGE_DEBUG_MENU, CGroundVehicleMgr::RegisterDebugMenu },
+	{ GAMESTAGE_DEBUG_MENU, PedConfig::RegisterDebugMenu },
+#ifdef BRICK_PHONE
+	{ GAMESTAGE_DEBUG_MENU, CBrickPhoneUI::RegisterDebugMenu },
+#endif
+#ifdef PROPERTY_MGR
+	{ GAMESTAGE_DEBUG_MENU, CPropertyMgr::RegisterDebugMenu },
+#endif
+#endif // DEBUGMENU
+
+	{ GAMESTAGE_NONE, nil }
+};
+
+// ---------------------------------------------------------------------------
+// Signals
+// ---------------------------------------------------------------------------
+
+const GameMissionPassedFn g_aMissionPassedHooks[] = {
+#ifdef BRICK_PHONE
+	CBrickPhoneUI::OnMissionPassed,
+#endif
+#ifdef PROPERTY_MGR
+	CPropertyMgr::OnMissionPassed,
+#endif
+	nil
+};
+
+const GamePedKilledFn g_aPedKilledHooks[] = {
+	nil
+};
+
+const GameVehicleDestroyedFn g_aVehicleDestroyedHooks[] = {
+#ifdef AIR_UNIT_MANAGER
+	AirUnitsVehicleDestroyed,
+#endif
+	nil
+};
+
+const GamePlayerDownFn g_aPlayerDownHooks[] = {
+	nil
+};
+
+const GameAreaChangedFn g_aAreaChangedHooks[] = {
+	nil
+};
+
+// ---------------------------------------------------------------------------
+// Things that are built again after a load and therefore never saved
+// ---------------------------------------------------------------------------
+
+const GameOwnsVehicleFn g_aRuntimeVehicleOwners[] = {
+#ifdef AIR_UNIT_MANAGER
+	CAirUnitMgr::IsManagedVehicle,
+#endif
+#ifdef USS_NIMITZ_CARRIER
+	CNimitzMgr::IsManagedVehicle,
+#endif
+	nil
+};
+
+const GameOwnsObjectFn g_aRuntimeObjectOwners[] = {
+#ifdef PROPERTY_MGR
+	CPropertyMgr::OwnsObject,
+#endif
+	nil
+};
+
+const GameOwnsPickupFn g_aRuntimePickupOwners[] = {
+#ifdef PROPERTY_MGR
+	CPropertyMgr::OwnsPickup,
+#endif
+	nil
+};
+
+const GameOwnsRadarBlipFn g_aRuntimeRadarBlipOwners[] = {
+#ifdef AIR_VIGILANTE_MISSION
+	CAirVigilanteMgr::OwnsRadarBlip,
+#endif
+#ifdef PROPERTY_MGR
+	CPropertyMgr::OwnsRadarBlip,
+#endif
+	nil
+};

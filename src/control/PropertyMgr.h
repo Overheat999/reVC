@@ -31,9 +31,10 @@ public:
 		ROLE_RENT,      // rent waiting to be collected
 	};
 
-	static void Init(void);        // CGame::Initialise: read data/properties.ini, new-game state
-	static void EnsureAll(void);   // build what is missing; Update repeats it until nothing is
-	static void Update(void);      // CPickups::Update
+	// Wired in through GameModules.cpp
+	static void Init(void);        // GAMESTAGE_LOAD_DATA: read data/properties.ini
+	static void EnsureAll(void);   // GAMESTAGE_WORLD_READY: build what is missing; Update repeats it until nothing is
+	static void Update(void);      // GAMESTAGE_UPDATE
 	static void RequestSetup(const char *why, uint32 delayMs);   // something of ours has to be rebuilt
 	static bool IsSetupDone(void);
 
@@ -41,9 +42,9 @@ public:
 	static bool IsOwned(int32 idx);
 	static bool IsUnlocked(int32 idx);
 	static wchar *GetName(int32 idx);   // in the UI language
-	static void OnMissionPassed(const char *missionKey);   // Script3.cpp COMMAND_REGISTER_MISSION_PASSED
+	static void OnMissionPassed(const char *missionKey);   // CGameHooks::MissionPassed
 
-	// Hooks in CPickup::Update, CPickups::Save, CPools::SaveObjectPool and CRadar::SaveAllRadarBlips
+	// Called from CPickup::Update; the Owns* three also tell CGameHooks what is left out of a save
 	static bool OwnsPickup(const CPickup &pickup);
 	static bool OwnsObject(const CObject *object);
 	static int32 GetPickupRole(const CPickup &pickup, int32 *outIdx);

@@ -1,18 +1,12 @@
 #include "common.h"
+#include "GameHooks.h"
 
 #include "Pools.h"
 #include "PedConfig.h"
-#include "PropertyMgr.h"
 
 #include "Bike.h"
 #include "Boat.h"
 #include "CarCtrl.h"
-#ifdef AIR_UNIT_MANAGER
-#include "AirUnitMgr.h"
-#endif
-#ifdef USS_NIMITZ_CARRIER
-#include "NimitzMgr.h"
-#endif
 #ifdef MISSION_REPLAY
 #include "GenericGameStorage.h"
 #endif
@@ -337,14 +331,9 @@ INITSAVEBUF
 		CVehicle* pVehicle = GetVehiclePool()->GetSlot(i);
 		if (!pVehicle)
 			continue;
-#ifdef AIR_UNIT_MANAGER
-		if (CAirUnitMgr::IsManagedVehicle(pVehicle))
+		// What a module spawns again after a load stays out of the save.
+		if (CGameHooks::IsRuntimeVehicle(pVehicle))
 			continue;
-#endif
-#ifdef USS_NIMITZ_CARRIER
-		if (CNimitzMgr::IsManagedVehicle(pVehicle))
-			continue;
-#endif
 		bool bHasPassenger = false;
 		for (int j = 0; j < ARRAY_SIZE(pVehicle->pPassengers); j++) {
 			if (pVehicle->pPassengers[j])
@@ -386,14 +375,9 @@ INITSAVEBUF
 		CVehicle* pVehicle = GetVehiclePool()->GetSlot(i);
 		if (!pVehicle)
 			continue;
-#ifdef AIR_UNIT_MANAGER
-		if (CAirUnitMgr::IsManagedVehicle(pVehicle))
+		// What a module spawns again after a load stays out of the save.
+		if (CGameHooks::IsRuntimeVehicle(pVehicle))
 			continue;
-#endif
-#ifdef USS_NIMITZ_CARRIER
-		if (CNimitzMgr::IsManagedVehicle(pVehicle))
-			continue;
-#endif
 		bool bHasPassenger = false;
 		for (int j = 0; j < ARRAY_SIZE(pVehicle->pPassengers); j++) {
 			if (pVehicle->pPassengers[j])
@@ -509,11 +493,9 @@ INITSAVEBUF
 		CObject* pObject = GetObjectPool()->GetSlot(i);
 		if (!pObject)
 			continue;
-#ifdef PROPERTY_MGR
-		// Its icon is written as a free pickup slot and built again after a load; the object goes the same way.
-		if (CPropertyMgr::OwnsObject(pObject))
+		// The icon it belongs to is built again after a load, and the object with it.
+		if (CGameHooks::IsRuntimeObject(pObject))
 			continue;
-#endif
 		if (pObject->ObjectCreatedBy == MISSION_OBJECT)
 			++nObjects;
 	}
@@ -528,11 +510,9 @@ INITSAVEBUF
 		CObject* pObject = GetObjectPool()->GetSlot(i);
 		if (!pObject)
 			continue;
-#ifdef PROPERTY_MGR
-		// Its icon is written as a free pickup slot and built again after a load; the object goes the same way.
-		if (CPropertyMgr::OwnsObject(pObject))
+		// The icon it belongs to is built again after a load, and the object with it.
+		if (CGameHooks::IsRuntimeObject(pObject))
 			continue;
-#endif
 		if (pObject->ObjectCreatedBy == MISSION_OBJECT) {
 			bool bIsPickup = pObject->bIsPickup;
 			bool bPickupObjWithMessage = pObject->bPickupObjWithMessage;
