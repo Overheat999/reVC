@@ -2,6 +2,7 @@
 #include "GroundVehicleMgr.h"
 
 #include "FileMgr.h"
+#include "ForkText.h"
 #ifdef MORE_LANGUAGES
 #include "Game.h"
 #endif
@@ -13,6 +14,22 @@
 wchar WideErrorString[25];
 
 CText TheText;
+
+// Set by CText::Load.
+static bool s_bUiChinese;
+
+// Entries of the front end, which every translation of the game translates, and the name of
+// the F-16, which is what this fork used to look at.
+static const char *const kLanguageProbes[] = { "FEM_OK", "FEP_STG", "FEP_OPT", "FEM_YES", "FEM_NO", "FIGHTER" };
+
+static bool
+HasChineseCharacter(const wchar *text)
+{
+	for (; *text != 0; text++)
+		if (*text >= 0x4E00 && *text <= 0x9FFF)
+			return true;
+	return false;
+}
 
 CText::CText(void)
 {
@@ -103,6 +120,17 @@ CText::Load(void)
 	keyArray.Update(data.chars);
 	CFileMgr::CloseFile(file);
 	CFileMgr::SetDir("");
+
+	s_bUiChinese = false;
+	for (int32 i = 0; i < (int32)ARRAY_SIZE(kLanguageProbes) && !s_bUiChinese; i++) {
+		uint8 found = false;
+#if defined (FIX_BUGS) || defined(FIX_BUGS_64)
+		wchar *text = keyArray.Search(kLanguageProbes[i], data.chars, &found);
+#else
+		wchar *text = keyArray.Search(kLanguageProbes[i], &found);
+#endif
+		s_bUiChinese = found && text != nil && HasChineseCharacter(text);
+	}
 }
 
 void
@@ -115,6 +143,13 @@ CText::Unload(void)
 	mission_data.Unload();
 	bIsMissionTextLoaded = false;
 	memset(szMissionTableName, 0, sizeof(szMissionTableName));
+	s_bUiChinese = false;
+}
+
+bool
+CText::IsUiChinese(void)
+{
+	return s_bUiChinese;
 }
 
 wchar*
@@ -142,88 +177,11 @@ CText::Get(const char *key, bool *foundInGxt)
 	if (foundInGxt)
 		*foundInGxt = result != 0;
 	if (!result && key && key[0] != '\0') {
-		bool bUseChinese = false;
-		uint8 bFoundFighter = 0;
-#if defined (FIX_BUGS) || defined(FIX_BUGS_64)
-		wchar *fighterStr = keyArray.Search("FIGHTER", data.chars, &bFoundFighter);
-#else
-		wchar *fighterStr = keyArray.Search("FIGHTER", &bFoundFighter);
-#endif
-		if (bFoundFighter && fighterStr) {
-			for (int32 i = 0; fighterStr[i] != 0; i++) {
-				if (fighterStr[i] >= 0x4E00 && fighterStr[i] <= 0x9FFF) {
-					bUseChinese = true;
-					break;
-				}
-			}
-		}
-		if (wchar *customVehName = CGroundVehicleMgr::LookupDisplayName(key, bUseChinese))
+		// Not in the GXT: the name of a vehicle of ground_vehicles.ini, or a "gxt." entry of data/text.ini.
+		if (wchar *customVehName = CGroundVehicleMgr::LookupDisplayName(key, IsUiChinese()))
 			return customVehName;
-	}
-	if (!result && key && (strcmp(key, "F18") == 0 || strcmp(key, "SU27") == 0 || strcmp(key, "MIG29") == 0 || strcmp(key, "SHAMAL") == 0 || strcmp(key, "SU25") == 0 || strcmp(key, "F5F") == 0 || strcmp(key, "F15E") == 0 || strcmp(key, "UH60") == 0 || strcmp(key, "AH6") == 0)) {
-		// Match loaded GXT language (e.g. Chinese patch vs English) without non-ASCII source comments.
-		bool bUseChinese = false;
-		uint8 bFoundFighter = 0;
-#if defined (FIX_BUGS) || defined(FIX_BUGS_64)
-		wchar *fighterStr = keyArray.Search("FIGHTER", data.chars, &bFoundFighter);
-#else
-		wchar *fighterStr = keyArray.Search("FIGHTER", &bFoundFighter);
-#endif
-		if (bFoundFighter && fighterStr) {
-			for (int32 i = 0; fighterStr[i] != 0; i++) {
-				if (fighterStr[i] >= 0x4E00 && fighterStr[i] <= 0x9FFF) {
-					bUseChinese = true;
-					break;
-				}
-			}
-		}
-		if (strcmp(key, "F18") == 0) {
-			static wchar s_f18NameZh[] = { 'F', '-', '1', '8', ' ', 0x5927, 0x9EC4, 0x8702, 0 }; // "F-18 Hornet" (Chinese UTF-16)
-			static wchar s_f18NameEn[] = { 'F', '-', '1', '8', ' ', 'H', 'o', 'r', 'n', 'e', 't', 0 };
-			return bUseChinese ? s_f18NameZh : s_f18NameEn;
-		}
-		if (strcmp(key, "SU27") == 0) {
-			static wchar s_su27NameZh[] = { 'S', 'u', '-', '2', '7', ' ', 0x4FA7, 0x536B, 0 }; // "Su-27 Flanker" (Chinese UTF-16)
-			static wchar s_su27NameEn[] = { 'S', 'u', '-', '2', '7', ' ', 'F', 'l', 'a', 'n', 'k', 'e', 'r', 0 };
-			return bUseChinese ? s_su27NameZh : s_su27NameEn;
-		}
-		if (strcmp(key, "SHAMAL") == 0) {
-			static wchar s_shamalNameZh[] = { 'S', 'h', 'a', 'm', 'a', 'l', ' ', 0x516C, 0x52A1, 0x673A, 0 }; // "Shamal Business Jet" (Chinese UTF-16)
-			static wchar s_shamalNameEn[] = { 'S', 'h', 'a', 'm', 'a', 'l', ' ', 'B', 'u', 's', 'i', 'n', 'e', 's', 's', ' ', 'J', 'e', 't', 0 };
-			return bUseChinese ? s_shamalNameZh : s_shamalNameEn;
-		}
-		if (strcmp(key, "SU25") == 0) {
-			static wchar s_su25NameZh[] = { 'S', 'u', '-', '2', '5', ' ', 0x86D9, 0x8DB3, 0 }; // "Su-25 Frogfoot" (Chinese UTF-16)
-			static wchar s_su25NameEn[] = { 'S', 'u', '-', '2', '5', ' ', 'F', 'r', 'o', 'g', 'f', 'o', 'o', 't', 0 };
-			return bUseChinese ? s_su25NameZh : s_su25NameEn;
-		}
-		if (strcmp(key, "F5F") == 0) {
-			static wchar s_f5fNameZh[] = { 'F', '-', '5', 'F', ' ', 0x864E, ' ', 'I', 'I', 0 }; // "F-5F Tiger II" (Chinese UTF-16)
-			static wchar s_f5fNameEn[] = { 'F', '-', '5', 'F', ' ', 'T', 'i', 'g', 'e', 'r', ' ', 'I', 'I', 0 };
-			return bUseChinese ? s_f5fNameZh : s_f5fNameEn;
-		}
-		if (strcmp(key, "F15E") == 0) {
-			static wchar s_f15eNameZh[] = { 'F', '-', '1', '5', 'E', ' ', 0x653B, 0x51FB, 0x9E70, 0 }; // "F-15E Strike Eagle" (Chinese UTF-16)
-			static wchar s_f15eNameEn[] = { 'F', '-', '1', '5', 'E', ' ', 'S', 't', 'r', 'i', 'k', 'e', ' ', 'E', 'a', 'g', 'l', 'e', 0 };
-			return bUseChinese ? s_f15eNameZh : s_f15eNameEn;
-		}
-		if (strcmp(key, "UH60") == 0) {
-			static wchar s_uh60NameZh[] = { 'U', 'H', '-', '6', '0', ' ', 0x9ED1, 0x9E70, 0 }; // "UH-60 Black Hawk" (Chinese UTF-16)
-			static wchar s_uh60NameEn[] = { 'U', 'H', '-', '6', '0', ' ', 'B', 'l', 'a', 'c', 'k', ' ', 'H', 'a', 'w', 'k', 0 };
-			return bUseChinese ? s_uh60NameZh : s_uh60NameEn;
-		}
-		if (strcmp(key, "AH6") == 0) {
-			static wchar s_ah6NameZh[] = { 'A', 'H', '-', '6', ' ', 0x5C0F, 0x9E1F, 0 }; // "AH-6 Little Bird" (Chinese UTF-16)
-			static wchar s_ah6NameEn[] = { 'A', 'H', '-', '6', ' ', 'L', 'i', 't', 't', 'l', 'e', ' ', 'B', 'i', 'r', 'd', 0 };
-			return bUseChinese ? s_ah6NameZh : s_ah6NameEn;
-		}
-		static wchar s_mig29NameZh[] = { 'M', 'i', 'G', '-', '2', '9', ' ', 0x652F, 0x70B9, 0 }; // "MiG-29 Fulcrum" (Chinese UTF-16)
-		static wchar s_mig29NameEn[] = { 'M', 'i', 'G', '-', '2', '9', ' ', 'F', 'u', 'l', 'c', 'r', 'u', 'm', 0 };
-		return bUseChinese ? s_mig29NameZh : s_mig29NameEn;
-	}
-	if (!result && key && strcmp(key, "STPR_16") == 0) {
-		static wchar s_hangarPropFallback[] = { 'E','s','c','o','b','a','r',' ','I','n','t','l','.',' ','H','a','n','g','a','r', 0 };
-		return s_hangarPropFallback;
+		if (wchar *forkText = CForkText::FindGxtFallback(key))
+			return forkText;
 	}
 	return outstr;
 }

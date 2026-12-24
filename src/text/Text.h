@@ -91,6 +91,9 @@ public:
 	void Unload(void);
 	wchar *Get(const char *key);
 	wchar *Get(const char *key, bool *foundInGxt);
+	// Whether the loaded GXT is a Chinese one. Decided when the GXT is loaded, and the only
+	// place that decides it: the fork's own texts and names follow this.
+	static bool IsUiChinese(void);
 	wchar GetUpperCase(wchar c);
 	void UpperCase(wchar *s);
 	void GetNameOfLoadedMissionText(char *outName);

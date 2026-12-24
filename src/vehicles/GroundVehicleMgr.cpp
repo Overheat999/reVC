@@ -98,30 +98,15 @@ void ClearTable(GroundTable &t)
 	t.slots[0] = DefaultCar(true);
 }
 
+// A name shown through the game's text: valid UTF-8 that fits, no control characters,
+// and no '~', which starts a text token.
 template<size_t N>
 bool Display(const char *text, wchar (&out)[N])
 {
-	const uint8 *p = (const uint8 *)text;
-	size_t n = 0;
-	while (*p) {
-		const uint32 c = *p++;
-		uint32 v = c;
-		if (c >= 0x80) {
-			if (c < 0xC2 || c > 0xEF) return false;
-			const int more = c < 0xE0 ? 1 : 2;
-			v &= more == 1 ? 31 : 15;
-			for (int j = 0; j < more; ++j) {
-				if ((*p & 0xC0) != 0x80) return false;
-				v = (v << 6) | (*p++ & 63);
-			}
-			if ((more == 2 && v < 0x800) || (v >= 0xD800 && v <= 0xDFFF))
-				return false;
-		}
-		if (v < 32 || v == 127 || v == '~' || n + 1 >= N) return false;
-		out[n++] = (wchar)v;
-	}
-	out[n] = 0;
-	return n != 0;
+	if (!DataFile::Utf8ToWide(text, out, N) || !out[0]) return false;
+	for (const wchar *c = out; *c; ++c)
+		if (*c < 32 || *c == 127 || *c == '~') return false;
+	return true;
 }
 
 template<size_t N>

@@ -2,9 +2,6 @@
   "MAIN": {
     "ACCURA": "Accuracy",
     "ADMIRAL": "Admiral",
-    "AIRSH_C": "Press the ~h~~k~~PED_ANSWER_PHONE~ ~w~button to purchase Airport Hangar for $~1~",
-    "AIRSH_L": "Press the ~h~~k~~PED_ANSWER_PHONE~ ~w~button to purchase Airport Hangar for $~1~",
-    "AIRSH_T": "Press the ~h~~k~~PED_ANSWER_PHONE~ ~w~button to purchase Airport Hangar for $~1~",
     "AMBULAN": "Ambulance",
     "AMBUL_M": "'PARAMEDIC'",
     "AMMU": "Go inside Ammu-Nation to buy a weapon.",
@@ -2312,7 +2309,6 @@
     "STPR_13": "Ocean Heights Apartment",
     "STPR_14": "Skumole Shack",
     "STPR_15": "Hyman Condo",
-    "STPR_16": "Airport Hangar",
     "STPR_2": "Print Works",
     "STPR_3": "Film Studio",
     "STPR_4": "Ice Cream Factory",
@@ -2504,17 +2500,7 @@
     "WIN_VDM": "Grand Theft Auto VC cannot find enough available video memory",
     "WRONGCD": "Incorrect disc. Please insert correct disc.",
     "YANKEE": "Yankee",
-    "ZEBRA": "Zebra Cab",
-    "AIRV_T": "AIR VIGILANTE",
-    "AIRV_LV": "AIR VIGILANTE LEVEL ~1~",
-    "AIRV_PS": "AIRSPACE CLEAR: $~1~",
-    "AIRV_CN": "~r~Air Vigilante mission cancelled!",
-    "AIRV_TM": "~r~Time up! Airspace patrol ended!",
-    "AIRV_RT": "~y~Return to a fighter jet within ~1~ seconds!",
-    "AIRV_12": "~g~ALL 12 WAVES CLEARED! ENDLESS PATROL UNLOCKED",
-    "AIRV_HP": "Press ~h~CapsLock~w~ or ~h~+~w~ to start Air Vigilante.",
-    "AIRV_KL": "TARGETS:",
-    "AIRV_NS": "~y~Saving is disabled during Air Vigilante. Press CapsLock/+ to cancel."
+    "ZEBRA": "Zebra Cab"
   },
   "AMBULAE": {
     "ALEVEL": "Paramedic Mission Level ~1~",

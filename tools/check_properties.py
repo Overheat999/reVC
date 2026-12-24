@@ -3,16 +3,19 @@
 
 用法:  python check_properties.py <properties.ini 路径>
 
-只读文件。解析步骤照着游戏里的读取代码（src/control/PropertyMgr.cpp）逐步写的：
-按行顺序处理，一个值写错，这一段房产就整条丢弃。
+只读文件。文件怎么分行、分段，用的是 datafile.py（照游戏的 DataFile.h 写的）；
+每个键的规则照 src/control/PropertyMgr.cpp 写：一个值写错，这一段房产整条丢弃，其余照常。
 退出码 0 = 没有会让条目被丢弃的错误，1 = 有。"警告"不影响加载。
 """
+import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import datafile
 
 MAX_PROPERTIES = 16
 MAX_RENT = 65535
-MAX_NAME = 31
-MAX_FILE_BYTES = 32 * 1024
+MAX_NAME = 32           # PropertyMgr.cpp MAX_NAME，含结尾
 DIGITS = "0123456789"
 ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789_"
 
@@ -22,17 +25,6 @@ def fnv1a(text):
     for b in text.encode("ascii"):
         h = ((h ^ b) * 16777619) & 0xFFFFFFFF
     return h
-
-
-def trim(s):
-    """与游戏一致：去掉两端的空格、制表符，以及末尾的回车。"""
-    i = 0
-    while i < len(s) and s[i] in " \t":
-        i += 1
-    j = len(s)
-    while j > i and s[j - 1] in " \t\r":
-        j -= 1
-    return s[i:j]
 
 
 def parse_numbers(s, count):
@@ -81,14 +73,18 @@ def parse_count(s, maximum):
 def new_section(name, line):
     return {"id": name, "line": line, "price": None, "buypos": False, "savepoint": False, "rent": 0,
             "rentcap": 0, "rentpos": False, "unlock": "", "facility": "", "bay": False, "menu": False,
-            "namezh": None, "nameen": None}
+            "namezh": None, "nameen": None, "nameclean": True}
 
 
-def apply_key(sec, key, value):
-    """返回 (是否可用, 说明)。说明非空且可用时是警告。"""
-    k = key.lower()
+def apply_key(sec, key, raw_value):
+    """key、raw_value 是字节串。返回 (是否可用, 说明)。说明非空且可用时是警告。"""
+    k = key.decode("latin-1").lower()
+    value = raw_value.decode("latin-1")     # 数字和标识符只看 ASCII；名称另外解码
     if k in ("namezh", "nameen"):
-        sec[k] = value
+        text, clean = datafile.utf8_to_wide(raw_value, MAX_NAME)
+        sec[k] = text
+        if not clean:
+            sec["nameclean"] = False
     elif k == "price":
         sec["price"] = parse_count(value, 99999999)
         if sec["price"] is None:
@@ -119,7 +115,7 @@ def apply_key(sec, key, value):
             return False, "RentPos 要写三个数 x y z"
         sec["rentpos"] = True
     elif k == "unlockmission":
-        if len(value.encode("utf-8")) >= 9:
+        if len(raw_value) >= 9:
             return False, "UnlockMission 最长 8 个字符（任务的 GXT 键）"
         sec["unlock"] = value
     elif k == "facility":
@@ -138,7 +134,7 @@ def apply_key(sec, key, value):
             return False, "HangarMenu 要写三个数 x y z"
         sec["menu"] = True
     else:
-        return True, "不认识的键 %s，已忽略" % key
+        return True, "不认识的键 %s，已忽略" % key.decode("latin-1")
     return True, ""
 
 
@@ -147,51 +143,40 @@ def main():
         print(__doc__)
         return 2
     raw = open(sys.argv[1], "rb").read()
-    if len(raw) >= MAX_FILE_BYTES - 1:
-        print("错误: 文件达到 32 KB 上限，游戏会整个忽略它")
-        return 1
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError as e:
-        print("错误: 文件不是 UTF-8 编码 (%s)。中文名称会显示成乱码" % e)
-        return 1
 
-    errors = warnings = 0
+    count = {"errors": 0, "warnings": 0}
     done = []          # 写完整、等待最终检查的段
-    cur = None
-    cur_ok = False
-    for lineno, line in enumerate(text.split("\n"), 1):
-        line = trim(line.split(";", 1)[0])
-        if line == "" or line.startswith("#"):
-            continue
-        if line.startswith("["):
-            if cur is not None and cur_ok:
-                done.append(cur)
-            close = line.find("]")
-            name = trim(line[1:close]) if close != -1 else ""
-            cur_ok = close != -1 and 1 <= len(name) <= 15 and all(c in ID_CHARS for c in name)
-            cur = new_section(name, lineno)
-            if not cur_ok:
-                print("错误 第 %d 行: 段名只能用 1 到 15 个小写字母、数字、下划线，这一条会被丢弃: %s" % (lineno, line))
-                errors += 1
-            continue
-        if cur is None or "=" not in line:
-            print("警告 第 %d 行: 既不是段名也不是 键 = 值，已忽略" % lineno)
-            warnings += 1
-            continue
-        if not cur_ok:
-            continue
-        key, value = line.split("=", 1)
-        ok, note = apply_key(cur, trim(key), trim(value))
+    cur = [None]
+
+    def error(text):
+        print("错误 " + text)
+        count["errors"] += 1
+
+    def warning(text):
+        print("警告 " + text)
+        count["warnings"] += 1
+
+    def begin(name, row):
+        text = name.decode("latin-1")
+        if not (1 <= len(text) <= 15 and all(c in ID_CHARS for c in text)):
+            error("第 %d 行: 段名只能用 1 到 15 个小写字母、数字、下划线，这一条会被丢弃: [%s]" % (row, text))
+            return False
+        cur[0] = new_section(text, row)
+        return True
+
+    def key(k, v, row):
+        ok, note = apply_key(cur[0], k, v)
         if not ok:
-            print("错误 [%s] 第 %d 行: %s。这一条会被丢弃" % (cur["id"], lineno, note))
-            errors += 1
-            cur_ok = False
+            error("[%s] 第 %d 行: %s。这一条会被丢弃" % (cur[0]["id"], row, note))
         elif note:
-            print("警告 [%s] 第 %d 行: %s" % (cur["id"], lineno, note))
-            warnings += 1
-    if cur is not None and cur_ok:
-        done.append(cur)
+            warning("[%s] 第 %d 行: %s" % (cur[0]["id"], row, note))
+        return ok
+
+    failed = datafile.read_sections(raw, True, begin, key, lambda: done.append(cur[0]),
+                                    lambda row, text, dropped: (error if dropped else warning)("第 %d 行: %s" % (row, text)))
+    if failed is not None:
+        print("错误 第 %d 行: %s。游戏会当作没有这个文件：没有任何房产，机库不可用" % failed)
+        return 1
 
     kept = []
     for s in done:
@@ -213,36 +198,30 @@ def main():
             elif s["facility"] == "hangar" and other["facility"] == "hangar":
                 problem = "机库已经属于 [%s]，只能有一处房产带机库" % other["id"]
         if problem is not None:
-            print("错误 [%s]（第 %d 行）: %s。这一条会被丢弃" % (s["id"], s["line"], problem))
-            errors += 1
+            error("[%s]（第 %d 行）: %s。这一条会被丢弃" % (s["id"], s["line"], problem))
             continue
         kept.append(s)
 
+        if not s["nameclean"]:
+            warning("[%s]: 名称超过 %d 个字，或者不是 UTF-8 编码；多出的部分不显示，认不出的字节显示成 ?"
+                    % (s["id"], MAX_NAME - 1))
         for name_key in ("namezh", "nameen"):
-            v = s[name_key]
-            if v is not None and len(v) > MAX_NAME:
-                print("警告 [%s]: %s 超过 %d 个字，多出的部分不显示" % (s["id"], name_key, MAX_NAME))
-                warnings += 1
-            if v is not None and "~" in v:
-                print("警告 [%s]: %s 里的 ~ 会被换成空格" % (s["id"], name_key))
-                warnings += 1
+            if s[name_key] is not None and any(c == "~" or ord(c) < 32 or ord(c) == 127 for c in s[name_key]):
+                warning("[%s]: %s 里的 ~ 和制表符之类的控制字符会被换成空格" % (s["id"], name_key))
         if not s["namezh"] and not s["nameen"]:
-            print("警告 [%s]: 没有名称，游戏里会显示 ID" % s["id"])
-            warnings += 1
+            warning("[%s]: 没有名称，游戏里会显示 ID" % s["id"])
         if not s["savepoint"] and s["rent"] == 0 and s["facility"] == "":
-            print("警告 [%s]: 没有存档点、租金和设施，买了没有任何功能" % s["id"])
-            warnings += 1
+            warning("[%s]: 没有存档点、租金和设施，买了没有任何功能" % s["id"])
         if s["rent"] > 0 and 0 < s["rentcap"] < s["rent"]:
-            print("警告 [%s]: RentCap 小于 Rent，游戏会按 Rent 当上限" % s["id"])
-            warnings += 1
+            warning("[%s]: RentCap 小于 Rent，游戏会按 Rent 当上限" % s["id"])
         print("通过 [%s]  价格 %d  存档点 %s  租金 %d/日  解锁任务 %s  设施 %s  存档哈希 %08X" % (
             s["id"], s["price"], "有" if s["savepoint"] else "无", s["rent"],
             s["unlock"] or "无", s["facility"] or "无", h))
 
     if not any(s["facility"] == "hangar" for s in kept):
         print("提示: 没有任何房产带 Facility = hangar，游戏里机库不可用")
-    print("共 %d 条可用，%d 个错误，%d 个警告" % (len(kept), errors, warnings))
-    return 1 if errors else 0
+    print("共 %d 条可用，%d 个错误，%d 个警告" % (len(kept), count["errors"], count["warnings"]))
+    return 1 if count["errors"] else 0
 
 
 if __name__ == "__main__":

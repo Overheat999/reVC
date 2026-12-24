@@ -14,6 +14,7 @@
 #include "Messages.h"
 #include "Frontend.h"
 #include "Font.h"
+#include "ForkText.h"
 #include "Pad.h"
 #include "Radar.h"
 #include "Replay.h"
@@ -1316,10 +1317,10 @@ void CHud::Draw()
 			snprintf(value, sizeof(value), "L%d  ", vigLevel);
 			AsciiToUnicode(value, status);
 			const size_t prefixLength = UnicodeStrlen(status);
-			const wchar *label = CAirVigilanteMgr::TargetsLabel();
-			const size_t labelLength = Min(static_cast<size_t>(UnicodeStrlen(label)),
-				ARRAY_SIZE(status) - prefixLength - ARRAY_SIZE(value));
-			memcpy(status + prefixLength, label, labelLength * sizeof(wchar));
+			// What does not fit is cut off in front of a '~' token rather than inside it.
+			CForkText::Fill(status + prefixLength, (int32)(ARRAY_SIZE(status) - prefixLength - ARRAY_SIZE(value)) + 1,
+				CAirVigilanteMgr::TargetsLabel(), nil);
+			const size_t labelLength = UnicodeStrlen(status + prefixLength);
 			snprintf(value, sizeof(value), " %d", vigRemaining);
 			AsciiToUnicode(value, status + prefixLength + labelLength);
 			CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));

@@ -5,6 +5,7 @@
 #include "AirVigilanteMgr.h"
 #include "BrickPhone.h"
 #include "CarAI.h"
+#include "ForkText.h"
 #include "GroundVehicleMgr.h"
 #include "Heli.h"
 #include "NimitzMgr.h"
@@ -41,6 +42,7 @@ ResetAirVigilanteProgress(void)
 
 const GameStageHook g_aGameStageHooks[] = {
 	// ---- read data files
+	{ GAMESTAGE_LOAD_DATA, CForkText::Load },
 #ifdef PROPERTY_MGR
 	{ GAMESTAGE_LOAD_DATA, CPropertyMgr::Init },
 #endif

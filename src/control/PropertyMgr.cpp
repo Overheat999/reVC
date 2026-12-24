@@ -4,7 +4,8 @@
 
 #include "PropertyMgr.h"
 #include "DMAudio.h"
-#include "FileMgr.h"
+#include "DataFile.h"
+#include "ForkText.h"
 #include "Frontend.h"
 #include "Hud.h"
 #include "Messages.h"
@@ -37,7 +38,6 @@ enum { KEY_PRICE = 1, KEY_BUYPOS = 2, KEY_RENTPOS = 4, KEY_HANGARBAY = 8, KEY_HA
 enum {
 	MAX_ORPHANS = 48,   // saved entries whose property is not in the data file right now
 	MAX_SAVED = CPropertyMgr::MAX_PROPERTIES + MAX_ORPHANS,
-	MAX_FILE_BYTES = 32 * 1024,
 	MAX_ID = 16,
 	MAX_NAME = 32,
 	MAX_RENT = 65535,   // CPickup keeps the rate in 16 bits and shows the amount through a 16-bit value
@@ -95,37 +95,12 @@ bool s_bFirstSetup;
 bool s_bFailureLogged;   // one line per streak of failed set-ups, not one per retry
 uint32 s_retryMs;
 
-char s_fileBuf[MAX_FILE_BYTES];
 wchar s_textBuf[192];
 wchar s_nameBuf[MAX_NAME];
-
-// Chinese UI text as code points; this file stays ASCII.
-const wchar kBuyHeadZh[] = { 0x6309,'~','h','~','~','k','~','~','P','E','D','_','A','N','S','W','E','R','_','P','H','O','N','E','~','~','w','~',0x952E,0x8D2D,0x4E70,0 };
-const wchar kBuyTailZh[] = { 0xFF0C,0x4EF7,0x683C,'$','~','1','~',0 };
-const wchar kLockedTailZh[] = { 0x5C1A,0x672A,0x5F00,0x653E,0 };
-const wchar kFailZh[] = { 0x6682,0x65F6,0x65E0,0x6CD5,0x8D2D,0x4E70,0xFF0C,0x672A,0x6263,0x6B3E,0 };
-const char kBuyHeadEn[] = "Press the ~h~~k~~PED_ANSWER_PHONE~ ~w~button to purchase ";
-const char kBuyTailEn[] = " for $~1~";
-const char kLockedTailEn[] = " is not available yet";
-const char kFailEn[] = "Not available right now. No money was taken.";
 
 // ---------------------------------------------------------------------------
 // Text
 // ---------------------------------------------------------------------------
-
-// Same test as the hangar menu and the phone: the UI is Chinese when the loaded GXT holds CJK text.
-bool
-IsUiChinese(void)
-{
-	wchar *s = TheText.Get("FIGHTER");
-	if (s) {
-		for (int32 i = 0; s[i] != 0; i++) {
-			if (s[i] >= 0x4E00)
-				return true;
-		}
-	}
-	return false;
-}
 
 int32
 AppendWide(wchar *dst, int32 pos, int32 cap, const wchar *src)
@@ -145,76 +120,29 @@ AppendAscii(wchar *dst, int32 pos, int32 cap, const char *src)
 	return pos;
 }
 
-// UTF-8 to the game's 16-bit text. Broken sequences and characters beyond 16 bits become '?';
-// '~' would start a text token, so it becomes a space.
+// A name from the data file, shown through the game's text. What is not valid UTF-8 becomes '?'
+// and what does not fit is cut off. '~' would start a text token and the font does not expect
+// control characters, so they become spaces.
 void
-Utf8ToWide(const char *src, wchar *dst, int32 cap)
+DecodeName(const char *value, wchar *dst)
 {
-	const uint8 *s = (const uint8 *)src;
-	int32 n = 0;
-	while (*s != 0 && n < cap - 1) {
-		uint32 c = *s++;
-		if (c >= 0x80) {
-			int32 extra = c >= 0xF0 ? 3 : (c >= 0xE0 ? 2 : (c >= 0xC0 ? 1 : -1));
-			if (extra < 0) {
-				c = '?';
-			} else {
-				c &= 0x3Fu >> extra;
-				for (; extra > 0; extra--) {
-					if ((*s & 0xC0) != 0x80) {
-						c = '?';
-						break;
-					}
-					c = (c << 6) | (*s++ & 0x3Fu);
-				}
-				if (c > 0xFFFF)
-					c = '?';
-			}
-		} else if (c == '~') {
-			c = ' ';
-		}
-		dst[n++] = (wchar)c;
+	DataFile::Utf8ToWide(value, dst, MAX_NAME);
+	for (; *dst != 0; dst++) {
+		if (*dst == '~' || *dst < 32 || *dst == 127)
+			*dst = ' ';
 	}
-	dst[n] = 0;
 }
 
 // ---------------------------------------------------------------------------
 // data/properties.ini
 // ---------------------------------------------------------------------------
 
+const char kFile[] = "properties.ini";
+
 void
 Complain(int32 line, const char *what)
 {
-	debug("[Property] properties.ini line %d: %s\n", line, what);
-}
-
-char *
-Trim(char *s)
-{
-	while (*s == ' ' || *s == '\t')
-		s++;
-	char *end = s + strlen(s);
-	while (end > s && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r'))
-		end--;
-	*end = '\0';
-	return s;
-}
-
-bool
-SameKey(const char *a, const char *b)
-{
-	for (;; a++, b++) {
-		char ca = *a;
-		char cb = *b;
-		if (ca >= 'A' && ca <= 'Z')
-			ca += 'a' - 'A';
-		if (cb >= 'A' && cb <= 'Z')
-			cb += 'a' - 'A';
-		if (ca != cb)
-			return false;
-		if (ca == '\0')
-			return true;
-	}
+	DataFile::Warn(kFile, line, what);
 }
 
 // Plain decimal numbers separated by spaces or commas; no exponent, no locale.
@@ -319,54 +247,54 @@ ApplyKey(Property &p, const char *key, const char *value, int32 line)
 {
 	float v[4];
 	uint32 n = 0;
-	if (SameKey(key, "NameZh")) {
-		Utf8ToWide(value, p.nameZh, MAX_NAME);
-	} else if (SameKey(key, "NameEn")) {
-		Utf8ToWide(value, p.nameEn, MAX_NAME);
-	} else if (SameKey(key, "Price")) {
+	if (DataFile::Same(key, "NameZh")) {
+		DecodeName(value, p.nameZh);
+	} else if (DataFile::Same(key, "NameEn")) {
+		DecodeName(value, p.nameEn);
+	} else if (DataFile::Same(key, "Price")) {
 		if (!ParseCount(value, 99999999, &p.price))
 			return false;
 		p.keysSeen |= KEY_PRICE;
-	} else if (SameKey(key, "BuyPos")) {
+	} else if (DataFile::Same(key, "BuyPos")) {
 		if (!ParseNumbers(value, v, 3))
 			return false;
 		p.buyPos = CVector(v[0], v[1], v[2]);
 		p.keysSeen |= KEY_BUYPOS;
-	} else if (SameKey(key, "SavePoint")) {
+	} else if (DataFile::Same(key, "SavePoint")) {
 		if (!ParseCount(value, 1, &n))
 			return false;
 		p.bSavePoint = n != 0;
-	} else if (SameKey(key, "Rent")) {
+	} else if (DataFile::Same(key, "Rent")) {
 		if (!ParseCount(value, MAX_RENT, &p.rent))
 			return false;
-	} else if (SameKey(key, "RentCap")) {
+	} else if (DataFile::Same(key, "RentCap")) {
 		if (!ParseCount(value, MAX_RENT, &p.rentCap))
 			return false;
-	} else if (SameKey(key, "RentPos")) {
+	} else if (DataFile::Same(key, "RentPos")) {
 		if (value[0] == '\0')
 			return true;
 		if (!ParseNumbers(value, v, 3))
 			return false;
 		p.rentPos = CVector(v[0], v[1], v[2]);
 		p.keysSeen |= KEY_RENTPOS;
-	} else if (SameKey(key, "UnlockMission")) {
+	} else if (DataFile::Same(key, "UnlockMission")) {
 		if (strlen(value) >= sizeof(p.unlockMission))
 			return false;
 		strcpy(p.unlockMission, value);
-	} else if (SameKey(key, "Facility")) {
-		if (value[0] == '\0' || SameKey(value, "none"))
+	} else if (DataFile::Same(key, "Facility")) {
+		if (value[0] == '\0' || DataFile::Same(value, "none"))
 			p.facility = FACILITY_NONE;
-		else if (SameKey(value, "hangar"))
+		else if (DataFile::Same(value, "hangar"))
 			p.facility = FACILITY_HANGAR;
 		else
 			return false;
-	} else if (SameKey(key, "HangarBay")) {
+	} else if (DataFile::Same(key, "HangarBay")) {
 		if (!ParseNumbers(value, v, 4))
 			return false;
 		p.hangarBay = CVector(v[0], v[1], v[2]);
 		p.hangarBayAngle = v[3];
 		p.keysSeen |= KEY_HANGARBAY;
-	} else if (SameKey(key, "HangarMenu")) {
+	} else if (DataFile::Same(key, "HangarMenu")) {
 		if (!ParseNumbers(value, v, 3))
 			return false;
 		p.hangarMenu = CVector(v[0], v[1], v[2]);
@@ -416,79 +344,31 @@ LoadDataFile(void)
 {
 	s_nProps = 0;
 
-	CFileMgr::SetDir("DATA");
-	const int fd = CFileMgr::OpenFile("PROPERTIES.INI", "rb");
-	CFileMgr::SetDir("");
-	if (fd <= 0) {
-		debug("[Property] data/properties.ini not found: no properties, the hangar is unavailable\n");
-		return;
-	}
-	const size_t length = CFileMgr::Read(fd, s_fileBuf, MAX_FILE_BYTES - 1);
-	CFileMgr::CloseFile(fd);
-	if (length >= MAX_FILE_BYTES - 1) {
-		debug("[Property] data/properties.ini is larger than %d bytes: ignored\n", MAX_FILE_BYTES - 2);
-		return;
-	}
-	s_fileBuf[length] = '\0';
-
 	Property cur;
-	bool bInSection = false;
-	bool bSectionOk = false;
-	int32 line = 0;
-	char *text = s_fileBuf;
-	if ((uint8)text[0] == 0xEF && (uint8)text[1] == 0xBB && (uint8)text[2] == 0xBF)
-		text += 3;   // UTF-8 byte order mark
+	bool present = false;
+	// A ';' ends a line wherever it stands: no value of this file holds one.
+	const bool ok = DataFile::ReadSections(kFile, true, present,
+		[&](const char *id, int row) -> bool {
+			if (!ValidId(id)) {
+				Complain(row, "section name must be 1 to 15 characters of a-z, 0-9 and _");
+				return false;
+			}
+			ClearProperty(cur, id, row);
+			return true;
+		},
+		[&](const char *key, const char *value, int row) -> bool {
+			return ApplyKey(cur, key, value, row);
+		},
+		[&]() {
+			CommitProperty(cur);
+		});
+	if (!ok)
+		s_nProps = 0;   // a file that cannot be read to its end counts as no file
 
-	while (*text != '\0') {
-		char *lineStart = text;
-		while (*text != '\0' && *text != '\n')
-			text++;
-		if (*text == '\n')
-			*text++ = '\0';
-		line++;
-
-		char *comment = strchr(lineStart, ';');
-		if (comment != nil)
-			*comment = '\0';
-		char *s = Trim(lineStart);
-		if (*s == '\0' || *s == '#')
-			continue;
-
-		if (*s == '[') {
-			if (bInSection && bSectionOk)
-				CommitProperty(cur);
-			bInSection = true;
-			char *close = strchr(s, ']');
-			if (close != nil)
-				*close = '\0';
-			char *id = Trim(s + 1);
-			bSectionOk = close != nil && ValidId(id);
-			if (bSectionOk)
-				ClearProperty(cur, id, line);
-			else
-				Complain(line, "section name must be 1 to 15 characters of a-z, 0-9 and _, property dropped");
-			continue;
-		}
-
-		char *equals = strchr(s, '=');
-		if (!bInSection || equals == nil) {
-			Complain(line, "not a section and not key = value, ignored");
-			continue;
-		}
-		if (!bSectionOk)
-			continue;
-		*equals = '\0';
-		const char *key = Trim(s);
-		const char *value = Trim(equals + 1);
-		if (!ApplyKey(cur, key, value, line)) {
-			Complain(line, "value cannot be used, property dropped");
-			bSectionOk = false;
-		}
-	}
-	if (bInSection && bSectionOk)
-		CommitProperty(cur);
-
-	debug("[Property] %d properties loaded from data/properties.ini\n", s_nProps);
+	if (!present)
+		debug("[Property] data/properties.ini not found: no properties, the hangar is unavailable\n");
+	else
+		debug("[Property] %d properties loaded from data/properties.ini\n", s_nProps);
 }
 
 // ---------------------------------------------------------------------------
@@ -722,16 +602,6 @@ EnsureProperty(int32 idx)
 	return ok;
 }
 
-void
-TellPlayer(const wchar *zh, const char *en)
-{
-	if (IsUiChinese())
-		AppendWide(s_textBuf, 0, (int32)ARRAY_SIZE(s_textBuf), zh);
-	else
-		AppendAscii(s_textBuf, 0, (int32)ARRAY_SIZE(s_textBuf), en);
-	CHud::SetHelpMessage(s_textBuf, true);
-}
-
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -884,7 +754,7 @@ CPropertyMgr::GetName(int32 idx)
 	if (idx < 0 || idx >= s_nProps)
 		return s_nameBuf;
 	const Property &p = s_props[idx];
-	const wchar *name = IsUiChinese() && p.nameZh[0] != 0 ? p.nameZh : p.nameEn;
+	const wchar *name = CText::IsUiChinese() && p.nameZh[0] != 0 ? p.nameZh : p.nameEn;
 	if (name[0] == 0)
 		name = p.nameZh;
 	if (name[0] != 0)
@@ -906,7 +776,7 @@ CPropertyMgr::OnMissionPassed(const char *missionKey)
 	for (int32 i = 0; i < s_nProps; i++) {
 		if (s_props[i].unlockMission[0] == '\0' || (s_state[i].flags & STATE_UNLOCKED))
 			continue;
-		if (SameKey(key, s_props[i].unlockMission)) {
+		if (DataFile::Same(key, s_props[i].unlockMission)) {
 			s_state[i].flags |= STATE_UNLOCKED;
 			RequestSetup("mission passed", 0);
 		}
@@ -938,18 +808,7 @@ CPropertyMgr::GetPickupRole(const CPickup &pickup, int32 *outIdx)
 void
 CPropertyMgr::BuildBuyPrompt(int32 idx, wchar *dst)
 {
-	int32 n = 0;
-	const wchar *name = GetName(idx);
-	if (IsUiChinese()) {
-		n = AppendWide(s_textBuf, n, (int32)ARRAY_SIZE(s_textBuf), kBuyHeadZh);
-		n = AppendWide(s_textBuf, n, (int32)ARRAY_SIZE(s_textBuf), name);
-		n = AppendWide(s_textBuf, n, (int32)ARRAY_SIZE(s_textBuf), kBuyTailZh);
-	} else {
-		n = AppendAscii(s_textBuf, n, (int32)ARRAY_SIZE(s_textBuf), kBuyHeadEn);
-		n = AppendWide(s_textBuf, n, (int32)ARRAY_SIZE(s_textBuf), name);
-		n = AppendAscii(s_textBuf, n, (int32)ARRAY_SIZE(s_textBuf), kBuyTailEn);
-	}
-	(void)n;
+	CForkText::Fill(s_textBuf, (int32)ARRAY_SIZE(s_textBuf), CForkText::Get("property.buy"), GetName(idx));
 	const int32 price = idx >= 0 && idx < s_nProps ? (int32)s_props[idx].price : 0;
 	CMessages::InsertNumberInString(s_textBuf, price, 0, 0, 0, 0, 0, dst);
 }
@@ -957,12 +816,7 @@ CPropertyMgr::BuildBuyPrompt(int32 idx, wchar *dst)
 wchar *
 CPropertyMgr::GetLockedPrompt(int32 idx)
 {
-	int32 n = AppendWide(s_textBuf, 0, (int32)ARRAY_SIZE(s_textBuf), GetName(idx));
-	if (IsUiChinese())
-		n = AppendWide(s_textBuf, n, (int32)ARRAY_SIZE(s_textBuf), kLockedTailZh);
-	else
-		n = AppendAscii(s_textBuf, n, (int32)ARRAY_SIZE(s_textBuf), kLockedTailEn);
-	(void)n;
+	CForkText::Fill(s_textBuf, (int32)ARRAY_SIZE(s_textBuf), CForkText::Get("property.locked"), GetName(idx));
 	return s_textBuf;
 }
 
@@ -982,7 +836,7 @@ CPropertyMgr::Purchase(int32 idx)
 		bReady = CPickups::PrepareHangarPurchase();
 #endif
 	if (!bReady) {
-		TellPlayer(kFailZh, kFailEn);
+		CHud::SetHelpMessage(CForkText::Get("property.fail"), true);
 		DMAudio.PlayFrontEndSound(SOUND_FRONTEND_FAIL, 0);
 		debug("[Property] %s: purchase refused before payment\n", p.id);
 		return false;

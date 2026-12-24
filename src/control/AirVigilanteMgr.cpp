@@ -24,6 +24,7 @@ void CAirVigilanteMgr::RestoreProgress(const AirVig::Progress &savedProgress)
 #include "Darkel.h"
 #include "DMAudio.h"
 #include "Fire.h"
+#include "ForkText.h"
 #include "General.h"
 #include "Hud.h"
 #include "Messages.h"
@@ -35,7 +36,6 @@ void CAirVigilanteMgr::RestoreProgress(const AirVig::Progress &savedProgress)
 #include "Script.h"
 #include "Stats.h"
 #include "Streaming.h"
-#include "Text.h"
 #include "Timer.h"
 #include "Vehicle.h"
 #include "World.h"
@@ -46,46 +46,37 @@ void CAirVigilanteMgr::RestoreProgress(const AirVig::Progress &savedProgress)
 namespace {
 
 struct Message {
-	const char *key;
-	const char *fallback;
-	wchar buffer[128]{};
+	const char *key;   // entry of data/text.ini
 
 	wchar *Get()
 	{
-		if(key){
-			bool found = false;
-			wchar *text = TheText.Get(key, &found);
-			if(found)
-				return text;
-		}
-		AsciiToUnicode(fallback, buffer);
-		return buffer;
+		return CForkText::Get(key);
 	}
 };
 
-Message title{"AIRV_T", "AIR VIGILANTE"};
-Message level{"AIRV_LV", "Air Vigilante Level ~1~"};
-Message cleared{"AIRV_PS", "AIRSPACE CLEAR: $~1~"};
-Message cancelled{"AIRV_CN", "Air Vigilante cancelled!"};
-Message flightTimeout{"AIRV_TM", "Time expired!"};
-Message reentry{"AIRV_RT", "Return to a fighter in ~1~ seconds!"};
-Message targetLabel{"AIRV_KL", "TARGETS:"};
-Message saveBlocked{"AIRV_NS", "Cannot save during Air Vigilante. Press CapsLock or + to cancel."};
-Message escaped{"C_ESCP", "TARGET ESCAPED!"};
-Message failed{"C_FAIL", "Air Vigilante failed!"};
-Message kills{"C_KILLS", "CRIMINALS KILLED: ~1~"};
-Message noRoute{nil, "Air Vigilante: no usable route data."};
-Message noPlacement{nil, "Air Vigilante: no safe entry point."};
-Message spawnTimeout{nil, "Air Vigilante: target did not load."};
-Message missionBusy{nil, "Air Vigilante: finish or leave the current mission first."};
-Message missionFlagBusy{nil, "Air Vigilante: the SCM mission flag is still set."};
-Message cutsceneBusy{nil, "Air Vigilante: wait for the cutscene to end."};
-Message rampageBusy{nil, "Air Vigilante: finish the rampage first."};
-Message unavailableControls{nil, "Air Vigilante: flight controls are disabled."};
-Message pilotSeatRequired{nil, "Air Vigilante: take the pilot seat in a fighter."};
-Message wrongAircraft{nil, "Air Vigilante: use an F-16C, F/A-18C, Su-27, MiG-29 or F-15E."};
-Message missilesDisabled{nil, "Air Vigilante: guided missiles are disabled for this fighter."};
-Message milestone{"AIRV_12", "ALL 12 WAVES CLEARED! ENDLESS PATROL UNLOCKED."};
+Message title{"airvig.title"};
+Message level{"airvig.level"};
+Message cleared{"airvig.cleared"};
+Message cancelled{"airvig.cancelled"};
+Message flightTimeout{"airvig.timeout"};
+Message reentry{"airvig.reentry"};
+Message targetLabel{"airvig.targets"};
+Message saveBlocked{"airvig.no_save"};
+Message escaped{"airvig.escaped"};
+Message failed{"airvig.failed"};
+Message kills{"airvig.kills"};
+Message noRoute{"airvig.no_route"};
+Message noPlacement{"airvig.no_placement"};
+Message spawnTimeout{"airvig.spawn_timeout"};
+Message missionBusy{"airvig.mission_busy"};
+Message missionFlagBusy{"airvig.mission_flag"};
+Message cutsceneBusy{"airvig.cutscene"};
+Message rampageBusy{"airvig.rampage"};
+Message unavailableControls{"airvig.controls"};
+Message pilotSeatRequired{"airvig.pilot_seat"};
+Message wrongAircraft{"airvig.wrong_aircraft"};
+Message missilesDisabled{"airvig.no_missiles"};
+Message milestone{"airvig.milestone"};
 
 AirVig::Run run;
 AirVig::SlotBook slots;

@@ -37,7 +37,7 @@
 #include "Timer.h"
 #include "TxdStore.h"
 #include "Vehicle.h"
-#include "VehicleConfig.h"
+#include "DataFile.h"
 #include "WeaponInfo.h"
 #include "World.h"
 #ifdef MODERN_TPS_COMBAT
@@ -101,10 +101,10 @@ bool Same(const char *a, const char *b)
 	return a && b && !CGeneral::faststricmp(a, b);
 }
 
-using VehicleConfig::Identifier;
-using VehicleConfig::Trim;
-using VehicleConfig::Integer;
-using VehicleConfig::Number;
+using DataFile::Identifier;
+using DataFile::Trim;
+using DataFile::Integer;
+using DataFile::Number;
 
 bool ParseBool(const char *s, bool &out)
 {
@@ -348,7 +348,7 @@ bool ParsePed(PedProfile &p, const char *key, char *val)
 	if (Same(key, "pedStats"))     return ReadIdent(p.pedStatsName, val);
 	if (Same(key, "animGroup"))    return ReadIdent(p.animGroupName, val) && FindLocomotion(val) != NUM_ANIM_ASSOC_GROUPS;
 	if (Same(key, "carsCanDrive")) {
-		p.hasDriveMask = VehicleConfig::Hex(val, p.carsCanDrive);
+		p.hasDriveMask = DataFile::Hex(val, p.carsCanDrive);
 		return p.hasDriveMask;
 	}
 	if (Same(key, "health"))       return Number(val, p.health, 0, 1000);
@@ -582,7 +582,7 @@ bool ReadConfig(Config &c, bool required)
 			Error("PedConfig: DATA\\%s:%d invalid key/value: %s\n", kIniFileName, row, key);
 		return ok;
 	};
-	return VehicleConfig::Read(kIniFileName, !required, present, consume) && ValidateConfig(c);
+	return DataFile::Read(kIniFileName, !required, present, consume) && ValidateConfig(c);
 }
 
 void NotifyHud(const char *msg)

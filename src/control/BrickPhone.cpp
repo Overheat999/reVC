@@ -7,6 +7,7 @@
 #include "Clock.h"
 #include "CutsceneMgr.h"
 #include "Font.h"
+#include "ForkText.h"
 #include "Frontend.h"
 #include "Hud.h"
 #include "Pad.h"
@@ -18,7 +19,6 @@
 #include "SaveExtRegistry.h"
 #include "Script.h"
 #include "Sprite2d.h"
-#include "Text.h"
 #include "Timer.h"
 #include "TxdStore.h"
 #include "Vehicle.h"
@@ -28,8 +28,6 @@
 #ifdef DEBUGMENU
 #include "debugmenu.h"
 #endif
-
-#include "BrickPhoneText.inc"
 
 // ============================================================================
 // Tunables
@@ -144,7 +142,6 @@ uint32 s_unlockFlags = 0;
 int32  s_screen = SCREEN_CLOSED;
 int32  s_shownScreen = SCREEN_HOME;   // last open screen; still drawn while the phone slides away
 float  s_slide = 0.0f;          // 0 = hidden, 1 = fully out
-bool   s_bZh = false;
 
 int32  s_cursor = 0;
 int32  s_firstRow = 0;
@@ -187,15 +184,21 @@ WLen(const wchar *s)
 	return n;
 }
 
+// Texts come from data/text.ini and can be longer than the screen's buffers. What does not fit is
+// cut off in front of a '~' token rather than inside it: the font reads on until the next '~'.
 void
 WCopy(wchar *dst, int32 cap, const wchar *src)
 {
 	if (cap <= 0)
 		return;
 	int32 i = 0;
-	for (; src && src[i] && i < cap - 1; i++)
+	int32 token = -1;   // where a token that is not closed yet starts
+	for (; src && src[i] && i < cap - 1; i++) {
 		dst[i] = src[i];
-	dst[i] = 0;
+		if (src[i] == '~')
+			token = token < 0 ? i : -1;
+	}
+	dst[token < 0 ? i : token] = 0;
 }
 
 void
@@ -262,7 +265,7 @@ BribeIsUnlocked(void)
 }
 
 const wchar *
-BribeBadge(bool bZh)
+BribeBadge(void)
 {
 	static wchar buf[12];
 	const uint32 cooldown = CPhoneServiceMgr::GetCooldownMs("bribe");
@@ -275,8 +278,8 @@ BribeBadge(bool bZh)
 	}
 	CWanted *wanted = GetPlayerWanted();
 	if (!wanted || wanted->GetWantedLevel() == 0)
-		return bZh ? kTxtBadgeNoWantedZh : kTxtBadgeNoWantedEn;
-	return bZh ? kTxtBadgeReadyZh : kTxtBadgeReadyEn;
+		return CForkText::Get("phone.badge.clean");
+	return CForkText::Get("phone.badge.ready");
 }
 
 int32
@@ -286,7 +289,7 @@ BribePageCount(void)
 }
 
 int32
-BribeBuildItems(int32 pageIdx, bool bZh, PhoneSubItem *outItems, int32 maxItems)
+BribeBuildItems(int32 pageIdx, PhoneSubItem *outItems, int32 maxItems)
 {
 	if (pageIdx != 0 || maxItems < 2)
 		return 0;
@@ -295,16 +298,16 @@ BribeBuildItems(int32 pageIdx, bool bZh, PhoneSubItem *outItems, int32 maxItems)
 	const int32 money = CWorld::Players[CWorld::PlayerInFocus].m_nMoney;
 	const bool bFree = !s_bBribePending && CPhoneServiceMgr::GetCooldownMs("bribe") == 0;
 
-	static const struct { const char *id; const wchar *zh; const wchar *en; } rows[2] = {
-		{ "down1", kTxtItemDown1Zh, kTxtItemDown1En },
-		{ "clear", kTxtItemClearZh, kTxtItemClearEn },
+	static const struct { const char *id; const char *textKey; } rows[2] = {
+		{ "down1", "phone.bribe.down1" },
+		{ "clear", "phone.bribe.clear" },
 	};
 	for (int32 i = 0; i < 2; i++) {
 		PhoneSubItem &it = outItems[i];
 		const uint32 cost = BribeCostFor(rows[i].id);
 		strncpy(it.id, rows[i].id, sizeof(it.id) - 1);
 		it.id[sizeof(it.id) - 1] = '\0';
-		WCopy(it.label, ARRAY_SIZE(it.label), bZh ? rows[i].zh : rows[i].en);
+		WCopy(it.label, ARRAY_SIZE(it.label), CForkText::Get(rows[i].textKey));
 		char ascii[12];
 		sprintf(ascii, "$%u", cost);
 		it.badge[0] = 0;
@@ -326,12 +329,12 @@ BribeDeliver(const char *payload)
 	// (wasted, busted, game saved and reloaded during the call) costs nothing.
 	if (!wanted || !pi.m_pPed || pi.m_WBState != WBSTATE_PLAYING || pi.m_pPed->DyingOrDead() ||
 	    pi.m_pPed->GetPedState() == PED_ARRESTED || pi.m_nMoney < (int32)cost) {
-		CPhoneServiceMgr::ShowHelp(kTxtHelpBribeFailZh, kTxtHelpBribeFailEn);
+		CPhoneServiceMgr::ShowHelp("phone.help.bribe_failed");
 		return;
 	}
 	const int32 level = wanted->GetWantedLevel();
 	if (level == 0) {
-		CPhoneServiceMgr::ShowHelp(kTxtErrNoWantedZh, kTxtErrNoWantedEn);
+		CPhoneServiceMgr::ShowHelp("phone.err.not_wanted");
 		return;
 	}
 	const int32 newLevel = strcmp(payload, "clear") == 0 ? 0 : Max(level - 1, 0);
@@ -339,33 +342,33 @@ BribeDeliver(const char *payload)
 	pi.m_nMoney -= (int32)cost;
 	CPhoneServiceMgr::SetCooldown("bribe", kBribeCooldownMs);
 	CPhoneServiceMgr::PlayUiSound("phone_delivered.wav");
-	CPhoneServiceMgr::ShowHelp(kTxtHelpBribeDoneZh, kTxtHelpBribeDoneEn);
+	CPhoneServiceMgr::ShowHelp("phone.help.bribe_done");
 }
 
 bool
-BribeInvoke(const char *itemId, bool bZh, wchar *outLine1, int32 l1Cap, wchar *outLine2, int32 l2Cap)
+BribeInvoke(const char *itemId, wchar *outLine1, int32 l1Cap, wchar *outLine2, int32 l2Cap)
 {
 	CPlayerInfo &pi = CWorld::Players[CWorld::PlayerInFocus];
 	CWanted *wanted = GetPlayerWanted();
 	const uint32 cost = BribeCostFor(itemId);
-	const wchar *err = nil;
+	const char *err = nil;   // text key
 	if (s_bBribePending)
-		err = bZh ? kTxtErrBusyZh : kTxtErrBusyEn;
+		err = "phone.err.busy";
 	else if (CPhoneServiceMgr::GetCooldownMs("bribe") > 0)
-		err = bZh ? kTxtErrCooldownZh : kTxtErrCooldownEn;
+		err = "phone.err.cooldown";
 	else if (!wanted || wanted->GetWantedLevel() == 0)
-		err = bZh ? kTxtErrNoWantedZh : kTxtErrNoWantedEn;
+		err = "phone.err.not_wanted";
 	else if (pi.m_nMoney < (int32)cost)
-		err = bZh ? kTxtErrNoMoneyZh : kTxtErrNoMoneyEn;
+		err = "phone.err.no_money";
 	else if (!CPhoneServiceMgr::ScheduleDelivery(kBribeDeliveryMs, BribeDeliver, itemId))
-		err = bZh ? kTxtErrBusyZh : kTxtErrBusyEn;
+		err = "phone.err.busy";
 	if (err) {
-		WCopy(outLine1, l1Cap, err);
+		WCopy(outLine1, l1Cap, CForkText::Get(err));
 		return false;
 	}
 	s_bBribePending = true;
-	WCopy(outLine1, l1Cap, bZh ? kTxtCalling1Zh : kTxtCalling1En);
-	WCopy(outLine2, l2Cap, bZh ? kTxtCalling2Zh : kTxtCalling2En);
+	WCopy(outLine1, l1Cap, CForkText::Get("phone.call.insider"));
+	WCopy(outLine2, l2Cap, CForkText::Get("phone.call.hold"));
 	return true;
 }
 
@@ -381,11 +384,11 @@ RegisterBuiltinServices(void)
 {
 	// Placeholder until phase 2: listed, always locked.
 	static const PhoneServiceDesc mechanic = {
-		"mechanic", kTxtMechanicZh, kTxtMechanicEn, false,
+		"mechanic", "phone.mechanic", false,
 		nil, nil, nil, nil, nil, nil, nil, nil
 	};
 	static const PhoneServiceDesc bribe = {
-		"bribe", kTxtBribeZh, kTxtBribeEn, false,
+		"bribe", "phone.bribe", false,
 		BribeIsUnlocked, BribeBadge, BribePageCount, nil, BribeBuildItems, BribeInvoke,
 		nil, BribeReset
 	};
@@ -483,7 +486,7 @@ RefreshLists(void)
 			s_cursor = s_homeCursor;
 			s_firstRow = 0;
 		} else {
-			const int32 n = s_aServices[s_curService].buildPageItems(s_page, s_bZh, s_aItems, CPhoneServiceMgr::kMaxSubItems);
+			const int32 n = s_aServices[s_curService].buildPageItems(s_page, s_aItems, CPhoneServiceMgr::kMaxSubItems);
 			s_numItems = Clamp(n, 0, (int32)CPhoneServiceMgr::kMaxSubItems);
 		}
 	}
@@ -508,7 +511,7 @@ InvokeService(const PhoneServiceDesc &svc, const char *itemId, uint32 nowUi)
 {
 	wchar line1[32] = { 0 };
 	wchar line2[32] = { 0 };
-	if (svc.onInvoke && svc.onInvoke(itemId, s_bZh, line1, ARRAY_SIZE(line1), line2, ARRAY_SIZE(line2))) {
+	if (svc.onInvoke && svc.onInvoke(itemId, line1, ARRAY_SIZE(line1), line2, ARRAY_SIZE(line2))) {
 		WCopy(s_callLine1, ARRAY_SIZE(s_callLine1), line1);
 		WCopy(s_callLine2, ARRAY_SIZE(s_callLine2), line2);
 		s_screen = SCREEN_CALL;
@@ -516,7 +519,7 @@ InvokeService(const PhoneServiceDesc &svc, const char *itemId, uint32 nowUi)
 		CPhoneServiceMgr::PlayUiSound("phone_dial_connect.wav");
 	} else {
 		CPhoneServiceMgr::PlayUiSound("phone_error.wav");
-		SetFooterMsg(line1[0] ? line1 : (s_bZh ? kTxtErrUnavailableZh : kTxtErrUnavailableEn), nowUi);
+		SetFooterMsg(line1[0] ? line1 : CForkText::Get("phone.err.unavailable"), nowUi);
 	}
 }
 
@@ -530,7 +533,7 @@ ActivateCursor(uint32 nowUi)
 		const PhoneServiceDesc &svc = s_aServices[svcIdx];
 		if (!IsServiceUnlocked(svc)) {
 			CPhoneServiceMgr::PlayUiSound("phone_error.wav");
-			SetFooterMsg(s_bZh ? kTxtErrNotOpenZh : kTxtErrNotOpenEn, nowUi);
+			SetFooterMsg(CForkText::Get("phone.err.not_open"), nowUi);
 			return;
 		}
 		if (GetServicePageCount(svc) > 0 && svc.buildPageItems) {
@@ -550,7 +553,7 @@ ActivateCursor(uint32 nowUi)
 		const PhoneSubItem &item = s_aItems[s_cursor];
 		if (!item.enabled) {
 			CPhoneServiceMgr::PlayUiSound("phone_error.wav");
-			SetFooterMsg(s_bZh ? kTxtErrUnavailableZh : kTxtErrUnavailableEn, nowUi);
+			SetFooterMsg(CForkText::Get("phone.err.unavailable"), nowUi);
 			return;
 		}
 		InvokeService(s_aServices[s_curService], item.id, nowUi);
@@ -626,7 +629,6 @@ ProcessInput(uint32 pressed, uint32 nowUi)
 void
 OpenPhone(void)
 {
-	s_bZh = CPhoneServiceMgr::IsUiChinese();
 	s_screen = SCREEN_HOME;
 	s_shownScreen = SCREEN_HOME;
 	s_cursor = 0;
@@ -802,7 +804,7 @@ CPhoneServiceMgr::Update(void)
 bool
 CPhoneServiceMgr::RegisterService(const PhoneServiceDesc &desc)
 {
-	if (!desc.id || !desc.nameZh || !desc.nameEn || s_numServices >= kMaxServices || FindServiceIndex(desc.id) != -1)
+	if (!desc.id || !desc.nameKey || s_numServices >= kMaxServices || FindServiceIndex(desc.id) != -1)
 		return false;
 	s_aCooldownEndMs[s_numServices] = 0;
 	s_aServices[s_numServices++] = desc;
@@ -864,24 +866,10 @@ CPhoneServiceMgr::PlayUiSound(const char *wavName)
 	SampleManager.PlayPhoneUiWav(wavName, kUiSoundGain);
 }
 
-// Same test as the hangar menu: the UI is Chinese when the loaded GXT holds CJK text.
-bool
-CPhoneServiceMgr::IsUiChinese(void)
-{
-	wchar *s = TheText.Get("FIGHTER");
-	if (s) {
-		for (int32 i = 0; s[i] != 0; i++) {
-			if (s[i] >= 0x4E00)
-				return true;
-		}
-	}
-	return false;
-}
-
 void
-CPhoneServiceMgr::ShowHelp(const wchar *zh, const wchar *en)
+CPhoneServiceMgr::ShowHelp(const char *textKey)
 {
-	CHud::SetHelpMessage((wchar *)(IsUiChinese() ? zh : en), true);
+	CHud::SetHelpMessage(CForkText::Get(textKey), true);
 }
 
 // ============================================================================
@@ -934,7 +922,7 @@ CBrickPhoneUI::OnMissionPassed(const char *missionKey)
 		return;
 	s_unlockFlags |= PHONE_UNLOCK_LAW2;
 	CPhoneServiceMgr::PlayUiSound("phone_delivered.wav");
-	CPhoneServiceMgr::ShowHelp(kTxtHelpUnlockedZh, kTxtHelpUnlockedEn);
+	CPhoneServiceMgr::ShowHelp("phone.help.unlocked");
 }
 
 void
@@ -1045,7 +1033,7 @@ CBrickPhoneUI::Update(void)
 				OpenPhone();
 			} else if (nowUi - s_lastLockedHintMs > kLockedHintMs || s_lastLockedHintMs == 0) {
 				s_lastLockedHintMs = nowUi;
-				CPhoneServiceMgr::ShowHelp(kTxtHelpLockedZh, kTxtHelpLockedEn);
+				CPhoneServiceMgr::ShowHelp("phone.help.locked");
 			}
 		}
 		// Otherwise ignore it silently: no sound over cutscenes, falls or arrests.
@@ -1152,12 +1140,12 @@ CBrickPhoneUI::Draw(void)
 		const int32 count = bService ? s_numItems : s_numHome;
 
 		// Title line: screen name on the left, cursor position on the right.
-		const wchar *title = s_bZh ? kTxtContactsZh : kTxtContactsEn;
+		const wchar *title = CForkText::Get("phone.contacts");
 		if (bService) {
 			const PhoneServiceDesc &svc = s_aServices[s_curService];
-			title = s_bZh ? svc.nameZh : svc.nameEn;
+			title = CForkText::Get(svc.nameKey);
 			if (svc.getPageTitle) {
-				const wchar *pageTitle = svc.getPageTitle(s_page, s_bZh);
+				const wchar *pageTitle = svc.getPageTitle(s_page);
 				if (pageTitle)
 					title = pageTitle;
 			}
@@ -1190,12 +1178,12 @@ CBrickPhoneUI::Draw(void)
 				bEnabled = item.enabled;
 			} else {
 				const PhoneServiceDesc &svc = s_aServices[s_aHomeList[idx]];
-				label = s_bZh ? svc.nameZh : svc.nameEn;
+				label = CForkText::Get(svc.nameKey);
 				bEnabled = IsServiceUnlocked(svc);
 				if (!bEnabled)
-					badge = s_bZh ? kTxtBadgeNotOpenZh : kTxtBadgeNotOpenEn;
+					badge = CForkText::Get("phone.badge.not_open");
 				else if (svc.getStatusBadge)
-					badge = svc.getStatusBadge(s_bZh);
+					badge = svc.getStatusBadge();
 			}
 
 			CRGBA col = bEnabled ? kColAmber : kColAmberDim;

@@ -6,9 +6,20 @@
 #include <cstdlib>
 #include "FileMgr.h"
 #include "General.h"
+#include "DataFile.h"
 
 namespace VehicleConfig {
 enum { FirstId = 4810, LastId = 4949 };
+
+// Reading a file and checking a value are DataFile's; the names stay usable from here as before.
+using DataFile::Same;
+using DataFile::Identifier;
+using DataFile::Trim;
+using DataFile::Integer;
+using DataFile::Hex;
+using DataFile::Number;
+using DataFile::Fail;
+using DataFile::Read;
 
 inline bool Candidate(int id)
 {
@@ -38,22 +49,6 @@ bool IsRoad(int id);
 int ModelCount(void);
 int ModelAt(int index);
 
-inline bool Same(const char *a, const char *b)
-{
-	return !CGeneral::faststricmp(a, b);
-}
-
-inline bool Identifier(const char *s, size_t capacity)
-{
-	if (!s || !*s || strlen(s) >= capacity)
-		return false;
-	for (; *s; ++s)
-		if (!((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') ||
-		      (*s >= '0' && *s <= '9') || *s == '_' || *s == '-'))
-			return false;
-	return true;
-}
-
 inline bool AudioPath(const char *s, size_t capacity)
 {
 	if (!s || !*s)
@@ -71,122 +66,12 @@ inline bool AudioPath(const char *s, size_t capacity)
 	return true;
 }
 
-inline char *Trim(char *s)
-{
-	s += strspn(s, " \t");
-	char *end = s + strlen(s);
-	while (end > s && (end[-1] == ' ' || end[-1] == '\t'))
-		--end;
-	*end = '\0';
-	return s;
-}
-
-inline bool Integer(const char *s, int32 lo, int32 hi, int32 &out)
-{
-	char *end;
-	errno = 0;
-	const long n = strtol(s, &end, 10);
-	if (errno || end == s || *end || n < lo || n > hi)
-		return false;
-	out = (int32)n;
-	return true;
-}
-
-inline bool Hex(const char *s, uint32 &out)
-{
-	char *end;
-	errno = 0;
-	const unsigned long n = strtoul(s, &end, 16);
-	if (errno || end == s || *end || *s == '-' || *s == '+' || n > 0xFFFFFFFFUL)
-		return false;
-	out = (uint32)n;
-	return true;
-}
-
-inline bool Number(const char *s, float &out, double lo = -1.0e7, double hi = 1.0e7)
-{
-	char *end;
-	errno = 0;
-	const double n = strtod(s, &end);
-	if (errno || end == s || *end || !std::isfinite(n) || n < lo || n > hi)
-		return false;
-	out = (float)n;
-	return n == 0.0 || out != 0.0f;
-}
-
-inline bool Fail(const char *file, int line, const char *why)
-{
-	Error("Vehicle: DATA\\%s:%d: %s\n", file, line, why);
-	return false;
-}
-
 [[noreturn]] inline void StartupFailure(const char *message)
 {
 	Error("Vehicle: %s\n", message);
 	fprintf(stderr, "Vehicle: %s\n", message);
 	USERERROR("%s", message);
 	std::exit(EXIT_FAILURE);
-}
-
-template<class Consume>
-bool Read(const char *file, bool optional, bool &present, Consume consume)
-{
-	CFileMgr::SetDir("DATA");
-	errno = 0;
-	const int fd = CFileMgr::OpenFile(file, "rb");
-	const int openError = errno;
-	CFileMgr::SetDir("");
-	present = fd > 0;
-	if (!present) {
-		if (optional && openError == ENOENT)
-			return true;
-		if (openError == ENOENT)
-			return Fail(file, 0, "required INI missing; restore it or migrate legacy data to INI");
-		return Fail(file, 0, "open failed");
-	}
-	char buf[2048], line[512];
-	int row = 1;
-	size_t used = 0;
-	bool ok = true, cr = false;
-	auto emit = [&]() -> bool {
-		line[used] = '\0';
-		char *p = line;
-		if (row == 1 && used >= 3 && !memcmp(line, "\xEF\xBB\xBF", 3))
-			p += 3;
-		p = Trim(p);
-		if (*p && *p != '#' && !consume(p, row))
-			return Fail(file, row, "invalid or duplicate record");
-		used = 0;
-		++row;
-		return true;
-	};
-	while (ok) {
-		const size_t n = CFileMgr::Read(fd, buf, sizeof(buf));
-		for (size_t k = 0; k < n && ok; ++k) {
-			const char c = buf[k];
-			if (!c || (cr && c != '\n'))
-				ok = Fail(file, row, "invalid line ending or NUL");
-			else if (c == '\n')
-				ok = emit();
-			else if (c != '\r') {
-				if (used == sizeof(line) - 1)
-					ok = Fail(file, row, "line too long");
-				else
-					line[used++] = c;
-			}
-			cr = c == '\r';
-		}
-		if (n < sizeof(buf)) {
-			if (ok && (!CFileMgr::GetErrorReadWrite(fd) || cr))
-				ok = Fail(file, row, "short read or trailing CR");
-			if (ok && used)
-				ok = emit();
-			break;
-		}
-	}
-	if (CFileMgr::CloseFile(fd) != 0)
-		return Fail(file, row, "close failed");
-	return ok;
 }
 
 template<class Find, class Apply>

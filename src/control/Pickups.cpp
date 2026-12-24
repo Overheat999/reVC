@@ -12,6 +12,7 @@
 #include "Entity.h"
 #include "Explosion.h"
 #include "Font.h"
+#include "ForkText.h"
 #include "Game.h"
 #include "Garages.h"
 #include "General.h"
@@ -132,28 +133,28 @@ struct HangarAircraftEntry {
 	int32 modelId;          // Vehicle ModelIndex (e.g. MI_FIGHTER, MI_F18, MI_HUNTER...)
 	uint8 unlockBit;        // Persistent bit index [0..31] stored in the 'HNGR' save chunk
 	bool  bDefaultUnlocked; // true = unlocked with hangar purchase; false = requires UnlockHangarAircraft()
-	const char *roleTag;    // Compact right-column code/tag
+	const char *tagKey;     // text key of the right-column tag; also the row's name when the GXT has none
 };
 
 // Manual aircraft table: add new aircraft here anytime; set bDefaultUnlocked = false for mission rewards.
 static const HangarAircraftEntry s_aHangarAircraft[] = {
-	{ MI_FIGHTER,  0, true,  "F-16C"      },
-	{ MI_F18,      1, true,  "F/A-18C"    },
-	{ MI_DODO,     2, true,  "CESSNA 152" },
-	{ MI_SU27,     3, true,  "SU-27"      },
-	{ MI_MIG29,    4, true,  "MIG-29"     },
-	{ MI_SHAMAL,   5, true,  "CIVIL JET"  },
-	{ MI_SU25,     6, true,  "SU-25"      },
-	{ MI_F5F,      7, true,  "F-5F"       },
-	{ MI_F15E,     8, true,  "F-15E"      },
-	{ MI_HUNTER,   9, true,  "AH-64D"     },
-	{ MI_SEASPAR, 10, true,  "ARMED HELI" },
-	{ MI_SPARROW, 11, true,  "SCOUT HELI" },
-	{ MI_MAVERICK,12, true,  "CIVIL HELI" },
-	{ MI_POLMAV,  13, true,  "POLICE"     },
-	{ MI_VCNMAV,  14, true,  "NEWS HELI"  },
-	{ MI_UH60,    15, true,  "UH-60"      },
-	{ MI_AH6,     16, true,  "AH-6"       },
+	{ MI_FIGHTER,  0, true,  "hangar.tag.f16c"       },
+	{ MI_F18,      1, true,  "hangar.tag.fa18c"      },
+	{ MI_DODO,     2, true,  "hangar.tag.cessna152"  },
+	{ MI_SU27,     3, true,  "hangar.tag.su27"       },
+	{ MI_MIG29,    4, true,  "hangar.tag.mig29"      },
+	{ MI_SHAMAL,   5, true,  "hangar.tag.civil_jet"  },
+	{ MI_SU25,     6, true,  "hangar.tag.su25"       },
+	{ MI_F5F,      7, true,  "hangar.tag.f5f"        },
+	{ MI_F15E,     8, true,  "hangar.tag.f15e"       },
+	{ MI_HUNTER,   9, true,  "hangar.tag.ah64d"      },
+	{ MI_SEASPAR, 10, true,  "hangar.tag.armed_heli" },
+	{ MI_SPARROW, 11, true,  "hangar.tag.scout_heli" },
+	{ MI_MAVERICK,12, true,  "hangar.tag.civil_heli" },
+	{ MI_POLMAV,  13, true,  "hangar.tag.police"     },
+	{ MI_VCNMAV,  14, true,  "hangar.tag.news_heli"  },
+	{ MI_UH60,    15, true,  "hangar.tag.uh60"       },
+	{ MI_AH6,     16, true,  "hangar.tag.ah6"        },
 };
 static const int32 NUM_HANGAR_AIRCRAFT = (int32)(sizeof(s_aHangarAircraft) / sizeof(s_aHangarAircraft[0]));
 
@@ -357,21 +358,8 @@ ActivateHangarShowcaseCamera()
 	TheCamera.TakeControlNoEntity(lookAt, JUMP_CUT, CAMCONTROL_HANGAR);
 }
 
-static bool
-IsHangarUiChinese()
-{
-	wchar *s = TheText.Get("FIGHTER");
-	if (s) {
-		for (int32 i = 0; s[i] != 0; i++) {
-			if (s[i] >= 0x4E00)
-				return true;
-		}
-	}
-	return false;
-}
-
 static const wchar *
-GetHangarEntryDisplayName(int32 idx, wchar *fallbackBuf)
+GetHangarEntryDisplayName(int32 idx)
 {
 	const HangarAircraftEntry &e = s_aHangarAircraft[idx];
 	CBaseModelInfo *pBase = CModelInfo::GetModelInfo(e.modelId);
@@ -383,8 +371,7 @@ GetHangarEntryDisplayName(int32 idx, wchar *fallbackBuf)
 				return gxtName;
 		}
 	}
-	AsciiToUnicode(e.roleTag ? e.roleTag : "AIRCRAFT", fallbackBuf);
-	return fallbackBuf;
+	return CForkText::Get(e.tagKey);
 }
 
 void
@@ -537,8 +524,7 @@ CPickups::DrawAirportHangarMenu()
 
 	if (s_bHangarShowcaseHold) {
 		const CFontDetails saved = CFont::Details;
-		static wchar fallback[32];
-		const wchar *name = GetHangarEntryDisplayName(s_hangarMenuCursor, fallback);
+		const wchar *name = GetHangarEntryDisplayName(s_hangarMenuCursor);
 		CFont::SetBackgroundOff();
 		CFont::SetJustifyOff();
 		CFont::SetCentreOff();
@@ -556,33 +542,7 @@ CPickups::DrawAirportHangarMenu()
 		return;
 	}
 
-	const bool bZh = IsHangarUiChinese();
-	// Pure UTF-16 hex constants keep source 100% ASCII-clean across MSVC locales
-	static const wchar s_titleZh[] = { 0x57C3, 0x65AF, 0x79D1, 0x5DF4, 0x673A, 0x5E93, 0 }; // Escobar Hangar
-	static const wchar s_titleEn[] = { 'E','S','C','O','B','A','R',' ','H','A','N','G','A','R', 0 };
-	static const wchar s_helpZh[] = {
-		'W','/','S',':',' ', 0x4E0A,0x4E0B,0x9009,0x62E9, ' ',' ',' ',
-		'E','N','T','E','R',':',' ', 0x786E,0x8BA4,0x8C03,0x914D, ' ',' ',' ',
-		'B','A','C','K','S','P','A','C','E','/','F',':',' ', 0x9000,0x51FA, 0
-	};
-	static const wchar s_helpEn[] = {
-		'W','/','S',':',' ','S','e','l','e','c','t',' ',' ',' ',
-		'E','N','T','E','R',':',' ','C','o','n','f','i','r','m',' ',' ',' ',
-		'B','A','C','K','S','P','A','C','E','/','F',':',' ','E','x','i','t', 0
-	};
-	static const wchar s_activeZh[] = { '[', 0x5F53, 0x524D, 0x9A7B, 0x573A, ']', 0 }; // [Active]
-	static const wchar s_activeEn[] = { '[','A','C','T','I','V','E',']', 0 };
-	static const wchar s_lockedZh[] = { '[', 0x672A, 0x89E3, 0x9501, ']', 0 }; // [Locked]
-	static const wchar s_lockedEn[] = { '[','L','O','C','K','E','D',']', 0 };
-	static const wchar s_missingZh[] = { '[', 0x672A, 0x5B89, 0x88C5, ']', 0 }; // [Not installed]
-	static const wchar s_missingEn[] = { '[','N','/','A',']', 0 };
-	// Why the last selection failed (eHangarSpawnFailure)
-	static const wchar s_failBlockedZh[] = { 0x673A, 0x4F4D, 0x88AB, 0x5360, 0x7528, 0xFF0C, 0x8BF7, 0x5148, 0x628A, 0x673A, 0x4F4D, 0x4E0A, 0x7684, 0x8F7D, 0x5177, 0x5F00, 0x8D70, 0 };
-	static const wchar s_failBlockedEn[] = { 'B', 'a', 'y', ' ', 'o', 'c', 'c', 'u', 'p', 'i', 'e', 'd', '.', ' ', 'M', 'o', 'v', 'e', ' ', 't', 'h', 'e', ' ', 'v', 'e', 'h', 'i', 'c', 'l', 'e', ' ', 'o', 'u', 't', ' ', 'f', 'i', 'r', 's', 't', '.', 0 };
-	static const wchar s_failNotReadyZh[] = { 0x8BE5, 0x673A, 0x578B, 0x6682, 0x672A, 0x5C31, 0x7EEA, 0xFF0C, 0x8BF7, 0x6362, 0x4E00, 0x67B6, 0 };
-	static const wchar s_failNotReadyEn[] = { 'A', 'i', 'r', 'c', 'r', 'a', 'f', 't', ' ', 'n', 'o', 't', ' ', 'r', 'e', 'a', 'd', 'y', '.', ' ', 'P', 'i', 'c', 'k', ' ', 'a', 'n', 'o', 't', 'h', 'e', 'r', '.', 0 };
-	static const wchar s_failUnavailableZh[] = { 0x673A, 0x5E93, 0x6682, 0x65F6, 0x65E0, 0x6CD5, 0x653E, 0x7F6E, 0x98DE, 0x673A, 0xFF0C, 0x8BF7, 0x7A0D, 0x540E, 0x518D, 0x8BD5, 0 };
-	static const wchar s_failUnavailableEn[] = { 'H', 'a', 'n', 'g', 'a', 'r', ' ', 'b', 'u', 's', 'y', '.', ' ', 'T', 'r', 'y', ' ', 'a', 'g', 'a', 'i', 'n', ' ', 's', 'h', 'o', 'r', 't', 'l', 'y', '.', 0 };
+	const bool bZh = CText::IsUiChinese();   // the title is set in a font that has the characters
 
 	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
 	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)TRUE);
@@ -606,14 +566,14 @@ CPickups::DrawAirportHangarMenu()
 	CFont::SetScale(SCREEN_SCALE_X(0.48f), SCREEN_SCALE_Y(0.92f));
 	CFont::SetDropShadowPosition(1);
 	CFont::SetDropColor(CRGBA(0, 0, 0, 255));
-	const wchar *helpText = bZh ? s_helpZh : s_helpEn;
+	const wchar *helpText = CForkText::Get("hangar.help");
 	if (s_hangarFailure != HANGAR_SPAWN_OK && (int32)(CTimer::GetTimeInMilliseconds() - s_hangarFailureEndMs) < 0) {
 		if (s_hangarFailure == HANGAR_SPAWN_BAY_BLOCKED)
-			helpText = bZh ? s_failBlockedZh : s_failBlockedEn;
+			helpText = CForkText::Get("hangar.fail.blocked");
 		else if (s_hangarFailure == HANGAR_SPAWN_NOT_READY)
-			helpText = bZh ? s_failNotReadyZh : s_failNotReadyEn;
+			helpText = CForkText::Get("hangar.fail.not_ready");
 		else
-			helpText = bZh ? s_failUnavailableZh : s_failUnavailableEn;
+			helpText = CForkText::Get("hangar.fail.unavailable");
 		CFont::SetColor(CRGBA(255, 190, 90, 255));
 	} else
 		CFont::SetColor(CRGBA(205, 205, 205, 255));
@@ -668,7 +628,7 @@ CPickups::DrawAirportHangarMenu()
 	CFont::SetDropShadowPosition(2);
 	CFont::SetDropColor(CRGBA(20, 20, 20, 255));
 	CFont::SetColor(CRGBA(255, 150, 225, 255));
-	CFont::PrintString(SCREEN_SCALE_X(panelLeft + 14.0f), SCREEN_SCALE_Y(panelTop + 8.0f), (wchar *)(bZh ? s_titleZh : s_titleEn));
+	CFont::PrintString(SCREEN_SCALE_X(panelLeft + 14.0f), SCREEN_SCALE_Y(panelTop + 8.0f), CForkText::Get("hangar.title"));
 
 	if (NUM_HANGAR_AIRCRAFT > maxVisRows) {
 		char pageAscii[20];
@@ -699,8 +659,7 @@ CPickups::DrawAirportHangarMenu()
 		const bool bStationed = bAvailable && (entry.modelId == activeModel);
 		const float ry = rowStartY + v * rowStepY;
 
-		wchar nameFallback[32];
-		const wchar *dispName = GetHangarEntryDisplayName(idx, nameFallback);
+		const wchar *dispName = GetHangarEntryDisplayName(idx);
 
 		CRGBA leftCol;
 		if (!bAvailable)
@@ -719,22 +678,20 @@ CPickups::DrawAirportHangarMenu()
 		CFont::SetColor(leftCol);
 		CFont::PrintString(SCREEN_SCALE_X(panelLeft + 16.0f), SCREEN_SCALE_Y(ry), (wchar *)dispName);
 
-		// Right status badge: [ACTIVE] / roleTag / [LOCKED] / [N/A]
-		wchar tagBuf[24];
+		// Right status badge: [ACTIVE] / kind of aircraft / [LOCKED] / [N/A]
 		const wchar *rightBadge = nil;
 		CRGBA rightCol;
 		if (!bModelValid) {
-			rightBadge = bZh ? s_missingZh : s_missingEn;
+			rightBadge = CForkText::Get("hangar.badge.missing");
 			rightCol = CRGBA(155, 155, 155, 215);
 		} else if (!bUnlocked) {
-			rightBadge = bZh ? s_lockedZh : s_lockedEn;
+			rightBadge = CForkText::Get("hangar.badge.locked");
 			rightCol = CRGBA(155, 155, 155, 215);
 		} else if (bStationed) {
-			rightBadge = bZh ? s_activeZh : s_activeEn;
+			rightBadge = CForkText::Get("hangar.badge.active");
 			rightCol = CRGBA(97, 194, 247, 255); // Vice City SLIDERON_COLOR cyan
 		} else {
-			AsciiToUnicode(entry.roleTag ? entry.roleTag : "", tagBuf);
-			rightBadge = tagBuf;
+			rightBadge = CForkText::Get(entry.tagKey);
 			rightCol = bSelected ? CRGBA(255, 235, 250, 245) : CRGBA(195, 90, 165, 225);
 		}
 

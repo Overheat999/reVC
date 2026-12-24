@@ -11,6 +11,7 @@
 #include "DMAudio.h"
 #include "Entity.h"
 #include "Font.h"
+#include "ForkText.h"
 #include "Frontend.h"
 #include "Hud.h"
 #include "Messages.h"
@@ -745,13 +746,14 @@ UpdateAircraftSlots(uint32 nowMs, const CVector &playerPos)
 // ============================================================================
 // 7. Markers, Prompts & Keyboard Interaction (G = Active Console/Elev, J = All JBDs)
 // ============================================================================
+// textKey: an entry of data/text.ini; nil takes the prompt down. number goes where the text has ~1~.
 static void
-ShowCarrierPrompt(int32 code, const char *asciiMsg)
+ShowCarrierPrompt(int32 code, const char *textKey, int32 number = -1)
 {
 	if(s_nLastPromptCode == code)
 		return;
 	s_nLastPromptCode = code;
-	if(!asciiMsg){
+	if(!textKey){
 		const bool bOwnPromptActive = s_lastPromptWbuf[0] != 0 &&
 			(CMessages::WideStringCompare(CHud::m_HelpMessage, s_lastPromptWbuf, HELP_MSG_LENGTH) ||
 			 CMessages::WideStringCompare(CHud::m_HelpMessageToPrint, s_lastPromptWbuf, HELP_MSG_LENGTH));
@@ -760,7 +762,7 @@ ShowCarrierPrompt(int32 code, const char *asciiMsg)
 			CHud::SetHelpMessage(nil, true);
 		return;
 	}
-	AsciiToUnicode(asciiMsg, s_lastPromptWbuf);
+	CMessages::InsertNumberInString(CForkText::Get(textKey), number, -1, -1, -1, -1, -1, s_lastPromptWbuf);
 	CHud::SetHelpMessage(s_lastPromptWbuf, true);
 }
 
@@ -830,15 +832,9 @@ ProcessControlsAndMarkers(const CVector &playerPos)
 
 	// Update non-spammy contextual HUD prompt
 	if(activeElev >= 0){
-		static const char *kElevMsgs[NUM_ELEVATORS] = {
-			"Press ~h~G~w~ to operate Elevator 1 (Deck / Hangar)",
-			"Press ~h~G~w~ to operate Elevator 2 (Deck / Hangar)",
-			"Press ~h~G~w~ to operate Elevator 3 (Deck / Hangar)",
-			"Press ~h~G~w~ to operate Elevator 4 (Deck / Hangar)",
-		};
-		ShowCarrierPrompt(10 + activeElev, kElevMsgs[activeElev]);
+		ShowCarrierPrompt(10 + activeElev, "carrier.elevator", activeElev + 1);
 	}else if(atJbdConsole){
-		ShowCarrierPrompt(20, "Press ~h~G~w~ or ~h~J~w~ to toggle Jet Blast Deflectors");
+		ShowCarrierPrompt(20, "carrier.jbd");
 	}else if(s_nLastPromptCode != 0){
 		ShowCarrierPrompt(0, nil);
 	}
