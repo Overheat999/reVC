@@ -37,6 +37,7 @@ void CAirVigilanteMgr::RestoreProgress(const AirVig::Progress &savedProgress)
 #include "Stats.h"
 #include "Streaming.h"
 #include "Timer.h"
+#include "UiFocus.h"
 #include "Vehicle.h"
 #include "World.h"
 
@@ -504,7 +505,7 @@ void CAirVigilanteMgr::Update()
 	AirVigRadio::Update(eligible);
 	CPad *pad = CPad::GetPad(0);
 	const bool togglePressed = pad->GetCapsLockJustDown() || pad->GetPlusJustDown();
-	const bool toggle = togglePressed && eligible && !pad->ArePlayerControlsDisabled();
+	const bool toggle = togglePressed && eligible && CUiFocus::HotkeysAllowed();
 
 	if(run.GetPhase() == AirVig::Phase::Idle){
 		if(!togglePressed || !playerOK)

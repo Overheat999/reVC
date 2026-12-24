@@ -14,6 +14,7 @@
 #include "ForkText.h"
 #include "Frontend.h"
 #include "Hud.h"
+#include "InteractPoints.h"
 #include "Messages.h"
 #include "ModelIndices.h"
 #include "ModelInfo.h"
@@ -29,6 +30,7 @@
 #include "Text.h"
 #include "Timer.h"
 #include "Vehicle.h"
+#include "UiFocus.h"
 #include "World.h"
 #include "soundlist.h"
 
@@ -59,6 +61,10 @@ static const float   kSlotDriftDistSq     = 144.0f; // 12 m drift hands ownershi
 static const float   kRespawnPlayerSafeSq = 256.0f; // 16 m player standoff before respawning a taken slot
 
 static const uint32  kMarkerIdBase        = 0x4E4D5430u; // 'NMT0'
+
+// Consoles: one ring on the deck, used by standing at it and pressing G.
+static const InteractKind kElevatorConsole = {  40, 170, 255, 175, 1.35f, 1024, 0.15f, false, 2.2f, 2.5f, 0.0f };
+static const InteractKind kJbdConsole      = { 255, 160,  40, 185, 1.35f, 1024, 0.15f, false, 2.2f, 2.5f, 0.0f };
 
 enum {
 	NUM_ELEVATORS = 4,
@@ -173,8 +179,6 @@ static int32             s_nJbdModelS        = -1;
 static int32             s_nReservedHeliModel  = NIMITZ_RESERVED_HELI_MODEL;
 static int16             s_nReservedHeliColor1 = NIMITZ_RESERVED_HELI_COLOR1;
 static int16             s_nReservedHeliColor2 = NIMITZ_RESERVED_HELI_COLOR2;
-static int32             s_nLastPromptCode   = 0;
-static wchar             s_lastPromptWbuf[HELP_MSG_LENGTH] = {};
 
 static ElevatorState     s_aElevators[NUM_ELEVATORS];
 static JbdState          s_aJbds[NUM_JBDS];
@@ -746,57 +750,31 @@ UpdateAircraftSlots(uint32 nowMs, const CVector &playerPos)
 // ============================================================================
 // 7. Markers, Prompts & Keyboard Interaction (G = Active Console/Elev, J = All JBDs)
 // ============================================================================
-// textKey: an entry of data/text.ini; nil takes the prompt down. number goes where the text has ~1~.
-static void
-ShowCarrierPrompt(int32 code, const char *textKey, int32 number = -1)
-{
-	if(s_nLastPromptCode == code)
-		return;
-	s_nLastPromptCode = code;
-	if(!textKey){
-		const bool bOwnPromptActive = s_lastPromptWbuf[0] != 0 &&
-			(CMessages::WideStringCompare(CHud::m_HelpMessage, s_lastPromptWbuf, HELP_MSG_LENGTH) ||
-			 CMessages::WideStringCompare(CHud::m_HelpMessageToPrint, s_lastPromptWbuf, HELP_MSG_LENGTH));
-		s_lastPromptWbuf[0] = 0;
-		if(bOwnPromptActive)
-			CHud::SetHelpMessage(nil, true);
-		return;
-	}
-	CMessages::InsertNumberInString(CForkText::Get(textKey), number, -1, -1, -1, -1, -1, s_lastPromptWbuf);
-	CHud::SetHelpMessage(s_lastPromptWbuf, true);
-}
-
 static void
 ProcessControlsAndMarkers(const CVector &playerPos)
 {
-	if(FrontEndMenuManager.m_bMenuActive || CCutsceneMgr::IsRunning())
+	// The markers are there while the player is playing. The prompts and the keys also wait
+	// for a UI in front of the game (the phone) to close.
+	if(!CUiFocus::IsPlayerInControl())
 		return;
-
-	CPad *pad = CPad::GetPad(0);
-	if(!pad || pad->ArePlayerControlsDisabled())
-		return;
+	const bool bKeys = CUiFocus::HotkeysAllowed();
 
 	const CVector localPos = WorldToLocal(playerPos);
 	const bool bOnFlightDeckLayer = (localPos.z >= 18.0f);
-	CVector jbdCtrlPos = LocalToWorld(kJbdCtrlLocal.x, kJbdCtrlLocal.y, kJbdCtrlLocal.z);
+	const CVector jbdCtrlPos = LocalToWorld(kJbdCtrlLocal.x, kJbdCtrlLocal.y, kJbdCtrlLocal.z);
 
 	// Draw single-ring markers only for the player's current deck layer (4-5 / 32 slots instead of 27 / 32)
 	for(int32 i = 0; i < NUM_ELEVATORS; i++){
 		const ElevatorDef &d = kElevatorDefs[i];
-		if(bOnFlightDeckLayer){
-			CVector deckPos = LocalToWorld(d.ctrlDeckLocX, d.ctrlDeckLocY, d.ctrlDeckLocZ);
-			C3dMarkers::PlaceMarker(kMarkerIdBase + (uint32)(i * 2), MARKERTYPE_CYLINDER, deckPos, 1.35f,
-			                        40, 170, 255, 175, 1024, 0.15f, 1);
-		}else{
-			CVector hangarPos = LocalToWorld(d.ctrlHangarLocX, d.ctrlHangarLocY, d.ctrlHangarLocZ);
-			C3dMarkers::PlaceMarker(kMarkerIdBase + (uint32)(i * 2 + 1), MARKERTYPE_CYLINDER, hangarPos, 1.35f,
-			                        40, 170, 255, 175, 1024, 0.15f, 1);
-		}
+		if(bOnFlightDeckLayer)
+			CInteractPoints::DrawMarker(kElevatorConsole, kMarkerIdBase + (uint32)(i * 2),
+			                            LocalToWorld(d.ctrlDeckLocX, d.ctrlDeckLocY, d.ctrlDeckLocZ));
+		else
+			CInteractPoints::DrawMarker(kElevatorConsole, kMarkerIdBase + (uint32)(i * 2 + 1),
+			                            LocalToWorld(d.ctrlHangarLocX, d.ctrlHangarLocY, d.ctrlHangarLocZ));
 	}
-	if(bOnFlightDeckLayer){
-		C3dMarkers::PlaceMarker(kMarkerIdBase + 8u, MARKERTYPE_CYLINDER, jbdCtrlPos, 1.35f,
-		                        255, 160, 40, 185, 1024, 0.15f, 1);
-	}
+	if(bOnFlightDeckLayer)
+		CInteractPoints::DrawMarker(kJbdConsole, kMarkerIdBase + 8u, jbdCtrlPos);
 
 	// Detect if player (on foot or inside an aircraft) is on an elevator or at a console
 	int32 activeElev = -1;
@@ -815,28 +793,25 @@ ProcessControlsAndMarkers(const CVector &playerPos)
 		}
 		// 2) Standing at deck or hangar console beside elevator i
 		const ElevatorDef &d = kElevatorDefs[i];
-		CVector dp = playerPos - LocalToWorld(d.ctrlDeckLocX, d.ctrlDeckLocY, d.ctrlDeckLocZ);
-		CVector hp = playerPos - LocalToWorld(d.ctrlHangarLocX, d.ctrlHangarLocY, d.ctrlHangarLocZ);
-		if((dp.MagnitudeSqr2D() < SQR(2.2f) && Abs(dp.z) < 2.5f) ||
-		   (hp.MagnitudeSqr2D() < SQR(2.2f) && Abs(hp.z) < 2.5f)){
+		if(CInteractPoints::IsAt(kElevatorConsole, LocalToWorld(d.ctrlDeckLocX, d.ctrlDeckLocY, d.ctrlDeckLocZ), playerPos) ||
+		   CInteractPoints::IsAt(kElevatorConsole, LocalToWorld(d.ctrlHangarLocX, d.ctrlHangarLocY, d.ctrlHangarLocZ), playerPos)){
 			activeElev = i;
 			break;
 		}
 	}
 
-	if(activeElev < 0){
-		CVector jp = playerPos - jbdCtrlPos;
-		if(jp.MagnitudeSqr2D() < SQR(2.2f) && Abs(jp.z) < 2.5f)
-			atJbdConsole = true;
-	}
+	if(activeElev < 0)
+		atJbdConsole = CInteractPoints::IsAt(kJbdConsole, jbdCtrlPos, playerPos);
 
-	// Update non-spammy contextual HUD prompt
-	if(activeElev >= 0){
-		ShowCarrierPrompt(10 + activeElev, "carrier.elevator", activeElev + 1);
-	}else if(atJbdConsole){
-		ShowCarrierPrompt(20, "carrier.jbd");
-	}else if(s_nLastPromptCode != 0){
-		ShowCarrierPrompt(0, nil);
+	// Update non-spammy contextual HUD prompt. While a UI is in front the keys do not work,
+	// so no prompt is put up; one that is up runs out by itself.
+	if(activeElev < 0 && !atJbdConsole)
+		CInteractPoints::HidePrompt(INTERACT_CARRIER);
+	else if(bKeys){
+		if(activeElev >= 0)
+			CInteractPoints::ShowPrompt(INTERACT_CARRIER, 10 + activeElev, "carrier.elevator", activeElev + 1);
+		else
+			CInteractPoints::ShowPrompt(INTERACT_CARRIER, 20, "carrier.jbd");
 	}
 
 	const bool bInCarrierBounds =
@@ -849,8 +824,8 @@ ProcessControlsAndMarkers(const CVector &playerPos)
 		pPlayerVeh->m_vecMoveSpeed.MagnitudeSqr() < SQR(0.35f);
 	const bool bCanUseJbdHotkey = atJbdConsole || (bInCarrierBounds && bSlowOrOnDeck);
 
-	const bool bPressG = pad->GetCharJustDown('G') || pad->GetCharJustDown('g');
-	const bool bPressJ = pad->GetCharJustDown('J') || pad->GetCharJustDown('j');
+	const bool bPressG = CUiFocus::HotkeyJustDown('G');
+	const bool bPressJ = CUiFocus::HotkeyJustDown('J');
 
 	if(bPressG && activeElev >= 0){
 		ElevatorState &e = s_aElevators[activeElev];
@@ -927,8 +902,6 @@ CNimitzMgr::Init(void)
 	s_bJbdModelsPinned = false;
 	s_nJbdModelN       = -1;
 	s_nJbdModelS       = -1;
-	s_nLastPromptCode  = 0;
-	s_lastPromptWbuf[0] = 0;
 
 	for(int32 i = 0; i < NUM_ELEVATORS; i++){
 		s_aElevators[i].modelId      = -1;
@@ -999,8 +972,6 @@ CNimitzMgr::Shutdown(void)
 	s_bActiveZone     = false;
 	s_bAssetPresent   = false;
 	s_bStaticPurged   = false;
-	s_nLastPromptCode = 0;
-	s_lastPromptWbuf[0] = 0;
 	s_bInitialised    = false;
 }
 
@@ -1029,8 +1000,7 @@ CNimitzMgr::Update(void)
 			DestroyElevator(i);
 		DestroyAllJbds();
 		s_bActiveZone = false;
-		if(s_nLastPromptCode != 0)
-			ShowCarrierPrompt(0, nil);
+		CInteractPoints::HidePrompt(INTERACT_CARRIER);
 		return;
 	}
 
@@ -1042,8 +1012,8 @@ CNimitzMgr::Update(void)
 		UpdateAircraftSlots(nowMs, playerPos);
 		if(dist2D <= kInteractRange)
 			ProcessControlsAndMarkers(playerPos);
-		else if(s_nLastPromptCode != 0)
-			ShowCarrierPrompt(0, nil);
+		else
+			CInteractPoints::HidePrompt(INTERACT_CARRIER);
 	}
 }
 
@@ -1178,9 +1148,6 @@ CNimitzMgr::RestoreAfterReplay(void)
 			s.spawnedModelId = -1;
 		}
 	}
-
-	s_nLastPromptCode = 0;
-	s_lastPromptWbuf[0] = 0;
 }
 #endif
 

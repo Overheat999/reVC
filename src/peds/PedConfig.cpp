@@ -36,6 +36,7 @@
 #include "TempColModels.h"
 #include "Timer.h"
 #include "TxdStore.h"
+#include "UiFocus.h"
 #include "Vehicle.h"
 #include "DataFile.h"
 #include "WeaponInfo.h"
@@ -1598,8 +1599,7 @@ void Process(void)
 #ifdef GTA_PC
 	if (!s_config.outfitKeys) return;
 	CPad *pad = CPad::GetPad(0);
-	if (pad->ArePlayerControlsDisabled() || !(pad->GetLeftCtrl() || pad->GetRightCtrl()) ||
-	    !(pad->GetCharJustDown('O') || pad->GetCharJustDown('o'))) return;
+	if (!(pad->GetLeftCtrl() || pad->GetRightCtrl()) || !CUiFocus::HotkeyJustDown('O')) return;
 	const int n = GetAvailableOutfitCount();
 	if (n < 2) {
 		NotifyHud("No other outfits available");

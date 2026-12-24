@@ -11,6 +11,7 @@
 #include "re3_inttypes.h"
 #include "debugmenu.h"
 #include "Camera.h"
+#include "UiFocus.h"
 #ifdef MODERN_TPS_COMBAT
 #include "PedIK.h"
 #endif
@@ -1164,7 +1165,7 @@ DebugMenuClose(void)
 #endif
 		menuOn = 0;
 		CTimer::SetWeaponPosePreviewPaused(false);
-		CPad::GetPad(0)->SetEnablePlayerControls(PLAYERCONTROL_DEBUGMENU);
+		CUiFocus::Release(UIFOCUS_DEBUG_MENU);   // gives the player's controls back
 	}
 }
 
@@ -1186,8 +1187,8 @@ DebugMenuResetSession(void)
 static bool
 MenuBlocked()
 {
-	return CTimer::GetIsUserPaused() || CTimer::GetIsCodePaused() || FrontEndMenuManager.GetIsMenuActive() ||
-		CReplay::IsPlayingBack() || CCutsceneMgr::IsRunning() || CCutsceneMgr::IsCutsceneProcessing();
+	// The frontend menu, a pause by the user or by code, a replay, a cutscene.
+	return !CUiFocus::MayOpen(UIFOCUS_DEBUG_MENU);
 }
 
 void
@@ -1248,7 +1249,7 @@ DebugMenuProcess(void)
 	}
 	if (!menuOn)
 		return;
-	CPad::GetPad(0)->SetDisablePlayerControls(PLAYERCONTROL_DEBUGMENU);
+	CUiFocus::Take(UIFOCUS_DEBUG_MENU);   // every frame: takes the player's controls, and any other UI closes
 	// TODO: this could happen earlier
 	if(!menuInitialized)
 		DebugMenuInit();

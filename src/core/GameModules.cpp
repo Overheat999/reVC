@@ -8,12 +8,14 @@
 #include "ForkText.h"
 #include "GroundVehicleMgr.h"
 #include "Heli.h"
+#include "InteractPoints.h"
 #include "NimitzMgr.h"
 #include "NpcCombatAI.h"
 #include "PedConfig.h"
 #include "PropertyMgr.h"
 #include "SpecialFX.h"
 #include "TpsCombat.h"
+#include "UiFocus.h"
 #include "Vehicle.h"
 #include "VehicleWeaponMgr.h"
 #include "debugmenu.h"
@@ -62,6 +64,8 @@ const GameStageHook g_aGameStageHooks[] = {
 #if defined(AIR_VIGILANTE_MISSION) && !defined(FORK_VERSIONED_SAVES)
 	{ GAMESTAGE_RESET, ResetAirVigilanteProgress },
 #endif
+	{ GAMESTAGE_RESET, CUiFocus::Reset },
+	{ GAMESTAGE_RESET, CInteractPoints::Reset },
 
 	// ---- the session's world is set up
 #ifdef AIR_UNIT_MANAGER
@@ -167,6 +171,7 @@ const GameStageHook g_aGameStageHooks[] = {
 #endif
 	{ GAMESTAGE_REPLAY_RESTORE, CFighterVulcanTracers::RestoreAfterReplay },
 	{ GAMESTAGE_REPLAY_RESTORE, CVehicle::RestoreAceRuntimeAfterReplay },
+	{ GAMESTAGE_REPLAY_RESTORE, CInteractPoints::Reset },
 #endif // GTA_REPLAY
 
 #ifdef DEBUGMENU

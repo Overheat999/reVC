@@ -356,8 +356,8 @@ CMessages::AddToPreviousBriefArray(wchar *text, int32 n1, int32 n2, int32 n3, in
 void
 CMessages::InsertNumberInString(wchar *str, int32 n1, int32 n2, int32 n3, int32 n4, int32 n5, int32 n6, wchar *outstr)
 {
-	char numStr[10];
-	wchar wNumStr[10];
+	char numStr[16];   // "-2147483648" and its terminator need 12
+	wchar wNumStr[16];
 
 	if (str == nil) {
 		*outstr = '\0';
@@ -414,6 +414,8 @@ CMessages::InsertStringInString(wchar *str1, wchar *str2)
 	int32 str1_size = GetWideStringLength(str1);
 	int32 str2_size = GetWideStringLength(str2);
 	int32 total_size = str1_size + str2_size;
+	if (total_size > 255)
+		total_size = 255;   // tempstr and str1 hold 255 characters and the terminator
 	
 	wchar *_str1 = str1;
 	uint16 i;
@@ -425,7 +427,7 @@ CMessages::InsertStringInString(wchar *str1, wchar *str2)
 		if (*_str1 == '~' && *(_str1 + 1) == 'a' && *(_str1 + 2) == '~') {
 #endif
 			_str1 += 3;
-			for (int j = 0; j < str2_size; j++) {
+			for (int j = 0; j < str2_size && i < total_size; j++) {
 				tempstr[i++] = str2[j];
 			}
 		} else {
@@ -454,6 +456,7 @@ CMessages::InsertPlayerControlKeysInString(wchar *str)
 	memset(keybuf, 0, 256*sizeof(wchar));
 
 	wchar *_outstr = outstr;
+	wchar *const outstrEnd = outstr + 255;   // outstr and str hold 255 characters and the terminator
 	for (i = 0; i < strSize;) {
 #ifdef MORE_LANGUAGES
 		if ((CFont::IsJapanese() && str[i] == (0x8000 | '~') && str[i + 1] == (0x8000 | 'k') && str[i + 2] == (0x8000 | '~')) ||
@@ -462,6 +465,8 @@ CMessages::InsertPlayerControlKeysInString(wchar *str)
 		if (str[i] == '~' && str[i + 1] == 'k' && str[i + 2] == '~') {
 #endif
 			i += 4;
+			if (i >= strSize)
+				break;   // "~k~" at the end of the text: there is no name behind it
 			bool done = false;
 			for (int32 cont = 0; cont < MAX_CONTROLLERACTIONS && !done; cont++) {
 				uint16 contSize = GetWideStringLength(ControlsManager.m_aActionNames[cont]);
@@ -471,7 +476,8 @@ CMessages::InsertPlayerControlKeysInString(wchar *str)
 						ControlsManager.GetWideStringOfCommandKeys(cont, keybuf, 256);
 						uint16 keybuf_size = GetWideStringLength(keybuf);
 						for (uint16 j = 0; j < keybuf_size; j++) {
-							*(_outstr++) = keybuf[j];
+							if (_outstr < outstrEnd)
+								*(_outstr++) = keybuf[j];
 							keybuf[j] = '\0';
 						}
 						i += contSize + 1;
@@ -479,7 +485,9 @@ CMessages::InsertPlayerControlKeysInString(wchar *str)
 				}
 			}
 		} else {
-			*(_outstr++) = str[i++];
+			if (_outstr < outstrEnd)
+				*(_outstr++) = str[i];
+			i++;
 		}
 	}
 	*_outstr = '\0';

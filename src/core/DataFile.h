@@ -1,11 +1,15 @@
 #pragma once
+#ifndef FORK_CHECKS   // checks/ForkChecks.cpp brings stand-ins for the engine instead
 #include "common.h"
+#endif
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#ifndef FORK_CHECKS
 #include "FileMgr.h"
 #include "General.h"
+#endif
 
 // Reading the fork's text files under DATA: one line reader, the checks a value goes through,
 // and the two ways a file can be laid out.

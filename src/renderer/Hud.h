@@ -61,6 +61,7 @@ public:
 	static float m_HelpMessageDisplayTime;
 	static bool m_HelpMessageDisplayForever;
 	static bool	m_HelpMessageQuick;
+	static int32 m_HelpMessageOwner;   // who asked for the help message last: an eInteractOwner, 0 for the game and scripts
 	static uint32 m_ZoneState;
 	static int32 m_ZoneFadeTimer;
 	static uint32 m_ZoneNameTimer;
@@ -128,7 +129,7 @@ public:
 	static void Initialise();
 	static void ReInitialise();
 	static void SetBigMessage(wchar *message, uint16 style);
-	static void SetHelpMessage(wchar *message, bool quick, bool displayForever = false);
+	static void SetHelpMessage(wchar *message, bool quick, bool displayForever = false, int32 owner = 0);
 	static bool IsHelpMessageBeingDisplayed(void);
 	static void SetMessage(wchar *message);
 	static void SetPagerMessage(wchar *message);

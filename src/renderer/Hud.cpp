@@ -89,6 +89,7 @@ wchar CHud::m_HelpMessageToPrint[HELP_MSG_LENGTH];
 float CHud::m_HelpMessageDisplayTime;
 bool CHud::m_HelpMessageDisplayForever;
 bool CHud::m_HelpMessageQuick;
+int32 CHud::m_HelpMessageOwner;
 uint32 CHud::m_ZoneState;
 int32 CHud::m_ZoneFadeTimer;
 uint32 CHud::m_ZoneNameTimer;
@@ -2982,6 +2983,7 @@ void CHud::GetRidOfAllHudMessages()
 	m_HelpMessageState = 0;
 	m_HelpMessageQuick = 0;
 	m_HelpMessageDisplayForever = false;
+	m_HelpMessageOwner = 0;
 	m_HelpMessageDisplayTime = 1.0f;
 	m_VehicleName = nil;
 	m_pVehicleNameToPrint = nil;
@@ -3172,7 +3174,7 @@ void CHud::SetBigMessage(wchar *message, uint16 style)
 		return;
 
 	if (style == 5) {
-		for (i = 0; i < 128; i++) {
+		for (i = 0; i < 127; i++) {   // the row holds 127 characters and the terminator
 			if (message[i] == 0)
 				break;
 
@@ -3185,7 +3187,7 @@ void CHud::SetBigMessage(wchar *message, uint16 style)
 			LastBigMessage[5][i] = message[i];
 		}
 	} else {
-		for (i = 0; i < 128; i++) {
+		for (i = 0; i < 127; i++) {
 			if (message[i] == 0)
 				break;
 			m_BigMessage[style][i] = message[i];
@@ -3195,9 +3197,10 @@ void CHud::SetBigMessage(wchar *message, uint16 style)
 	m_BigMessage[style][i] = 0;
 }
 
-void CHud::SetHelpMessage(wchar *message, bool quick, bool displayForever)
+void CHud::SetHelpMessage(wchar *message, bool quick, bool displayForever, int32 owner)
 {
 	if (!CReplay::IsPlayingBack()) {
+		m_HelpMessageOwner = owner;
 		for (int i = 0; i < HELP_MSG_LENGTH; i++) {
 			m_HelpMessage[i] = 0;
 		}

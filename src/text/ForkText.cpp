@@ -1,9 +1,13 @@
+#ifndef FORK_CHECKS   // checks/ForkChecks.cpp brings stand-ins for the engine instead
 #include "common.h"
+#endif
 
 #include "ForkText.h"
-#include "ControllerConfig.h"
 #include "DataFile.h"
+#ifndef FORK_CHECKS
+#include "ControllerConfig.h"
 #include "Text.h"
+#endif
 
 // data/text.ini: one section per text, the section name is the key.
 //

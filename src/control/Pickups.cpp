@@ -16,6 +16,7 @@
 #include "Game.h"
 #include "Garages.h"
 #include "General.h"
+#include "InteractPoints.h"
 #include "ModelIndices.h"
 #include "Object.h"
 #include "Pad.h"
@@ -35,6 +36,7 @@
 #include "Timer.h"
 #include "WaterLevel.h"
 #include "World.h"
+#include "UiFocus.h"
 #include "Hud.h"
 #include "Messages.h"
 #include "Streaming.h"
@@ -128,6 +130,12 @@ static CVector s_hangarBayPos(0.0f, 0.0f, 0.0f);
 static float s_hangarBayAngle = 0.0f;
 static CVector s_hangarMenuPos(0.0f, 0.0f, 0.0f);   // selector circle outside the bay door
 static const uint32 AIRPORT_HANGAR_MARKER_ID = 0x484E4752u; // 'HNGR'
+// The selector circle outside the bay door: the three pink rings of a mission start, walked into.
+static const InteractKind kHangarSelector = {
+	SPHERE_MARKER_R, SPHERE_MARKER_G, SPHERE_MARKER_B, SPHERE_MARKER_A,
+	1.5f, SPHERE_MARKER_PULSE_PERIOD, SPHERE_MARKER_PULSE_FRACTION, true,
+	1.65f, 3.0f, 2.35f
+};
 
 struct HangarAircraftEntry {
 	int32 modelId;          // Vehicle ModelIndex (e.g. MI_FIGHTER, MI_F18, MI_HUNTER...)
@@ -327,7 +335,7 @@ ResetHangarUI()
 	s_hangarMenuCursor = 0;
 	s_hangarFailure = HANGAR_SPAWN_OK;
 	s_hangarFailureEndMs = 0;
-	CPad::GetPad(0)->SetEnablePlayerControls(PLAYERCONTROL_HANGAR);
+	CUiFocus::Release(UIFOCUS_HANGAR);   // gives the player's controls back
 }
 
 static void
@@ -633,10 +641,7 @@ CPickups::DrawAirportHangarMenu()
 	if (NUM_HANGAR_AIRCRAFT > maxVisRows) {
 		char pageAscii[20];
 		wchar pageUni[20];
-		sprintf(pageAscii, "%s%d/%d%s",
-			firstRow > 0 ? "^ " : "",
-			s_hangarMenuCursor + 1, NUM_HANGAR_AIRCRAFT,
-			(firstRow + visRows < NUM_HANGAR_AIRCRAFT) ? " v" : "");
+		sprintf(pageAscii, "%d/%d", s_hangarMenuCursor + 1, NUM_HANGAR_AIRCRAFT);
 		AsciiToUnicode(pageAscii, pageUni);
 		CFont::SetRightJustifyOn();
 		CFont::SetRightJustifyWrap(SCREEN_SCALE_X(panelLeft + 10.0f));
@@ -1944,14 +1949,15 @@ CPickups::Update()
 	if (IsAirportSafehouseOwned()) {
 		CPlayerPed *pPed = FindPlayerPed();
 		CPad *pad = CPad::GetPad(0);
-		const bool bFrontendBusy = FrontEndMenuManager.m_bMenuActive || FrontEndMenuManager.m_bActivateSaveMenu;
+		const uint32 inTheWay = CUiFocus::InTheWay(UIFOCUS_HANGAR);
+		const bool bFrontendBusy = (inTheWay & UIBUSY_MENU) != 0;
 		const bool bSuppressFrontendEdge = s_bWasFrontendBusyForHangar;
 		s_bWasFrontendBusyForHangar = bFrontendBusy;
-		const bool cutscene = CCutsceneMgr::IsCutsceneProcessing() || CCutsceneMgr::IsRunning() ||
-			CWorld::bProcessCutsceneOnly || TheCamera.m_WideScreenOn;
+		const bool cutscene = (inTheWay & (UIBUSY_CUTSCENE | UIBUSY_WIDESCREEN)) != 0;
 
+		// MayStay: no cutscene, nobody else has taken the player's controls, and no other UI has opened over the menu.
 		if (IsAirportHangarMenuActive() &&
-		    (!OwnsHangarCamera() || pad->DisablePlayerControls != PLAYERCONTROL_HANGAR || cutscene ||
+		    (!OwnsHangarCamera() || !CUiFocus::MayStay(UIFOCUS_HANGAR) ||
 		     !pPed || pPed->bInVehicle || pPed->DyingOrDead() || pPed->GetPedState() == PED_ARRESTED || CTheScripts::IsPlayerOnAMission() ||
 		     CWorld::Players[CWorld::PlayerInFocus].IsPlayerInRemoteMode())) {
 			CloseAirportHangarMenu();
@@ -2004,26 +2010,14 @@ CPickups::Update()
 				}
 			}
 		} else if (!bFrontendBusy && !cutscene && !CTheScripts::IsPlayerOnAMission()) {
-			// Render vanilla Vice City pulsing pink mission cylinder when menu is closed
 			CVector markerPos = GetHangarMarkerPos();
-			C3dMarkers::PlaceMarkerSet(
-				AIRPORT_HANGAR_MARKER_ID, MARKERTYPE_CYLINDER, markerPos, 1.5f,
-				SPHERE_MARKER_R, SPHERE_MARKER_G, SPHERE_MARKER_B, SPHERE_MARKER_A,
-				SPHERE_MARKER_PULSE_PERIOD, SPHERE_MARKER_PULSE_FRACTION, 0);
+			CInteractPoints::DrawMarker(kHangarSelector, AIRPORT_HANGAR_MARKER_ID, markerPos);
 
 			if (pPed && !pPed->bInVehicle && !pPed->DyingOrDead() && pPed->GetPedState() != PED_ARRESTED &&
 			    !CWorld::Players[CWorld::PlayerInFocus].IsPlayerInRemoteMode()) {
-				float dx = pPed->GetPosition().x - markerPos.x;
-				float dy = pPed->GetPosition().y - markerPos.y;
-				float dz = Abs(pPed->GetPosition().z - markerPos.z);
-				float distSq = dx * dx + dy * dy;
-
-				if (s_bWaitHangarMenuStepOut) {
-					if (distSq > 2.35f * 2.35f)
-						s_bWaitHangarMenuStepOut = false;
-				} else if (distSq < 1.65f * 1.65f && dz < 3.0f && !pad->ArePlayerControlsDisabled() &&
-				           TheCamera.WhoIsInControlOfTheCamera == CAMCONTROL_GAME && TheCamera.m_bLookingAtPlayer) {
-					s_bWaitHangarMenuStepOut = true;
+				const bool bReady = CUiFocus::MayOpen(UIFOCUS_HANGAR) &&
+					TheCamera.WhoIsInControlOfTheCamera == CAMCONTROL_GAME && TheCamera.m_bLookingAtPlayer;
+				if (CInteractPoints::WalkedInto(kHangarSelector, markerPos, pPed->GetPosition(), bReady, s_bWaitHangarMenuStepOut)) {
 					s_bHangarMenuActive = true;
 					s_bHangarShowcaseHold = false;
 
@@ -2032,7 +2026,7 @@ CPickups::Update()
 
 					pPed->SetMoveSpeed(0.0f, 0.0f, 0.0f);
 					pPed->SetTurnSpeed(0.0f, 0.0f, 0.0f);
-					pad->SetDisablePlayerControls(PLAYERCONTROL_HANGAR);
+					CUiFocus::Take(UIFOCUS_HANGAR);   // takes the player's controls
 					CHud::SetHelpMessage(nil, true);
 					ActivateHangarShowcaseCamera();
 					DMAudio.PlayFrontEndSound(SOUND_FRONTEND_MENU_STARTING, 0);

@@ -12,7 +12,6 @@
 #include "Hud.h"
 #include "Pad.h"
 #include "Ped.h"
-#include "Pickups.h"
 #include "PlayerInfo.h"
 #include "PlayerPed.h"
 #include "Replay.h"
@@ -21,6 +20,7 @@
 #include "Sprite2d.h"
 #include "Timer.h"
 #include "TxdStore.h"
+#include "UiFocus.h"
 #include "Vehicle.h"
 #include "Wanted.h"
 #include "World.h"
@@ -402,19 +402,9 @@ RegisterBuiltinServices(void)
 int32
 GetPhoneBlock(void)
 {
-	// 1. System layer: the world is running in real time and the HUD is on.
-	if (FrontEndMenuManager.m_bMenuActive || FrontEndMenuManager.m_bActivateSaveMenu || CTimer::GetIsPaused() ||
-	    CReplay::IsPlayingBack() || CCutsceneMgr::IsRunning() || CCutsceneMgr::IsCutsceneProcessing() ||
-	    TheCamera.m_WideScreenOn || TheCamera.m_bFading)
-		return PHONE_BLOCK_HARD;
-	if (!CHud::m_Wants_To_Draw_Hud || !FrontEndMenuManager.m_PrefsShowHud)
-		return PHONE_BLOCK_HARD;
-#ifdef AIRPORT_SAFEHOUSE
-	if (CPickups::IsAirportHangarMenuActive())
-		return PHONE_BLOCK_HARD;
-#endif
-	CPad *pad = CPad::GetPad(0);
-	if (!pad || pad->ArePlayerControlsDisabled())
+	// 1. The game and the other UIs: nothing of what the phone's rule in UiFocusRules.h names
+	// is in the way, and while it is open no other UI has opened over it.
+	if (s_screen != SCREEN_CLOSED ? !CUiFocus::MayStay(UIFOCUS_PHONE) : !CUiFocus::MayOpen(UIFOCUS_PHONE))
 		return PHONE_BLOCK_HARD;
 
 	// 2. Session layer: alive, not busted, not driving an RC vehicle.
@@ -639,6 +629,7 @@ OpenPhone(void)
 	s_softBlockMs = 0;
 	s_footerEndMs = 0;
 	s_flashEndMs = 0;
+	CUiFocus::Take(UIFOCUS_PHONE);
 	CPhoneServiceMgr::PlayUiSound("phone_open.wav");
 }
 
@@ -677,6 +668,7 @@ ResetState(void)
 {
 	// s_unlockFlags is save state: the 'PHON' chunk resets and restores it (ResetSaveState, LoadChunk).
 	s_screen = SCREEN_CLOSED;
+	CUiFocus::Release(UIFOCUS_PHONE);
 	s_slide = 0.0f;
 	s_cursor = s_firstRow = s_homeCursor = s_page = 0;
 	s_curService = -1;
@@ -931,6 +923,7 @@ CBrickPhoneUI::Close(void)
 	if (s_screen == SCREEN_CLOSED)
 		return;
 	s_screen = SCREEN_CLOSED;
+	CUiFocus::Release(UIFOCUS_PHONE);
 	CPhoneServiceMgr::PlayUiSound("phone_close.wav");
 }
 
@@ -938,6 +931,7 @@ void
 CBrickPhoneUI::ForceClose(void)
 {
 	s_screen = SCREEN_CLOSED;
+	CUiFocus::Release(UIFOCUS_PHONE);
 	s_slide = 0.0f;
 }
 
