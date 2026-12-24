@@ -53,6 +53,9 @@ float4 main(float3 rayIn : TEXCOORD0, float2 vpos : VPOS) : COLOR
 #endif
 
     col = lerp(col, skyFog.rgb, skyFog.w);
+    // Attenuate sky background well below the horizon so cracks in ground meshes don't glow cyan.
+    float groundDip = smoothstep(-0.18, -0.38, ray.z);
+    col *= lerp(1.0, 0.22, groundDip);
     // Leave headroom for the additive bolt, rain and the final colour filter.
     // With Ace Rain disabled, retain the original full-screen flash.
     float facing = saturate(dot(ray, skyFlashDir.xyz));
