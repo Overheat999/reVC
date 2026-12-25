@@ -105,6 +105,7 @@ public:
 	void RemoveLighting(bool reset);
 
 	void ObjectDamage(float amount);
+	void ApplyBulletImpulse(const CVector &impulse);
 	void RefModelInfo(int32 modelId);
 	void Init(void);
 	bool CanBeDeleted(void);

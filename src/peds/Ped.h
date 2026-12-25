@@ -1070,6 +1070,8 @@ public:
 			return (AnimationId)0;
 	}
 
+	CAnimBlendAssociation *GetMeleeIdleAssociation(void);
+
 	static AnimationId GetFightIdleWithMeleeAnim(CWeaponInfo* weapon) {
 		if (weapon->IsFlagSet(WEAPONFLAG_FIGHTMODE))
 			return ANIM_MELEE_IDLE_FIGHTMODE;

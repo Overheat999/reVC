@@ -1738,16 +1738,18 @@ CAutomobile::ProcessControl(void)
 						CWeapon gun(WEAPONTYPE_ROCKETLAUNCHER, 100);
 						CVector source = vecHunterRocketPos;
 						source = GetMatrix()*source + Max(DotProduct(m_vecMoveSpeed, GetForward()), 0.0f)*GetForward()*CTimer::GetTimeStep();
-						gun.FireProjectile(this, &source, 0.0f);
+						const bool rightFired = gun.FireProjectile(this, &source, 0.0f);
 
 						source = vecHunterRocketPos;
 						source.x = -source.x;
 						source = GetMatrix()*source + Max(DotProduct(m_vecMoveSpeed, GetForward()), 0.0f)*GetForward()*CTimer::GetTimeStep();
-						gun.FireProjectile(this, &source, 0.0f);
+						const bool leftFired = gun.FireProjectile(this, &source, 0.0f);
 
-						CStats::RoundsFiredByPlayer++;
-						DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
-						m_nGunFiringTime = CTimer::GetTimeInMilliseconds();
+						if (rightFired || leftFired) {
+							CStats::RoundsFiredByPlayer++;
+							DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
+							m_nGunFiringTime = CTimer::GetTimeInMilliseconds();
+						}
 					// Hunter gun
 					}else if(CPad::GetPad(0)->GetHandBrake() && CTimer::GetTimeInMilliseconds() > m_nGunFiringTime+60){
 						CWeapon gun(WEAPONTYPE_HELICANNON, 5000);

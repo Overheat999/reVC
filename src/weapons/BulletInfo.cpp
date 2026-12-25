@@ -93,15 +93,13 @@ bool CBulletInfo::AddBullet(CEntity* pSource, eWeaponType type, CVector vecPosit
 
 void CBulletInfo::Update(void)
 {
+	bPlayerSniperBullet = false;
 #ifdef SQUEEZE_PERFORMANCE
 	if (bulletInfoInUse == 0)
 		return;
 #endif
-	bPlayerSniperBullet = false;
 	for (int i = 0; i < NUM_BULLETS; i++) {
 		CBulletInfo* pBullet = &gaBulletInfo[i];
-		if (pBullet->m_pSource && pBullet->m_pSource->IsPed() && !((CPed*)pBullet->m_pSource)->IsPointerValid())
-			pBullet->m_pSource = nil;
 		if (!pBullet->m_bInUse)
 			continue;
 		if (CTimer::GetTimeInMilliseconds() > pBullet->m_fTimer) {
@@ -109,12 +107,18 @@ void CBulletInfo::Update(void)
 #ifdef SQUEEZE_PERFORMANCE
 			bulletInfoInUse--;
 #endif
+			continue;
 		}
+		if (pBullet->m_pSource && pBullet->m_pSource->IsPed() && !((CPed*)pBullet->m_pSource)->IsPointerValid())
+			pBullet->m_pSource = nil;
 		CVector vecOldPos = pBullet->m_vecPosition;
 		CVector vecNewPos = pBullet->m_vecPosition + pBullet->m_vecSpeed * CTimer::GetTimeStep() * 0.5f;
 
 		if ( vecNewPos.x <= BULLET_BOUNDARY_MIN_X || vecNewPos.x >= BULLET_BOUNDARY_MAX_X || vecNewPos.y <= BULLET_BOUNDARY_MIN_Y || vecNewPos.y >= BULLET_BOUNDARY_MAX_Y ) {
 			pBullet->m_bInUse = false;
+#ifdef SQUEEZE_PERFORMANCE
+			bulletInfoInUse--;
+#endif
 			continue;
 		}
 		CWorld::bIncludeDeadPeds = true;
@@ -128,7 +132,8 @@ void CBulletInfo::Update(void)
 			CWeapon::CheckForShootingVehicleOccupant(&pHitEntity, &point, pBullet->m_eWeaponType, vecOldPos, vecNewPos);
 			if (pHitEntity->IsPed()) {
 				CPed* pPed = (CPed*)pHitEntity;
-				if (!pPed->DyingOrDead() && pPed != pBullet->m_pSource) {
+				const bool hitLivePed = !pPed->DyingOrDead() && pPed != pBullet->m_pSource;
+				if (hitLivePed) {
 					if (pPed->IsPedInControl() && !pPed->bIsDucking) {
 						pPed->ClearAttackByRemovingAnim();
 						CAnimBlendAssociation* pAnim = CAnimManager::AddAnimation(pPed->GetClump(), ASSOCGRP_STD, ANIM_STD_HITBYGUN_FRONT);
@@ -136,11 +141,6 @@ void CBulletInfo::Update(void)
 					}
 					pPed->InflictDamage(pBullet->m_pSource, pBullet->m_eWeaponType, pBullet->m_nDamage, (ePedPieceTypes)point.pieceB, pPed->GetLocalDirection(pPed->GetPosition() - point.point));
 					CEventList::RegisterEvent(pPed->m_nPedType == PEDTYPE_COP ? EVENT_SHOOT_COP : EVENT_SHOOT_PED, EVENT_ENTITY_PED, pPed, (CPed*)pBullet->m_pSource, 1000);
-					pBullet->m_bInUse = false;
-#ifdef SQUEEZE_PERFORMANCE
-					bulletInfoInUse--;
-#endif
-					vecNewPos = point.point;
 				}
 				if (CGame::nastyGame) {
 					CVector vecParticleDirection = (point.point - pPed->GetPosition()) * 0.01f;
@@ -161,6 +161,8 @@ void CBulletInfo::Update(void)
 							pAnim->flags &= ~ASSOC_FADEOUTWHENDONE;
 						}
 					}
+				}
+				if (hitLivePed || CGame::nastyGame) {
 					pBullet->m_bInUse = false;
 #ifdef SQUEEZE_PERFORMANCE
 					bulletInfoInUse--;
@@ -203,17 +205,7 @@ void CBulletInfo::Update(void)
 					if (pHitEntity->IsObject()) {
 						CObject *pHitObject = (CObject*)pHitEntity;
 						if ( !pHitObject->bInfiniteMass && pHitObject->m_fCollisionDamageMultiplier < 99.9f) {
-							bool notStatic = !pHitObject->GetIsStatic();
-							if (notStatic && pHitObject->m_fUprootLimit <= 0.0f) {
-								pHitObject->bIsStatic = false;
-								pHitObject->AddToMovingList();
-							}
-
-							notStatic = !pHitObject->GetIsStatic();
-							if (!notStatic) {
-								CVector moveForce = point.normal * -BULLET_HIT_FORCE;
-								pHitObject->ApplyMoveForce(moveForce.x, moveForce.y, moveForce.z);
-							}
+							pHitObject->ApplyBulletImpulse(point.normal * -BULLET_HIT_FORCE);
 						} else if (pHitObject->m_nCollisionDamageEffect >= DAMAGE_EFFECT_SMASH_COMPLETELY) {
 							pHitObject->ObjectDamage(50.f);
 						}

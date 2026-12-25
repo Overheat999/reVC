@@ -103,27 +103,35 @@ CShotInfo::Update()
 #endif
 	for (int slot = 0; slot < ARRAY_SIZE(gaShotInfo); slot++) {
 		CShotInfo &shot = gaShotInfo[slot];
-		if (shot.m_sourceEntity && shot.m_sourceEntity->IsPed() && !((CPed*)shot.m_sourceEntity)->IsPointerValid())
-			shot.m_sourceEntity = nil;
-
 		if (!shot.m_inUse)
 			continue;
 
-		CWeaponInfo *weaponInfo = CWeaponInfo::GetWeaponInfo(shot.m_weapon);
 		if (CTimer::GetTimeInMilliseconds() > shot.m_timeout) {
 #ifdef SQUEEZE_PERFORMANCE
 			shotInfoInUse--;
 #endif
 			shot.m_inUse = false;
+			continue;
 		}
 
+		if (shot.m_sourceEntity && shot.m_sourceEntity->IsPed() && !((CPed*)shot.m_sourceEntity)->IsPointerValid())
+			shot.m_sourceEntity = nil;
+		CWeaponInfo *weaponInfo = CWeaponInfo::GetWeaponInfo(shot.m_weapon);
 		if (weaponInfo->IsFlagSet(WEAPONFLAG_SLOWS_DOWN))
 			shot.m_areaAffected *= pow(0.96, CTimer::GetTimeStep()); // FRAMERATE
 
 		if (weaponInfo->IsFlagSet(WEAPONFLAG_EXPANDS))
 			shot.m_radius += 0.075f * CTimer::GetTimeStep();
 
-		shot.m_startPos += CTimer::GetTimeStep() * shot.m_areaAffected;
+		const CVector next = shot.m_startPos + CTimer::GetTimeStep() * shot.m_areaAffected;
+		if (!CWorld::IsFlamePathClear(shot.m_startPos, next)) {
+			shot.m_inUse = false;
+#ifdef SQUEEZE_PERFORMANCE
+			shotInfoInUse--;
+#endif
+			continue;
+		}
+		shot.m_startPos = next;
 		if (shot.m_sourceEntity) {
 			assert(shot.m_sourceEntity->IsPed());
 			CPed *ped = (CPed*) shot.m_sourceEntity;
@@ -132,7 +140,8 @@ CShotInfo::Update()
 			for (int i = 0; i < ped->m_numNearPeds; ++i) {
 				CPed *nearPed = ped->m_nearPeds[i];
 				if (nearPed->IsPointerValid()) {
-					if (nearPed->IsPedInControl() && (nearPed->GetPosition() - shot.m_startPos).MagnitudeSqr() < radius && !nearPed->bFireProof) {
+					if (nearPed->IsPedInControl() && (nearPed->GetPosition() - shot.m_startPos).MagnitudeSqr() < radius && !nearPed->bFireProof &&
+					    CWorld::IsFlamePathClear(shot.m_startPos, nearPed->GetPosition())) {
 
 						if (!nearPed->IsPlayer()) {
 							nearPed->SetFindPathAndFlee(shot.m_sourceEntity, 10000);
@@ -144,6 +153,6 @@ CShotInfo::Update()
 			}
 		}
 		if (!((CTimer::GetFrameCounter() + slot) & 3))
-			CWorld::SetCarsOnFire(shot.m_startPos.x, shot.m_startPos.y, shot.m_startPos.z, 4.0f, shot.m_sourceEntity);
+			CWorld::SetCarsOnFire(shot.m_startPos.x, shot.m_startPos.y, shot.m_startPos.z, 4.0f, shot.m_sourceEntity, true);
 	}
 }

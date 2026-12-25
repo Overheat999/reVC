@@ -277,20 +277,22 @@ CProjectileInfo::RemoveProjectile(CProjectileInfo *info, CProjectile *projectile
 	DeleteProjectileInSlot(static_cast<int32>(slot));
 }
 
-void
+bool
 CProjectileInfo::RemoveNotAdd(CEntity *entity, eWeaponType weaponType, CVector pos)
 {
-	// TODO(Miami): New parameter: 1
 	switch (weaponType) {
 		case WEAPONTYPE_GRENADE:
-			CExplosion::AddExplosion(nil, entity, EXPLOSION_GRENADE, pos, 0);
-			break;
+			return CExplosion::AddExplosion(nil, entity, EXPLOSION_GRENADE, pos, 0);
 		case WEAPONTYPE_MOLOTOV:
-			CExplosion::AddExplosion(nil, entity, EXPLOSION_MOLOTOV, pos, 0);
-			break;
+			return CExplosion::AddExplosion(nil, entity, EXPLOSION_MOLOTOV, pos, 0);
 		case WEAPONTYPE_ROCKET:
-			CExplosion::AddExplosion(nil, entity, EXPLOSION_ROCKET, pos, 0);
-			break;
+			return CExplosion::AddExplosion(nil, entity, EXPLOSION_ROCKET, pos, 0);
+		case WEAPONTYPE_DETONATOR_GRENADE:
+		case WEAPONTYPE_TEARGAS:
+			return false;
+		default:
+			Error("Unsupported blocked projectile type %d\n", int(weaponType));
+			return false;
 	}
 }
 

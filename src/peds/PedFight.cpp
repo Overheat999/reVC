@@ -264,13 +264,22 @@ CPed::SetPointGunAt(CEntity *to)
 #endif
 		SetMoveState(PEDMOVE_STILL);
 
-	CAnimBlendAssociation *aimAssoc;
-
-	if (bCrouchWhenShooting && bIsDucking && GetCrouchFireAnim(curWeapon)) {
-		aimAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetCrouchFireAnim(curWeapon));
-	} else {
-		aimAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_WEAPON_FIRE);
+	CAnimBlendAssociation *aimAssoc = RpAnimBlendClumpGetAssociation(GetClump(), aimAnimId);
+#ifdef MODERN_TPS_COMBAT
+	if (aimAssoc && IsPlayer() && IsModernTpsActive(static_cast<CPlayerPed *>(this))) {
+		if (aimAssoc->groupId != curWeapon->m_AnimToPlay) {
+			delete aimAssoc;
+			aimAssoc = nil;
+		} else if (aimAssoc->blendDelta < 0.0f) {
+			// Reuse the fading pose: adding another copy makes blend and lookup select different clips.
+			const float park = aimAnimId == ANIM_WEAPON_FIRE ? curWeapon->m_fAnimLoopStart : curWeapon->m_fAnim2LoopStart;
+			aimAssoc->callbackType = CAnimBlendAssociation::CB_NONE;
+			aimAssoc->flags &= ~ASSOC_DELETEFADEDOUT;
+			aimAssoc->blendDelta = 8.0f;
+			aimAssoc->Start(Min(aimAssoc->currentTime, park));
+		}
 	}
+#endif
 
 	if (!aimAssoc || aimAssoc->blendDelta < 0.0f) {
 		if (bCrouchWhenShooting && bIsDucking && GetCrouchFireAnim(curWeapon)) {
@@ -303,10 +312,7 @@ CPed::PointGunAt(void)
 		weaponAssoc->SetCurrentTime(animLoopStart);
 		weaponAssoc->flags &= ~ASSOC_RUNNING;
 
-		if (bIsDucking)
-			m_pedIK.m_flags &= ~CPedIK::AIMS_WITH_ARM;
-
-		if (weaponInfo->IsFlagSet(WEAPONFLAG_CANAIM_WITHARM))
+		if (!bIsDucking && weaponInfo->IsFlagSet(WEAPONFLAG_CANAIM_WITHARM))
 			m_pedIK.m_flags |= CPedIK::AIMS_WITH_ARM;
 		else
 			m_pedIK.m_flags &= ~CPedIK::AIMS_WITH_ARM;
@@ -924,6 +930,18 @@ CPed::Attack(void)
 	if ( CTimer::GetTimeInMilliseconds() < m_shootTimer )
 		attackShouldContinue = true;
 
+#ifdef MODERN_TPS_COMBAT
+	// A queued switch drops TPS before the old attack animation has finished.
+	const bool cancelTpsFire = tpsPlayer && tpsPlayer == FindPlayerPed() && !tps && gTpsCombat.ownsAimFlags
+		&& !m_pPointGunAt && GetTpsWeaponTuning(GetWeapon()->m_eWeaponType);
+	if (cancelTpsFire) {
+		bIsAttacking = attackShouldContinue = false;
+		m_shootTimer = CTimer::GetTimeInMilliseconds();
+	}
+#else
+	const bool cancelTpsFire = false;
+#endif
+
 	bool meleeAttackStarted = false;
 	if ( !weaponAnimAssoc ) {
 		if (GetMeleeStartAnim(ourWeapon)) {
@@ -1022,7 +1040,7 @@ CPed::Attack(void)
 	float animStart = animLoopStart * 0.4f;
 	weaponAnimTime = weaponAnimAssoc->currentTime;
 	if (weaponAnimTime > animStart && weaponAnimTime - weaponAnimAssoc->timeStep <= animStart) {
-		if (!bIsDucking && !GetFireAnimNotDucking(ourWeapon) && ourWeapon->IsFlagSet(WEAPONFLAG_CANAIM_WITHARM))
+		if (!bIsDucking && weaponAnimAssoc->animId == GetFireAnimNotDucking(ourWeapon) && ourWeapon->IsFlagSet(WEAPONFLAG_CANAIM_WITHARM))
 			m_pedIK.m_flags |= CPedIK::AIMS_WITH_ARM;
 		else
 #ifdef FREE_CAM
@@ -1031,7 +1049,19 @@ CPed::Attack(void)
 			m_pedIK.m_flags &= ~CPedIK::AIMS_WITH_ARM;
 	}
 
+	float restartTime = animLoopStart;
+	bool crossedFireKey = weaponAnimTime > delayBetweenAnimAndFire &&
+		weaponAnimTime - weaponAnimAssoc->timeStep <= delayBetweenAnimAndFire;
 #ifdef MODERN_TPS_COMBAT
+	if (tps && attackShouldContinue && ourWeapon->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT
+		&& !GetSecondFireAnim(ourWeapon) && weaponAnimTime > animLoopEnd
+		&& weaponAnimTime - weaponAnimAssoc->timeStep <= animLoopEnd
+		&& animLoopStart <= delayBetweenAnimAndFire && delayBetweenAnimAndFire < animLoopEnd) {
+		const float overshoot = weaponAnimTime - animLoopEnd;
+		restartTime += fmodf(overshoot, animLoopEnd - animLoopStart);
+		// A long step can cross the next fire key as well as the seam. Never dispatch two shots per update.
+		crossedFireKey = crossedFireKey || overshoot > delayBetweenAnimAndFire - animLoopStart;
+	}
 	const bool rifleNotRaised = tps && ourWeapon->m_AnimToPlay == ASSOCGRP_RIFLE && weaponAnimAssoc->blendAmount < .85f;
 #endif
 	if (GetWeapon()->m_eWeaponType != WEAPONTYPE_CHAINSAW
@@ -1040,7 +1070,7 @@ CPed::Attack(void)
 
 		if (GetWeapon()->m_eWeaponType == WEAPONTYPE_CHAINSAW) {
 			DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_CHAINSAW_IDLE, 0.0f);
-		} else if (weaponAnimTime <= delayBetweenAnimAndFire || weaponAnimTime - weaponAnimAssoc->timeStep > delayBetweenAnimAndFire || !weaponAnimAssoc->IsRunning()
+		} else if (!crossedFireKey || !weaponAnimAssoc->IsRunning() || cancelTpsFire
 #ifdef MODERN_TPS_COMBAT
 			|| (rifleNotRaised && weaponAnimAssoc->blendDelta < 0.0f)
 #endif
@@ -1099,11 +1129,11 @@ CPed::Attack(void)
 				return;
 			}
 #else
-			GetWeapon()->Fire(this, &firePos);
+			const bool fired = GetWeapon()->Fire(this, &firePos);
 #endif
 
-			if (GetWeapon()->m_eWeaponType == WEAPONTYPE_MOLOTOV || GetWeapon()->m_eWeaponType == WEAPONTYPE_GRENADE || GetWeapon()->m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE ||
-				GetWeapon()->m_eWeaponType == WEAPONTYPE_TEARGAS) {
+			if (fired && (GetWeapon()->m_eWeaponType == WEAPONTYPE_MOLOTOV || GetWeapon()->m_eWeaponType == WEAPONTYPE_GRENADE ||
+				GetWeapon()->m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE || GetWeapon()->m_eWeaponType == WEAPONTYPE_TEARGAS)) {
 				RemoveWeaponModel(CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_nModelId);
 			}
 			if (GetWeapon()->m_nAmmoTotal == 0 && ourWeapon->m_eWeaponFire != WEAPON_FIRE_MELEE && FindPlayerPed() != this) {
@@ -1298,7 +1328,7 @@ CPed::Attack(void)
 				}
 				weaponAnimAssoc->SetFinishCallback(FinishedAttackCB, this);
 			} else {
-				weaponAnimAssoc->SetCurrentTime(animLoopStart);
+				weaponAnimAssoc->SetCurrentTime(restartTime);
 				weaponAnimAssoc->SetRun();
 			}
 		} else if (IsPlayer() && m_pPointGunAt && bIsAimingGun && GetWeapon()->m_eWeaponState != WEAPONSTATE_RELOADING) {
@@ -1327,7 +1357,7 @@ CPed::Attack(void)
 			ClearAimFlag();
 
 			// Echoes of bullets, at the end of the attack. (Bug: doesn't play while reloading)
-			if (weaponAnimAssoc->currentTime - weaponAnimAssoc->timeStep < animLoopEnd) 
+			if (!cancelTpsFire && weaponAnimAssoc->currentTime - weaponAnimAssoc->timeStep < animLoopEnd)
 				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_AK47_BULLET_ECHO, GetWeapon()->m_eWeaponType);
 
 			// Fun fact: removing this part leds to reloading flamethrower
@@ -2243,7 +2273,7 @@ CPed::EndFight(uint8 endType)
 	RestorePreviousState();
 	CAnimBlendAssociation *animAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_FIGHT_IDLE);
 	if (!animAssoc)
-		animAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_MELEE_IDLE_FIGHTMODE);
+		animAssoc = GetMeleeIdleAssociation();
 
 	if (animAssoc)
 		animAssoc->flags |= ASSOC_DELETEFADEDOUT;
@@ -2932,6 +2962,33 @@ CPed::ClearInvestigateEvent(void)
 		SetMoveState(PEDMOVE_WALK);
 }
 
+static bool
+PedProofBlocksDamage(const CPed &ped, eWeaponType method)
+{
+	if (method >= WEAPONTYPE_UNARMED && method <= WEAPONTYPE_CHAINSAW)
+		return ped.bMeleeProof;
+	// The contiguous pistol-to-sniper range includes the Python. Keep critical-hit rules separate.
+	if ((method >= WEAPONTYPE_COLT45 && method <= WEAPONTYPE_LASERSCOPE) ||
+	    method == WEAPONTYPE_M60 || method == WEAPONTYPE_MINIGUN || method == WEAPONTYPE_UZI_DRIVEBY ||
+	    method == WEAPONTYPE_M249 || method == WEAPONTYPE_M16A1)
+		return ped.bBulletProof;
+	switch (method) {
+	case WEAPONTYPE_GRENADE:
+	case WEAPONTYPE_ROCKETLAUNCHER:
+	case WEAPONTYPE_EXPLOSION:
+	case WEAPONTYPE_MOLOTOV:
+		return ped.bExplosionProof;
+	case WEAPONTYPE_FLAMETHROWER:
+		return ped.bFireProof;
+	case WEAPONTYPE_RAMMEDBYCAR:
+	case WEAPONTYPE_RUNOVERBYCAR:
+	case WEAPONTYPE_FALL:
+		return ped.bCollisionProof;
+	default:
+		return false;
+	}
+}
+
 bool
 CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPieceTypes pedPiece, uint8 direction)
 {
@@ -2974,6 +3031,9 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 
 	if (bOnlyDamagedByPlayer && damagedBy != player && damagedBy != FindPlayerVehicle() &&
 		method != WEAPONTYPE_DROWNING && method != WEAPONTYPE_EXPLOSION)
+		return false;
+
+	if (PedProofBlocksDamage(*this, method))
 		return false;
 
 	float healthImpact;
@@ -3020,9 +3080,6 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 		switch (method) {
 			case WEAPONTYPE_UNARMED:
 			case WEAPONTYPE_BRASSKNUCKLE:
-				if (bMeleeProof)
-					return false;
-
 				if (m_nPedState == PED_FALL) {
 					if (IsPedHeadAbovePos(-0.3f)) {
 						dieAnim = ANIM_STD_NUM;
@@ -3063,9 +3120,6 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 			case WEAPONTYPE_MACHETE:
 			case WEAPONTYPE_KATANA:
 			case WEAPONTYPE_CHAINSAW:
-				if (bMeleeProof)
-					return false;
-
 				if (method != WEAPONTYPE_KATANA ||
 					damagedBy != FindPlayerPed()
 					|| FindPlayerPed()->m_nPedState != PED_FIGHT
@@ -3131,10 +3185,6 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 			case WEAPONTYPE_M60:
 			case WEAPONTYPE_MINIGUN:
 			case WEAPONTYPE_UZI_DRIVEBY:
-
-				if (bBulletProof)
-					return false;
-
 				bool dontRemoveLimb;
 				if (IsPlayer() || bNoCriticalHits)
 					dontRemoveLimb = true;
@@ -3213,9 +3263,6 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 			case WEAPONTYPE_GRENADE:
 			case WEAPONTYPE_ROCKETLAUNCHER:
 			case WEAPONTYPE_EXPLOSION:
-				if (bExplosionProof)
-					return false;
-
 				if (CGame::nastyGame && !IsPlayer() && !bInVehicle &&
 					1.0f + healthImpact > m_fArmour + m_fHealth) {
 
@@ -3235,9 +3282,6 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 				}
 				// fall through
 			case WEAPONTYPE_MOLOTOV:
-				if (bExplosionProof)
-					return false;
-
 				switch (direction) {
 					case 0:
 						dieAnim = ANIM_STD_HIGHIMPACT_FRONT;
@@ -3256,16 +3300,10 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 				}
 				break;
 			case WEAPONTYPE_FLAMETHROWER:
-				if (bFireProof)
-					return false;
-
 				dieAnim = ANIM_STD_KO_FRONT;
 				break;
 			case WEAPONTYPE_RAMMEDBYCAR:
 			case WEAPONTYPE_RUNOVERBYCAR:
-				if (bCollisionProof)
-					return false;
-
 				random = CGeneral::GetRandomNumber() & 3;
 				switch (random) {
 					case 0:
@@ -3324,9 +3362,6 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 				dieAnim = ANIM_STD_DROWN;
 				break;
 			case WEAPONTYPE_FALL:
-				if (bCollisionProof)
-					return false;
-
 				switch (direction) {
 					case 0:
 						dieAnim = ANIM_STD_HIGHIMPACT_FRONT;

@@ -218,7 +218,7 @@ void
 CPlayerPed::MakeChangesForNewWeapon(eWeaponType weapon)
 {
 #ifdef MODERN_TPS_COMBAT
-	gTpsCombat.hold = gTpsCombat.bloom = 0.0f;
+	gTpsCombat.hold = gTpsCombat.bloom = gTpsCombat.bloomHold = 0.0f;
 	gTpsCombat.recoilPitch = gTpsCombat.recoilYaw = 0.0f;
 #endif
 	if (m_nPedState == PED_SNIPER_MODE) {
@@ -353,7 +353,7 @@ CPlayerPed::SetRealMoveAnim(void)
 	if (!curIdleAssoc)
 		curIdleAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_FIGHT_IDLE);
 	if (!curIdleAssoc)
-		curIdleAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_MELEE_IDLE_FIGHTMODE);
+		curIdleAssoc = GetMeleeIdleAssociation();
 
 	if (!((curRunStopAssoc && curRunStopAssoc->IsRunning()) || (curRunStopRAssoc && curRunStopRAssoc->IsRunning()))) {
 
@@ -427,7 +427,7 @@ CPlayerPed::SetRealMoveAnim(void)
 				delete RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_IDLE_TIRED);
 				CAnimBlendAssociation *fightIdleAnim = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_FIGHT_IDLE);
 				if (!fightIdleAnim)
-					fightIdleAnim = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_MELEE_IDLE_FIGHTMODE);
+					fightIdleAnim = GetMeleeIdleAssociation();
 				delete fightIdleAnim;
 				delete curSprintAssoc;
 
@@ -713,8 +713,8 @@ CPlayerPed::PlayerControlSniper(CPad *padUsed)
 	if (padUsed->WeaponJustDown() && CTimer::GetTimeInMilliseconds() > GetWeapon()->m_nTimer) {
 		CVector firePos(0.0f, 0.0f, 0.6f);
 		firePos = GetMatrix() * firePos;
-		GetWeapon()->Fire(this, &firePos);
-		m_nPadDownPressedInMilliseconds = CTimer::GetTimeInMilliseconds();
+		if (GetWeapon()->Fire(this, &firePos))
+			m_nPadDownPressedInMilliseconds = CTimer::GetTimeInMilliseconds();
 	} else if (CTimer::GetTimeInMilliseconds() > m_nPadDownPressedInMilliseconds + firingRate &&
 		CTimer::GetTimeInMilliseconds() - CTimer::GetTimeStepInMilliseconds() < m_nPadDownPressedInMilliseconds + firingRate && padUsed->GetWeapon()) {
 		
@@ -855,8 +855,8 @@ CPlayerPed::PlayerControlM16(CPad *padUsed)
 		} else {
 			CVector firePos(0.0f, 0.0f, 0.6f);
 			firePos = GetMatrix() * firePos;
-			GetWeapon()->Fire(this, &firePos);
-			m_nPadDownPressedInMilliseconds = CTimer::GetTimeInMilliseconds();
+			if (GetWeapon()->Fire(this, &firePos))
+				m_nPadDownPressedInMilliseconds = CTimer::GetTimeInMilliseconds();
 		}
 	} else if (CTimer::GetTimeInMilliseconds() > GetWeapon()->m_nTimer &&
 		CTimer::GetTimeInMilliseconds() - CTimer::GetTimeStepInMilliseconds() < GetWeapon()->m_nTimer && GetWeapon()->m_eWeaponState != WEAPONSTATE_OUT_OF_AMMO) {

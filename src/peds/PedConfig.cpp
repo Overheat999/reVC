@@ -903,6 +903,27 @@ bool IsLocomotion(AssocGroupId group)
 	       (group >= ASSOCGRP_SHUFFLE && group <= ASSOCGRP_PANICCHUNKY);
 }
 
+static bool MatchesPedAnimationSkeleton(RpHAnimHierarchy *hier)
+{
+	// Shared ped associations copy the MI_COP node array by index, not by bone ID.
+	CBaseModelInfo *model = CModelInfo::GetModelInfo(MI_COP);
+	RwObject *object = model ? model->GetRwObject() : nil;
+	if (!object || RwObjectGetType(object) != rpCLUMP)
+		return false;
+	RpClump *reference = (RpClump*)object;
+	RpAtomic *atomic = GetFirstAtomic(reference);
+	RpGeometry *geometry = atomic ? RpAtomicGetGeometry(atomic) : nil;
+	RpSkin *skin = geometry ? RpSkinGeometryGetSkin(geometry) : nil;
+	RpHAnimHierarchy *layout = skin ? GetAnimHierarchyFromSkinClump(reference) : nil;
+	if (!layout || !HIERNODEINFO(layout) || layout->numNodes != hier->numNodes ||
+	    int(RpSkinGetNumBones(skin)) != hier->numNodes)
+		return false;
+	for (int i = 0; i < hier->numNodes; ++i)
+		if (HIERNODEID(hier, i) != HIERNODEID(layout, i))
+			return false;
+	return true;
+}
+
 bool ValidateSkin(RpClump *clump)
 {
 	if (!clump || !RpClumpGetFrame(clump)) return false;
@@ -919,6 +940,10 @@ bool ValidateSkin(RpClump *clump)
 	const uint32 n = RpSkinGetNumBones(skin);
 	const int vertices = RpGeometryGetNumVertices(geometry);
 	if (n == 0 || n > 64 || int(n) != hier->numNodes || vertices <= 0) return false;
+	if (!MatchesPedAnimationSkeleton(hier)) {
+		Error("PedConfig: missing or incompatible MI_COP animation skeleton (%u bones)\n", n);
+		return false;
+	}
 	for (int node = PED_MID; node < PED_NODE_MAX; ++node) {
 		const int tag = ConvertPedNode2BoneTag(node);
 		const int index = RpHAnimIDGetIndex(hier, tag);

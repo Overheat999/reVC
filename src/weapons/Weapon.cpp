@@ -194,7 +194,7 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
 	if ( m_eWeaponState != WEAPONSTATE_READY && m_eWeaponState != WEAPONSTATE_FIRING )
 		return false;
 
-	bool fired;
+	bool fired = false;
 	bool addFireRateAsDelay = true;
 
 	if ( GetInfo()->m_eWeaponFire != WEAPON_FIRE_MELEE )
@@ -290,7 +290,7 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
 				else
 					fired = FireProjectile(shooter, source, 0.3f);
 
-				if (m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE) {
+				if (fired && m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE) {
 					((CPed*)shooter)->GiveWeapon(WEAPONTYPE_DETONATOR, 1, true);
 					((CPed*)shooter)->GetWeapon(((CPed*)shooter)->GetWeaponSlot(WEAPONTYPE_DETONATOR)).m_eWeaponState = WEAPONSTATE_READY;
 					((CPed*)shooter)->SetCurrentWeapon(WEAPONTYPE_DETONATOR);
@@ -874,6 +874,21 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
 	return true;
 }
 
+static bool
+GunBarrelBlocked(CPed *ped, const CVector &muzzle, bool ignoreShootThrough)
+{
+	if (!ped->HasPedNode(PED_UPPERARMR))
+		return true;
+	CVector shoulder;
+	ped->m_pedIK.GetComponentPosition(shoulder, PED_UPPERARMR);
+	if ((muzzle - shoulder).MagnitudeSqr() < .000001f)
+		return false;
+	CColPoint point;
+	CEntity *hit = nil;
+	return CWorld::ProcessLineOfSight(shoulder, muzzle, point, hit,
+		true, true, false, true, true, false, false, ignoreShootThrough);
+}
+
 #ifdef MODERN_TPS_COMBAT
 static void
 GetTpsMoveCompensation(const CPlayerPed *player, CVector &outStep, CVector &outVel)
@@ -1011,6 +1026,30 @@ TestTpsTaskHeliDamage(CVector *source, CVector *target, CVector *point, int32 da
 }
 #endif
 
+static CHeli *
+ResolveGunVehicleHit(eWeaponType weapon, CVector &source, CVector &target, bool allowProximity,
+                     CColPoint &point, CEntity *&victim)
+{
+	CHeli *heli = nil;
+	if (victim && victim->IsVehicle() && static_cast<CVehicle *>(victim)->IsHeli()) {
+		heli = static_cast<CHeli *>(victim);
+		target = point.point;
+	} else if (allowProximity) {
+		// Clip the mission helicopter test at the first physical contact.
+		CVector end = victim ? point.point : target;
+		CVector impact;
+		if ((end - source).MagnitudeSqr() > .000001f)
+			heli = CHeli::FindClosestBulletCollision(&source, &end, &impact, true);
+		if (heli)
+			target = impact;
+	}
+	if (heli)
+		victim = nil;
+	else if (victim && victim->IsVehicle())
+		CWeapon::CheckForShootingVehicleOccupant(&victim, &point, weapon, source, target);
+	return heli;
+}
+
 static int32
 GetTaskHeliBulletDamage(eWeaponType weapon, bool firstPerson = false)
 {
@@ -1125,6 +1164,8 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			tpsFireSource += tpsStep;
 		}
 		fireSource = &tpsFireSource;
+		if (GunBarrelBlocked(player, *fireSource, true))
+			return false;
 	}
 	CVector tpsDirection, bridge;
 	const bool tpsRay = tps && TpsAimRay(*fireSource, bridge, tpsDirection);
@@ -1252,30 +1293,13 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 		const bool shortBlocked = TpsGunBridgeBlocked(shooter, *fireSource, bridge);
 		source = shortBlocked ? *fireSource : bridge;
 		target = shortBlocked ? bridge : source + TpsConeDirection(tpsDirection, TpsSpread(player)) * info->m_fRange;
-		victim = nil;
 		TraceTpsShot(shooter, source, target, point, victim);
-		CVector heliPoint;
-		CHeli *heli = nil;
-		if(victim && victim->IsVehicle() && static_cast<CVehicle *>(victim)->IsHeli()) {
-			// The first physical hit wins, even if another helicopter is closer by the legacy radius test.
-			heli = static_cast<CHeli *>(victim);
-			heliPoint = point.point;
-		} else if(!shortBlocked) {
-			heli = CHeli::FindClosestBulletCollision(&source, &target, &heliPoint);
-			// A radius hit must not reach past a real world obstruction.
-			if(heli && victim && DotProduct(heli->GetPosition() - point.point, target - source) >= 0.0f)
-				heli = nil;
-		}
-		if(heli) {
+		if (CHeli *heli = ResolveGunVehicleHit(m_eWeaponType, source, target, !shortBlocked, point, victim)) {
 			const int32 damage = GetTaskHeliBulletDamage(m_eWeaponType);
-			ApplyTpsTaskHeliDamage(heli, damage, shooter, heliPoint);
+			ApplyTpsTaskHeliDamage(heli, damage, shooter, target);
 			for(int i = 0; i < 16; ++i)
-				CParticle::AddParticle(PARTICLE_SPARK, heliPoint, CVector(0.0f, 0.0f, 0.0f));
-			victim = nil;
-			target = heliPoint;
+				CParticle::AddParticle(PARTICLE_SPARK, target, CVector(0.0f, 0.0f, 0.0f));
 		}
-		if(victim)
-			CheckForShootingVehicleOccupant(&victim, &point, m_eWeaponType, source, target);
 		angle = CGeneral::GetRadianAngleBetweenPoints(source.x, source.y, target.x, target.y);
 		ahead = CVector2D(-Sin(angle), Cos(angle));
 	}
@@ -2303,17 +2327,7 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 
 					if ( !victimObject->bInfiniteMass && victimObject->m_fCollisionDamageMultiplier < 99.9f)
 					{
-					    if(victimObject->GetIsStatic() && victimObject->m_fUprootLimit <= 0.0f)
-						{
-							victimObject->SetIsStatic(false);
-							victimObject->AddToMovingList();
-						}
-
-					    if(!victimObject->GetIsStatic())
-						{
-							CVector moveForce = point->normal * -4.0f;
-							victimObject->ApplyMoveForce(moveForce.x, moveForce.y, moveForce.z);
-						}
+						victimObject->ApplyBulletImpulse(point->normal * -4.0f);
 					} else if (victimObject->m_nCollisionDamageEffect >= DAMAGE_EFFECT_SMASH_COMPLETELY) {
 						victimObject->ObjectDamage(50.f);
 					}
@@ -2406,6 +2420,8 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 			flashDirection = GetTpsHandBarrelDirection(player);
 		}
 		fireSource = &tpsFireSource;
+		if (GunBarrelBlocked(player, *fireSource, true))
+			return false;
 		EmitTpsMuzzleFlash(*fireSource, flashDirection, .11f, tpsFlashVel);
 	} else
 #endif
@@ -2474,7 +2490,11 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 	const bool tpsRay = tps && TpsAimRay(*fireSource, bridge, direction);
 	const bool shortBlocked = tpsRay && TpsGunBridgeBlocked(shooter, *fireSource, bridge);
 	const float spread = tpsRay ? TpsSpread(player) : 0.0f;
+#else
+	const bool shortBlocked = false;
 #endif
+	const bool allowProximity = shooter == FindPlayerPed() && !shortBlocked;
+	int32 heliHits = 0;
 	bool statUpdated = false;
 	float halfAngleRange = angleRange / 2.f;
 	float angleBetweenTwoShot = angleRange / (shootsAtOnce - 1.f);
@@ -2485,15 +2505,14 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 		CVector2D shootRot(-Sin(shootAngle), Cos(shootAngle));
 		shootRot.Normalise();
 
-		CVector source, target;
+		CVector source = *fireSource, target;
 		CColPoint point;
-		CEntity *victim;
+		CEntity *victim = nil;
 
 #ifdef MODERN_TPS_COMBAT
 		if(tpsRay) {
 			source = shortBlocked ? *fireSource : bridge;
 			target = shortBlocked ? bridge : source + TpsConeDirection(direction, spread) * info->m_fRange;
-			victim = nil;
 			TraceTpsShot(shooter, source, target, point, victim);
 		} else
 #endif
@@ -2527,10 +2546,11 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 			ProcessLineOfSight(source, target, point, victim, m_eWeaponType, shooter, true, true, true, true, true, false, false);
 			CWorld::bIncludeDeadPeds = false;
 			CWorld::bIncludeCarTyres = false;
+			CWorld::bIncludeBikers = false;
 		}
 		else
 		{
-			target = *fireSource;
+			target = source;
 			target.x += shootRot.x * info->m_fRange;
 			target.y += shootRot.y * info->m_fRange;
 
@@ -2560,18 +2580,40 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 				CWorld::bIncludeDeadPeds = true;
 
 			CWorld::bIncludeBikers = true;
-			ProcessLineOfSight(*fireSource, target, point, victim, m_eWeaponType, shooter, true, true, true, true, true, false, false);
+			ProcessLineOfSight(source, target, point, victim, m_eWeaponType, shooter, true, true, true, true, true, false, false);
 			CWorld::bIncludeDeadPeds = false;
+			CWorld::bIncludeBikers = false;
 		}
-		CWorld::bIncludeBikers = false;
+#ifdef TACTICAL_NPC_COMBAT
+		// Check the cover vehicle before a window hit can replace it with an occupant.
+		if (victim && victim->IsVehicle() && shooter->IsPed() && CNpcCombatAI::IsProtectedHit(static_cast<CPed *>(shooter), victim)) {
+			CBulletTraces::AddTrace(fireSource, &point.point, m_eWeaponType, shooter);
+			continue;
+		}
+#endif
+		if (CHeli *heli = ResolveGunVehicleHit(m_eWeaponType, source, target, allowProximity, point, victim)) {
+			// Divide one trigger's mission-heli damage across the pellet count.
+			const int32 total = GetTaskHeliBulletDamage(m_eWeaponType);
+			const int32 damage = total / shootsAtOnce + (heliHits < total % shootsAtOnce ? 1 : 0);
+			++heliHits;
+			const uint32 before = heli->m_nBulletDamage;
+#ifdef MODERN_TPS_COMBAT
+			ApplyTpsTaskHeliDamage(heli, damage, shooter, target);
+#else
+			CHeli::ApplyBulletDamage(heli, damage);
+#endif
+			if (!statUpdated && heli->m_nBulletDamage != before)
+				statUpdated = CountPlayerHit(shooter, heli);
+			CBulletTraces::AddTrace(fireSource, &target, m_eWeaponType, shooter);
+			continue;
+		}
 
 		if ( victim )
 		{
 			// A blocked pellet ends at the first contact. Do not retrace through a teammate.
-			if (shooter->IsPed()) {
+			if (shooter->IsPed() && victim->IsPed()) {
 				CPed *ped = (CPed*)shooter;
-				bool blocked = victim->IsPed() && (victim == shooter ||
-					!AllowsPedShot(ped, (CPed*)victim) || SameGunTeam(ped, (CPed*)victim));
+				bool blocked = victim == shooter || !AllowsPedShot(ped, (CPed*)victim) || SameGunTeam(ped, (CPed*)victim);
 #ifdef TACTICAL_NPC_COMBAT
 				blocked = blocked || CNpcCombatAI::IsProtectedHit(ped, victim);
 #endif
@@ -2580,6 +2622,9 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 					continue;
 				}
 			}
+#ifdef MODERN_TPS_COMBAT
+			ScopedTpsGunImpact impact(&point.point);
+#endif
 			if (!statUpdated)
 				statUpdated = CountPlayerHit(shooter, victim);
 			CGlass::WasGlassHitByBullet(victim, point.point);
@@ -2645,8 +2690,6 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 				CPed *victimPed = (CPed *)victim;
 				if ( !victimPed->DyingOrDead() && victim != shooter )
 				{
-					bool cantStandup = true;
-
 					CVector pos = victimPed->GetPosition();
 
 					CVector2D posOffset((*fireSource).x-pos.x, (*fireSource).y-pos.y);
@@ -2654,23 +2697,18 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 
 					victimPed->ReactToAttack(shooter);   // damage below already uses shooter
 
-					posOffset.Normalise();
-
-					if ( victimPed->m_getUpTimer > (CTimer::GetTimeInMilliseconds() - 3000) || 
-						!victimPed->bCanBeShotInVehicle)
-						cantStandup = false;
-
-					if ( victimPed->bIsStanding && cantStandup )
-					{
-						victimPed->bIsStanding = false;
-
-						victimPed->ApplyMoveForce(posOffset.x*-6.0f, posOffset.y*-6.0f, 5.0f);
+					if (!victimPed->bInVehicle && !victimPed->m_attachedTo) {
+						posOffset.Normalise();
+						const bool knockDown = victimPed->bCanBeShotInVehicle &&
+							victimPed->m_getUpTimer <= CTimer::GetTimeInMilliseconds() - 3000;
+						if (victimPed->bIsStanding && knockDown) {
+							victimPed->bIsStanding = false;
+							victimPed->ApplyMoveForce(posOffset.x*-6.0f, posOffset.y*-6.0f, 5.0f);
+						} else
+							victimPed->ApplyMoveForce(posOffset.x*-2.0f, posOffset.y*-2.0f, 0.0f);
+						if (knockDown)
+							victimPed->SetFall(1500, AnimationId(ANIM_STD_HIGHIMPACT_FRONT + localDir), false);
 					}
-					else
-						victimPed->ApplyMoveForce(posOffset.x*-2.0f, posOffset.y*-2.0f, 0.0f);
-
-					if ( cantStandup )
-						victimPed->SetFall(1500, AnimationId(ANIM_STD_HIGHIMPACT_FRONT + localDir), false);
 
 					victimPed->InflictDamage(shooter, m_eWeaponType, info->m_nDamage, (ePedPieceTypes)point.pieceB, localDir);
 
@@ -2740,7 +2778,7 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 						}
 						else
 						{
-							((CVehicle*)victim)->InflictDamage(shooter, m_eWeaponType, info->m_nDamage);
+							((CVehicle*)victim)->InflictDamage(shooter, m_eWeaponType, info->m_nDamage, point.point);
 
 							for (int32 i = 0; i < 16; i++)
 								CParticle::AddParticle(PARTICLE_SPARK, point.point, point.normal * 0.05f);
@@ -2778,27 +2816,8 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 
 						CParticle::AddParticle(PARTICLE_BULLETHIT_SMOKE, smokePos, CVector(0.0f, 0.0f, 0.0f));
 
-						if ( victim->IsObject() )
-						{
-							CObject *victimObject = (CObject *)victim;
-
-							if ( !victimObject->bInfiniteMass )
-							{
-								bool notStatic = !victimObject->GetIsStatic();
-								if ( notStatic && victimObject->m_fUprootLimit <= 0.0f )
-								{
-									victimObject->SetIsStatic(false);
-									victimObject->AddToMovingList();
-								}
-
-								notStatic = !victimObject->GetIsStatic();
-								if ( !notStatic )
-								{
-									CVector moveForce = point.normal*-5.0f;
-									victimObject->ApplyMoveForce(moveForce.x, moveForce.y, moveForce.z);
-								}
-							}
-						}
+						if (victim->IsObject())
+							static_cast<CObject *>(victim)->ApplyBulletImpulse(point.normal * -5.0f);
 
 						break;
 					}
@@ -2906,29 +2925,23 @@ CWeapon::FireProjectile(CEntity *shooter, CVector *fireSource, float power)
 		source = *fireSource - DotProduct(source, shooter->GetForward()) * shooter->GetForward();
 	}
 
-	if ( !CWorld::GetIsLineOfSightClear(source, target, true, true, false, true, false, false, false) )
-	{
-		if ( m_eWeaponType != WEAPONTYPE_GRENADE )
-			CProjectileInfo::RemoveNotAdd(shooter, projectileType, *fireSource);
+	CEntity *previousIgnore = CWorld::pIgnoreEntity;
+	bool launched;
+	if (CWorld::GetIsLineOfSightClear(source, target, true, true, false, true, false, false, false)) {
+		launched = CProjectileInfo::AddProjectile(shooter, projectileType, *fireSource, power);
+	} else if (projectileType == WEAPONTYPE_GRENADE && shooter->IsPed()) {
+		source = shooter->GetPosition() - shooter->GetForward();
+		source.z -= 0.4f;
+		if (!CWorld::TestSphereAgainstWorld(source, 0.5f, nil, false, false, true, false, false, false))
+			launched = CProjectileInfo::AddProjectile(shooter, projectileType, source, 0.0f);
 		else
-		{
-			if ( shooter->IsPed() )
-			{
-				source    = shooter->GetPosition() - shooter->GetForward();
-				source.z -= 0.4f;
-
-				if ( !CWorld::TestSphereAgainstWorld(source, 0.5f, nil, false, false, true, false, false, false) )
-					CProjectileInfo::AddProjectile(shooter, WEAPONTYPE_GRENADE, source, 0.0f);
-				else
-					CProjectileInfo::RemoveNotAdd(shooter, WEAPONTYPE_GRENADE, *fireSource);
-			}
-		}
+			launched = CProjectileInfo::RemoveNotAdd(shooter, projectileType, *fireSource);
+	} else {
+		launched = CProjectileInfo::RemoveNotAdd(shooter, projectileType, *fireSource);
 	}
-	else
-		CProjectileInfo::AddProjectile(shooter, projectileType, *fireSource, power);
-	
-			
-	CWorld::pIgnoreEntity = nil;
+	CWorld::pIgnoreEntity = previousIgnore;
+	if (!launched)
+		return false;
 		
 	if ( shooter->IsPed() )
 		CEventList::RegisterEvent(EVENT_GUNSHOT, EVENT_ENTITY_PED,     shooter, (CPed *)shooter,                1000);
@@ -3004,7 +3017,10 @@ CWeapon::FireAreaEffect(CEntity *shooter, CVector *fireSource)
 		target      = *fireSource + dir;
 	}
 
-	CShotInfo::AddShot(shooter, m_eWeaponType, *fireSource, target);
+	if (shooter->IsPed() && GunBarrelBlocked(static_cast<CPed *>(shooter), *fireSource, false))
+		return false;
+	if (!CShotInfo::AddShot(shooter, m_eWeaponType, *fireSource, target))
+		return false;
 	CWeapon::GenerateFlameThrowerParticles(*fireSource, dir);
 		
 	if ( shooter == (CEntity *)FindPlayerPed() )
@@ -3095,8 +3111,7 @@ CWeapon::FireSniper(CEntity *shooter)
 	CVector source = cam->Source;
 	CVector dir    = cam->Front;
 
-	if ( DotProduct(dir, CVector(0.0f, -0.9894f, 0.145f)) > 0.997f )
-		CCoronas::MoonSize = (CCoronas::MoonSize+1) & 7;
+	const bool aimedAtMoon = DotProduct(dir, CVector(0.0f, -0.9894f, 0.145f)) > 0.997f;
 
 	dir.Normalise();
 	dir *= 16.0f;
@@ -3105,7 +3120,10 @@ CWeapon::FireSniper(CEntity *shooter)
 	if (sniperPirateCheck) return true;
 #endif
 
-	CBulletInfo::AddBullet(shooter, m_eWeaponType, source, dir);
+	if (!CBulletInfo::AddBullet(shooter, m_eWeaponType, source, dir))
+		return false;
+	if (aimedAtMoon)
+		CCoronas::MoonSize = (CCoronas::MoonSize+1) & 7;
 
 	if ( shooter == FindPlayerPed() )
 	{
@@ -4110,6 +4128,24 @@ CWeapon::CheckForShootingVehicleOccupant(CEntity **victim, CColPoint *point, eWe
 	float radius = 1.0f;
 	bool found = false;
 	CColLine shootLine(source, target);
+	const CVector ray = target - source;
+	const float lengthSq = ray.MagnitudeSqr();
+	if (lengthSq < .000001f)
+		return;
+#ifdef AIR_VIGILANTE_MISSION
+	const bool vigilanteCockpit = weapon == WEAPONTYPE_HELICANNON && CAirUnitMgr::IsVigilanteVehicle(veh);
+#else
+	const bool vigilanteCockpit = false;
+#endif
+	if (veh->IsCar() && !vigilanteCockpit) {
+		// ProcessLineSphere accepts a segment fraction. Limit it to the first opaque surface.
+		if (origPoint.surfaceB != SURFACE_GLASS) {
+			radius = Clamp(DotProduct(origPoint.point - source, ray) / lengthSq, 0.0f, 1.0f);
+		} else {
+			CColPoint hull;
+			CCollision::ProcessLineOfSight(shootLine, veh->GetMatrix(), *veh->GetColModel(), hull, radius, true, true);
+		}
+	}
 
 	if (veh->pDriver && veh->pDriver->bCanBeShotInVehicle && veh->pDriver->HasPedNode(PED_HEAD)) {
 		CVector pos(0.f, 0.f, 0.f);
@@ -4138,7 +4174,8 @@ CWeapon::CheckForShootingVehicleOccupant(CEntity **victim, CColPoint *point, eWe
 		Invert(veh->GetMatrix(), invVehMat);
 		const CVector localHit = invVehMat * origPoint.point;
 		// Restrict cabin gunner hits to shots entering through the doorless rear bay (exclude belly & metal roof).
-		if (localHit.y >= -0.95f && localHit.y <= 0.90f &&
+		if (gunner->HasPedNode(PED_HEAD) && gunner->HasPedNode(PED_MID) &&
+		    localHit.y >= -0.95f && localHit.y <= 0.90f &&
 		    localHit.z > -0.20f && localHit.z <= 1.05f &&
 		    Abs(DotProduct(origPoint.normal, veh->GetUp())) < 0.65f) {
 			CVector shotDir = target - source;
@@ -4177,7 +4214,8 @@ CWeapon::CheckForShootingVehicleOccupant(CEntity **victim, CColPoint *point, eWe
 			}
 		}
 	}
-	if (veh->IsCar()) {
+	if (veh->IsCar() && origPoint.surfaceB == SURFACE_GLASS &&
+	    (!found || (origPoint.point - source).MagnitudeSqr() < (point->point - source).MagnitudeSqr())) {
 		CVector distVec = target - source;
 		if (DotProduct(distVec, veh->GetForward()) < 0.0f && DotProduct(distVec, veh->GetUp()) <= 0.0f) {
 			CColModel *colModel = veh->GetColModel();

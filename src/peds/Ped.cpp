@@ -665,6 +665,18 @@ CPed::SetMoveState(eMoveState state)
 	m_nMoveState = state;
 }
 
+CAnimBlendAssociation *
+CPed::GetMeleeIdleAssociation(void)
+{
+	// Crouch reload has the same numeric ID but is a partial, non-looping clip.
+	for (CAnimBlendAssociation *a = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_MELEE_IDLE_FIGHTMODE);
+	     a; a = RpAnimBlendGetNextAssociation(a)) {
+		if (a->animId == ANIM_MELEE_IDLE_FIGHTMODE && !a->IsPartial() && a->IsRepeating())
+			return a;
+	}
+	return nil;
+}
+
 void
 CPed::SetMoveAnim(void)
 {
@@ -688,7 +700,7 @@ CPed::SetMoveAnim(void)
 	if (!animAssoc) {
 		animAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_FIGHT_IDLE);
 		if (!animAssoc)
-			animAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_MELEE_IDLE_FIGHTMODE);
+			animAssoc = GetMeleeIdleAssociation();
 
 		if (animAssoc && m_nPedState == PED_FIGHT)
 			return;
@@ -1232,10 +1244,7 @@ CPed::SetAimFlag(float angle)
 	m_pLookTarget = nil;
 	m_pSeekTarget = nil;
 
-	if (bIsDucking)
-		m_pedIK.m_flags &= ~CPedIK::AIMS_WITH_ARM;
-
-	if (CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->IsFlagSet(WEAPONFLAG_CANAIM_WITHARM))
+	if (!bIsDucking && CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->IsFlagSet(WEAPONFLAG_CANAIM_WITHARM))
 		m_pedIK.m_flags |= CPedIK::AIMS_WITH_ARM;
 	else
 		m_pedIK.m_flags &= ~CPedIK::AIMS_WITH_ARM;
@@ -1579,7 +1588,7 @@ CPed::CalculateNewVelocity(void)
 		fightAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_IDLE_TIRED);
 
 	if(!fightAssoc)
-		fightAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_MELEE_IDLE_FIGHTMODE);
+		fightAssoc = GetMeleeIdleAssociation();
 
 	if ((!idleAssoc || idleAssoc->blendAmount < 0.5f) && !fightAssoc && !bIsDucking) {
 		LimbOrientation newUpperLegs;
@@ -4682,7 +4691,6 @@ RemoveAllModelCB(RwObject *object, void *data)
 void
 CPed::RemoveWeaponModel(int modelId)
 {
-	// modelId is not used!! This function just removes the current weapon.
 	if(m_pWeaponModel){
 		if (modelId == -1
 			|| CVisibilityPlugins::GetAtomicModelInfo(m_pWeaponModel) == CModelInfo::GetModelInfo(modelId)) {
@@ -4703,7 +4711,8 @@ CPed::RemoveWeaponModel(int modelId)
 			atm = nil;
 		}
 	}
-	m_wepModelID = -1;
+	if (!m_pWeaponModel)
+		m_wepModelID = -1;
 }
 
 void
@@ -4838,7 +4847,8 @@ CPed::GiveWeapon(eWeaponType weaponType, uint32 ammo, bool unused)
 			if (CWeaponInfo::IsWeaponSlotAmmoMergeable(slot))
 				ammo += GetWeapon(slot).m_nAmmoTotal;
 
-			RemoveWeaponModel(CWeaponInfo::GetWeaponInfo(GetWeapon(slot).m_eWeaponType)->m_nModelId);
+			if (slot == m_currentWeapon)
+				RemoveWeaponModel(CWeaponInfo::GetWeaponInfo(GetWeapon(slot).m_eWeaponType)->m_nModelId);
 			GetWeapon(slot).Shutdown();
 		}
 		GetWeapon(slot).Initialise(weaponType, ammo);

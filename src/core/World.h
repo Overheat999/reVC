@@ -175,7 +175,8 @@ public:
 	static void StopAllLawEnforcersInTheirTracks();
 	static void SetAllCarsCanBeDamaged(bool);
 	static void ExtinguishAllCarFiresInArea(CVector, float);
-	static void SetCarsOnFire(float x, float y, float z, float radius, CEntity* reason);
+	static bool IsFlamePathClear(const CVector &from, const CVector &to);
+	static void SetCarsOnFire(float x, float y, float z, float radius, CEntity* reason, bool checkCover = false);
 	static void SetPedsChoking(float x, float y, float z, float radius, CEntity* reason);
 	static void SetPedsOnFire(float x, float y, float z, float radius, CEntity* reason);
 

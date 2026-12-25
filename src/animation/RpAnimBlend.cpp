@@ -696,6 +696,10 @@ RpAnimBlendClumpUpdateAnimations(RpClump *clump, float timeDelta, bool doRender)
 		assoc = CAnimBlendAssociation::FromLink(link);
 		if(assoc->UpdateBlend(timeDelta)){
 			if(assoc->hierarchy->sequences){
+				if(!assoc->nodes || assoc->numNodes < clumpData->numFrames){
+					debug("Skipping anim %s: %d nodes for %d frames\n", assoc->hierarchy->name, assoc->numNodes, clumpData->numFrames);
+					continue;
+				}
 				CAnimManager::UncompressAnimation(assoc->hierarchy);
 				if(i < 11)
 					updateData.nodes[i++] = assoc->GetNode(0);

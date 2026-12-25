@@ -360,6 +360,19 @@ CObject::RemoveLighting(bool reset)
 }
 
 void
+CObject::ApplyBulletImpulse(const CVector &impulse)
+{
+	if (bInfiniteMass || bIsStaticWaitingForCollision)
+		return;
+	if (GetIsStatic() && m_fUprootLimit <= 0.0f) {
+		SetIsStatic(false);
+		AddToMovingList();
+	}
+	if (!GetIsStatic())
+		ApplyMoveForce(impulse);
+}
+
+void
 CObject::ObjectDamage(float amount)
 {
 	if (!m_nCollisionDamageEffect || !bUsesCollision)

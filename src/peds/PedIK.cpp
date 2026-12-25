@@ -9,6 +9,7 @@
 #include "Ped.h"
 #include "General.h"
 #include "RwHelper.h"
+#include "Timer.h"
 
 #ifdef MODERN_TPS_COMBAT
 #include <array>
@@ -24,7 +25,6 @@
 #include "Replay.h"
 #include "RpAnimBlend.h"
 #include "TpsCombat.h"
-#include "Timer.h"
 #include "World.h"
 #include "debugmenu.h"
 #endif
@@ -85,44 +85,23 @@ CPedIK::GetComponentPosition(RwV3d &pos, uint32 node)
 LimbMoveStatus
 CPedIK::MoveLimb(LimbOrientation &limb, float targetYaw, float targetPitch, LimbMovementInfo &moveInfo)
 {
-	LimbMoveStatus result = ONE_ANGLE_COULDNT_BE_SET_EXACTLY;
+	// Preserve the original angular steps at 30 Hz.
+	const float ticks = Max(0.0f, CTimer::GetTimeStepInSeconds()) * 30.0f;
+	const float yawStep = moveInfo.yawD * ticks;
+	const float pitchStep = moveInfo.pitchD * ticks;
+	const float yaw = Clamp(targetYaw, moveInfo.minYaw, moveInfo.maxYaw);
+	const float pitch = Clamp(targetPitch, moveInfo.minPitch, moveInfo.maxPitch);
+	limb.yaw = Clamp(Clamp(yaw, limb.yaw - yawStep, limb.yaw + yawStep), moveInfo.minYaw, moveInfo.maxYaw);
+	limb.pitch = Clamp(Clamp(pitch, limb.pitch - pitchStep, limb.pitch + pitchStep), moveInfo.minPitch, moveInfo.maxPitch);
+	// Don't spend an extra frame closing a rounding error at the end of a step.
+	if (yawStep > 0.0f && Abs(yaw - limb.yaw) < .000001f)
+		limb.yaw = yaw;
+	if (pitchStep > 0.0f && Abs(pitch - limb.pitch) < .000001f)
+		limb.pitch = pitch;
 
-	// yaw
-
-	if(Abs(limb.yaw-targetYaw) < moveInfo.yawD){
-		limb.yaw = targetYaw;
-		result = ANGLES_SET_EXACTLY;
-	}else{
-		if (limb.yaw > targetYaw) {
-			limb.yaw -= moveInfo.yawD;
-		} else if (limb.yaw < targetYaw) {
-			limb.yaw += moveInfo.yawD;
-		}
-	}
-
-	if (limb.yaw > moveInfo.maxYaw || limb.yaw < moveInfo.minYaw) {
-		limb.yaw = Clamp(limb.yaw, moveInfo.minYaw, moveInfo.maxYaw);
-		result = ANGLES_SET_TO_MAX;
-	}
-
-	// pitch
-
-	if (Abs(limb.pitch - targetPitch) < moveInfo.pitchD){
-		limb.pitch = targetPitch;
-	}else{
-		if (limb.pitch > targetPitch) {
-			limb.pitch -= moveInfo.pitchD;
-		} else if (limb.pitch < targetPitch) {
-			limb.pitch += moveInfo.pitchD;
-		}
-		result = ONE_ANGLE_COULDNT_BE_SET_EXACTLY;
-	}
-
-	if (limb.pitch > moveInfo.maxPitch || limb.pitch < moveInfo.minPitch) {
-		limb.pitch = Clamp(limb.pitch, moveInfo.minPitch, moveInfo.maxPitch);
-		result = ANGLES_SET_TO_MAX;
-	}
-	return result;
+	if ((targetYaw != yaw && limb.yaw == yaw) || (targetPitch != pitch && limb.pitch == pitch))
+		return ANGLES_SET_TO_MAX;
+	return limb.yaw == targetYaw && limb.pitch == targetPitch ? ANGLES_SET_EXACTLY : ONE_ANGLE_COULDNT_BE_SET_EXACTLY;
 }
 
 bool
@@ -268,6 +247,7 @@ CPedIK::PointGunInDirectionUsingArm(float targetYaw, float targetPitch)
 	uaYaw = CGeneral::LimitRadianAngle(targetYaw - yaw - DEGTORAD(15.0f));
 	uaPitch = CGeneral::LimitRadianAngle(targetPitch - pitch + DEGTORAD(10.0f));
 	LimbMoveStatus uaStatus = MoveLimb(m_upperArmOrient, uaYaw, uaPitch, ms_upperArmInfo);
+	float posePitch = m_upperArmOrient.pitch;
 	if (uaStatus == ANGLES_SET_EXACTLY) {
 		m_flags |= GUN_POINTED_SUCCESSFULLY;
 		result = true;
@@ -289,11 +269,11 @@ CPedIK::PointGunInDirectionUsingArm(float targetYaw, float targetPitch)
 			float uaPitchAmount = 1.0f - (m_lowerArmOrient.yaw + m_upperArmOrient.yaw) * 0.34f;
 			float f1 = ms_upperArmInfo.maxPitch * Max(uaPitchAmount, 0.0f);
 			float f2 = 0.2f*m_lowerArmOrient.yaw + m_upperArmOrient.pitch;
-			m_upperArmOrient.pitch = Min(f1, f2);
+			posePitch = Min(f1, f2);
 		}else
 			laStatus = MoveLimb(m_lowerArmOrient, laYaw, 0.0f, ms_lowerArmInfo);
 
-		if (laStatus == ANGLES_SET_EXACTLY) {
+		if (laStatus == ANGLES_SET_EXACTLY && m_upperArmOrient.pitch == uaPitch) {
 			m_flags |= GUN_POINTED_SUCCESSFULLY;
 			result = true;
 		}
@@ -307,7 +287,7 @@ CPedIK::PointGunInDirectionUsingArm(float targetYaw, float targetPitch)
 
 	RtQuat *q = &m_ped->m_pFrames[PED_UPPERARMR]->hanimFrame->q;
 	RtQuatRotate(q, &XaxisIK, uaRoll, rwCOMBINEREPLACE);
-	RtQuatRotate(q, &YaxisIK, -RADTODEG(m_upperArmOrient.pitch), rwCOMBINEPOSTCONCAT);
+	RtQuatRotate(q, &YaxisIK, -RADTODEG(posePitch), rwCOMBINEPOSTCONCAT);
 	RtQuatRotate(q, &ZaxisIK, -RADTODEG(m_upperArmOrient.yaw+HALFPI), rwCOMBINEPOSTCONCAT);
 	m_ped->bDontAcceptIKLookAts = true;
 

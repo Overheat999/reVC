@@ -149,7 +149,7 @@ UpdateTpsPlayer(CPlayerPed *player, bool advanceTimers)
 {
 	if(!IsModernTpsActive(player)) {
 		ReleaseTpsAim(player);
-		gTpsCombat.hold = gTpsCombat.bloom = 0.0f;
+		gTpsCombat.hold = gTpsCombat.bloom = gTpsCombat.bloomHold = 0.0f;
 		ResetTpsCamera();
 		return;
 	}
@@ -158,7 +158,9 @@ UpdateTpsPlayer(CPlayerPed *player, bool advanceTimers)
 	const float dt = CTimer::GetTimeStepInSeconds();
 	CPad *pad = CPad::GetPad(0);
 	gTpsCombat.hold = (pad->GetTarget() || pad->GetWeapon()) ? .35f : Max(0.0f, gTpsCombat.hold - dt);
-	gTpsCombat.bloom = Max(0.0f, gTpsCombat.bloom - 5.5f * dt);
+	const float recovery = Max(0.0f, dt - gTpsCombat.bloomHold);
+	gTpsCombat.bloomHold = Max(0.0f, gTpsCombat.bloomHold - dt);
+	gTpsCombat.bloom = Max(0.0f, gTpsCombat.bloom - 5.5f * recovery);
 }
 
 float
@@ -181,6 +183,14 @@ TpsFireKick(CPlayerPed *player)
 		return;
 	const float brace = 1.0f - .30f * gTpsCombat.aimBlend;
 	gTpsCombat.bloom = Min(tuning->maxSpread, gTpsCombat.bloom + tuning->bloom);
+	const eWeaponType weapon = player->GetWeapon()->m_eWeaponType;
+	if(weapon == WEAPONTYPE_M249 || weapon == WEAPONTYPE_M16A1) {
+		const CWeaponInfo *info = player->GetWeapon()->GetInfo();
+		const float cycle = player->bIsDucking ? info->m_fAnim2LoopEnd - info->m_fAnim2LoopStart
+		                                     : info->m_fAnimLoopEnd - info->m_fAnimLoopStart;
+		// Timers advance later in the firing frame; protect one full cycle after it.
+		gTpsCombat.bloomHold = Max(0.0f, cycle) + CTimer::GetTimeStepInSeconds();
+	}
 	gTpsCombat.recoilPitch = Min(DEGTORAD(7.0f), gTpsCombat.recoilPitch + DEGTORAD(tuning->pitchKick * brace));
 	gTpsCombat.recoilYaw = Clamp(gTpsCombat.recoilYaw
 		+ DEGTORAD(CGeneral::GetRandomNumberInRange(-tuning->yawKick, tuning->yawKick) * brace), -DEGTORAD(3.0f), DEGTORAD(3.0f));

@@ -1965,15 +1965,23 @@ CWorld::RepositionOneObject(CEntity *pEntity)
 	}
 }
 
+bool
+CWorld::IsFlamePathClear(const CVector &from, const CVector &to)
+{
+	return (to - from).MagnitudeSqr() < .000001f ||
+		GetIsLineOfSightClear(from, to, true, false, false, true, true, false);
+}
+
 void
-CWorld::SetCarsOnFire(float x, float y, float z, float radius, CEntity *reason)
+CWorld::SetCarsOnFire(float x, float y, float z, float radius, CEntity *reason, bool checkCover)
 {
 	int poolSize = CPools::GetVehiclePool()->GetSize();
 	for(int poolIndex = poolSize - 1; poolIndex >= 0; poolIndex--) {
 		CVehicle *veh = CPools::GetVehiclePool()->GetSlot(poolIndex);
 		if(veh && veh->GetStatus() != STATUS_WRECKED && !veh->m_pCarFire && !veh->bFireProof) {
 			if(Abs(veh->GetPosition().z - z) < 5.0f && Abs(veh->GetPosition().x - x) < radius &&
-			   Abs(veh->GetPosition().y - y) < radius)
+			   Abs(veh->GetPosition().y - y) < radius &&
+			   (!checkCover || IsFlamePathClear(CVector(x, y, z), veh->GetPosition())))
 				gFireManager.StartFire(veh, reason, 0.8f, true);
 		}
 	}
@@ -2079,7 +2087,14 @@ CWorld::Process(void)
 				else {
 					if (!movingEnt->bOffscreen)
 						movingEnt->bOffscreen = !movingEnt->GetIsOnScreen();
-					RpAnimBlendClumpUpdateAnimations(movingEnt->GetClump(), CTimer::GetTimeStepInSeconds(), !movingEnt->bOffscreen);
+					bool updatePose = !movingEnt->bOffscreen;
+					if (!updatePose && movingEnt->IsPed()) {
+						const CPed *ped = static_cast<CPed *>(movingEnt);
+						// IK and muzzle queries still consume these joints during offscreen combat.
+						updatePose = ped->m_nPedState == PED_ATTACK || ped->m_nPedState == PED_AIM_GUN || ped->bIsAimingGun ||
+							ped->bIsPointingGunAt || ped->bIsRestoringGun;
+					}
+					RpAnimBlendClumpUpdateAnimations(movingEnt->GetClump(), CTimer::GetTimeStepInSeconds(), updatePose);
 				}
 			}
 		}
