@@ -487,12 +487,10 @@ cAudioManager::ServiceJetRwrAudio()
 	}
 	if (!bValidFixedWing || !pSpec || !pSpec->bHasRwr) {
 		SampleManager.StopJetRwrAudio(false);
-		SampleManager.UpdateGuardCommsAudio(bPaused, !bValidFixedWing, false);
 		return;
 	}
 	if (bPaused) {
 		SampleManager.StopJetRwrAudio(true);
-		SampleManager.UpdateGuardCommsAudio(true, false, false);
 		return;
 	}
 	SampleManager.SetJetRwrAudioPaths(pSpec->szRwrLockWav, pSpec->szRwrMissileWav,
@@ -502,7 +500,6 @@ cAudioManager::ServiceJetRwrAudio()
 	bool bVoiceLock = false, bVoiceMsl = false;
 	CFighterRWR::ConsumeAudioTriggers(&rwrLv, &urg01, &bVoiceLock, &bVoiceMsl);
 	SampleManager.UpdateJetRwrAudio(rwrLv, urg01, bVoiceLock, bVoiceMsl);
-	SampleManager.UpdateGuardCommsAudio(false, false, (rwrLv >= 2) || bVoiceLock || bVoiceMsl);
 #endif
 }
 #endif

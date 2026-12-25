@@ -1,9 +1,9 @@
 #pragma once
 
-// Stand-ins for the engine names that src/core/DataFile.h and src/text/ForkText.cpp use, so
-// that ForkChecks.cpp compiles those two files as they are, without the game.
-// The two files leave their engine includes out when FORK_CHECKS is defined.
+// Stand-ins for DataFile, ForkText and CommsQueue. The game sources leave their
+// engine includes out when FORK_CHECKS is defined.
 
+#include "../src/audio/GameAudio.h"
 #include <cctype>
 #include <cerrno>
 #include <cstdarg>
@@ -93,7 +93,40 @@ Chinese()
 	return chinese;
 }
 
+struct RadioState {
+	uint32 now = 0;
+	bool paused = false, replay = false, blocked = false, playing = false;
+	unsigned attempts = 0, voiceId = 0;
+	GameAudio::Result result = GameAudio::Result::Started;
+};
+static RadioState radio;
+
 } // namespace Standins
+
+struct CTimer {
+	static uint32 GetTimeInMilliseconds() { return Standins::radio.now; }
+	static bool GetIsPaused() { return Standins::radio.paused; }
+};
+struct CReplay {
+	static bool IsPlayingBack() { return Standins::radio.replay; }
+};
+namespace GameAudio {
+inline bool VoiceBlocked() { return Standins::radio.blocked || Standins::radio.playing; }
+inline unsigned VoiceId() { return Standins::radio.voiceId; }
+inline void StopVoice() { Standins::radio.playing = false; }
+inline Result PlayVoice(const char *)
+{
+	Standins::RadioState &radio = Standins::radio;
+	++radio.attempts;
+	if (VoiceBlocked())
+		return Result::Busy;
+	if (radio.result == Result::Started) {
+		++radio.voiceId;
+		radio.playing = true;
+	}
+	return radio.result;
+}
+} // namespace GameAudio
 
 #define debug(f, ...) Standins::Print(f, ##__VA_ARGS__)
 #define Error(f, ...) Standins::Print(f, ##__VA_ARGS__)
@@ -101,6 +134,8 @@ Chinese()
 class CGeneral
 {
 public:
+	static int GetRandomNumberInRange(int low, int) { return low; }
+
 	// General.h: false when the two are the same but for case.
 	static bool faststricmp(const char *str1, const char *str2)
 	{

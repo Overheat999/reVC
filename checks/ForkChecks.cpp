@@ -1,7 +1,7 @@
 // Checks of the fork's logic that needs no game to run: UI focus, interaction points,
-// police helicopter navigation, the data-file reader and the text table.
+// police helicopter navigation, communications, the data-file reader and the text table.
 //
-// The sources under src are compiled as they are. DataFile.h and ForkText.cpp use a few
+// The sources under src are compiled as they are. CommsQueue, DataFile and ForkText use a few
 // engine names; ForkStandins.h supplies those.
 //
 // From a Visual Studio Developer PowerShell, in build/:
@@ -15,6 +15,8 @@
 
 #include "../src/core/UiFocusRules.h"
 #include "../src/control/InteractRules.h"
+#include "../src/control/AirVigRadio.h"
+#include "../src/control/CommsQueue.cpp"
 #include "../src/vehicles/PolMavRules.h"
 #include "../src/core/DataFile.h"
 #include "../src/text/ForkText.cpp"
@@ -735,6 +737,123 @@ static void CheckTable()
 	CHECK(Equal(CForkText::Get("both"), "both"));
 }
 
+static void CheckRadioSlots()
+{
+	using namespace Comms;
+	using AirVig::RadioPool;
+	AirVig::RadioQueue radar;
+	radar.Push(RadioPool::Low, false, 0);
+	radar.Push(RadioPool::Escort, false, 200);
+	CHECK(radar.Pop(6199) == RadioPool::Escort);
+	radar.Push(RadioPool::Low, false, 0xFFFFFF00u);
+	CHECK(radar.Pop(6000u - 256u) == RadioPool::None);
+
+	Inbox guard;
+	guard.Push(1, Priority::Routine, Policy::IfEmpty, 0, 4000);
+	guard.Push(1, Priority::Routine, Policy::IfEmpty, 100, 4000);
+	CHECK(guard.Front(3999) && !guard.Front(4000)); // repeated contact cannot extend a line
+	guard.Push(1, Priority::Routine, Policy::IfEmpty, 8000, 4000);
+	guard.Push(2, Priority::Urgent, Policy::Latest, 8100, 12000);
+	guard.Push(1, Priority::Routine, Policy::IfEmpty, 8200, 4000);
+	CHECK(guard.Front(20099) && guard.Front(20099)->pool == 2);
+	CHECK(!guard.Front(20100));
+}
+
+static void CheckComms()
+{
+	using namespace Comms;
+	using GameAudio::Result;
+	static const Clip clips[] = {
+		{1, "a.wav", "a", 100}, {1, "b.wav", "b", 100}, {2, "c.wav", "c", 100}
+	};
+	static Inbox one, two;
+	static uint32 began;
+	static bool eligible;
+	static Channel first = {"first", 0, 0, 0, clips, 3, one, true, nullptr,
+	    [](int, uint32 now) { began = now; }};
+	static Channel second = {"second", 0, 0, 0, clips, 3, two, false,
+	    [](uint32) { return eligible; }, nullptr};
+	auto tick = []() { EndUpdate(); Service(); };
+	auto &audio = Standins::radio;
+	audio = {};
+	Reset();
+	audio.now = 0xFFFFFFE0u;
+	one.Push(1, Priority::Urgent, Policy::Latest, audio.now, 12000);
+	Schedule(first);
+	two.Push(1, Priority::Normal, Policy::Latest, audio.now, 6000);
+	two.Push(2, Priority::Required, Policy::Fifo, audio.now, 0);
+	Schedule(second);
+	eligible = true;
+	audio.blocked = true;
+	tick();
+	audio.blocked = false;
+	Service();
+	CHECK(!audio.attempts); // no second dispatch for the same update
+	for (Result busy : {Result::Busy, Result::Suspended}) {
+		audio.result = busy;
+		tick();
+		CHECK(!GetSubtitle() && !began);
+	}
+	audio.result = Result::Started;
+	tick();
+	CHECK(GetSubtitle() && GetSubtitle()->channel == &second && !strcmp(GetSubtitle()->textKey, "c"));
+	CHECK(!began && one.Front(audio.now));
+	audio.replay = true;
+	tick();
+	CHECK(!GetSubtitle() && !Ready());
+	audio.replay = false;
+	audio.now = 67;
+	CHECK(GetSubtitle());
+	audio.now = 68;
+	tick();
+	CHECK(!GetSubtitle() && !began); // the sound outlasts the caption
+	audio.playing = false;
+	audio.paused = true;
+	tick();
+	CHECK(!began);
+	audio.paused = false;
+	tick();
+	CHECK(GetSubtitle() && GetSubtitle()->channel == &first && began == 68);
+	Stop(second);
+	CHECK(audio.playing && GetSubtitle() && GetSubtitle()->channel == &first);
+	audio.playing = false;
+	audio.now = 167;
+	tick();
+	CHECK(GetSubtitle() && GetSubtitle()->channel == &first); // the caption outlasts the sound
+	eligible = false;
+	audio.now = 168;
+	tick();
+	CHECK(!GetSubtitle() && two.Front(audio.now));
+	eligible = true;
+	audio.result = Result::LoadFailed;
+	tick();
+	CHECK(!audio.playing && GetSubtitle() && GetSubtitle()->channel == &second && !two.Front(audio.now));
+	Cancel(second);
+	CHECK(!GetSubtitle());
+
+	// A different pool in between must not erase the first channel's no-repeat history.
+	for (int pool : {2, 1}) {
+		one.Push(pool, Priority::Urgent, Policy::Latest, audio.now, 12000);
+		Schedule(first);
+		tick();
+		CHECK(GetSubtitle() && !strcmp(GetSubtitle()->textKey, pool == 2 ? "c" : "b"));
+		audio.now += 100;
+	}
+	one.Push(1, Priority::Urgent, Policy::Latest, audio.now, 12000);
+	Schedule(first);
+	ClearPending(first);
+	tick();
+	CHECK(!GetSubtitle());
+	audio.result = Result::Started;
+	CHECK(TryPlay(second, "a.wav", 100));
+	audio.playing = false;
+	CHECK(GameAudio::PlayVoice("direct.wav") == Result::Started);
+	Cancel(second);
+	CHECK(audio.playing && !GetSubtitle());
+	Reset();
+	CHECK(!audio.playing && Ready());
+}
+
 // The file the game ships: every entry loads, and no line of it draws a remark.
 static void CheckShippedTable(const std::string &root)
 {
@@ -776,6 +895,8 @@ int main(int argc, char **argv)
 	CheckInteractPoints();
 	CheckPolMavNavigation();
 	CheckPolMavRecovery();
+	CheckRadioSlots();
+	CheckComms();
 	CheckValues();
 	CheckUtf8();
 	CheckRead();

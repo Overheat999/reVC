@@ -15,6 +15,7 @@
 #include "Timer.h"
 #include "World.h"
 #include "sampman.h"
+#include "GameAudio.h"
 #include "Stats.h"
 #include "Script.h"
 #include "ZoneCull.h"
@@ -1053,10 +1054,8 @@ cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 		SampleManager.SetStreamedVolumeAndPan(volume, SURROUND_PAN(63, 30), TRUE);
 	} else { 
 		bool bDuckRadioVoice = AudioManager.ShouldDuckMissionAudio(0) || AudioManager.ShouldDuckMissionAudio(1);
-#ifdef JET_ENGINE_SFX
-		if (SampleManager.IsGuardCommsPlaying())
+		if (GameAudio::VoicePlaying())
 			bDuckRadioVoice = true;
-#endif
 		if (CTimer::GetIsSlowMotionActive()) {
 			if (TheCamera.pTargetEntity) {
 				float DistToTargetSq = (TheCamera.pTargetEntity->GetPosition() - TheCamera.GetPosition()).MagnitudeSqr();

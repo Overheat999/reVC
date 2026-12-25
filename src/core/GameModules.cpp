@@ -5,6 +5,7 @@
 #include "AirVigilanteMgr.h"
 #include "BrickPhone.h"
 #include "CarAI.h"
+#include "CommsQueue.h"
 #include "ForkText.h"
 #include "GroundVehicleMgr.h"
 #include "Heli.h"
@@ -66,6 +67,7 @@ const GameStageHook g_aGameStageHooks[] = {
 #endif
 	{ GAMESTAGE_RESET, CUiFocus::Reset },
 	{ GAMESTAGE_RESET, CInteractPoints::Reset },
+	{ GAMESTAGE_RESET, Comms::Reset },
 
 	// ---- the session's world is set up
 #ifdef AIR_UNIT_MANAGER
@@ -106,6 +108,7 @@ const GameStageHook g_aGameStageHooks[] = {
 #ifdef PROPERTY_MGR
 	{ GAMESTAGE_UPDATE, CPropertyMgr::Update },
 #endif
+	{ GAMESTAGE_UPDATE, Comms::EndUpdate },
 
 	// ---- the session's world is about to go
 #ifdef DEBUGMENU
@@ -120,6 +123,7 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_SESSION_END, CVehicleWeaponMgr::Shutdown },
 	{ GAMESTAGE_SESSION_END, CHeli::ShutdownGunship },
 	{ GAMESTAGE_SESSION_END, CVehicle::ResetAceCombatState },
+	{ GAMESTAGE_SESSION_END, Comms::Reset },
 
 	// ---- CGame::ShutDown: release what was loaded
 #ifdef BRICK_PHONE

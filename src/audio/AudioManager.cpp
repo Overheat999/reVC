@@ -4,6 +4,8 @@
 #include "audio_enums.h"
 
 #include "AudioScriptObject.h"
+#include "CommsQueue.h"
+#include "GameAudio.h"
 #include "MusicManager.h"
 #include "Timer.h"
 #include "DMAudio.h"
@@ -130,8 +132,11 @@ cAudioManager::Service()
 		UpdateReflections();
 #endif
 		ServiceSoundEffects();
-		MusicManager.Service();
+		GameAudio::Service();
 	}
+	Comms::Service(); // Captions also work without an initialised audio device.
+	if (m_bIsInitialised)
+		MusicManager.Service();
 }
 
 int32
@@ -351,6 +356,7 @@ cAudioManager::ResetTimers(uint32 time)
 		SampleManager.StopChannel(CHANNEL_POLICE_RADIO);
 		SampleManager.StopCustomWeaponAudio();
 		SampleManager.StopGroundVehicleAudio(FALSE);
+		SampleManager.StopGameAudio();
 #if defined(AUDIO_OAL) && defined(JET_ENGINE_SFX)
 		SampleManager.StopAircraftAudio();
 #endif
@@ -473,6 +479,7 @@ cAudioManager::SetCurrent3DProvider(uint8 which)
 #endif
 	SampleManager.StopCustomWeaponAudio();
 	SampleManager.StopGroundVehicleAudio(FALSE);
+	SampleManager.StopGameAudio();
 	int8 current = SampleManager.SetCurrent3DProvider(which);
 	if (current > 0) {
 		m_nActiveSamples = SampleManager.GetMaximumSupportedChannels();

@@ -1,37 +1,26 @@
 #pragma once
 
 #include "AirVigRules.h"
-#include <deque>
+#include "CommsQueue.h"
 
 namespace AirVig {
-class RadioQueue {
+class RadioQueue : public Comms::Inbox {
 public:
 	void Push(RadioPool pool, bool required, std::uint32_t now)
 	{
-		if (required)
-			mandatory.push_back(pool);
-		else {
-			ordinary = pool;
-			queuedAt = now;
-		}
+		Inbox::Push(static_cast<int>(pool), required ? Comms::Priority::Required : Comms::Priority::Normal,
+		    required ? Comms::Policy::Fifo : Comms::Policy::Latest, now, required ? 0u : 6000u);
 	}
 
 	RadioPool Pop(std::uint32_t now)
 	{
-		if (!mandatory.empty()) {
-			const RadioPool pool = mandatory.front();
-			mandatory.pop_front();
-			return pool;
-		}
-		const RadioPool pool = now - queuedAt < 6000u ? ordinary : RadioPool::None;
-		ordinary = RadioPool::None;
+		const Comms::Request *front = Front(now);
+		if (!front)
+			return RadioPool::None;
+		const RadioPool pool = static_cast<RadioPool>(front->pool);
+		Consume();
 		return pool;
 	}
-
-private:
-	std::deque<RadioPool> mandatory;
-	RadioPool ordinary = RadioPool::None;
-	std::uint32_t queuedAt = 0;
 };
 } // namespace AirVig
 

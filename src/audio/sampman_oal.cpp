@@ -791,9 +791,10 @@ cSampleManager::StopAircraftAudio(void)
 	StopJetCannonAudio(false);
 	StopJetRwrAudio();
 	StopFcsSeekerAudio();
-	StopGuardCommsAudio();
 }
 #endif
+
+static void StopUiAudio();
 
 void cSampleManager::ReleaseDigitalHandle(void)
 {
@@ -803,6 +804,8 @@ void cSampleManager::ReleaseDigitalHandle(void)
 #ifdef JET_ENGINE_SFX
 	StopAircraftAudio();
 #endif
+	UpdateVoiceAudio(true);
+	StopUiAudio();
 	StopSlowMoAudio();
 	StopCustomWeaponAudio();
 	StopGroundVehicleAudio(FALSE);
@@ -1160,10 +1163,9 @@ static void DestroyJetEngineAudio(bool resetTriedInit);
 static void DestroyJetCannonAudio(bool resetTriedInit);
 static void DestroyJetRwrAudio(bool resetTriedInit);
 static void DestroyFcsSeekerAudio(bool releaseBuffers);
-static void DestroyGuardCommsAudio(bool resetTriedInit);
 #endif
 static void DestroySlowMoAudio(bool resetTriedInit);
-static void DestroyPhoneUiAudio(void);
+static void DestroyGameAudio();
 
 void
 cSampleManager::Terminate(void)
@@ -1210,11 +1212,9 @@ cSampleManager::Terminate(void)
 	DestroyJetRwrAudio(true);
 	StopFcsSeekerAudio();
 	DestroyFcsSeekerAudio(true);
-	StopGuardCommsAudio();
-	DestroyGuardCommsAudio(true);
 #endif
 	DestroySlowMoAudio(true);
-	DestroyPhoneUiAudio();
+	DestroyGameAudio();
 	CChannel::DestroyChannels();
 	
 	if ( ALContext )
@@ -3344,114 +3344,13 @@ cSampleManager::UpdateFcsSeekerAudio(int32 lockState, float lockProgress)
 		alSourcePlay(s_alFcsSrc);
 }
 
-#define GUARD_COMMS_CACHE_CAP 32
-struct GuardCommsBufEntry
-{
-	char   path[96];
-	ALuint buf;
-	uint32 lastUsedSeq;
-};
-static GuardCommsBufEntry s_aGuardCommsBufCache[GUARD_COMMS_CACHE_CAP];
-static int32  s_nGuardCommsBufCount = 0;
-static uint32 s_nGuardCommsLruSeq   = 0;
-static ALuint s_alGuardCommsSrc     = AL_NONE;
-static bool8  s_bGuardCommsTried    = FALSE;
-static bool8  s_bGuardCommsReady    = FALSE;
-
-static void
-DestroyGuardCommsAudio(bool resetTriedInit)
-{
-	ReleaseJetRwrSource(s_alGuardCommsSrc);
-	for (int32 i = 0; i < s_nGuardCommsBufCount; i++) {
-		if (s_aGuardCommsBufCache[i].buf != AL_NONE) {
-			alDeleteBuffers(1, &s_aGuardCommsBufCache[i].buf);
-			s_aGuardCommsBufCache[i].buf = AL_NONE;
-		}
-		s_aGuardCommsBufCache[i].path[0] = '\0';
-		s_aGuardCommsBufCache[i].lastUsedSeq = 0;
-	}
-	s_nGuardCommsBufCount = 0;
-	s_nGuardCommsLruSeq = 0;
-	s_bGuardCommsReady = FALSE;
-	if (resetTriedInit)
-		s_bGuardCommsTried = FALSE;
-}
-
-static bool8
-InitGuardCommsAudio(void)
-{
-	if (s_bGuardCommsTried)
-		return s_bGuardCommsReady;
-	s_bGuardCommsTried = TRUE;
-
-	if (!_bSampmanInitialised || !ALDevice || !ALContext)
-		return FALSE;
-
-	alGetError();
-	alGenSources(1, &s_alGuardCommsSrc);
-	if (alGetError() != AL_NO_ERROR || s_alGuardCommsSrc == AL_NONE) {
-		DestroyGuardCommsAudio(false);
-		return FALSE;
-	}
-
-	alSourcei(s_alGuardCommsSrc, AL_SOURCE_RELATIVE, AL_TRUE);
-	alSource3f(s_alGuardCommsSrc, AL_POSITION, 0.0f, 0.0f, 0.0f);
-	alSourcef(s_alGuardCommsSrc, AL_ROLLOFF_FACTOR, 0.0f);
-	alSourcef(s_alGuardCommsSrc, AL_MAX_GAIN, 1.5f);
-	alSourcef(s_alGuardCommsSrc, AL_GAIN, 0.0f);
-	alSourcef(s_alGuardCommsSrc, AL_PITCH, 1.0f);
-	alSourcei(s_alGuardCommsSrc, AL_LOOPING, AL_FALSE);
-
-	s_bGuardCommsReady = TRUE;
-	return TRUE;
-}
-
-static ALuint
-GetOrLoadGuardCommsBuffer(const char *wavPath)
-{
-	if (!wavPath || !wavPath[0])
-		return AL_NONE;
-	for (int32 i = 0; i < s_nGuardCommsBufCount; i++) {
-		if (strcmp(s_aGuardCommsBufCache[i].path, wavPath) == 0) {
-			s_aGuardCommsBufCache[i].lastUsedSeq = ++s_nGuardCommsLruSeq;
-			return s_aGuardCommsBufCache[i].buf;
-		}
-	}
-	ALuint buf = AL_NONE;
-	if (!LoadPcmWavToALBuffer(wavPath, &buf) || buf == AL_NONE)
-		return AL_NONE;
-
-	int32 slotIdx = s_nGuardCommsBufCount;
-	if (slotIdx >= GUARD_COMMS_CACHE_CAP) {
-		// Evict least-recently-used entry; detach source first if bound
-		slotIdx = 0;
-		for (int32 i = 1; i < GUARD_COMMS_CACHE_CAP; i++) {
-			if (s_aGuardCommsBufCache[i].lastUsedSeq < s_aGuardCommsBufCache[slotIdx].lastUsedSeq)
-				slotIdx = i;
-		}
-		ALint boundBuf = AL_NONE;
-		if (s_alGuardCommsSrc != AL_NONE)
-			alGetSourcei(s_alGuardCommsSrc, AL_BUFFER, &boundBuf);
-		if ((ALuint)boundBuf == s_aGuardCommsBufCache[slotIdx].buf) {
-			alSourceStop(s_alGuardCommsSrc);
-			alSourcei(s_alGuardCommsSrc, AL_BUFFER, 0);
-		}
-		if (s_aGuardCommsBufCache[slotIdx].buf != AL_NONE)
-			alDeleteBuffers(1, &s_aGuardCommsBufCache[slotIdx].buf);
-	} else {
-		s_nGuardCommsBufCount++;
-	}
-	memset(s_aGuardCommsBufCache[slotIdx].path, 0, sizeof(s_aGuardCommsBufCache[slotIdx].path));
-	strncpy(s_aGuardCommsBufCache[slotIdx].path, wavPath, sizeof(s_aGuardCommsBufCache[slotIdx].path) - 1);
-	s_aGuardCommsBufCache[slotIdx].buf = buf;
-	s_aGuardCommsBufCache[slotIdx].lastUsedSeq = ++s_nGuardCommsLruSeq;
-	return buf;
-}
+#endif // JET_ENGINE_SFX
 
 bool
-cSampleManager::IsGuardCommsRwrBusy(void)
+cSampleManager::IsVoiceBlocked(void)
 {
-	if (!s_bRwrAudioReady)
+#ifdef JET_ENGINE_SFX
+	if (!s_bRwrAudioReady || !ALContext || alcGetCurrentContext() != ALContext)
 		return false;
 	if (s_nCurRwrToneMode >= 2)
 		return true;
@@ -3461,86 +3360,9 @@ cSampleManager::IsGuardCommsRwrBusy(void)
 		if (st == AL_PLAYING)
 			return true;
 	}
+#endif
 	return false;
 }
-
-bool
-cSampleManager::IsGuardCommsPlaying(void)
-{
-	if (!s_bGuardCommsReady || s_alGuardCommsSrc == AL_NONE)
-		return false;
-	ALint st = AL_STOPPED;
-	alGetSourcei(s_alGuardCommsSrc, AL_SOURCE_STATE, &st);
-	return (st == AL_PLAYING);
-}
-
-void
-cSampleManager::StopGuardCommsAudio(void)
-{
-	if (!s_bGuardCommsReady || s_alGuardCommsSrc == AL_NONE)
-		return;
-	alSourceStop(s_alGuardCommsSrc);
-}
-
-bool
-cSampleManager::PlayGuardCommsAudio(const char *wavPath, bool allowInterrupt)
-{
-	if (!_bSampmanInitialised || !InitGuardCommsAudio() || !wavPath || !wavPath[0])
-		return false;
-	if (s_alGuardCommsSrc == AL_NONE)
-		return false;
-	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
-	if (masterScale <= 0.005f)
-		return false;
-	if (!allowInterrupt && IsGuardCommsPlaying())
-		return false;
-
-	ALuint buf = GetOrLoadGuardCommsBuffer(wavPath);
-	if (buf == AL_NONE)
-		return false;
-
-	float duckScale = IsGuardCommsRwrBusy() ? 0.25f : 1.0f;
-	alSourceStop(s_alGuardCommsSrc);
-	alSourcei(s_alGuardCommsSrc, AL_BUFFER, (ALint)buf);
-	alSourcei(s_alGuardCommsSrc, AL_LOOPING, AL_FALSE);
-	alSourcef(s_alGuardCommsSrc, AL_GAIN, 1.22f * duckScale * masterScale);
-	alSourcef(s_alGuardCommsSrc, AL_PITCH, 1.0f);
-	alSourcePlay(s_alGuardCommsSrc);
-	return true;
-}
-
-void
-cSampleManager::UpdateGuardCommsAudio(bool isPaused, bool isInvalid, bool rwrPriorityActive)
-{
-	if (!s_bGuardCommsReady || s_alGuardCommsSrc == AL_NONE)
-		return;
-	if (isInvalid) {
-		StopGuardCommsAudio();
-		return;
-	}
-	ALint st = AL_STOPPED;
-	alGetSourcei(s_alGuardCommsSrc, AL_SOURCE_STATE, &st);
-	if (isPaused) {
-		if (st == AL_PLAYING)
-			alSourcePause(s_alGuardCommsSrc);
-		return;
-	}
-	if (st == AL_PAUSED) {
-		alSourcePlay(s_alGuardCommsSrc);
-		st = AL_PLAYING;
-	}
-	if (st != AL_PLAYING)
-		return;
-
-	float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
-	if (masterScale <= 0.002f) {
-		alSourceStop(s_alGuardCommsSrc);
-		return;
-	}
-	bool duck = rwrPriorityActive || IsGuardCommsRwrBusy();
-	alSourcef(s_alGuardCommsSrc, AL_GAIN, (duck ? 0.25f : 1.0f) * 1.22f * masterScale);
-}
-#endif
 
 namespace {
 enum {
@@ -4127,109 +3949,234 @@ cSampleManager::PlaySlowMoAudio(bool entering)
 	alSourcePlay(s_alSlowMoSrc);
 }
 
-// ============================================================================
-// Brick phone UI audio: 2D one-shots on their own two sources and their own
-// 16-entry buffer cache, so they never evict entries of the ground WAV cache.
-// ============================================================================
 namespace {
-enum { PHONE_WAV_CACHE_CAP = 16, MAX_PHONE_SFX_SOURCES = 2 };
-struct PhoneWavEntry
-{
-	char   name[32];
-	ALuint buf;      // AL_NONE = file missing or unreadable (not retried)
-};
-PhoneWavEntry s_aPhoneWav[PHONE_WAV_CACHE_CAP];
-int32  s_nPhoneWavCount = 0;
-ALuint s_aPhoneSrc[MAX_PHONE_SFX_SOURCES] = { AL_NONE, AL_NONE };
-int32  s_nPhoneNextSrc = 0;
-bool8  s_bPhoneSrcReady = FALSE;
-bool8  s_bPhoneSrcTried = FALSE;
-} // namespace
+using GameAudio::Result;
+const float kVoiceGain = 1.22f;
 
-static void
-DestroyPhoneUiAudio(void)
+bool HasGameAudioContext()
 {
-	const bool hasContext = ALContext && alcGetCurrentContext() == ALContext;
-	for (int32 i = 0; i < MAX_PHONE_SFX_SOURCES; i++) {
-		if (s_aPhoneSrc[i] != AL_NONE && hasContext) {
-			alSourceStop(s_aPhoneSrc[i]);
-			alSourcei(s_aPhoneSrc[i], AL_BUFFER, 0);
-			alDeleteSources(1, &s_aPhoneSrc[i]);
-		}
-		s_aPhoneSrc[i] = AL_NONE;
-	}
-	for (int32 i = 0; i < s_nPhoneWavCount; i++) {
-		if (s_aPhoneWav[i].buf != AL_NONE && hasContext)
-			alDeleteBuffers(1, &s_aPhoneWav[i].buf);
-		s_aPhoneWav[i].buf = AL_NONE;
-	}
-	s_nPhoneWavCount = 0;
-	s_nPhoneNextSrc = 0;
-	s_bPhoneSrcReady = FALSE;
-	s_bPhoneSrcTried = FALSE;
+	return ALContext && alcGetCurrentContext() == ALContext;
 }
 
-bool8
-cSampleManager::PlayPhoneUiWav(const char *wavName, float gain)
+// Separate banks: neither user-interface clicks nor speech can evict vehicle loops.
+template<int Sources>
+struct OneShotBank
 {
-	if (!wavName || !wavName[0])
-		return FALSE;
-	if (!_bSampmanInitialised || !ALContext || alcGetCurrentContext() != ALContext || s_bDigitalHandleReleased)
-		return FALSE;
+	struct Entry {
+		char path[GameAudio::PathSize];
+		ALuint buffer;
+		uint64 used;
+	};
+	Entry cache[32];
+	ALuint sources[Sources];
+	int next;
+	uint64 sequence;
 
-	if (!s_bPhoneSrcReady) {
-		if (s_bPhoneSrcTried)
-			return FALSE;
-		s_bPhoneSrcTried = TRUE;
+	void Stop()
+	{
+		if (!HasGameAudioContext())
+			return;
+		for (ALuint source : sources) {
+			if (source != AL_NONE) {
+				alSourceStop(source);
+				alSourcei(source, AL_BUFFER, AL_NONE);
+			}
+		}
+		next = 0;
+	}
+
+	void Destroy()
+	{
+		if (HasGameAudioContext()) {
+			Stop();
+			for (ALuint source : sources)
+				if (source != AL_NONE)
+					alDeleteSources(1, &source);
+			for (Entry &entry : cache)
+				if (entry.buffer != AL_NONE)
+					alDeleteBuffers(1, &entry.buffer);
+		}
+		*this = {};
+	}
+
+	ALuint GetBuffer(const char *path)
+	{
+		Entry *slot = nil;
+		for (Entry &entry : cache) {
+			if (entry.buffer == AL_NONE) {
+				slot = &entry;
+				break;
+			}
+			if (strcmp(entry.path, path) == 0) {
+				entry.used = ++sequence;
+				return entry.buffer;
+			}
+		}
+		// A stopped OpenAL source can still have a buffer attached.
+		if (!slot) {
+			ALint bound[Sources] = {};
+			alGetError();
+			for (int i = 0; i < Sources; ++i)
+				if (sources[i] != AL_NONE)
+					alGetSourcei(sources[i], AL_BUFFER, &bound[i]);
+			if (alGetError() != AL_NO_ERROR)
+				return AL_NONE;
+			for (Entry &entry : cache) {
+				bool attached = false;
+				for (ALint id : bound)
+					attached |= entry.buffer == (ALuint)id;
+				if (!attached && (!slot || entry.used < slot->used))
+					slot = &entry;
+			}
+		}
+		ALuint buffer = AL_NONE;
+		if (!slot || !LoadPcmWavToALBuffer(path, &buffer))
+			return AL_NONE;
+		if (slot->buffer != AL_NONE) {
+			alGetError();
+			alDeleteBuffers(1, &slot->buffer);
+			if (alGetError() != AL_NO_ERROR) {
+				alDeleteBuffers(1, &buffer);
+				return AL_NONE;
+			}
+		}
+		memcpy(slot->path, path, strlen(path) + 1);
+		slot->buffer = buffer;
+		slot->used = ++sequence;
+		return buffer;
+	}
+
+	Result Play(const char *path, float gain, float master)
+	{
+		if (!_bSampmanInitialised || !HasGameAudioContext())
+			return Result::Unavailable;
+		if (s_bDigitalHandleReleased)
+			return Result::Suspended;
+		if (master <= 0.005f || gain <= 0.0f)
+			return Result::Muted;
+		if (!path || !path[0] || strlen(path) >= sizeof(cache[0].path))
+			return Result::InvalidName;
+		const ALuint buffer = GetBuffer(path);
+		if (buffer == AL_NONE)
+			return Result::LoadFailed;
+		ALuint &source = sources[next];
 		alGetError();
-		alGenSources(MAX_PHONE_SFX_SOURCES, s_aPhoneSrc);
+		if (source == AL_NONE) {
+			alGenSources(1, &source);
+			if (alGetError() != AL_NO_ERROR || source == AL_NONE) {
+				source = AL_NONE;
+				return Result::PlaybackFailed;
+			}
+			alSourcei(source, AL_SOURCE_RELATIVE, AL_TRUE);
+			alSourcef(source, AL_ROLLOFF_FACTOR, 0.0f);
+			alSourcef(source, AL_MAX_GAIN, 1.5f);
+			alSourcei(source, AL_LOOPING, AL_FALSE);
+		}
+		alSourceStop(source);
+		alSourcei(source, AL_BUFFER, (ALint)buffer);
+		alSourcef(source, AL_GAIN, gain * master);
+		alSourcePlay(source);
 		if (alGetError() != AL_NO_ERROR) {
-			for (int32 i = 0; i < MAX_PHONE_SFX_SOURCES; i++)
-				s_aPhoneSrc[i] = AL_NONE;
-			return FALSE;
+			alSourceStop(source);
+			alDeleteSources(1, &source);
+			source = AL_NONE;
+			return Result::PlaybackFailed;
 		}
-		for (int32 i = 0; i < MAX_PHONE_SFX_SOURCES; i++) {
-			alSourcei(s_aPhoneSrc[i], AL_SOURCE_RELATIVE, AL_TRUE);
-			alSource3f(s_aPhoneSrc[i], AL_POSITION, 0.0f, 0.0f, 0.0f);
-			alSource3f(s_aPhoneSrc[i], AL_VELOCITY, 0.0f, 0.0f, 0.0f);
-			alSourcef(s_aPhoneSrc[i], AL_ROLLOFF_FACTOR, 0.0f);
-			alSourcei(s_aPhoneSrc[i], AL_LOOPING, AL_FALSE);
+		next = (next + 1) % Sources;
+		return Result::Started;
+	}
+};
+
+OneShotBank<2> s_ui;
+OneShotBank<1> s_voice;
+bool s_voiceActive;
+
+ALint VoiceState()
+{
+	ALint state = AL_STOPPED;
+	if (s_voiceActive && HasGameAudioContext())
+		alGetSourcei(s_voice.sources[0], AL_SOURCE_STATE, &state);
+	return state;
+}
+} // namespace
+
+static void StopUiAudio()
+{
+	s_ui.Stop();
+}
+
+static void DestroyGameAudio()
+{
+	s_voiceActive = false;
+	s_voice.Destroy();
+	s_ui.Destroy();
+}
+
+void cSampleManager::StopVoiceAudio(void)
+{
+	s_voice.Stop();
+	s_voiceActive = false;
+}
+
+void cSampleManager::StopGameAudio(void)
+{
+	StopVoiceAudio();
+	StopUiAudio();
+}
+
+bool cSampleManager::IsGameAudioSuspended(void)
+{
+	return s_bDigitalHandleReleased || (_bSampmanInitialised && ALContext && !HasGameAudioContext());
+}
+
+bool cSampleManager::IsVoicePlaying(void)
+{
+	return VoiceState() == AL_PLAYING;
+}
+
+GameAudio::Result cSampleManager::PlayUiWav(const char *path, float gain)
+{
+	return s_ui.Play(path, gain, float(m_nEffectsVolume) * m_nEffectsFadeVolume / SQR(float(MAX_VOLUME)));
+}
+
+GameAudio::Result cSampleManager::PlayVoiceWav(const char *path)
+{
+	const ALint state = VoiceState();
+	if (state == AL_PAUSED || state == AL_PLAYING)
+		return Result::Busy;
+	const Result result = s_voice.Play(path, kVoiceGain, float(m_nEffectsVolume) * m_nEffectsFadeVolume / SQR(float(MAX_VOLUME)));
+	s_voiceActive = result == Result::Started;
+	return result;
+}
+
+void cSampleManager::UpdateVoiceAudio(bool paused)
+{
+	if (!s_voiceActive || s_bDigitalHandleReleased || !HasGameAudioContext())
+		return;
+	const ALuint source = s_voice.sources[0];
+	const ALint state = VoiceState();
+	if (state != AL_PLAYING && state != AL_PAUSED) {
+		s_voiceActive = false;
+		return;
+	}
+	alGetError();
+	if (paused) {
+		if (state == AL_PLAYING)
+			alSourcePause(source);
+	} else {
+		const float master = float(m_nEffectsVolume) * m_nEffectsFadeVolume / SQR(float(MAX_VOLUME));
+		if (master <= 0.002f) {
+			StopVoiceAudio();
+			return;
 		}
-		s_bPhoneSrcReady = TRUE;
+		alSourcef(source, AL_GAIN, kVoiceGain * master * (IsVoiceBlocked() ? 0.25f : 1.0f));
+		if (state == AL_PAUSED)
+			alSourcePlay(source);
 	}
-
-	PhoneWavEntry *entry = nil;
-	for (int32 i = 0; i < s_nPhoneWavCount; i++) {
-		if (strcmp(s_aPhoneWav[i].name, wavName) == 0) {
-			entry = &s_aPhoneWav[i];
-			break;
-		}
+	if (alGetError() != AL_NO_ERROR) {
+		Error("GameAudio: could not update voice source\n");
+		StopVoiceAudio();
 	}
-	if (!entry) {
-		if (s_nPhoneWavCount >= PHONE_WAV_CACHE_CAP || strlen(wavName) >= sizeof(entry->name))
-			return FALSE;
-		entry = &s_aPhoneWav[s_nPhoneWavCount++];
-		strcpy(entry->name, wavName);
-		entry->buf = AL_NONE;
-		char path[48];
-		sprintf(path, "audio/%s", wavName);
-		LoadPcmWavToALBuffer(path, &entry->buf);
-	}
-	if (entry->buf == AL_NONE)
-		return FALSE;
-
-	const float masterScale = (float(m_nEffectsVolume) / float(MAX_VOLUME)) * (float(m_nEffectsFadeVolume) / float(MAX_VOLUME));
-	if (masterScale <= 0.005f)
-		return FALSE;
-
-	const ALuint src = s_aPhoneSrc[s_nPhoneNextSrc];
-	s_nPhoneNextSrc = (s_nPhoneNextSrc + 1) % MAX_PHONE_SFX_SOURCES;
-	alSourceStop(src);
-	alSourcei(src, AL_BUFFER, (ALint)entry->buf);
-	alSourcef(src, AL_GAIN, Clamp(gain, 0.0f, 1.0f) * masterScale);
-	alSourcef(src, AL_PITCH, 1.0f);
-	alSourcePlay(src);
-	return TRUE;
 }
 
 #endif

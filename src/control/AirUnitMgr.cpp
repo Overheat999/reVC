@@ -9,15 +9,14 @@
 #include "Boat.h"
 #include "Camera.h"
 #include "CarCtrl.h"
+#include "CommsQueue.h"
 #include "CopPed.h"
 #include "CutsceneMgr.h"
 #include "Directory.h"
 #include "DMAudio.h"
 #include "FileMgr.h"
-#include "Font.h"
 #include "General.h"
 #include "main.h"
-#include "Messages.h"
 #include "ModelInfo.h"
 #include "ModelIndices.h"
 #include "NodeName.h"
@@ -38,12 +37,8 @@
 #include "World.h"
 #ifdef AIR_VIGILANTE_MISSION
 #include "AirVigilanteMgr.h"
-#include "AirVigRadio.h"
 
 #include <sstream>
-#endif
-#ifdef JET_ENGINE_SFX
-#include "sampman.h"
 #endif
 
 #define ACE_FORT_BAXTER_X            (-1680.0f)
@@ -71,193 +66,93 @@ static uint32        s_nSharedPairAnchorMs = 0;
 
 enum eGuardCommsPool
 {
-	GUARD_POOL_NONE = -1,
 	GUARD_POOL_SCRAMBLE = 0,
 	GUARD_POOL_REINFORCE = 1,
 	GUARD_POOL_ENGAGE = 2
 };
 
-struct CGuardCommsClip
+static const Comms::Clip s_aGuardCommsClips[] = {
+	{ GUARD_POOL_SCRAMBLE,  "audio/comms_scramble_1.wav",  "radio.guard.scramble_1", 8000 },
+	{ GUARD_POOL_SCRAMBLE,  "audio/comms_scramble_2.wav",  "radio.guard.scramble_2", 6800 },
+	{ GUARD_POOL_SCRAMBLE,  "audio/comms_scramble_3.wav",  "radio.guard.scramble_3", 8200 },
+	{ GUARD_POOL_SCRAMBLE,  "audio/comms_scramble_4.wav",  "radio.guard.scramble_4", 8100 },
+	{ GUARD_POOL_REINFORCE, "audio/comms_reinforce_1.wav", "radio.guard.reinforce_1", 5200 },
+	{ GUARD_POOL_REINFORCE, "audio/comms_reinforce_2.wav", "radio.guard.reinforce_2", 6100 },
+	{ GUARD_POOL_REINFORCE, "audio/comms_reinforce_3.wav", "radio.guard.reinforce_3", 7000 },
+	{ GUARD_POOL_REINFORCE, "audio/comms_reinforce_4.wav", "radio.guard.reinforce_4", 6200 },
+	{ GUARD_POOL_ENGAGE,    "audio/comms_engage_1.wav",    "radio.guard.engage_1", 5900 },
+	{ GUARD_POOL_ENGAGE,    "audio/comms_engage_2.wav",    "radio.guard.engage_2", 4900 },
+	{ GUARD_POOL_ENGAGE,    "audio/comms_engage_3.wav",    "radio.guard.engage_3", 6800 },
+	{ GUARD_POOL_ENGAGE,    "audio/comms_engage_4.wav",    "radio.guard.engage_4", 5800 },
+	{ GUARD_POOL_ENGAGE,    "audio/comms_engage_5.wav",    "radio.guard.engage_5", 4800 },
+};
+
+struct GuardCooldown
 {
-	eGuardCommsPool pool;
-	const char     *wavPath;
-	const char     *subtitleAscii;
-	uint32          subtitleMs;
+	uint32 time;
+	bool started;
+	bool Passed(uint32 now, uint32 gap) const { return !started || now - time >= gap; }
 };
 
-static const CGuardCommsClip s_aGuardCommsClips[] = {
-	// Wave 1 emergency scramble
-	{ GUARD_POOL_SCRAMBLE,  "audio/comms_scramble_1.wav",
-	  "~y~[GUARD 121.5]~w~ Guard 121.5, all decks alert five! Unidentified aircraft in restricted airspace. Trident flight, scramble!", 8000 },
-	{ GUARD_POOL_SCRAMBLE,  "audio/comms_scramble_2.wav",
-	  "~y~[GUARD 121.5]~w~ Attention rogue aircraft on Guard! Alter heading and land immediately, or you will be shot down!", 6800 },
-	{ GUARD_POOL_SCRAMBLE,  "audio/comms_scramble_3.wav",
-	  "~y~[GUARD 121.5]~w~ Trident Lead airborne, U.S. Navy! Unknown aircraft, turn back now! We are authorized to engage!", 8200 },
-	{ GUARD_POOL_SCRAMBLE,  "audio/comms_scramble_4.wav",
-	  "~y~[GUARD 121.5]~w~ This is Navy Air Patrol on Guard! Comply with landing vectors immediately, intruder! Final warning!", 8100 },
-	// Wave 2+ reinforcements
-	{ GUARD_POOL_REINFORCE, "audio/comms_reinforce_1.wav",
-	  "~y~[GUARD 121.5]~w~ Trident flight is down! Launching standby Navy Hornets! Neutralize that bandit!", 5200 },
-	{ GUARD_POOL_REINFORCE, "audio/comms_reinforce_2.wav",
-	  "~y~[GUARD 121.5]~w~ Reserve Hornets away from the deck! All units, weapons free on the fugitive aircraft!", 6100 },
-	{ GUARD_POOL_REINFORCE, "audio/comms_reinforce_3.wav",
-	  "~y~[GUARD 121.5]~w~ Second wave airborne! Intercept vectors updated on Guard! Do not let him escape!", 7000 },
-	{ GUARD_POOL_REINFORCE, "audio/comms_reinforce_4.wav",
-	  "~y~[GUARD 121.5]~w~ Backup Hornets entering the sector! Taking over the intercept! Stand clear!", 6200 },
-	// Close-range / visual engagement
-	{ GUARD_POOL_ENGAGE,    "audio/comms_engage_1.wav",
-	  "~y~[GUARD 121.5]~w~ Tally bandit! Hornets closing to missile range! Nowhere left to run!", 5900 },
-	{ GUARD_POOL_ENGAGE,    "audio/comms_engage_2.wav",
-	  "~y~[GUARD 121.5]~w~ Visual on the target aircraft! Flanking wide, boxing him in!", 4900 },
-	{ GUARD_POOL_ENGAGE,    "audio/comms_engage_3.wav",
-	  "~y~[GUARD 121.5]~w~ Guard frequency! You ignored all warnings! Locking weapons, opening fire!", 6800 },
-	{ GUARD_POOL_ENGAGE,    "audio/comms_engage_4.wav",
-	  "~y~[GUARD 121.5]~w~ Target is taking evasive action! Staying on his six! Weapons free!", 5800 },
-	{ GUARD_POOL_ENGAGE,    "audio/comms_engage_5.wav",
-	  "~y~[GUARD 121.5]~w~ Radar lock established! Navy Hornets moving in for the kill!", 4800 },
-};
+static int32 s_nWantedWaveNumber = 0;
+static bool s_bAwaitingReinforceWave = false;
+static GuardCooldown s_lastScramble, s_lastEngage, s_lastGuard;
+static Comms::Inbox s_guardInbox;
 
-static const int32 s_nNumGuardCommsClips = (int32)(sizeof(s_aGuardCommsClips) / sizeof(s_aGuardCommsClips[0]));
-static wchar s_aGuardSubtitleWide[sizeof(s_aGuardCommsClips) / sizeof(s_aGuardCommsClips[0])][256];
-static bool  s_bGuardSubtitlesReady = false;
+static bool
+GuardHeldByMission()
+{
+#ifdef AIR_VIGILANTE_MISSION
+	return CAirVigilanteMgr::IsActive();
+#else
+	return false;
+#endif
+}
 
-static int32           s_aGuardLastIdx[3] = { -1, -1, -1 };
-static int32           s_nLastPlayedSubtitleIdx = -1;
-static int32           s_nWantedWaveNumber = 0;
-static bool            s_bAwaitingReinforceWave = false;
-static eGuardCommsPool s_ePendingGuardPool = GUARD_POOL_NONE;
-static uint32          s_nPendingGuardExpireMs = 0;
-static uint32          s_nLastScramblePlayMs = 0;
-static uint32          s_nLastEngagePlayMs = 0;
-static uint32          s_nLastAnyCommsPlayMs = 0;
+static bool
+GuardCanStart(uint32 now)
+{
+	// The mission may have started later in this very update.
+	return !GuardHeldByMission() && s_lastGuard.Passed(now, 11000u);
+}
 
 static void
-EnsureGuardSubtitlesInitialised(void)
+GuardStarted(int pool, uint32 now)
 {
-	if(s_bGuardSubtitlesReady)
-		return;
-	for(int32 i = 0; i < s_nNumGuardCommsClips; i++)
-		AsciiToUnicode(s_aGuardCommsClips[i].subtitleAscii, s_aGuardSubtitleWide[i]);
-	s_bGuardSubtitlesReady = true;
+	s_lastGuard = { now, true };
+	if(pool == GUARD_POOL_SCRAMBLE)
+		s_lastScramble = s_lastGuard;
+	else if(pool == GUARD_POOL_ENGAGE)
+		s_lastEngage = s_lastGuard;
+}
+
+static Comms::Channel s_guardChannel = {
+	"radio.guard.station", 255, 191, 64, s_aGuardCommsClips, ARRAY_SIZE(s_aGuardCommsClips),
+	s_guardInbox, true, GuardCanStart, GuardStarted
+};
+
+const Comms::Channel &
+CAirUnitMgr::GuardChannel()
+{
+	return s_guardChannel;
 }
 
 static void
 ResetGuardCommsState(bool bClearAudio)
 {
-	if(bClearAudio){
-#ifdef AIR_VIGILANTE_MISSION
-		AirVigRadio::Stop(AirVigRadio::Owner::Guard);
-#elif defined(JET_ENGINE_SFX)
-		SampleManager.StopGuardCommsAudio();
-#endif
-		if(s_nLastPlayedSubtitleIdx >= 0 && s_nLastPlayedSubtitleIdx < s_nNumGuardCommsClips)
-			CMessages::ClearThisPrint(s_aGuardSubtitleWide[s_nLastPlayedSubtitleIdx]);
-		s_nLastPlayedSubtitleIdx = -1;
-	}
-	s_aGuardLastIdx[0] = -1;
-	s_aGuardLastIdx[1] = -1;
-	s_aGuardLastIdx[2] = -1;
+	Comms::ResetChannel(s_guardChannel, bClearAudio);
 	s_nWantedWaveNumber = 0;
 	s_bAwaitingReinforceWave = false;
-	s_ePendingGuardPool = GUARD_POOL_NONE;
-	s_nPendingGuardExpireMs = 0;
-	s_nLastScramblePlayMs = 0;
-	s_nLastEngagePlayMs = 0;
-	s_nLastAnyCommsPlayMs = 0;
+	s_lastScramble = s_lastEngage = s_lastGuard = {};
 }
 
 static void
-QueueGuardComms(eGuardCommsPool pool, uint32 nowMs, uint32 maxWaitMs)
+QueueGuardComms(eGuardCommsPool pool, uint32 now)
 {
-	if(pool == GUARD_POOL_NONE)
-		return;
-	// Higher-priority Scramble / Reinforce may replace lower-priority pending Engage
-	if(s_ePendingGuardPool != GUARD_POOL_NONE && pool == GUARD_POOL_ENGAGE)
-		return;
-	s_ePendingGuardPool = pool;
-	s_nPendingGuardExpireMs = nowMs + maxWaitMs;
-}
-
-static int32
-PickRandomGuardClipIndex(eGuardCommsPool pool)
-{
-	int32 matches[8];
-	int32 nMatches = 0;
-	for(int32 i = 0; i < s_nNumGuardCommsClips && nMatches < 8; i++){
-		if(s_aGuardCommsClips[i].pool == pool)
-			matches[nMatches++] = i;
-	}
-	if(nMatches <= 0)
-		return -1;
-	int32 lastIdx = s_aGuardLastIdx[(int32)pool];
-	int32 rawIdx = CGeneral::GetRandomNumberInRange(0, nMatches);
-	int32 slot = Clamp(rawIdx, 0, nMatches - 1);
-	int32 pick = matches[slot];
-	if(nMatches > 1 && pick == lastIdx){
-		for(int32 retry = 0; retry < 4 && pick == lastIdx; retry++){
-			rawIdx = CGeneral::GetRandomNumberInRange(0, nMatches);
-			slot = Clamp(rawIdx, 0, nMatches - 1);
-			pick = matches[slot];
-		}
-		if(pick == lastIdx){
-			for(int32 k = 0; k < nMatches; k++){
-				if(matches[k] != lastIdx){
-					pick = matches[k];
-					break;
-				}
-			}
-		}
-	}
-	return pick;
-}
-
-static void
-ServiceGuardCommsQueue(uint32 nowMs, bool bInFixedWing)
-{
-	if(!bInFixedWing){
-		s_ePendingGuardPool = GUARD_POOL_NONE;
-#ifdef AIR_VIGILANTE_MISSION
-		AirVigRadio::Stop(AirVigRadio::Owner::Guard);
-#elif defined(JET_ENGINE_SFX)
-		SampleManager.StopGuardCommsAudio();
-#endif
-		return;
-	}
-	if(s_ePendingGuardPool == GUARD_POOL_NONE)
-		return;
-	if(nowMs >= s_nPendingGuardExpireMs){
-		s_ePendingGuardPool = GUARD_POOL_NONE;
-		return;
-	}
-#ifdef AIR_VIGILANTE_MISSION
-	if(!AirVigRadio::Ready())
-		return;
-#elif defined(JET_ENGINE_SFX)
-	if(SampleManager.IsGuardCommsPlaying() || SampleManager.IsGuardCommsRwrBusy())
-		return;
-#endif
-	EnsureGuardSubtitlesInitialised();
-	int32 clipIdx = PickRandomGuardClipIndex(s_ePendingGuardPool);
-	if(clipIdx < 0){
-		s_ePendingGuardPool = GUARD_POOL_NONE;
-		return;
-	}
-	const CGuardCommsClip &clip = s_aGuardCommsClips[clipIdx];
-#ifdef AIR_VIGILANTE_MISSION
-	if(!AirVigRadio::TryPlay(AirVigRadio::Owner::Guard, clip.wavPath, clip.subtitleMs))
-		return;
-#elif defined(JET_ENGINE_SFX)
-	SampleManager.PlayGuardCommsAudio(clip.wavPath, false);
-#endif
-	CMessages::AddMessageJumpQ(s_aGuardSubtitleWide[clipIdx], clip.subtitleMs, 0);
-	s_aGuardLastIdx[(int32)s_ePendingGuardPool] = clipIdx;
-	s_nLastPlayedSubtitleIdx = clipIdx;
-	s_nLastAnyCommsPlayMs = nowMs;
-	if(s_ePendingGuardPool == GUARD_POOL_SCRAMBLE)
-		s_nLastScramblePlayMs = nowMs;
-	else if(s_ePendingGuardPool == GUARD_POOL_ENGAGE)
-		s_nLastEngagePlayMs = nowMs;
-	s_ePendingGuardPool = GUARD_POOL_NONE;
+	const bool engage = pool == GUARD_POOL_ENGAGE;
+	s_guardInbox.Push(pool, engage ? Comms::Priority::Routine : Comms::Priority::Urgent,
+	    engage ? Comms::Policy::IfEmpty : Comms::Policy::Latest, now, engage ? 4000u : 12000u);
+	Comms::Schedule(s_guardChannel);
 }
 
 struct CFighterDifficultyTuning
@@ -1230,20 +1125,19 @@ ComputeF18PairSpawnTransform(int32 wingIdx, CVector &outPos, CVector &outFwd)
 static void
 UpdateWantedF18Director(CAirUnitSlot *aSlots, uint32 nowMs, float dtSec)
 {
-#ifdef AIR_VIGILANTE_MISSION
-	if(CAirVigilanteMgr::IsActive()){
-		s_nAirborneQualifiedMs = 0;
-		s_ePendingGuardPool = GUARD_POOL_NONE;
-		return; // Existing airborne fighters and their current transmission stay untouched.
-	}
-#endif
 	CPlayerPed *pPlayer = FindPlayerPed();
 	CVehicle *pPlayerVeh = FindPlayerVehicle();
-	int32 wantedLv = (pPlayer && pPlayer->m_pWanted && !pPlayer->m_pWanted->IsIgnored())
-		? pPlayer->m_pWanted->GetWantedLevel() : 0;
-
 	bool bValidPlayerAlive = (pPlayer && pPlayer->GetPedState() != PED_DEAD && pPlayer->GetPedState() != PED_ARRESTED);
 	bool bInFixedWing = bValidPlayerAlive && pPlayerVeh && CVehicle::IsFixedWingAircraft(pPlayerVeh);
+	if(GuardHeldByMission()){
+		s_nAirborneQualifiedMs = 0;
+		Comms::ClearPending(s_guardChannel);
+		if(!bInFixedWing)
+			Comms::Stop(s_guardChannel);
+		return; // Starting a patrol does not cut off the current transmission.
+	}
+	int32 wantedLv = (pPlayer && pPlayer->m_pWanted && !pPlayer->m_pWanted->IsIgnored())
+		? pPlayer->m_pWanted->GetWantedLevel() : 0;
 	bool bHasAceSpec = (pPlayerVeh && CVehicle::GetAircraftSpec(pPlayerVeh) != nil);
 	bool bAirborneNow = bInFixedWing &&
 		(bHasAceSpec ? CVehicle::IsAirborneAceCombatVehicle(pPlayerVeh) : (pPlayerVeh->GetPosition().z > 24.0f));
@@ -1330,29 +1224,29 @@ UpdateWantedF18Director(CAirUnitSlot *aSlots, uint32 nowMs, float dtSec)
 			if(s_nWantedWaveNumber == 0){
 				s_nWantedWaveNumber = 1;
 				s_bAwaitingReinforceWave = false;
-				if(s_nLastScramblePlayMs == 0 || nowMs - s_nLastScramblePlayMs >= 20000u)
-					QueueGuardComms(GUARD_POOL_SCRAMBLE, nowMs, 12000u);
+				if(s_lastScramble.Passed(nowMs, 20000u))
+					QueueGuardComms(GUARD_POOL_SCRAMBLE, nowMs);
 			}else if(s_bAwaitingReinforceWave){
 				s_nWantedWaveNumber++;
 				s_bAwaitingReinforceWave = false;
-				QueueGuardComms(GUARD_POOL_REINFORCE, nowMs, 12000u);
+				QueueGuardComms(GUARD_POOL_REINFORCE, nowMs);
 			}
 		}
 
 		if(bInFixedWing && bAnyWantedEngaging && s_nWantedWaveNumber >= 1 && !s_bAwaitingReinforceWave){
-			bool bGlobalGapOk = (s_nLastAnyCommsPlayMs == 0 || nowMs - s_nLastAnyCommsPlayMs >= 11000u);
-			bool bEngageGapOk = (s_nLastEngagePlayMs == 0 || nowMs - s_nLastEngagePlayMs >= 28000u);
-			if(bGlobalGapOk && bEngageGapOk)
-				QueueGuardComms(GUARD_POOL_ENGAGE, nowMs, 4000u);
+			if(GuardCanStart(nowMs) && s_lastEngage.Passed(nowMs, 28000u))
+				QueueGuardComms(GUARD_POOL_ENGAGE, nowMs);
 		}
 	}else{
 		s_bWaveCooldownSynced = false;
 		s_nWantedWaveNumber = 0;
 		s_bAwaitingReinforceWave = false;
-		s_ePendingGuardPool = GUARD_POOL_NONE;
 	}
 
-	ServiceGuardCommsQueue(nowMs, bInFixedWing);
+	if(!bInFixedWing)
+		Comms::Cancel(s_guardChannel);
+	else if(!s_bScrambleEngaged)
+		Comms::ClearPending(s_guardChannel);
 }
 
 static const CBaseModelInfo *

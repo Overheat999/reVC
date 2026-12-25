@@ -2,6 +2,7 @@
 #define __GTA_SAMPMAN_H__
 #include "AudioSamples.h"
 #include "audio_enums.h"
+#include "GameAudio.h"
 
 #define MAX_VOLUME 127
 #define MAX_FREQ DIGITALRATE
@@ -312,11 +313,6 @@ public:
 	bool8 HasFcsSeekerAudio(void);
 	void  UpdateFcsSeekerAudio(int32 lockState, float lockProgress);
 	void  StopFcsSeekerAudio(bool bPauseOnly = false);
-	bool  PlayGuardCommsAudio(const char *wavPath, bool allowInterrupt);
-	void  UpdateGuardCommsAudio(bool isPaused, bool isInvalid, bool rwrPriorityActive);
-	bool  IsGuardCommsPlaying(void);
-	bool  IsGuardCommsRwrBusy(void);
-	void  StopGuardCommsAudio(void);
 	void  StopAircraftAudio(void);
 #else
 	inline void SetJetEngineAudioPaths(int32, const char *, const char *) {}
@@ -335,22 +331,31 @@ public:
 	inline bool8 HasFcsSeekerAudio(void) { return FALSE; }
 	inline void UpdateFcsSeekerAudio(int32, float) {}
 	inline void StopFcsSeekerAudio(bool = false) {}
-	inline bool PlayGuardCommsAudio(const char *, bool) { return false; }
-	inline void UpdateGuardCommsAudio(bool, bool, bool) {}
-	inline bool IsGuardCommsPlaying(void) { return false; }
-	inline bool IsGuardCommsRwrBusy(void) { return false; }
-	inline void StopGuardCommsAudio(void) {}
 	inline void StopAircraftAudio(void) {}
 #endif
 #endif
 #ifdef AUDIO_OAL
 	void  PlaySlowMoAudio(bool entering);
 	void  StopSlowMoAudio(void);
-	bool8 PlayPhoneUiWav(const char *wavName, float gain = 0.85f);
+	GameAudio::Result PlayUiWav(const char *path, float gain);
+	GameAudio::Result PlayVoiceWav(const char *path);
+	bool IsGameAudioSuspended(void);
+	bool IsVoicePlaying(void);
+	bool IsVoiceBlocked(void);
+	void UpdateVoiceAudio(bool paused);
+	void StopVoiceAudio(void);
+	void StopGameAudio(void);
 #else
 	inline void PlaySlowMoAudio(bool) {}
 	inline void StopSlowMoAudio(void) {}
-	inline bool8 PlayPhoneUiWav(const char *, float = 0.85f) { return FALSE; }
+	inline GameAudio::Result PlayUiWav(const char *, float) { return GameAudio::Result::Unavailable; }
+	inline GameAudio::Result PlayVoiceWav(const char *) { return GameAudio::Result::Unavailable; }
+	inline bool IsGameAudioSuspended(void) { return false; }
+	inline bool IsVoicePlaying(void) { return false; }
+	inline bool IsVoiceBlocked(void) { return false; }
+	inline void UpdateVoiceAudio(bool) {}
+	inline void StopVoiceAudio(void) {}
+	inline void StopGameAudio(void) {}
 #endif
 };
 

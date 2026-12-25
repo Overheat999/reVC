@@ -9,6 +9,7 @@
 #include "Font.h"
 #include "ForkText.h"
 #include "Frontend.h"
+#include "GameAudio.h"
 #include "Hud.h"
 #include "Pad.h"
 #include "Ped.h"
@@ -24,7 +25,6 @@
 #include "Vehicle.h"
 #include "Wanted.h"
 #include "World.h"
-#include "sampman.h"
 #ifdef DEBUGMENU
 #include "debugmenu.h"
 #endif
@@ -855,7 +855,7 @@ CPhoneServiceMgr::GetCooldownMs(const char *serviceId)
 void
 CPhoneServiceMgr::PlayUiSound(const char *wavName)
 {
-	SampleManager.PlayPhoneUiWav(wavName, kUiSoundGain);
+	GameAudio::PlayUiSound(wavName, kUiSoundGain);
 }
 
 void

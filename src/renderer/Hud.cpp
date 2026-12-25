@@ -5,11 +5,11 @@
 #include "Camera.h"
 #include "DMAudio.h"
 #include "Clock.h"
+#include "CommsQueue.h"
 #include "Darkel.h"
 #include "Hud.h"
 #ifdef AIR_VIGILANTE_MISSION
 #include "AirVigilanteMgr.h"
-#include "AirVigRadio.h"
 #endif
 #include "Messages.h"
 #include "Frontend.h"
@@ -2397,9 +2397,7 @@ void CHud::Draw()
 		const float subtitleRight = SCREEN_WIDTH - SCREEN_SCALE_X(reserveRadarSpace ? 28.0f : 30.0f);
 		const float subtitleWidth = Max(1.0f, subtitleRight - subtitleLeft);
 		const float subtitleCenter = subtitleLeft + subtitleWidth * 0.5f;
-#ifdef AIR_VIGILANTE_MISSION
 		float radioSubtitleBottom = SCREEN_SCALE_FROM_BOTTOM(112.0f);
-#endif
 		if (m_Message[0] && !m_BigMessage[2][0]) {
 			if (m_VehicleState != 0)
 				m_VehicleState = 3;
@@ -2446,17 +2444,15 @@ void CHud::Draw()
 
 				CFont::PrintString(subtitleCenter, subtitleTop, m_Message);
 			}
-#ifdef AIR_VIGILANTE_MISSION
 			if (m_Message[0] && m_Message[0] != '*' &&
 			    (!TheCamera.m_WideScreenOn || FrontEndMenuManager.m_PrefsShowSubtitles || !CCutsceneMgr::IsRunning()))
 				radioSubtitleBottom = Min(radioSubtitleBottom, subtitleTop - SCREEN_SCALE_Y(8.0f));
-#endif
 			CFont::SetDropShadowPosition(0);
 		}
 
-#ifdef AIR_VIGILANTE_MISSION
-		// Mission radio must not be hidden by the opening banner or overwritten by script messages.
-		if (wchar *radioSubtitle = AirVigRadio::GetSubtitle()) {
+		if (const Comms::Subtitle *radio = Comms::GetSubtitle()) {
+			const Comms::Channel &station = *radio->channel;
+			wchar *radioSubtitle = CForkText::Get(radio->textKey);
 			CFont::SetJustifyOff();
 			CFont::SetRightJustifyOff();
 			CFont::SetBackgroundOff();
@@ -2473,14 +2469,11 @@ void CHud::Draw()
 			const float lineHeight = 18.0f * radioScaleY; // CFont's standard line advance.
 			const float bodyTop = radioSubtitleBottom - lineHeight * CFont::GetNumberLines(subtitleCenter, radioSubtitleBottom, radioSubtitle);
 			CFont::PrintString(subtitleCenter, bodyTop, radioSubtitle);
-			wchar station[16];
-			AsciiToUnicode("[VICE RADAR]", station);
-			CFont::SetColor(CRGBA(128, 167, 243, 255));
-			CFont::PrintString(subtitleCenter, bodyTop - lineHeight, station);
+			CFont::SetColor(CRGBA(station.red, station.green, station.blue, 255));
+			CFont::PrintString(subtitleCenter, bodyTop - lineHeight, CForkText::Get(station.stationKey));
 			CFont::SetCentreOff();
 			CFont::SetDropShadowPosition(0);
 		}
-#endif
 
 		/*
 			HelpMessage

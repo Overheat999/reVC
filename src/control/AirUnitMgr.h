@@ -16,6 +16,7 @@ class CVehicle;
 class CAutomobile;
 class CBoat;
 class CPed;
+namespace Comms { struct Channel; }
 
 enum eFighterAiDifficulty
 {
@@ -166,6 +167,7 @@ public:
 	static void Init(void);
 	static void Shutdown(void);
 	static void Update(void);
+	static const Comms::Channel &GuardChannel();
 #ifdef GTA_REPLAY
 	static void SaveForReplay(void);
 	static void RestoreAfterReplay(void);
