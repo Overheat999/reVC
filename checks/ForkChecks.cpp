@@ -1,5 +1,5 @@
-// Checks of the fork's logic that needs no game to run: the UI focus rules, the interaction
-// point arithmetic, the data-file reader and the text table.
+// Checks of the fork's logic that needs no game to run: UI focus, interaction points,
+// police helicopter navigation, the data-file reader and the text table.
 //
 // The sources under src are compiled as they are. DataFile.h and ForkText.cpp use a few
 // engine names; ForkStandins.h supplies those.
@@ -15,6 +15,7 @@
 
 #include "../src/core/UiFocusRules.h"
 #include "../src/control/InteractRules.h"
+#include "../src/vehicles/PolMavRules.h"
 #include "../src/core/DataFile.h"
 #include "../src/text/ForkText.cpp"
 
@@ -271,6 +272,70 @@ static void CheckInteractPoints()
 	CHECK(walk(1.6f, true));               // and in again
 	latch = false;                         // a session reset clears the latch
 	CHECK(walk(1.6f, true));
+}
+
+static void CheckPolMavNavigation()
+{
+	using namespace PolMavRules;
+	// Narrow overhang, 2.0 to 2.5 m above the centre at the crossing.
+	bool hit = false;
+	for (const Lane &lane : Lanes)
+		if (fabsf(lane.side) < 0.6f && lane.height >= 2.0f && lane.height <= 2.5f)
+			hit = true;
+	CHECK(hit);
+
+	Ceiling ceiling;
+	CHECK(ceiling.Update(32.5f, 20) == 29.0f);
+	CHECK(ceiling.Update(NoCeiling, 50) == 29.0f);
+	CHECK(ceiling.Update(31.5f, 20) == 28.0f); // lower span applies immediately
+	for (int i = 0; i < 3; i++)
+		CHECK(ceiling.Update(NoCeiling, 50) == 28.0f);
+	CHECK(ceiling.Update(NoCeiling, 49) == 28.0f);
+	CHECK(ceiling.Update(NoCeiling, 1) == NoCeiling);
+
+	CHECK(ExcessClosing(120.0f, 0.65f, 1.0f) == 0.0f);
+	const float safe = 0.65f - ExcessClosing(20.0f, 0.65f, 1.0f);
+	CHECK(safe > 0.230f && safe < 0.232f);
+	CHECK(ExcessClosing(6.0f, 0.65f, 1.0f) == 0.65f);
+	CHECK(ExcessClosing(2.0f, -0.1f, 1.0f) == 0.0f);
+}
+
+static void CheckPolMavRecovery()
+{
+	using namespace PolMavRules;
+	Recovery orbit;
+	for (int i = 0; i < 420; i++) {
+		const float angle = 0.02f * i;
+		CHECK(!orbit.Update(true, true, 40.0f * cosf(angle), 40.0f * sinf(angle), 21.0f, 50));
+		CHECK(!orbit.retrySide && !orbit.tryClimb);
+	}
+
+	Recovery stuck;
+	auto oscillate = [&](int ms, bool hidden) {
+		for (int t = 0; t < ms; t += 50)
+			CHECK(!stuck.Update(true, hidden, (t % 100) ? 2.0f : -2.0f, 0.0f, 21.0f, 50));
+	};
+	oscillate(4950, false);
+	CHECK(!stuck.retrySide);
+	oscillate(50, false);
+	CHECK(stuck.retrySide);
+	stuck.retrySide = false;
+	CHECK(!stuck.Update(false, false, 0.0f, 0.0f, 21.0f, 50)); // a single clear frame
+	oscillate(5000, false);
+	CHECK(!stuck.retrySide && stuck.tryClimb);
+	Recovery climb = stuck;
+	CHECK(!stuck.BeginClimb(21.0f, 22.0f, 70.0f)); // above the checked column
+	CHECK(climb.BeginClimb(21.0f, 22.0f, 32.0f));
+	CHECK(!climb.Update(true, true, 0.0f, 0.0f, 25.0f, 50));
+	CHECK(climb.climbZ == 42.0f && climb.stalledMs < 1000);
+
+	oscillate(11000, false); // cannot disappear on screen
+	Recovery clear = stuck;
+	for (int i = 0; i < 10; i++)
+		CHECK(!clear.Update(false, false, 0.0f, 0.0f, 21.0f, 50));
+	CHECK(clear.stalledMs == 0);
+	oscillate(950, true);
+	CHECK(stuck.Update(true, true, 0.0f, 0.0f, 21.0f, 50));
 }
 
 // ---------------------------------------------------------------------------
@@ -709,6 +774,8 @@ int main(int argc, char **argv)
 	CheckFocusOwnership();
 	CheckFocusProtocol();
 	CheckInteractPoints();
+	CheckPolMavNavigation();
+	CheckPolMavRecovery();
 	CheckValues();
 	CheckUtf8();
 	CheckRead();
