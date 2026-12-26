@@ -4855,6 +4855,16 @@ CPed::ExitCar(void)
 	}
 }
 
+static bool
+IsLav150ApcModel(CVehicle *veh)
+{
+	if (!veh)
+		return false;
+	CVehicleModelInfo *mi = veh->GetModelInfo();
+	const char *name = mi ? mi->GetModelName() : nil;
+	return name && (strcasecmp(name, "lav150") == 0 || strcasecmp(name, "mwapc") == 0);
+}
+
 CVector
 CPed::GetPositionToOpenCarDoor(CVehicle *veh, uint32 component)
 {
@@ -4922,9 +4932,13 @@ CPed::GetPositionToOpenCarDoor(CVehicle *veh, uint32 component)
 			return Multiply3x3(veh->GetMatrix(), diffVec) + veh->GetPosition();
 		}
 
+		const CVector frontDoorAnchor = IsLav150ApcModel(veh)
+			? CVector(0.860f, -0.250f, 0.634f)
+			: vehModel->GetFrontSeatPosn();
+
 		switch (component) {
 		case CAR_DOOR_RF:
-			doorPos = vehModel->GetFrontSeatPosn();
+			doorPos = frontDoorAnchor;
 			doorPos.x += seatOffset;
 			vehDoorOffset.x = -vehDoorOffset.x;
 			break;
@@ -4936,7 +4950,7 @@ CPed::GetPositionToOpenCarDoor(CVehicle *veh, uint32 component)
 			break;
 
 		case CAR_DOOR_LF:
-			doorPos = vehModel->GetFrontSeatPosn();
+			doorPos = frontDoorAnchor;
 			doorPos.x += seatOffset;
 			doorPos.x = -doorPos.x;
 			break;
@@ -6184,9 +6198,13 @@ CPed::GetLocalPositionToOpenCarDoor(CVehicle *veh, uint32 component, float seatP
 			return vehDoorPos - vehDoorOffset;
 		}
 
+		const CVector frontDoorAnchor = IsLav150ApcModel(veh)
+			? CVector(0.860f, -0.250f, 0.634f)
+			: vehModel->GetFrontSeatPosn();
+
 		switch (component) {
 			case CAR_DOOR_RF:
-				vehDoorPos = vehModel->GetFrontSeatPosn();
+				vehDoorPos = frontDoorAnchor;
 				vehDoorPos.x += seatOffset;
 				vehDoorOffset.x = -vehDoorOffset.x;
 				break;
@@ -6198,7 +6216,7 @@ CPed::GetLocalPositionToOpenCarDoor(CVehicle *veh, uint32 component, float seatP
 				break;
 
 			case CAR_DOOR_LF:
-				vehDoorPos = vehModel->GetFrontSeatPosn();
+				vehDoorPos = frontDoorAnchor;
 				vehDoorPos.x = -(vehDoorPos.x + seatOffset);
 				break;
 

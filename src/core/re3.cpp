@@ -1519,6 +1519,12 @@ DebugMenuPopulate(void)
 		DebugMenuAddCmd("Collection", "M939A2 Truck", [](){ SpawnNamedCar("m939"); });
 		DebugMenuAddCmd("Collection", "M1A1HA Abrams", [](){ SpawnNamedCar("m1a1"); });
 		DebugMenuAddCmd("Collection", "M2 Bradley IFV", [](){ SpawnNamedCar("m2a2"); });
+		DebugMenuAddCmd("Collection", "HVY LAV-150 Commando", [](){ SpawnNamedCar("lav150"); });
+		DebugMenuAddCmd("Collection", "Nagasaki Dinghy (RHIB)", [](){ SpawnNamedCar("dinghy4"); });
+		DebugMenuAddCmd("Collection", "Jeep Wrangler '88", [](){ SpawnNamedCar("wrang88"); });
+		DebugMenuAddCmd("Collection", "Cadillac Fleetwood '84", [](){ SpawnNamedCar("fleet84"); });
+		DebugMenuAddCmd("Collection", "Merryweather LAV-150", [](){ SpawnNamedCar("mwapc"); });
+		DebugMenuAddCmd("Collection", "Merryweather Wrangler", [](){ SpawnNamedCar("mwjeep"); });
 		DebugMenuAddCmd("Spawn", "Spawn Cheetah", [](){ SpawnCar(MI_CHEETAH); });
 		DebugMenuAddCmd("Spawn", "Spawn Phoenix", [](){ SpawnCar(MI_PHEONIX); });
 		DebugMenuAddCmd("Spawn", "Spawn Banshee", [](){ SpawnCar(MI_BANSHEE); });

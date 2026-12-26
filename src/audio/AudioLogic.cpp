@@ -4459,7 +4459,14 @@ cAudioManager::ProcessBoatEngine(cVehicleParams& params)
 			BaseFreq = 1782;
 			break;
 		default:
-			return TRUE;
+			if (!VehicleConfig::Candidate(boat->GetModelIndex()))
+				return TRUE;
+			freqModificator = 6000;
+			volModificator = 60;
+			isV12 = TRUE;
+			BaseFreq = 9000;
+			BaseVol = 20;
+			break;
 		}
 
 		bool8 bIsPlayerVeh;

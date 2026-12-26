@@ -710,7 +710,8 @@ void DetonateProjectile(const VehProjectile &proj, const CVector &hitPos,
 					CGeneral::GetRandomNumberInRange(0.80f, 1.35f),
 					splashCol, 0, 0, 0, CGeneral::GetRandomNumberInRange(500, 880));
 			}
-			SpawnAutocannonImpactFx(hitPos + CVector(0.0f, 0.0f, 0.25f), CVector(0.0f, 0.0f, 1.0f), false, true);
+			const float waterVfxScale = (proj.splashRadius < 2.0f) ? 0.55f : 1.0f;
+			SpawnAutocannonImpactFx(hitPos + CVector(0.0f, 0.0f, 0.25f), CVector(0.0f, 0.0f, 1.0f), false, true, waterVfxScale);
 			PlayAutocannonImpactAudio(hitPos, ownerVeh == FindPlayerVehicle(), true);
 			return;
 		}
@@ -814,11 +815,15 @@ void DetonateProjectile(const VehProjectile &proj, const CVector &hitPos,
 		}
 	}
 	if (proj.kind == VEHWEP_AUTOCANNON) {
-		if (proj.splashRadius > 0.5f)
-			CWorld::TriggerExplosion(hitPos, proj.splashRadius, 45.0f, culprit, true, EXPLOSION_GRENADE, hitEntity, 0.12f);
+		const bool isLight20mm = (proj.splashRadius < 2.0f);
+		if (proj.splashRadius > 0.5f) {
+			const float splashScale = isLight20mm ? 0.06f : 0.12f;
+			CWorld::TriggerExplosion(hitPos, proj.splashRadius, 45.0f, culprit, true, EXPLOSION_GRENADE, hitEntity, splashScale);
+		}
 
+		const float vfxScale = isLight20mm ? 0.55f : 1.0f;
 		CVehicleWeaponMgr::SpawnAutocannonImpact(hitPos, hitNormal, hitEntity, false,
-			ownerVeh == FindPlayerVehicle(), 1.0f, 1.0f, 1.0f, 38.0f);
+			ownerVeh == FindPlayerVehicle(), vfxScale, 1.0f, 1.0f, 38.0f);
 		return;
 	}
 

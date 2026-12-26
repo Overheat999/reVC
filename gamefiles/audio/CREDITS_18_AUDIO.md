@@ -23,3 +23,4 @@
 | `v8_muscle_high.wav` | *med.wav (Corvette LS6 V8 at 3000 rpm)* — cr4sht3st (#157144) | CC0 |
 | `exotic_v12_idle.wav` | *Ferrari_motor_idle* — jtvdb (#857147) | CC0 |
 | `exotic_v12_high.wav` | *R03-47-Fast Auto Engine, Constant.wav* — craigsmith (#481688) | CC0 |
+| `apc_20mm_shot.wav` | *Guns & Explosions Album - Autocannon - Shot 1.wav* — OGsoundFX (#423108) 升调/高通/清脆化 + *Autocannon Shot 3* — qubodup (#854185) 瞬态叠层 | CC-BY 4.0 + CC0 |

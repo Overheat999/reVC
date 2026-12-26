@@ -340,6 +340,12 @@ cars
 4847,   m939,       m939,       car,    M939,       X4847,          van,    ignore,     10, 7,  0,      -1, 1.320
 4848,   m1a1,       m1a1,       car,    M1A1,       X4848,          null,   ignore,     10, 7,  0,      -1, 1.210
 4849,   m2a2,       m2a2,       car,    M2A2,       X4849,          null,   ignore,     10, 7,  0,      -1, 1.518
+4852,   lav150,     lav150,     car,    LAV150,     X4852,          null,   ignore,     10, 7,  0,      -1, 1.320
+4853,   dinghy4,    dinghy4,    boat,   DINGHY4,    X4853,          null,   ignore,     10, 7,  0
+4854,   wrang88,    wrang88,    car,    WRANG88,    X4854,          null,   ignore,     10, 7,  0,      -1, 0.800
+4855,   fleet84,    fleet84,    car,    FLEET84,    X4855,          null,   ignore,     10, 7,  0,      -1, 0.805
+4856, mwapc, mwapc, car, MWAPC, MWAPC, null, ignore, 10, 7, 0, -1, 1.320
+4857, mwjeep, mwjeep, car, MWJEEP, MWJEEP, null, ignore, 10, 7, 0, -1, 0.800
 end
 
 # leave ID 240 - 249 to use in temp car components
