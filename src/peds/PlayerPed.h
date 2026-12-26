@@ -35,7 +35,10 @@ public:
 	bool m_bNoPosForMeleeAttack;
 	bool unk1;
 	CVector m_vecSafePos[6]; // safe places from the player, for example behind a tree
-	CPed *m_pPedAtSafePos[6];
+	// CPedPool uses CPlayerPed as its slot type. Keep the old pointer stride.
+	struct alignas(CPed *) SafePosOwner { int32 ref; };
+	static_assert(sizeof(SafePosOwner) == sizeof(CPed *), "Safe point slot size changed");
+	SafePosOwner m_aSafePosOwner[6];
 	CPed *m_pMeleeList[6]; // reachable peds at each direction(6)
 	int16 m_nAttackDirToCheck;
 	float m_fWalkAngle; //angle between heading and walking direction

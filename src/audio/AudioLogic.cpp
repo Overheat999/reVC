@@ -474,7 +474,16 @@ cAudioManager::ServiceJetRwrAudio()
 	const CAircraftSpec *pSpec = pPlayerVeh ? CVehicle::GetAircraftSpec(pPlayerVeh) : nil;
 	// Drive AIM-9 Sidewinder FCS seeker growl/lock tone on any armed fixed-wing jet
 	if (!bValidFixedWing) {
-		SampleManager.StopFcsSeekerAudio(false);
+		int32 samLockSt = 0;
+		float samLockProg = 0.0f;
+		if (pPlayerVeh && CVehicleWeaponMgr::GetSamHudInfo(pPlayerVeh, samLockSt, samLockProg)) {
+			if (bPaused)
+				SampleManager.StopFcsSeekerAudio(true);
+			else
+				SampleManager.UpdateFcsSeekerAudio(samLockSt, samLockProg);
+		} else {
+			SampleManager.StopFcsSeekerAudio(false);
+		}
 	} else if (bPaused) {
 		SampleManager.StopFcsSeekerAudio(true);
 	} else {
@@ -4072,7 +4081,12 @@ cAudioManager::ProcessVehicleOneShots(cVehicleParams& params)
 					float shotTag = m_asAudioEntities[m_sQueueSample.m_nEntityIndex].m_afVolume[i];
 					if (shotTag < 0.5f)
 						shotTag = defaultTag;
-					if (shotTag > 2.5f) {
+					if (shotTag > 3.5f) {
+						// Surface-to-air missile launch: crisp rocket ignition whoosh
+						m_sQueueSample.m_nSampleIndex = SFX_ROCKET_LEFT;
+						m_sQueueSample.m_nFrequency = SampleManager.GetSampleBaseFrequency(SFX_ROCKET_LEFT);
+						stereo = TRUE;
+					} else if (shotTag > 2.5f) {
 						// 30mm Autocannon: pitched-down heavy thump
 						m_sQueueSample.m_nSampleIndex = SFX_SHOTGUN_LEFT;
 						m_sQueueSample.m_nFrequency = (SampleManager.GetSampleBaseFrequency(SFX_SHOTGUN_LEFT) * 3) / 4;

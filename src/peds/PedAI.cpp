@@ -5939,7 +5939,7 @@ CPed::DuckAndCover(void)
 			float bestSafeDistSq = sq(8.0f);
 			for (int i = 0; i < ARRAY_SIZE(player->m_vecSafePos); ++i) {
 				const CVector &pos = player->m_vecSafePos[i];
-				if (player->m_pPedAtSafePos[i] || pos.x == 0.0f || Abs(pos.z - myPos.z) >= 0.8f)
+				if (pos.x == 0.0f || Abs(pos.z - myPos.z) >= 0.8f || CPools::GetPed(player->m_aSafePosOwner[i].ref))
 					continue;
 				const float dPlayerSq = (pos - playerPos).MagnitudeSqr2D();
 				if (dPlayerSq < sq(6.0f) || dPlayerSq >= sq(21.0f))
@@ -6052,7 +6052,7 @@ CPed::DuckAndCover(void)
 				foundVeh->RegisterReference((CEntity**)&m_carInObjective);
 			}
 		} else {
-			player->m_pPedAtSafePos[safeSlot] = this;
+			player->m_aSafePosOwner[safeSlot].ref = CPools::GetPedRef(this);
 		}
 	}
 

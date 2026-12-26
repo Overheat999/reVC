@@ -1897,7 +1897,7 @@ void UpdatePolMavGunship(int numHelisRequired)
 			else
 				awayDir = CVector2D(0.0f, 0.0f);
 		}
-		CVector flyGoal(heliPos.x + awayDir.x * 40.0f, heliPos.y + awayDir.y * 40.0f, 175.0f);
+		CVector flyGoal(heliPos.x + awayDir.x * 85.0f, heliPos.y + awayDir.y * 85.0f, Max(playerPos.z + 50.0f, 75.0f));
 		PolMavNav exitNav(heli, playerPos.z, flyGoal.z, true);
 		exitNav.TryPoint(CVector2D(flyGoal));
 		exitNav.Resolve(heli, now);

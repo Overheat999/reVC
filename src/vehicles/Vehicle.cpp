@@ -1206,17 +1206,6 @@ PopulateBuiltinAircraftSpecs(void)
 	}
 }
 
-static char *
-TrimSpecWhitespace(char *str)
-{
-	while(*str == ' ' || *str == '\t' || *str == '\r' || *str == '\n')
-		str++;
-	char *end = str + strlen(str);
-	while(end > str && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n'))
-		*--end = '\0';
-	return str;
-}
-
 static int16
 ResolveAircraftModelIdByName(const char *name)
 {
@@ -1539,19 +1528,6 @@ static CHeliSpec s_aHeliSpecs[MAX_HELI_SPECS];
 static int32 s_nNumHeliSpecs = 0;
 static int16 s_aHeliSpecIdxByModel[MODELINFOSIZE];
 static bool s_bHeliSpecsInitialised = false;
-
-static char *
-TrimHeliSpecWhitespace(char *str)
-{
-	while(*str == ' ' || *str == '\t' || *str == '\r' || *str == '\n')
-		str++;
-	size_t len = strlen(str);
-	while(len > 0 && (str[len - 1] == ' ' || str[len - 1] == '\t' || str[len - 1] == '\r' || str[len - 1] == '\n')){
-		str[len - 1] = '\0';
-		len--;
-	}
-	return str;
-}
 
 static int16
 ResolveHeliModelIdByName(const char *name)

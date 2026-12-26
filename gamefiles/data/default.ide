@@ -346,6 +346,7 @@ cars
 4855,   fleet84,    fleet84,    car,    FLEET84,    X4855,          null,   ignore,     10, 7,  0,      -1, 0.805
 4856, mwapc, mwapc, car, MWAPC, MWAPC, null, ignore, 10, 7, 0, -1, 1.320
 4857, mwjeep, mwjeep, car, MWJEEP, MWJEEP, null, ignore, 10, 7, 0, -1, 0.800
+4858, brdm2sam, brdm2sam, car, BRDM2SAM, X4858, null, ignore, 10, 7, 0, -1, 1.280
 end
 
 # leave ID 240 - 249 to use in temp car components

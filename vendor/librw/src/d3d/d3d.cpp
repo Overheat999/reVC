@@ -997,6 +997,8 @@ rasterToImage(Raster *raster)
 	case Raster::C4444:
 	case Raster::LUM8:
 		RWERROR((ERR_INVRASTER));
+		if(unlock)
+			raster->unlock(0);
 		return nil;
 	}
 	int32 pallength = 0;

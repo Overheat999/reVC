@@ -89,7 +89,7 @@ CPlayerPed::CPlayerPed(void) : CPed(PEDTYPE_PLAYER1)
 	unk1 = false;
 	for (int i = 0; i < 6; i++) {
 		m_vecSafePos[i] = CVector(0.0f, 0.0f, 0.0f);
-		m_pPedAtSafePos[i] = nil;
+		m_aSafePosOwner[i].ref = -1;
 		m_pMeleeList[i] = nil;
 	}
 	m_nAttackDirToCheck = 0;
@@ -1638,30 +1638,19 @@ CPlayerPed::PlayerControlZelda(CPad *padUsed)
 void
 CPlayerPed::FindNewAttackPoints(void)
 {
-	for (int i=0; i<ARRAY_SIZE(m_pPedAtSafePos); i++) {
-		CPed *safeNeighbour = m_pPedAtSafePos[i];
-		if (safeNeighbour) {
-			CPedPool *pool = CPools::GetPedPool();
-			const int index = pool->GetJustIndex_NoFreeAssert(safeNeighbour);
-			if (index < 0 || index >= pool->GetSize() || pool->GetSlot(index) != safeNeighbour ||
-			    safeNeighbour->m_fHealth <= 0.0f || safeNeighbour->m_pedInObjective != this || !safeNeighbour->bDuckAndCover) {
-				m_vecSafePos[i].x = 0.0f;
-				m_vecSafePos[i].y = 0.0f;
-				m_vecSafePos[i].z = 0.0f;
-				m_pPedAtSafePos[i] = nil;
-			}
-		} else {
-			m_vecSafePos[i].x = 0.0f;
-			m_vecSafePos[i].y = 0.0f;
-			m_vecSafePos[i].z = 0.0f;
-		}
+	for (int i = 0; i < ARRAY_SIZE(m_aSafePosOwner); ++i) {
+		CPed *owner = CPools::GetPed(m_aSafePosOwner[i].ref);
+		if (owner && owner->m_fHealth > 0.0f && owner->m_pedInObjective == this && owner->bDuckAndCover)
+			continue;
+		m_vecSafePos[i] = CVector(0.0f, 0.0f, 0.0f);
+		m_aSafePosOwner[i].ref = -1;
 	}
 	CEntity *entities[6];
 	int16 numEnts;
 	float rightMult, fwdMult;
 	CWorld::FindObjectsInRange(GetPosition(), 18.0f, true, &numEnts, 6, entities, true, false, false, true, false);
 	for (int i = 0; i < numEnts; ++i) {
-		if (m_pPedAtSafePos[i])
+		if (m_aSafePosOwner[i].ref >= 0)
 			continue; // Keep an occupied point stable when the world query changes order.
 		CEntity *ent = entities[i];
 		int16 mi = ent->GetModelIndex();
@@ -1721,7 +1710,7 @@ CPlayerPed::FindNewAttackPoints(void)
 		attackerPos = entAttackPoint - dirTowardsUs; // to make cop farther from us
 		bool duplicate = false;
 		for (int j = 0; j < ARRAY_SIZE(m_vecSafePos); j++)
-			if (j != i && m_pPedAtSafePos[j] && (m_vecSafePos[j] - attackerPos).MagnitudeSqr2D() < sq(1.0f))
+			if (j != i && m_aSafePosOwner[j].ref >= 0 && (m_vecSafePos[j] - attackerPos).MagnitudeSqr2D() < sq(1.0f))
 				duplicate = true;
 		if (!duplicate && CPedPlacement::FindZCoorForPed(&attackerPos) && CPedPlacement::IsPositionClearForPed(attackerPos))
 			m_vecSafePos[i] = attackerPos;
@@ -1745,7 +1734,7 @@ CPlayerPed::ProcessControl(void)
 		// Attack points are refreshed only while wanted. Drop them so gangs do not run to an old scene.
 		for (int i = 0; i < ARRAY_SIZE(m_vecSafePos); i++) {
 			m_vecSafePos[i] = CVector(0.0f, 0.0f, 0.0f);
-			m_pPedAtSafePos[i] = nil;
+			m_aSafePosOwner[i].ref = -1;
 		}
 	}
 	

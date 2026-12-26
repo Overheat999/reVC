@@ -22,6 +22,7 @@ CSimpleModelInfo::DeleteRwObject(void)
 			if(GetAnimFileIndex() != -1)
 				CAnimManager::RemoveAnimBlockRef(GetAnimFileIndex());
 		}
+	m_foliageCutout = 0;
 }
 
 RwObject*
@@ -71,12 +72,65 @@ CSimpleModelInfo::Init(void)
 	m_ignoreDrawDist  = 0;
 	m_isCodeGlass     = 0;
 	m_isArtistGlass   = 0;
+	m_foliageCutout   = 0;
+}
+
+// Check once on streaming, not per draw. Mixed scenery (glass, water,
+// fences, etc.) must retain its original blending even if it contains leaves.
+static bool
+IsFoliageGeometry(RpGeometry *geo)
+{
+	if(!geo)
+		return false;
+	static const char *const textures[] = {
+		"foliage256", "fuzzyplant256", "ijb_palmleaf02", "kbplanter_plants1",
+		"newtreeleaves128", "newtreeleavesb128", "planta256", "plantb256", "plantc256",
+		"yuka256", "vegaspalm01_128", "fc2_palm_bark1", "fc2_palm_leaf1", "fc2_palm_leaf2",
+		"palmbark128", "palm_tree_large_trunk", "kbtree3_test", "kbtree4_test",
+		"nxg_im_plam_02", "nxg_im_plam_03", "nxg_im_plam_04", "nxg_im_plam_05",
+		"nxg_im_plam_05_dead", "nxg_im_plam_06", "nxg_im_plam_07", "nxg_im_plam_08",
+		"nxg_prop_tree_palm2_dm_l", "nxg_prop_tree_palm_dm_l",
+		"de_london_d", "de_maple_trunk_d", "sjmgrss", "starflower2", "kbgrass_test2"
+	};
+	bool foliage = false;
+	for(int i = 0; i < RpGeometryGetNumMaterials(geo); ++i){
+		RpMaterial *mat = RpGeometryGetMaterial(geo, i);
+		if(!mat)
+			return false;
+		RwTexture *tex = RpMaterialGetTexture(mat);
+		if(!tex)
+			return false;
+		const char *name = RwTextureGetName(tex);
+		if(!name)
+			return false;
+		// Short accessory names are not sufficient to identify a tree.
+		if(!CGeneral::faststricmp(name, "a") || !CGeneral::faststricmp(name, "1c") ||
+		   !CGeneral::faststricmp(name, "yz1") || !CGeneral::faststricmp(name, "zt1"))
+			continue;
+		bool known = false;
+		for(const char *texture : textures)
+			if(!CGeneral::faststricmp(name, texture)){
+				known = true;
+				break;
+			}
+		if(!known)
+			return false;
+		foliage = true;
+	}
+	return foliage;
 }
 
 void
 CSimpleModelInfo::SetAtomic(int n, RpAtomic *atomic)
 {
 	AddTexDictionaryRef();
+	if(m_drawLast && !m_additive && !m_noZwrite){
+		bool first = true;
+		for(int i = 0; i < m_numAtomics; ++i)
+			if(i != n && m_atomics[i])
+				first = false;
+		m_foliageCutout = atomic && (first || m_foliageCutout) && IsFoliageGeometry(RpAtomicGetGeometry(atomic));
+	}
 	m_atomics[n] = atomic;
 	if(GetAnimFileIndex() != -1)
 		CAnimManager::AddAnimBlockRef(GetAnimFileIndex());

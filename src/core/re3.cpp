@@ -1339,6 +1339,13 @@ void
 switchWeather(void)
 {
 	CWeather::StreamAfterRainTimer = 0;
+	if (CWeather::NewWeatherType != WEATHER_RAINY && CWeather::NewWeatherType != WEATHER_HURRICANE)
+		CWeather::Rain = 0.0f;
+	else if (CWeather::Rain < 0.5f)
+		CWeather::Rain = 0.5f;
+#ifdef ACE_SKY_WEATHER
+	CSkyFx::SnapRain();
+#endif
 }
 
 
@@ -1525,6 +1532,7 @@ DebugMenuPopulate(void)
 		DebugMenuAddCmd("Collection", "Cadillac Fleetwood '84", [](){ SpawnNamedCar("fleet84"); });
 		DebugMenuAddCmd("Collection", "Merryweather LAV-150", [](){ SpawnNamedCar("mwapc"); });
 		DebugMenuAddCmd("Collection", "Merryweather Wrangler", [](){ SpawnNamedCar("mwjeep"); });
+		DebugMenuAddCmd("Collection", "BRDM-2 Strela-1M (SAM)", [](){ SpawnNamedCar("brdm2sam"); });
 		DebugMenuAddCmd("Spawn", "Spawn Cheetah", [](){ SpawnCar(MI_CHEETAH); });
 		DebugMenuAddCmd("Spawn", "Spawn Phoenix", [](){ SpawnCar(MI_PHEONIX); });
 		DebugMenuAddCmd("Spawn", "Spawn Banshee", [](){ SpawnCar(MI_BANSHEE); });

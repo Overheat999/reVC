@@ -3002,11 +3002,11 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 #ifdef ACE_COMBAT_MISSILE_FCS
 	float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed, CVehicle *pTarget,
 	float overrideMissileSpeed, float overrideTurnRateDegS, float overrideSeekerFovDeg,
-	float overrideAccel, int32 atomicOwnerModelId, bool bUnguidedRocket)
+	float overrideAccel, int32 atomicOwnerModelId, bool bUnguidedRocket, uint32 overrideLifetimeMs)
 #else
 	float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed,
 	float overrideMissileSpeed, float overrideTurnRateDegS, float overrideSeekerFovDeg,
-	float overrideAccel, int32 atomicOwnerModelId, bool bUnguidedRocket)
+	float overrideAccel, int32 atomicOwnerModelId, bool bUnguidedRocket, uint32 overrideLifetimeMs)
 #endif
 {
 	if(!pOwnerVeh)
@@ -3108,7 +3108,7 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 #endif
 	uint32 now = CTimer::GetTimeInMilliseconds();
 	m.m_nLaunchTimeMs = now;
-	m.m_nExpireTimeMs = now + FIGHTER_MISSILE_LIFETIME_MS;
+	m.m_nExpireTimeMs = now + (overrideLifetimeMs > 0u ? overrideLifetimeMs : FIGHTER_MISSILE_LIFETIME_MS);
 	m.m_bNoDrop = bUnguidedRocket;
 	SetFighterEntityRef(m.m_pOwnerVeh, pOwnerVeh);
 	SetFighterEntityRef(m.m_pOwnerPed, pOwnerPed);
@@ -3393,7 +3393,9 @@ CFighterMissiles::Update(void)
 
 		m.m_prevPos = m.m_pos;
 		m.m_pos += m.m_fwd * (m.m_fSpeed * dt);
-		if(!m.m_bNoDrop && elapsed < FIGHTER_MISSILE_DROP_TIME){
+		const bool bAirCarrier = m.m_pOwnerVeh &&
+			(m.m_pOwnerVeh->IsRealPlane() || CVehicle::GetAircraftSpec(m.m_pOwnerVeh) != nil);
+		if(!m.m_bNoDrop && bAirCarrier && elapsed < FIGHTER_MISSILE_DROP_TIME){
 			float dropFrac = 1.0f - ((float)elapsed / (float)FIGHTER_MISSILE_DROP_TIME);
 			m.m_pos.z -= 0.025f * dropFrac * dt;
 		}

@@ -246,6 +246,7 @@ bool Property(Section &s, const char *key, char *value, SeenKeys &seen)
 		else if (Same(value, "tank_cannon")) w.kind = VEHWEP_TANK_CANNON;
 		else if (Same(value, "turret_mg")) w.kind = VEHWEP_TURRET_MG;
 		else if (Same(value, "autocannon")) w.kind = VEHWEP_AUTOCANNON;
+		else if (Same(value, "sam")) w.kind = VEHWEP_SAM;
 		else return false;
 		return true;
 	}

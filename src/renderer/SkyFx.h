@@ -37,4 +37,6 @@ public:
 	// Draws the rain layers and the lightning bolt. Returns false when the layered rain is
 	// disabled, in which case the caller draws the vanilla streaks.
 	static bool RenderRain(void);
+	// Snaps the smoothed rain level to CWeather::Rain (used by forced/debug weather switches).
+	static void SnapRain(void);
 };

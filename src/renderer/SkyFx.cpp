@@ -3,7 +3,9 @@
 #ifdef ACE_SKY_WEATHER
 #include "main.h"
 #include "Camera.h"
+#include "CutsceneMgr.h"
 #include "Game.h"
+#include "PlayerPed.h"
 #include "Renderer.h"
 #include "Timecycle.h"
 #include "Timer.h"
@@ -24,20 +26,18 @@
 #define RAIN_WIND_SPEED (6.0f)		// horizontal drift per unit of CWeather::Wind
 #define RAIN_WIND_DIR_X (-0.7071f)	// blows towards the north-west
 #define RAIN_WIND_DIR_Y (0.7071f)
-#define RAIN_MAX_STRETCH (1.85f)		// streaks lengthen with speed, up to this factor
-#define RAIN_TILE_ASPECT (2.0f)		// texture tile height / width at rest
 #define RAIN_SMOOTH_TIME (8.0f)		// CWeather::Rain steps between 0 and 0.5 at hour boundaries
 #define RAIN_VELOCITY_SMOOTH_TIME (0.15f)
 #define RAIN_TELEPORT_DISTANCE (60.0f)	// a larger camera move in one frame is a cut, not motion
 #define RAIN_ROOF_HEIGHT (30.0f)
-#define RAIN_ROOF_LEVEL (0.2f)		// near layers under cover
+#define RAIN_ROOF_LEVEL (0.2f)		// near box under cover
 #define RAIN_ROOF_FADE_TIME (0.3f)
 #define RAIN_NIGHT_LEVEL (0.30f)
 #define RAIN_COLOUR_R (200)
 #define RAIN_COLOUR_G (200)
 #define RAIN_COLOUR_B (255)
-#define RAIN_TEX_SIZE (256)
-#define RAIN_TEX_STREAKS (72)
+#define RAIN_TEX_WIDTH (32)
+#define RAIN_TEX_HEIGHT (64)
 
 // Lightning. Lengths are fractions of the distance to the bolt.
 #define BOLT_DISTANCE (0.62f)		// of the far clip, so the top of the bolt stays inside it
@@ -249,29 +249,47 @@ UpdateLightning(void)
  */
 
 enum {
-	RAIN_LAYERS = 3,
-	RAIN_LAYERS_LOW = 2,
-	RAIN_SEGMENTS = 16,
-	RAIN_RINGS = 4,
-	RAIN_VERTS_PER_LAYER = RAIN_RINGS * (RAIN_SEGMENTS + 1),
-	RAIN_INDICES_PER_LAYER = (RAIN_RINGS - 1) * RAIN_SEGMENTS * 6
+	RAIN_BOXES = 2,
+	RAIN_NEAR_DROPS = 640,
+	RAIN_MID_DROPS = 560,
+	RAIN_MAX_DROPS = RAIN_NEAR_DROPS + RAIN_MID_DROPS,
+	RAIN_BATCH_DROPS = 512,
+	RAIN_BATCH_VERTS = RAIN_BATCH_DROPS * 4,
+	RAIN_BATCH_INDICES = RAIN_BATCH_DROPS * 6
 };
 
-// Each layer is a tube around the camera, aligned with the rain's motion relative to the
-// camera, with a cone at both ends so the streaks converge when looking along it. The
-// cones fade to nothing before the texture gets squeezed enough to shimmer.
-static const float s_aRainRadius[RAIN_LAYERS] = { 5.0f, 11.0f, 22.0f };
-static const float s_aRainTileWidth[RAIN_LAYERS] = { 1.8f, 2.4f, 3.6f };
-static const float s_aRainWeight[RAIN_LAYERS] = { 0.20f, 0.17f, 0.13f };
-// Rings along the axis, in units of the layer radius.
-static const float s_aRainRingAxial[RAIN_RINGS] = { -5.0f, -2.0f, 2.0f, 5.0f };
-static const float s_aRainRingRadius[RAIN_RINGS] = { 0.3f, 1.0f, 1.0f, 0.3f };
-static const float s_aRainRingLevel[RAIN_RINGS] = { 0.0f, 1.0f, 1.0f, 0.0f };
+struct RainBoxConfig
+{
+	int offset;
+	int countHigh;
+	int countLow;
+	float halfX, halfY, halfZ;
+	float baseWidth;	// half-width of the quad in metres
+	float baseLen;		// full streak length at rest in metres
+	float bright;
+	bool affectedByRoof;
+};
 
-static RwIm3DVertex s_aRainVerts[RAIN_LAYERS * RAIN_VERTS_PER_LAYER];
-static RwImVertexIndex s_aRainIndices[RAIN_LAYERS * RAIN_INDICES_PER_LAYER];
+static const RainBoxConfig s_aRainBoxes[RAIN_BOXES] = {
+	// Near box right around the camera and player: crisp streaks, dims under roofs.
+	{ 0, RAIN_NEAR_DROPS, 360, 10.0f, 10.0f, 8.0f, 0.018f, 0.90f, true },
+	// Mid box filling streets and skyline; stays bright outside when player is under cover.
+	{ RAIN_NEAR_DROPS, RAIN_MID_DROPS, 280, 24.0f, 24.0f, 15.0f, 0.036f, 1.45f, false }
+};
+
+struct RainDrop
+{
+	CVector pos;
+	float speedScale;
+	float lenScale;
+	float alpha;
+};
+
+static RainDrop s_aRainDrops[RAIN_MAX_DROPS];
+static bool s_bRainDropsSeeded;
+static RwIm3DVertex s_aRainVerts[RAIN_BATCH_VERTS];
+static RwImVertexIndex s_aRainIndices[RAIN_BATCH_INDICES];
 static bool s_bRainIndicesBuilt;
-static float s_aRainPhase[RAIN_LAYERS];
 static bool s_bRainPrimed;
 static float s_fRainSmoothed;
 static float s_fRainRoof = 1.0f;
@@ -281,8 +299,8 @@ static CVector s_vecRainCamVel;
 static RwTexture *s_pRainTex;
 static bool s_bRainTexFailed;
 
-// Separate streaks that wrap in both directions. The vanilla raindrop4 texture is unbroken
-// vertical lines, which show no motion when scrolled.
+// Soft single raindrop streak that fades to zero on all four borders so clamped quads never
+// show hard edges or tiling seams.
 static RwTexture*
 GetRainTexture(void)
 {
@@ -291,37 +309,30 @@ GetRainTexture(void)
 	if(s_bRainTexFailed)
 		return gpRainDropTex;
 
-	enum { TEX_SIZE = RAIN_TEX_SIZE, TEX_MASK = RAIN_TEX_SIZE - 1 };
-	static uint8 lum[TEX_SIZE * TEX_SIZE];
-	memset(lum, 0, sizeof(lum));
-	SkyRandom rnd = { 0x5EED1234U };
-	for(int i = 0; i < RAIN_TEX_STREAKS; i++){
-		const int x = rnd.Below(TEX_SIZE);
-		const int y0 = rnd.Below(TEX_SIZE);
-		const int length = 24 + rnd.Below(67);
-		const int peak = 90 + rnd.Below(166);
-		for(int j = 0; j < length; j++){
-			// brightest in the middle, 35% at both ends
-			const float t = j / (float)(length - 1);
-			const int value = (int)(peak * (0.35f + 0.65f * (1.0f - Abs(2.0f * t - 1.0f))));
-			const int soft = value * 3 / 10;
-			uint8 *row = &lum[((y0 + j) & TEX_MASK) * TEX_SIZE];
-			if(row[x] < value) row[x] = value;
-			if(row[(x + 1) & TEX_MASK] < soft) row[(x + 1) & TEX_MASK] = soft;
-			if(row[(x - 1) & TEX_MASK] < soft) row[(x - 1) & TEX_MASK] = soft;
-		}
-	}
-
-	RwRaster *raster = RwRasterCreate(TEX_SIZE, TEX_SIZE, 0, rwRASTERTYPETEXTURE | rwRASTERFORMAT8888);
+	RwRaster *raster = RwRasterCreate(RAIN_TEX_WIDTH, RAIN_TEX_HEIGHT, 0, rwRASTERTYPETEXTURE | rwRASTERFORMAT8888);
 	if(raster){
 		uint8 *locked = RwRasterLock(raster, 0, rwRASTERLOCKWRITE);
-		if(locked && (raster->stride == 0 || raster->stride >= TEX_SIZE * 4)){
-			const int32 stride = raster->stride > 0 ? raster->stride : TEX_SIZE * 4;
-			for(int y = 0; y < TEX_SIZE; y++){
+		if(locked && (raster->stride == 0 || raster->stride >= RAIN_TEX_WIDTH * 4)){
+			const int32 stride = raster->stride > 0 ? raster->stride : RAIN_TEX_WIDTH * 4;
+			for(int y = 0; y < RAIN_TEX_HEIGHT; y++){
+				const float v = (y + 0.5f) / (float)RAIN_TEX_HEIGHT;
+				float along;
+				if(v < 0.72f){
+					const float t = v / 0.72f;
+					along = t * (0.4f + 0.6f * t);
+				}else{
+					const float t = (1.0f - v) / 0.28f;
+					along = t * t;
+				}
 				RwUInt32 *row = (RwUInt32*)(locked + y * stride);
-				for(int x = 0; x < TEX_SIZE; x++){
-					const RwUInt32 value = lum[y * TEX_SIZE + x];
-					row[x] = value | (value << 8) | (value << 16) | 0xFF000000U;
+				for(int x = 0; x < RAIN_TEX_WIDTH; x++){
+					const float u = (x + 0.5f) / (float)RAIN_TEX_WIDTH;
+					const float nx = 2.0f * u - 1.0f;
+					float across = Max(0.0f, 1.0f - nx * nx);
+					across *= across;
+					const int val = Clamp((int)(255.0f * along * across + 0.5f), 0, 255);
+					const RwUInt32 c = (RwUInt32)val;
+					row[x] = c | (c << 8) | (c << 16) | 0xFF000000U;
 				}
 			}
 			if(RwRasterUnlock(raster))
@@ -329,7 +340,7 @@ GetRainTexture(void)
 		}else if(locked)
 			RwRasterUnlock(raster);
 		if(s_pRainTex){
-			RwTextureSetAddressing(s_pRainTex, rwTEXTUREADDRESSWRAP);
+			RwTextureSetAddressing(s_pRainTex, rwTEXTUREADDRESSCLAMP);
 			RwTextureSetFilterMode(s_pRainTex, rwFILTERLINEAR);
 		}else
 			RwRasterDestroy(raster);
@@ -346,16 +357,42 @@ static void
 BuildRainIndices(void)
 {
 	RwImVertexIndex *index = s_aRainIndices;
-	for(int layer = 0; layer < RAIN_LAYERS; layer++)
-		for(int ring = 0; ring < RAIN_RINGS - 1; ring++)
-			for(int i = 0; i < RAIN_SEGMENTS; i++){
-				const int a = layer * RAIN_VERTS_PER_LAYER + ring * (RAIN_SEGMENTS + 1) + i;
-				const int c = a + RAIN_SEGMENTS + 1;
-				index[0] = a;     index[1] = c; index[2] = a + 1;
-				index[3] = a + 1; index[4] = c; index[5] = c + 1;
-				index += 6;
-			}
+	for(int i = 0; i < RAIN_BATCH_DROPS; i++){
+		const RwImVertexIndex base = (RwImVertexIndex)(i * 4);
+		index[0] = base + 0; index[1] = base + 1; index[2] = base + 2;
+		index[3] = base + 1; index[4] = base + 3; index[5] = base + 2;
+		index += 6;
+	}
 	s_bRainIndicesBuilt = true;
+}
+
+static float
+WrapRainOffset(float delta, float half)
+{
+	const float span = 2.0f * half;
+	delta = fmodf(delta + half, span);
+	if(delta < 0.0f)
+		delta += span;
+	return delta - half;
+}
+
+static void
+SeedRainDrops(const CVector &cam)
+{
+	SkyRandom rnd = { 0x5EED1234U };
+	for(int b = 0; b < RAIN_BOXES; b++){
+		const RainBoxConfig &box = s_aRainBoxes[b];
+		for(int i = 0; i < box.countHigh; i++){
+			RainDrop &drop = s_aRainDrops[box.offset + i];
+			drop.pos.x = cam.x + (rnd.Unit() * 2.0f - 1.0f) * box.halfX;
+			drop.pos.y = cam.y + (rnd.Unit() * 2.0f - 1.0f) * box.halfY;
+			drop.pos.z = cam.z + (rnd.Unit() * 2.0f - 1.0f) * box.halfZ;
+			drop.speedScale = 0.80f + 0.45f * rnd.Unit();
+			drop.lenScale = 0.75f + 0.50f * rnd.Unit();
+			drop.alpha = 0.50f + 0.50f * rnd.Unit();
+		}
+	}
+	s_bRainDropsSeeded = true;
 }
 
 // Advances the smoothed state and returns the overall rain level for this frame.
@@ -371,20 +408,36 @@ UpdateRain(const CVector &cam, float dt)
 		s_bRainPrimed = true;
 	}else if(dt > 0.0f){
 		s_fRainSmoothed += (target - s_fRainSmoothed) * Min(1.0f, dt / RAIN_SMOOTH_TIME);
-		const CVector move = cam - s_vecRainPrevCam;
-		if(move.MagnitudeSqr() < SQR(RAIN_TELEPORT_DISTANCE)){
-			const CVector velocity = move * (1.0f / dt);
-			s_vecRainCamVel += (velocity - s_vecRainCamVel) * Min(1.0f, dt / RAIN_VELOCITY_SMOOTH_TIME);
+		// Use the player's velocity in gameplay so orbiting the camera with the mouse does not tilt the rain.
+		CVector observerVel(0.0f, 0.0f, 0.0f);
+		bool havePlayerVel = false;
+		if(!CCutsceneMgr::IsRunning()){
+			if(FindPlayerPed() != nil){
+				observerVel = FindPlayerSpeed() * 50.0f;
+				havePlayerVel = true;
+			}
 		}
+		if(!havePlayerVel){
+			const CVector move = cam - s_vecRainPrevCam;
+			if(move.MagnitudeSqr() < SQR(RAIN_TELEPORT_DISTANCE))
+				observerVel = move * (1.0f / dt);
+		}
+		const float obsSpeed = observerVel.Magnitude();
+		if(obsSpeed > 45.0f)
+			observerVel *= 45.0f / obsSpeed;
+		s_vecRainCamVel += (observerVel - s_vecRainCamVel) * Min(1.0f, dt / RAIN_VELOCITY_SMOOTH_TIME);
 	}
 	s_vecRainPrevCam = cam;
+
+	if(!s_bRainDropsSeeded)
+		SeedRainDrops(cam);
 
 	// Fades in cull zones without rain, in cutscenes and when looking straight down, as vanilla does.
 	const float zone = (64 - CTimeCycle::GetFogReduction()) / 64.0f;
 	const float level = CSkyFx::RainStrength * Clamp(s_fRainSmoothed * 2.0f, 0.0f, 1.5f) * zone;
 
 	if(level > 0.0f){
-		// Thin out the near layers under a roof, bridge or awning.
+		// Thin out the near box under a roof, bridge or awning.
 		if((CTimer::GetFrameCounter() & 7) == 0){
 			CColPoint point;
 			CEntity *entity = nil;
@@ -398,70 +451,137 @@ UpdateRain(const CVector &cam, float dt)
 	return level;
 }
 
-static int
-BuildRainLayers(const CVector &cam, float dt, float level)
+static void
+FlushRainBatch(int batchDrops)
+{
+	if(batchDrops <= 0)
+		return;
+	if(RwIm3DTransform(s_aRainVerts, batchDrops * 4, nil, rwIM3D_VERTEXUV)){
+		RwIm3DRenderIndexedPrimitive(rwPRIMTYPETRILIST, s_aRainIndices, batchDrops * 6);
+		RwIm3DEnd();
+	}
+}
+
+static void
+RenderRainDrops(const CVector &cam, float dt, float level)
 {
 	// Unlit rain would glow at night; follow the ambient light instead.
 	const float ambient = (CTimeCycle::GetAmbientRed() + CTimeCycle::GetAmbientGreen() + CTimeCycle::GetAmbientBlue()) / 3.0f;
 	const float light = CAtmosphere::GetLightningFlash() > 0.0f ? 0.74f :
 	                    Clamp(RAIN_NIGHT_LEVEL + 1.6f * ambient, RAIN_NIGHT_LEVEL, 1.0f);
 
-	// Motion of the rain as the camera sees it: falling, drifting with the wind, minus the camera's own motion.
 	const float wind = RAIN_WIND_SPEED * CWeather::Wind;
-	const CVector relative = CVector(RAIN_WIND_DIR_X * wind, RAIN_WIND_DIR_Y * wind, -RAIN_FALL_SPEED) - s_vecRainCamVel;
-	float speed = relative.Magnitude();
-	CVector axis(0.0f, 0.0f, -1.0f);
-	if(speed > 1.0f)
-		axis = relative * (1.0f / speed);
-	else
-		speed = 1.0f;
-	const CVector reference = Abs(axis.y) < 0.9f ? CVector(0.0f, 1.0f, 0.0f) : CVector(1.0f, 0.0f, 0.0f);
-	CVector e1 = CrossProduct(axis, reference);
-	e1.Normalise();
-	const CVector e2 = CrossProduct(axis, e1);
-	// Keep walking-speed streaks unchanged. Above 1.5x, compress the
-	// length smoothly and limit texture travel to avoid apparent reversal.
-	const float ratio = Max(speed / RAIN_FALL_SPEED, 1.0f);
-	const float excess = Max(ratio - 1.5f, 0.0f);
-	const float range = RAIN_MAX_STRETCH - 1.5f;
-	const float stretch = Min(ratio, 1.5f) + range * excess / (range + excess);
-	const float speedFade = 1.0f - 0.32f * Clamp(excess / 5.0f, 0.0f, 1.0f);
-	const float scrollSpeed = Min(speed, 2.0f * RAIN_FALL_SPEED * stretch);
+	const float windX = RAIN_WIND_DIR_X * wind;
+	const float windY = RAIN_WIND_DIR_Y * wind;
 
-	const int numLayers = UseLowQuality() ? RAIN_LAYERS_LOW : RAIN_LAYERS;
+	const CVector camFwd = TheCamera.GetForward();
+	const CVector camRight = TheCamera.GetRight();
+	const CVector camUp = TheCamera.GetUp();
+	const bool low = UseLowQuality();
+
+	int batchDrops = 0;
 	RwIm3DVertex *vert = s_aRainVerts;
-	for(int layer = 0; layer < numLayers; layer++){
-		const float radius = s_aRainRadius[layer];
-		const float tileHeight = s_aRainTileWidth[layer] * RAIN_TILE_ASPECT * stretch;
-		// A whole number of tiles around the tube, so the seam does not show.
-		const float tilesAround = (float)(int)(TWOPI * radius / s_aRainTileWidth[layer] + 0.5f);
-		// Kept as a fraction of a tile: an integer shift is invisible with wrap addressing.
-		s_aRainPhase[layer] += scrollSpeed * dt / tileHeight;
-		s_aRainPhase[layer] -= (float)(int)s_aRainPhase[layer];
-		const float layerLevel = level * light * speedFade * s_aRainWeight[layer] * (layer < 2 ? s_fRainRoof : 1.0f);
 
-		for(int ring = 0; ring < RAIN_RINGS; ring++){
-			const float along = s_aRainRingAxial[ring] * radius;
-			const float ringRadius = s_aRainRingRadius[ring] * radius;
-			const float bright = Min(layerLevel * s_aRainRingLevel[ring], 1.0f);
+	for(int b = 0; b < RAIN_BOXES; b++){
+		const RainBoxConfig &box = s_aRainBoxes[b];
+		const int count = low ? box.countLow : box.countHigh;
+		const float boxBright = level * light * box.bright * (box.affectedByRoof ? s_fRainRoof : 1.0f);
+		if(boxBright <= 0.004f)
+			continue;
+
+		for(int i = 0; i < count; i++){
+			RainDrop &drop = s_aRainDrops[box.offset + i];
+			const CVector fallVel(windX, windY, -RAIN_FALL_SPEED * drop.speedScale);
+			if(dt > 0.0f)
+				drop.pos += fallVel * dt;
+
+			CVector toDrop;
+			toDrop.x = WrapRainOffset(drop.pos.x - cam.x, box.halfX);
+			toDrop.y = WrapRainOffset(drop.pos.y - cam.y, box.halfY);
+			toDrop.z = WrapRainOffset(drop.pos.z - cam.z, box.halfZ);
+			drop.pos = cam + toDrop;
+
+			// Quick cull behind the camera (with margin exceeding max mid-box streak half-length).
+			if(DotProduct(toDrop, camFwd) < -2.5f)
+				continue;
+
+			const float distSq = toDrop.MagnitudeSqr();
+			if(distSq < SQR(0.35f))
+				continue;
+			const float dist = sqrtf(distSq);
+
+			const float edge = Max(Max(Abs(toDrop.x) / box.halfX, Abs(toDrop.y) / box.halfY), Abs(toDrop.z) / box.halfZ);
+			const float edgeFade = Clamp((1.0f - edge) / 0.35f, 0.0f, 1.0f);
+			const float nearFade = Clamp((dist - 0.35f) / 1.5f, 0.0f, 1.0f);
+			const float bright = Min(boxBright * drop.alpha * edgeFade * nearFade, 1.0f);
+			if(bright < 0.008f)
+				continue;
+
+			const CVector relVel = fallVel - s_vecRainCamVel;
+			float relSpeed = relVel.Magnitude();
+			const CVector dir = relSpeed > 0.5f ? relVel * (1.0f / relSpeed) : CVector(0.0f, 0.0f, -1.0f);
+			const CVector viewDir = toDrop * (1.0f / dist);
+			CVector side = CrossProduct(dir, viewDir);
+			const float sinA = side.Magnitude();
+			CVector screenUp;
+			if(sinA > 0.001f){
+				side *= (1.0f / sinA);
+				screenUp = CrossProduct(viewDir, side);
+			}else{
+				// Looking straight along the rain direction: draw a soft round droplet with no hole or flip.
+				side = camRight;
+				screenUp = camUp;
+			}
+
+			const float stretch = Clamp(relSpeed / RAIN_FALL_SPEED, 0.8f, 2.2f);
+			const float halfW = Max(box.baseWidth, dist * 0.0022f);
+			const float halfWidth = halfW * (1.0f + 0.35f * (1.0f - sinA));
+			const float halfLen = Max(0.5f * box.baseLen * drop.lenScale * stretch * sinA, halfW * 1.4f);
+
+			const CVector tail = drop.pos - screenUp * halfLen;
+			const CVector head = drop.pos + screenUp * halfLen;
+			const CVector sw = side * halfWidth;
+
 			const uint8 r = (uint8)(RAIN_COLOUR_R * bright);
 			const uint8 g = (uint8)(RAIN_COLOUR_G * bright);
-			const uint8 b = (uint8)(RAIN_COLOUR_B * bright);
-			// The rain moves towards +axis, so its texture coordinate falls behind by the phase.
-			const float v = along / tileHeight - s_aRainPhase[layer] + 0.37f * layer;
-			const CVector centre = cam + axis * along;
-			for(int i = 0; i <= RAIN_SEGMENTS; i++){
-				const float angle = TWOPI * i / RAIN_SEGMENTS;
-				const CVector pos = centre + (e1 * Cos(angle) + e2 * Sin(angle)) * ringRadius;
-				RwIm3DVertexSetPos(vert, pos.x, pos.y, pos.z);
-				RwIm3DVertexSetRGBA(vert, r, g, b, 255);
-				RwIm3DVertexSetU(vert, tilesAround * i / RAIN_SEGMENTS + 0.21f * layer);
-				RwIm3DVertexSetV(vert, v);
-				vert++;
+			const uint8 bl = (uint8)(RAIN_COLOUR_B * bright);
+
+			RwIm3DVertexSetPos(vert + 0, tail.x - sw.x, tail.y - sw.y, tail.z - sw.z);
+			RwIm3DVertexSetRGBA(vert + 0, r, g, bl, 255);
+			RwIm3DVertexSetU(vert + 0, 0.0f);
+			RwIm3DVertexSetV(vert + 0, 0.0f);
+
+			RwIm3DVertexSetPos(vert + 1, tail.x + sw.x, tail.y + sw.y, tail.z + sw.z);
+			RwIm3DVertexSetRGBA(vert + 1, r, g, bl, 255);
+			RwIm3DVertexSetU(vert + 1, 1.0f);
+			RwIm3DVertexSetV(vert + 1, 0.0f);
+
+			RwIm3DVertexSetPos(vert + 2, head.x - sw.x, head.y - sw.y, head.z - sw.z);
+			RwIm3DVertexSetRGBA(vert + 2, r, g, bl, 255);
+			RwIm3DVertexSetU(vert + 2, 0.0f);
+			RwIm3DVertexSetV(vert + 2, 1.0f);
+
+			RwIm3DVertexSetPos(vert + 3, head.x + sw.x, head.y + sw.y, head.z + sw.z);
+			RwIm3DVertexSetRGBA(vert + 3, r, g, bl, 255);
+			RwIm3DVertexSetU(vert + 3, 1.0f);
+			RwIm3DVertexSetV(vert + 3, 1.0f);
+
+			vert += 4;
+			batchDrops++;
+			if(batchDrops == RAIN_BATCH_DROPS){
+				FlushRainBatch(batchDrops);
+				batchDrops = 0;
+				vert = s_aRainVerts;
 			}
 		}
 	}
-	return numLayers;
+	FlushRainBatch(batchDrops);
+}
+
+void
+CSkyFx::SnapRain(void)
+{
+	s_fRainSmoothed = Clamp(CWeather::Rain, 0.0f, 1.0f);
 }
 
 bool
@@ -523,14 +643,11 @@ CSkyFx::RenderRain(void)
 	if(drawRain){
 		if(!s_bRainIndicesBuilt)
 			BuildRainIndices();
-		const int numLayers = BuildRainLayers(cam, dt, level);
 		RwTexture *texture = GetRainTexture();
 		RwRenderStateSet(rwRENDERSTATETEXTURERASTER, texture ? RwTextureGetRaster(texture) : nil);
-		RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, (void*)rwTEXTUREADDRESSWRAP);
-		if(texture && RwIm3DTransform(s_aRainVerts, numLayers * RAIN_VERTS_PER_LAYER, nil, rwIM3D_VERTEXUV)){
-			RwIm3DRenderIndexedPrimitive(rwPRIMTYPETRILIST, s_aRainIndices, numLayers * RAIN_INDICES_PER_LAYER);
-			RwIm3DEnd();
-		}
+		RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, (void*)rwTEXTUREADDRESSCLAMP);
+		if(texture)
+			RenderRainDrops(cam, dt, level);
 	}
 
 	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, prevZTest);

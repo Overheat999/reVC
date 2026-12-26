@@ -364,6 +364,13 @@ void CWeather::ForceWeatherNow(int16 weather)
 	OldWeatherType = weather;
 	NewWeatherType = weather;
 	ForcedWeatherType = weather;
+	if (weather != WEATHER_RAINY && weather != WEATHER_HURRICANE)
+		Rain = 0.0f;
+	else if (Rain < 0.5f)
+		Rain = 0.5f;
+#ifdef ACE_SKY_WEATHER
+	CSkyFx::SnapRain();
+#endif
 }
 
 void CWeather::ReleaseWeather()

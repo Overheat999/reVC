@@ -13,6 +13,7 @@ enum eVehicleWeaponKind
 	VEHWEP_TANK_CANNON,   // Heavy ballistic shell + HD muzzle blast + recoil rocking
 	VEHWEP_TURRET_MG,     // Reserved: coaxial / roof machine gun (7.62 / 12.7 mm)
 	VEHWEP_AUTOCANNON,    // Reserved: 20-30 mm HE/AP autocannon with small splash
+	VEHWEP_SAM,           // Lock-on-only surface-to-air missile launcher (pure anti-air)
 };
 
 enum {
@@ -92,8 +93,11 @@ public:
 	                                  bool playerShot, float sizeScale = 1.0f, float pitchMult = 1.0f,
 	                                  float audioGainScale = 1.0f, float audioRefDist = 38.0f);
 
-	// Audio tag query for AudioLogic.cpp (1.0=cannon, 2.0=MG, 3.0=autocannon)
+	// Audio tag query for AudioLogic.cpp (1.0=cannon, 2.0=MG, 3.0=autocannon, 4.0=SAM)
 	static bool GetAudioTagForVehicle(const CVehicle *pVeh, float &outTag);
+
+	// Live seeker lock state query for AudioLogic.cpp FCS seeker tones
+	static bool GetSamHudInfo(const CVehicle *pVeh, int32 &outLockState, float &outLockProgress);
 
 #ifdef GTA_REPLAY
 	static void SaveForReplay(void);

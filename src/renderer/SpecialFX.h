@@ -423,12 +423,14 @@ public:
 	static void Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
 		float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed, CVehicle *pTarget = nil,
 		float overrideMissileSpeed = 0.0f, float overrideTurnRateDegS = 0.0f, float overrideSeekerFovDeg = 0.0f,
-		float overrideAccel = 0.0f, int32 atomicOwnerModelId = -1, bool bUnguidedRocket = false);
+		float overrideAccel = 0.0f, int32 atomicOwnerModelId = -1, bool bUnguidedRocket = false,
+		uint32 overrideLifetimeMs = 0u);
 #else
 	static void Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
 		float initFwdSpeed, CVehicle *pOwnerVeh, CPed *pOwnerPed,
 		float overrideMissileSpeed = 0.0f, float overrideTurnRateDegS = 0.0f, float overrideSeekerFovDeg = 0.0f,
-		float overrideAccel = 0.0f, int32 atomicOwnerModelId = -1, bool bUnguidedRocket = false);
+		float overrideAccel = 0.0f, int32 atomicOwnerModelId = -1, bool bUnguidedRocket = false,
+		uint32 overrideLifetimeMs = 0u);
 #endif
 	static void Update(void);
 	static bool TestVehicleFuse(CVehicle *v, const CVector &p0, const CVector &p1,

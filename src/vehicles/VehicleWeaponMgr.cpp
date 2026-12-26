@@ -11,6 +11,7 @@
 #include "CutsceneMgr.h"
 #include "DMAudio.h"
 #include "Explosion.h"
+#include "Font.h"
 #include "Frontend.h"
 #include "General.h"
 #include "ModelIndices.h"
@@ -29,6 +30,7 @@
 #include "SpecialFX.h"
 #include "Sprite.h"
 #include "Sprite2d.h"
+#include "Text.h"
 #include "Timer.h"
 #include "Vehicle.h"
 #include "WaterLevel.h"
@@ -37,6 +39,9 @@
 #include "main.h"
 #ifdef MODERN_TPS_COMBAT
 #include "TpsCombat.h"
+#endif
+#ifdef AIR_UNIT_MANAGER
+#include "AirUnitMgr.h"
 #endif
 #ifdef DEBUGMENU
 #include "debugmenu.h"
@@ -106,7 +111,7 @@ const char *SpecError(const CVehicleWeaponSpec &spec)
 	if ((spec.fireShotWav[0] && !VehicleConfig::AudioPath(spec.fireShotWav, sizeof(spec.fireShotWav))) ||
 	    (spec.servoLoopWav[0] && !VehicleConfig::AudioPath(spec.servoLoopWav, sizeof(spec.servoLoopWav))))
 		return "invalid weapon audio path";
-	if (spec.kind < VEHWEP_TANK_CANNON || spec.kind > VEHWEP_AUTOCANNON)
+	if (spec.kind < VEHWEP_TANK_CANNON || spec.kind > VEHWEP_SAM)
 		return "unsupported kind";
 	if (spec.turretCarNode != -1 && spec.turretCarNode != CAR_WINDSCREEN)
 		return "invalid car node index";
@@ -219,6 +224,38 @@ struct VehicleFireSlot
 	}
 };
 
+constexpr int32 kSamRackSize = 4;
+constexpr uint32 kSamRackReloadMs = 8000u;
+constexpr float kSamDetectRange = 2000.0f;
+constexpr float kSamMinAcquireRange = 25.0f;
+constexpr float kSamMinHoldRange = 18.0f;
+constexpr float kSamLockConeDeg = 18.0f;
+constexpr float kSamHoldConeDeg = 28.0f;
+constexpr float kSamLockTimeMs = 1350.0f;
+constexpr uint32 kSamHoldGraceMs = 300u;
+constexpr uint32 kSamMissileLifetimeMs = 5800u; // ~1500m max flight @ 260m/s
+
+struct SamState
+{
+	int32 ownerVehRef = -1;
+	int32 targetRef = -1;
+	int32 nextRef = -1;
+	int32 lockState = 0; // Mirrors eFighterLockState: 0=NONE, 1=TRACKING, 2=ACQUIRING, 3=LOCKED
+	float lockProgress = 0.0f;
+	float targetDist = 0.0f;
+	CVector targetPos = CVector(0.0f, 0.0f, 0.0f);
+	uint32 holdGraceStartMs = 0;
+	bool holdGraceActive = false;
+	uint32 lastUpdateFrame = 0;
+	uint32 lastCycleMs = 0;
+	int32 visitedRefs[16] = {};
+	int32 visitedCount = 0;
+	int32 readyMissiles = kSamRackSize;
+	int32 nextTubeIdx = 0;
+	uint32 reloadStartMs = 0;
+	bool reloading = false;
+};
+
 struct VehicleRuntime
 {
 	VehProjectile projectiles[kMaxProjectiles];
@@ -226,6 +263,7 @@ struct VehicleRuntime
 	ImpactLightFx lights[kMaxImpactLights];
 	AutocannonImpactFx autoImpacts[kMaxAutoImpacts];
 	VehicleFireSlot slots[kMaxVehicleSlots];
+	SamState sam;
 	uint32 lastAutoImpactSfxMs = 0;
 	CVector lastAutoImpactSfxPos = CVector(0.0f, 0.0f, 0.0f);
 };
@@ -371,6 +409,363 @@ void ComputeTurretMuzzleWorld(CAutomobile *car, const CVehicleWeaponSpec &spec,
 	outMuzzleWorld = mat * (spec.turretPivotLocal + rotated);
 	outDirWorld = Multiply3x3(mat, localDir);
 	outDirWorld.Normalise();
+}
+
+void ComputeSamPodWorld(CAutomobile *car, const CVehicleWeaponSpec &spec,
+                        CVector &outPodWorld, CVector &outDirWorld)
+{
+	const float yaw = car->m_fCarGunLR;
+	const float pitch = car->m_fCarGunUD;
+	const float cY = Cos(yaw), sY = Sin(yaw);
+	const float cP = Cos(pitch), sP = Sin(pitch);
+
+	const CVector localDir(-sY * cP, cY * cP, sP);
+	// barrel_hi pitches around its own origin at muzzleOffsetLocal, so only turret yaw rotates the pod pivot.
+	const CVector &mo = spec.muzzleOffsetLocal;
+	const CVector inHull(
+		cY * mo.x - sY * mo.y,
+		sY * mo.x + cY * mo.y,
+		mo.z);
+	const CMatrix &mat = car->GetMatrix();
+	outPodWorld = mat * (spec.turretPivotLocal + inHull);
+	outDirWorld = Multiply3x3(mat, localDir);
+	outDirWorld.Normalise();
+}
+
+void ComputeSamTubeLaunchWorld(CAutomobile *car, const CVehicleWeaponSpec &spec, int32 tubeIdx,
+                               CVector &outPosWorld, CVector &outDirWorld)
+{
+	// Exact measured Strela-1M tube mouth offsets relative to barrel_hi pivot (1.15x BRDM-2 v2).
+	static const CVector kStrelaTubesLocal[kSamRackSize] = {
+		CVector(-1.044f, 1.358f, 0.166f), // L_outer
+		CVector(-0.620f, 1.358f, 0.166f), // L_inner
+		CVector( 0.620f, 1.358f, 0.166f), // R_inner
+		CVector( 1.044f, 1.358f, 0.166f), // R_outer
+	};
+	const CVector &tube = kStrelaTubesLocal[Clamp(tubeIdx, 0, kSamRackSize - 1)];
+	const float yaw = car->m_fCarGunLR;
+	const float pitch = car->m_fCarGunUD;
+	const float cY = Cos(yaw), sY = Sin(yaw);
+	const float cP = Cos(pitch), sP = Sin(pitch);
+
+	const CVector localDir(-sY * cP, cY * cP, sP);
+	const CVector tubePitched(
+		tube.x,
+		tube.y * cP - tube.z * sP,
+		tube.y * sP + tube.z * cP);
+	const CVector inTurret = spec.muzzleOffsetLocal + tubePitched;
+	const CVector inHull(
+		cY * inTurret.x - sY * inTurret.y,
+		sY * inTurret.x + cY * inTurret.y,
+		inTurret.z);
+	const CMatrix &mat = car->GetMatrix();
+	outPosWorld = mat * (spec.turretPivotLocal + inHull);
+	outDirWorld = Multiply3x3(mat, localDir);
+	outDirWorld.Normalise();
+}
+
+void ApplyCannonRecoil(CAutomobile *car, const CVehicleWeaponSpec &spec, const CVector &muzzleDir);
+
+void ResetSamLockTarget(SamState &sam)
+{
+	sam.targetRef = -1;
+	sam.lockState = 0;
+	sam.lockProgress = 0.0f;
+	sam.targetDist = 0.0f;
+	sam.holdGraceStartMs = 0;
+	sam.holdGraceActive = false;
+}
+
+void UpdateSamSeeker(CAutomobile *car, const CVehicleWeaponSpec &spec, bool switchTarget)
+{
+#ifdef ACE_COMBAT_MISSILE_FCS
+	SamState &sam = s_live.sam;
+	const int32 ownerRef = CPools::GetVehicleRef(car);
+	if (sam.ownerVehRef != ownerRef) {
+		sam = SamState{};
+		sam.ownerVehRef = ownerRef;
+	}
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	const float dtSec = CTimer::GetTimeStepInSeconds();
+	sam.lastUpdateFrame = CTimer::GetFrameCounter();
+
+	if (sam.reloading) {
+		if (now - sam.reloadStartMs >= kSamRackReloadMs) {
+			sam.reloading = false;
+			sam.readyMissiles = kSamRackSize;
+			sam.nextTubeIdx = 0;
+		}
+	}
+
+	const bool bLoaded = !sam.reloading && sam.readyMissiles > 0;
+	CVector podW, boresight;
+	ComputeSamPodWorld(car, spec, podW, boresight);
+	const CVector origin = podW;
+
+	if (sam.visitedCount > 0 && now - sam.lastCycleMs >= 1200u)
+		sam.visitedCount = 0;
+
+	// Scan only valid airborne targets (pure anti-air).
+	struct SamCand { int32 ref; float distSq; float dot; bool hostile; bool inCone; };
+	SamCand cands[64];
+	int32 nCands = 0;
+	const float lockMaxRange = spec.maxRange;
+	const float cosLockCone = Cos(DEGTORAD(kSamLockConeDeg));
+	CVehiclePool *pool = CPools::GetVehiclePool();
+	if (pool) {
+		for (int32 i = 0; i < pool->GetSize() && nCands < ARRAY_SIZE(cands); ++i) {
+			CVehicle *v = pool->GetSlot(i);
+			if (!v || v == car || !CFighterMissiles::IsValidAirTarget(v, false))
+				continue;
+			const CVector off = v->GetPosition() - origin;
+			const float dSq = off.MagnitudeSqr();
+			if (dSq < 1.0f || dSq > sq(kSamDetectRange))
+				continue;
+			const float d = Sqrt(dSq);
+			const float dot = Clamp(DotProduct(boresight, off) / d, -1.0f, 1.0f);
+			bool hostile = v->IsHeli() || v->GetModelIndex() == MI_POLMAV;
+#ifdef AIR_UNIT_MANAGER
+			if (CAirUnitMgr::IsHostileFighter(v))
+				hostile = true;
+#endif
+			const bool inCone = (d >= kSamMinAcquireRange && d <= lockMaxRange && dot >= cosLockCone);
+			cands[nCands++] = { CPools::GetVehicleRef(v), dSq, dot, hostile, inCone };
+		}
+	}
+
+	// Validate existing target
+	CVehicle *curTarget = ResolveVehicle(sam.targetRef);
+	if (!curTarget || !CFighterMissiles::IsValidAirTarget(curTarget, false) ||
+	    (curTarget->GetPosition() - origin).MagnitudeSqr() > sq(kSamDetectRange)) {
+		ResetSamLockTarget(sam);
+		curTarget = nil;
+	}
+
+	auto isVisited = [&](int32 ref) {
+		for (int32 k = 0; k < sam.visitedCount; ++k)
+			if (sam.visitedRefs[k] == ref) return true;
+		return false;
+	};
+	auto remember = [&](int32 ref) {
+		if (ref >= 0 && sam.visitedCount < ARRAY_SIZE(sam.visitedRefs) && !isVisited(ref))
+			sam.visitedRefs[sam.visitedCount++] = ref;
+	};
+
+	// Prioritize targets inside lock cone & hostile air threats over distant ambient planes.
+	auto better = [](const SamCand &a, const SamCand &b) {
+		if (a.inCone != b.inCone) return a.inCone;
+		if (a.hostile != b.hostile) return a.hostile;
+		const int32 ba = (int32)(RADTODEG(Acos(Clamp(a.dot, -1.0f, 1.0f))) / 4.0f);
+		const int32 bb = (int32)(RADTODEG(Acos(Clamp(b.dot, -1.0f, 1.0f))) / 4.0f);
+		if (ba != bb) return ba < bb;
+		return a.distSq < b.distSq;
+	};
+
+	// Compute next cycling candidate
+	int32 bestAuto = -1;
+	int32 bestAlt = -1;
+	int32 bestUnvisited = -1;
+	bool curInCone = false;
+	bool curHostile = false;
+	for (int32 i = 0; i < nCands; ++i) {
+		if (bestAuto < 0 || better(cands[i], cands[bestAuto]))
+			bestAuto = i;
+		if (cands[i].ref == sam.targetRef) {
+			curInCone = cands[i].inCone;
+			curHostile = cands[i].hostile;
+			continue;
+		}
+		if (bestAlt < 0 || better(cands[i], cands[bestAlt]))
+			bestAlt = i;
+		if (!isVisited(cands[i].ref) && (bestUnvisited < 0 || better(cands[i], cands[bestUnvisited])))
+			bestUnvisited = i;
+	}
+
+	if (switchTarget && nCands > 1) {
+		if (bestUnvisited < 0)
+			sam.visitedCount = 0;
+		const int32 pick = (bestUnvisited >= 0) ? bestUnvisited : bestAlt;
+		if (pick >= 0) {
+			remember(sam.targetRef);
+			remember(cands[pick].ref);
+			sam.lastCycleMs = now;
+			sam.targetRef = cands[pick].ref;
+			sam.lockState = FIGHTER_LOCK_TRACKING;
+			sam.lockProgress = 0.0f;
+			sam.holdGraceStartMs = 0;
+			sam.holdGraceActive = false;
+			curTarget = ResolveVehicle(sam.targetRef);
+			if (!CCutsceneMgr::IsRunning() && !CTimer::GetIsUserPaused())
+				DMAudio.PlayFrontEndSound(SOUND_FRONTEND_HIGHLIGHT_OPTION, 0);
+		}
+	} else if (bestAuto >= 0 &&
+	           (!curTarget ||
+	            (sam.lockState <= FIGHTER_LOCK_TRACKING && !curInCone &&
+	             (cands[bestAuto].inCone || (!curHostile && cands[bestAuto].hostile))))) {
+		sam.targetRef = cands[bestAuto].ref;
+		sam.lockState = FIGHTER_LOCK_TRACKING;
+		sam.lockProgress = 0.0f;
+		sam.holdGraceStartMs = 0;
+		sam.holdGraceActive = false;
+		curTarget = ResolveVehicle(sam.targetRef);
+	}
+	sam.nextRef = (bestUnvisited >= 0) ? cands[bestUnvisited].ref : (bestAlt >= 0 ? cands[bestAlt].ref : -1);
+
+	if (!curTarget) {
+		ResetSamLockTarget(sam);
+		return;
+	}
+
+	sam.targetPos = curTarget->GetPosition();
+	const CVector toTgt = sam.targetPos - origin;
+	const float dist = toTgt.Magnitude();
+	sam.targetDist = dist;
+	if (dist < 1.0f || dist > kSamDetectRange) {
+		ResetSamLockTarget(sam);
+		return;
+	}
+	const CVector tgtDir = toTgt * (1.0f / dist);
+	const float dot = DotProduct(boresight, tgtDir);
+	const bool inAcquire = (dist >= kSamMinAcquireRange && dist <= lockMaxRange && dot >= cosLockCone);
+	const bool inHold = (dist >= kSamMinHoldRange && dist <= lockMaxRange && dot >= Cos(DEGTORAD(kSamHoldConeDeg)));
+
+	bool losClear = true;
+	if (bLoaded && ((sam.lockState == FIGHTER_LOCK_LOCKED && inHold) || (sam.lockState != FIGHTER_LOCK_LOCKED && inAcquire))) {
+		CEntity *prevIgnore = CWorld::pIgnoreEntity;
+		CWorld::pIgnoreEntity = car;
+		losClear = CWorld::GetIsLineOfSightClear(origin, sam.targetPos,
+			true, false, false, false, false, true, false);
+		CWorld::pIgnoreEntity = prevIgnore;
+	}
+
+	if (!bLoaded) {
+		sam.lockState = FIGHTER_LOCK_TRACKING;
+		sam.lockProgress = 0.0f;
+		sam.holdGraceStartMs = 0;
+		sam.holdGraceActive = false;
+	} else if (sam.lockState == FIGHTER_LOCK_LOCKED) {
+		if (inHold && losClear) {
+			sam.holdGraceStartMs = 0;
+			sam.holdGraceActive = false;
+			sam.lockProgress = 1.0f;
+		} else {
+			if (!sam.holdGraceActive) {
+				sam.holdGraceActive = true;
+				sam.holdGraceStartMs = now;
+			}
+			if (dist > lockMaxRange || dist < kSamMinHoldRange || now - sam.holdGraceStartMs >= kSamHoldGraceMs) {
+				sam.lockState = FIGHTER_LOCK_TRACKING;
+				sam.lockProgress = 0.0f;
+				sam.holdGraceStartMs = 0;
+				sam.holdGraceActive = false;
+			}
+		}
+	} else {
+		if (inAcquire && losClear && std::isfinite(dtSec) && dtSec > 0.0f) {
+			sam.lockState = FIGHTER_LOCK_ACQUIRING;
+			sam.lockProgress += (dtSec * 1000.0f) / kSamLockTimeMs;
+			if (sam.lockProgress >= 1.0f) {
+				sam.lockProgress = 1.0f;
+				sam.lockState = FIGHTER_LOCK_LOCKED;
+				sam.holdGraceStartMs = 0;
+				sam.holdGraceActive = false;
+			}
+		} else if (std::isfinite(dtSec) && dtSec > 0.0f) {
+			sam.lockProgress = Max(0.0f, sam.lockProgress - dtSec * 1.1f);
+			if (sam.lockProgress <= 0.001f) {
+				sam.lockProgress = 0.0f;
+				sam.lockState = FIGHTER_LOCK_TRACKING;
+			}
+		}
+	}
+#else
+	(void)car; (void)spec; (void)switchTarget;
+#endif
+}
+
+bool FireSamMissile(CAutomobile *car, const CVehicleWeaponSpec &spec)
+{
+#ifdef ACE_COMBAT_MISSILE_FCS
+	SamState &sam = s_live.sam;
+	if (sam.ownerVehRef != CPools::GetVehicleRef(car) || sam.lockState != FIGHTER_LOCK_LOCKED ||
+	    sam.reloading || sam.readyMissiles <= 0)
+		return false;
+	CVehicle *target = ResolveVehicle(sam.targetRef);
+	if (!target || !CFighterMissiles::IsValidAirTarget(target, false))
+		return false;
+
+	const int32 tubeIdx = sam.nextTubeIdx % kSamRackSize;
+	CVector launchPos, launchDir;
+	ComputeSamTubeLaunchWorld(car, spec, tubeIdx, launchPos, launchDir);
+
+	// Orthonormal launch basis aligned with tube direction
+	CVector refUp = (Abs(launchDir.z) < 0.92f) ? CVector(0.0f, 0.0f, 1.0f) : CVector(1.0f, 0.0f, 0.0f);
+	CVector right = CrossProduct(launchDir, refUp);
+	right.Normalise();
+	CVector up = CrossProduct(right, launchDir);
+	up.Normalise();
+	CMatrix launchMat;
+	launchMat.GetRight() = right;
+	launchMat.GetForward() = launchDir;
+	launchMat.GetUp() = up;
+	launchMat.GetPosition() = launchPos;
+
+	// CFighterMissiles uses units/frame (m/s / 50).
+	const float carrierFwd = Max(0.0f, DotProduct(car->m_vecMoveSpeed, launchDir));
+	const float speedUnits = Max(2.5f, spec.muzzleSpeedMps / 50.0f);
+	CFighterMissiles::Spawn(nil, launchMat, launchDir, carrierFwd + 0.85f, car, car->pDriver, target,
+		speedUnits, 62.0f, 55.0f, 0.45f, -1, false, kSamMissileLifetimeMs);
+
+	// Strela-1M launch flash at tube mouth + solid-propellant backblast plume behind canister
+	const RwRGBA flashCol = { 255, 226, 150, 255 };
+	const RwRGBA plumeCol = { 215, 212, 205, 195 };
+	const RwRGBA rearCol  = { 195, 192, 186, 175 };
+	const CVector vehVel = car->m_vecMoveSpeed;
+	CParticle::AddParticle(PARTICLE_GUNFLASH, launchPos + launchDir * 0.25f, vehVel, nil, 0.95f, flashCol, 0, 0, 0, 95);
+	for (int32 i = 0; i < 6; ++i) {
+		const CVector jitter(
+			CGeneral::GetRandomNumberInRange(-0.08f, 0.08f),
+			CGeneral::GetRandomNumberInRange(-0.08f, 0.08f),
+			CGeneral::GetRandomNumberInRange(-0.06f, 0.08f));
+		CParticle::AddParticle(PARTICLE_GUNSMOKE2, launchPos + launchDir * (0.15f * i),
+			vehVel + launchDir * CGeneral::GetRandomNumberInRange(0.05f, 0.16f) + jitter,
+			nil, CGeneral::GetRandomNumberInRange(0.55f, 1.05f), plumeCol,
+			CGeneral::GetRandomNumberInRange(-2, 2), CGeneral::GetRandomNumberInRange(0, 359), 0, 680);
+	}
+	const CVector backPos = launchPos - launchDir * 2.55f;
+	for (int32 i = 0; i < 8; ++i) {
+		const CVector jitter(
+			CGeneral::GetRandomNumberInRange(-0.14f, 0.14f),
+			CGeneral::GetRandomNumberInRange(-0.14f, 0.14f),
+			CGeneral::GetRandomNumberInRange(-0.10f, 0.14f));
+		CParticle::AddParticle(PARTICLE_ENGINE_SMOKE2, backPos - launchDir * (0.28f * i),
+			vehVel - launchDir * CGeneral::GetRandomNumberInRange(0.18f, 0.42f) + jitter,
+			nil, CGeneral::GetRandomNumberInRange(0.85f, 1.55f), rearCol,
+			CGeneral::GetRandomNumberInRange(-2, 2), CGeneral::GetRandomNumberInRange(0, 359), 0, 920);
+	}
+	ApplyCannonRecoil(car, spec, launchDir);
+	if (car == FindPlayerVehicle()) {
+		TheCamera.CamShake(0.14f, launchPos.x, launchPos.y, launchPos.z);
+		CPad::GetPad(0)->StartShake_Distance(140, 95, launchPos.x, launchPos.y, launchPos.z);
+	}
+	DMAudio.PlayOneShot(car->m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 4.0f);
+
+	sam.nextTubeIdx = (tubeIdx + 1) % kSamRackSize;
+	sam.readyMissiles--;
+	if (sam.readyMissiles <= 0) {
+		sam.readyMissiles = 0;
+		sam.reloading = true;
+		sam.reloadStartMs = CTimer::GetTimeInMilliseconds();
+		sam.lockState = FIGHTER_LOCK_TRACKING;
+		sam.lockProgress = 0.0f;
+		sam.holdGraceStartMs = 0;
+		sam.holdGraceActive = false;
+	}
+	return true;
+#else
+	(void)car; (void)spec;
+	return false;
+#endif
 }
 
 void SetRibbonVertex(RwIm3DVertex *pVert, const CVector &pos, uint8 r, uint8 g, uint8 b, uint8 a)
@@ -1231,7 +1626,8 @@ CVehicleWeaponMgr::UpdateCameraAim(CVehicle *pVeh, const CVector &camSource, con
 		return true;
 	camDir.Normalise();
 
-	CVector aimPoint = camSource + camDir * spec->maxRange;
+	const float aimTraceRange = Min(spec->maxRange, 250.0f);
+	CVector aimPoint = camSource + camDir * aimTraceRange;
 	CColPoint aimCp;
 	CEntity *aimEnt = nil;
 	if (ReadSceneLine(car, camSource + camDir * 2.0f, aimPoint, aimCp, aimEnt)) {
@@ -1274,7 +1670,8 @@ CVehicleWeaponMgr::UpdateCameraAim(CVehicle *pVeh, const CVector &camSource, con
 	curPitch += Clamp(pitchDelta, -maxPitchStep, maxPitchStep);
 	car->m_fCarGunUD = Clamp(curPitch, DEGTORAD(spec->minPitchDeg), DEGTORAD(spec->maxPitchDeg));
 
-	PublishHudFrame(car, *spec, dt);
+	if (spec->kind != VEHWEP_SAM)
+		PublishHudFrame(car, *spec, dt);
 	return true;
 }
 
@@ -1319,6 +1716,18 @@ CVehicleWeaponMgr::ProcessVehicleControl(CAutomobile *pCar)
 		}
 	}
 
+	if (spec->kind == VEHWEP_SAM) {
+		const bool switchTarget =
+			pad->GetTabJustDown()
+#ifdef DETECT_PAD_INPUT_SWITCH
+			|| (CPad::IsAffectedByController && pad->GetRightShockJustDown())
+#else
+			|| pad->GetRightShockJustDown()
+#endif
+			;
+		UpdateSamSeeker(pCar, *spec, switchTarget);
+	}
+
 	bool wantFire = spec->automaticFire ? pad->GetCarGunFired() : pad->CarGunJustDown();
 #ifdef GTA_PC_CONTROLS
 	if (mouseView && !wantFire)
@@ -1327,11 +1736,18 @@ CVehicleWeaponMgr::ProcessVehicleControl(CAutomobile *pCar)
 
 	const uint32 now = CTimer::GetTimeInMilliseconds();
 	if (wantFire && slot->IsReady(now, spec->fireIntervalMs)) {
-		slot->lastFireMs = now;
-		slot->hasFireTime = true;
-		if (pCar->GetModelIndex() == MI_RHINO)
-			CWorld::Players[CWorld::PlayerInFocus].m_nTimeTankShotGun = now;
-		FireVehicleWeapon(pCar, *spec);
+		if (spec->kind == VEHWEP_SAM) {
+			if (FireSamMissile(pCar, *spec)) {
+				slot->lastFireMs = now;
+				slot->hasFireTime = true;
+			}
+		} else {
+			slot->lastFireMs = now;
+			slot->hasFireTime = true;
+			if (pCar->GetModelIndex() == MI_RHINO)
+				CWorld::Players[CWorld::PlayerInFocus].m_nTimeTankShotGun = now;
+			FireVehicleWeapon(pCar, *spec);
+		}
 	}
 	return true;
 }
@@ -1374,6 +1790,24 @@ CVehicleWeaponMgr::Update(void)
 	s_hud = VehicleHudFrame{};
 	const uint32 now = CTimer::GetTimeInMilliseconds();
 	const float dtSec = CTimer::GetTimeStepInSeconds();
+	if (s_live.sam.ownerVehRef >= 0) {
+		CVehicle *samVeh = ResolveVehicle(s_live.sam.ownerVehRef);
+		const CVehicleWeaponSpec *samSpec = GetSpec(samVeh);
+		if (!samVeh || !samSpec || samSpec->kind != VEHWEP_SAM) {
+			s_live.sam = SamState{};
+		} else {
+			if (s_live.sam.reloading && now - s_live.sam.reloadStartMs >= kSamRackReloadMs) {
+				s_live.sam.reloading = false;
+				s_live.sam.readyMissiles = kSamRackSize;
+				s_live.sam.nextTubeIdx = 0;
+			}
+			if (samVeh != FindPlayerVehicle() || samVeh->GetStatus() != STATUS_PLAYER) {
+				ResetSamLockTarget(s_live.sam);
+				s_live.sam.nextRef = -1;
+				s_live.sam.visitedCount = 0;
+			}
+		}
+	}
 	if (!std::isfinite(dtSec) || dtSec <= 0.0f)
 		return;
 
@@ -1659,7 +2093,10 @@ CVehicleWeaponMgr::DrawMinimalistHud(void)
 	if (!s_tuning.showCrosshair || !FrontEndMenuManager.m_PrefsShowHud)
 		return;
 	CVehicle *veh = FindPlayerVehicle();
-	if (!UsesMouseView(veh))
+	const CVehicleWeaponSpec *spec = GetSpec(veh);
+	const bool isSam = spec && spec->kind == VEHWEP_SAM;
+	const bool mouseView = UsesMouseView(veh);
+	if (!mouseView && !(isSam && CanReadVehicleInput(veh)))
 		return;
 
 	const uint8 baseAlpha = (uint8)Clamp(s_tuning.hudOpacity * 255.0f, 40.0f, 255.0f);
@@ -1675,25 +2112,171 @@ CVehicleWeaponMgr::DrawMinimalistHud(void)
 	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void *)rwBLENDSRCALPHA);
 	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void *)rwBLENDINVSRCALPHA);
 
-	// 1) Layer 1: Minimalist screen-center cross (mouse aim intent)
 	const float cx = SCREEN_WIDTH * 0.5f;
 	const float cy = SCREEN_HEIGHT * 0.5f;
-	const CRGBA centerCol(255, 255, 255, (uint8)(baseAlpha * 0.78f));
-	const CRGBA centerSh(0, 0, 0, (uint8)(baseAlpha * 0.55f));
-	DrawMinimalistCenterCross(cx, cy, centerCol, centerSh);
+	if (mouseView) {
+		const CRGBA centerCol(255, 255, 255, (uint8)(baseAlpha * 0.78f));
+		const CRGBA centerSh(0, 0, 0, (uint8)(baseAlpha * 0.55f));
+		DrawMinimalistCenterCross(cx, cy, centerCol, centerSh);
+	}
 
-	RwV3d screenPos;
-	float scaleX = 0.0f, scaleY = 0.0f;
-	if (s_hud.valid && s_hud.frame == CTimer::GetFrameCounter() && ResolveVehicle(s_hud.vehRef) == veh &&
-	    CSprite::CalcScreenCoors(s_hud.worldPos, &screenPos, &scaleX, &scaleY, true) &&
-	    screenPos.z > 0.0f &&
-	    screenPos.x >= 0.0f && screenPos.x <= SCREEN_WIDTH &&
-	    screenPos.y >= 0.0f && screenPos.y <= SCREEN_HEIGHT) {
-		const float dx = screenPos.x - cx;
-		const float dy = screenPos.y - cy;
-		const bool aligned = (dx * dx + dy * dy) <= sq(SCREEN_SCALE_Y(14.0f));
+	if (isSam) {
+#ifdef ACE_COMBAT_MISSILE_FCS
+		CAutomobile *car = static_cast<CAutomobile *>(veh);
+		const SamState &sam = s_live.sam;
+		const uint32 now = CTimer::GetTimeInMilliseconds();
+		const float t = Max(1.0f, SCREEN_SCALE_Y(1.0f));
+		const float sh = Max(1.0f, SCREEN_SCALE_Y(0.8f));
+		const CRGBA shCol(0, 0, 0, (uint8)(baseAlpha * 0.65f));
+		const CRGBA samGreen(125, 245, 165, baseAlpha);
+		wchar wBuf[48];
+		auto printSamText = [&](float x, float y, const char *label, const CRGBA &col) {
+			CFont::SetJustifyOff();
+			CFont::SetBackgroundOff();
+			CFont::SetBackGroundOnlyTextOff();
+			CFont::SetSlant(0.0f);
+			CFont::SetRightJustifyOff();
+			CFont::SetCentreOn();
+			CFont::SetCentreSize(SCREEN_WIDTH);
+			CFont::SetFontStyle(FONT_STANDARD);
+			CFont::SetPropOn();
+			CFont::SetDropShadowPosition(1);
+			CFont::SetDropColor(shCol);
+			CFont::SetColor(col);
+			CFont::SetScale(SCREEN_SCALE_X(0.32f), SCREEN_SCALE_Y(0.60f));
+			AsciiToUnicode(label, wBuf);
+			CFont::PrintString(Clamp(x, SCREEN_SCALE_X(28.0f), SCREEN_WIDTH - SCREEN_SCALE_X(28.0f)),
+				Clamp(y, SCREEN_SCALE_Y(22.0f), SCREEN_HEIGHT - SCREEN_SCALE_Y(22.0f)), wBuf);
+			CFont::SetCentreOff();
+		};
 
-		DrawMinimalistBarrelReticle(screenPos.x, screenPos.y, aligned, s_hud, baseAlpha);
+		// Turret boresight brackets + 4-tube rack pips & reload status
+		CVector podW, dirW;
+		ComputeSamPodWorld(car, *spec, podW, dirW);
+		RwV3d boreScr{};
+		float bSx = 0.0f, bSy = 0.0f;
+		const bool boreOk = CSprite::CalcScreenCoors(podW + dirW * 200.0f, &boreScr, &bSx, &bSy, true) && boreScr.z > 0.0f;
+		const float br = SCREEN_SCALE_Y(18.0f);
+		float pipCenterX = cx;
+		float pipY = cy + SCREEN_SCALE_Y(34.0f);
+		if (boreOk) {
+			const float bx = Clamp(boreScr.x, SCREEN_SCALE_X(40.0f), SCREEN_WIDTH - SCREEN_SCALE_X(40.0f));
+			const float by = Clamp(boreScr.y, SCREEN_SCALE_Y(40.0f), SCREEN_HEIGHT - SCREEN_SCALE_Y(40.0f));
+			const float cr = SCREEN_SCALE_Y(5.0f);
+			const CRGBA boreCol = (sam.lockState == FIGHTER_LOCK_LOCKED)
+				? CFighterMissiles::GetFcsLockColour(FIGHTER_LOCK_LOCKED)
+				: CRGBA(190, 235, 200, (uint8)(baseAlpha * 0.80f));
+			DrawShadowedRect(bx - br, by - br, bx - br + cr, by - br + t, boreCol, shCol, sh);
+			DrawShadowedRect(bx - br, by - br, bx - br + t, by - br + cr, boreCol, shCol, sh);
+			DrawShadowedRect(bx + br - cr, by - br, bx + br, by - br + t, boreCol, shCol, sh);
+			DrawShadowedRect(bx + br - t, by - br, bx + br, by - br + cr, boreCol, shCol, sh);
+			DrawShadowedRect(bx - br, by + br - t, bx - br + cr, by + br, boreCol, shCol, sh);
+			DrawShadowedRect(bx - br, by + br - cr, bx - br + t, by + br, boreCol, shCol, sh);
+			DrawShadowedRect(bx + br - cr, by + br - t, bx + br, by + br, boreCol, shCol, sh);
+			DrawShadowedRect(bx + br - t, by + br - cr, bx + br, by + br, boreCol, shCol, sh);
+			pipCenterX = bx;
+			pipY = by + br + SCREEN_SCALE_Y(6.0f);
+		}
+
+		// 4 ready-missile tube pips below boresight (or lower-center when turret faces behind camera)
+		const float pipW = SCREEN_SCALE_X(6.0f), pipH = SCREEN_SCALE_Y(3.0f), pipGap = SCREEN_SCALE_X(3.0f);
+		const float rowW = kSamRackSize * pipW + (kSamRackSize - 1) * pipGap;
+		for (int32 i = 0; i < kSamRackSize; ++i) {
+			const float px = pipCenterX - rowW * 0.5f + i * (pipW + pipGap);
+			const bool filled = (!sam.reloading && i < sam.readyMissiles);
+			const CRGBA pCol = filled ? samGreen : CRGBA(110, 120, 115, (uint8)(baseAlpha * 0.55f));
+			DrawShadowedRect(px, pipY, px + pipW, pipY + pipH, pCol, shCol, sh);
+		}
+		if (sam.reloading) {
+			const float prog = Clamp((float)(now - sam.reloadStartMs) / (float)kSamRackReloadMs, 0.0f, 1.0f);
+			const float barY = pipY + pipH + SCREEN_SCALE_Y(3.0f);
+			CSprite2d::DrawRect(CRect(pipCenterX - rowW * 0.5f - sh, barY - sh, pipCenterX + rowW * 0.5f + sh, barY + t * 2.0f + sh), shCol);
+			CSprite2d::DrawRect(CRect(pipCenterX - rowW * 0.5f, barY, pipCenterX - rowW * 0.5f + rowW * prog, barY + t * 2.0f),
+				CRGBA(255, 210, 110, 225));
+			printSamText(pipCenterX, barY + SCREEN_SCALE_Y(4.0f), "RELOAD", CRGBA(255, 210, 110, 235));
+		} else if (sam.lockState != FIGHTER_LOCK_LOCKED) {
+			printSamText(pipCenterX, pipY + pipH + SCREEN_SCALE_Y(4.0f),
+				sam.lockState == FIGHTER_LOCK_ACQUIRING ? "ACQ" : "NO LOCK",
+				sam.lockState == FIGHTER_LOCK_ACQUIRING ? CRGBA(255, 220, 70, 235) : CRGBA(205, 215, 210, 200));
+		}
+
+		// Target lock box or off-screen directional arrow
+		if (sam.ownerVehRef == CPools::GetVehicleRef(veh) && sam.lockState != FIGHTER_LOCK_NONE &&
+		    CTimer::GetFrameCounter() - sam.lastUpdateFrame <= 4) {
+			const eFighterLockState lState = static_cast<eFighterLockState>(sam.lockState);
+			const CRGBA tCol = CFighterMissiles::GetFcsLockColour(lState);
+			char details[32];
+			snprintf(details, sizeof(details), "AIR %dM", Max(0, (int32)(sam.targetDist + 0.5f)));
+			RwV3d tScr{};
+			float tw = 0.0f, th = 0.0f;
+			const float edgeX = SCREEN_SCALE_X(24.0f), edgeY = SCREEN_SCALE_Y(24.0f);
+			const bool inFront = CSprite::CalcScreenCoors(sam.targetPos, &tScr, &tw, &th, false);
+			const bool onScreen = inFront && tScr.x >= edgeX && tScr.x <= SCREEN_WIDTH - edgeX &&
+			                      tScr.y >= edgeY && tScr.y <= SCREEN_HEIGHT - edgeY;
+			if (onScreen) {
+				const float tx = tScr.x, ty = tScr.y;
+				const float hx = SCREEN_SCALE_X(13.0f), hy = SCREEN_SCALE_Y(13.0f);
+				const float lt = t * 1.4f;
+				DrawShadowedRect(tx - hx, ty - hy, tx + hx, ty - hy + lt, tCol, shCol, sh);
+				DrawShadowedRect(tx - hx, ty + hy - lt, tx + hx, ty + hy, tCol, shCol, sh);
+				DrawShadowedRect(tx - hx, ty - hy, tx - hx + lt, ty + hy, tCol, shCol, sh);
+				DrawShadowedRect(tx + hx - lt, ty - hy, tx + hx, ty + hy, tCol, shCol, sh);
+				if (lState == FIGHTER_LOCK_ACQUIRING) {
+					const float sc = 2.2f - 1.2f * Clamp(sam.lockProgress, 0.0f, 1.0f);
+					const float ohX = hx * sc, ohY = hy * sc;
+					const float cL = SCREEN_SCALE_Y(7.0f);
+					CSprite2d::DrawRect(CRect(tx - ohX, ty - ohY, tx - ohX + cL, ty - ohY + t), tCol);
+					CSprite2d::DrawRect(CRect(tx - ohX, ty - ohY, tx - ohX + t, ty - ohY + cL), tCol);
+					CSprite2d::DrawRect(CRect(tx + ohX - cL, ty - ohY, tx + ohX, ty - ohY + t), tCol);
+					CSprite2d::DrawRect(CRect(tx + ohX - t, ty - ohY, tx + ohX, ty - ohY + cL), tCol);
+					CSprite2d::DrawRect(CRect(tx - ohX, ty + ohY - t, tx - ohX + cL, ty + ohY), tCol);
+					CSprite2d::DrawRect(CRect(tx - ohX, ty + ohY - cL, tx - ohX + t, ty + ohY), tCol);
+					CSprite2d::DrawRect(CRect(tx + ohX - cL, ty + ohY - t, tx + ohX, ty + ohY), tCol);
+					CSprite2d::DrawRect(CRect(tx + ohX - t, ty + ohY - cL, tx + ohX, ty + ohY), tCol);
+				} else if (lState == FIGHTER_LOCK_LOCKED) {
+					const float ohX = hx + SCREEN_SCALE_X(3.5f), ohY = hy + SCREEN_SCALE_Y(3.5f);
+					CSprite2d::DrawRect(CRect(tx - ohX, ty - ohY, tx + ohX, ty - ohY + t), tCol);
+					CSprite2d::DrawRect(CRect(tx - ohX, ty + ohY - t, tx + ohX, ty + ohY), tCol);
+					CSprite2d::DrawRect(CRect(tx - ohX, ty - ohY, tx - ohX + t, ty + ohY), tCol);
+					CSprite2d::DrawRect(CRect(tx + ohX - t, ty - ohY, tx + ohX, ty + ohY), tCol);
+					printSamText(tx, ty - hy - SCREEN_SCALE_Y(16.0f), "LOCK", tCol);
+				}
+				printSamText(tx, ty + hy + SCREEN_SCALE_Y(4.0f), details, tCol);
+			} else {
+				const CVector rel = sam.targetPos - TheCamera.GetPosition();
+				const float dx = inFront ? tScr.x - cx : -DotProduct(rel, TheCamera.GetRight());
+				const float dy = inFront ? tScr.y - cy : -DotProduct(rel, TheCamera.GetUp());
+				const float len = Sqrt(dx * dx + dy * dy);
+				const float ux = len > 0.001f ? dx / len : 0.0f;
+				const float uy = len > 0.001f ? dy / len : 1.0f;
+				const float ax = cx + ux * SCREEN_WIDTH * 0.40f;
+				const float ay = cy + uy * SCREEN_HEIGHT * 0.39f;
+				const float tail = SCREEN_SCALE_X(7.0f), width = SCREEN_SCALE_X(6.5f);
+				const float tip = SCREEN_SCALE_X(9.0f), notch = SCREEN_SCALE_X(3.0f);
+				CSprite2d::Draw2DPolygon(ax - ux * tail + uy * width + sh, ay - uy * tail - ux * width + sh,
+					ax - ux * notch + sh, ay - uy * notch + sh, ax + ux * tip + sh, ay + uy * tip + sh,
+					ax - ux * tail - uy * width + sh, ay - uy * tail + ux * width + sh, shCol);
+				CSprite2d::Draw2DPolygon(ax - ux * tail + uy * width, ay - uy * tail - ux * width,
+					ax - ux * notch, ay - uy * notch, ax + ux * tip, ay + uy * tip,
+					ax - ux * tail - uy * width, ay - uy * tail + ux * width, tCol);
+				printSamText(ax - ux * SCREEN_SCALE_X(28.0f), ay - uy * SCREEN_SCALE_Y(30.0f), details, tCol);
+			}
+		}
+#endif
+	} else {
+		RwV3d screenPos;
+		float scaleX = 0.0f, scaleY = 0.0f;
+		if (s_hud.valid && s_hud.frame == CTimer::GetFrameCounter() && ResolveVehicle(s_hud.vehRef) == veh &&
+		    CSprite::CalcScreenCoors(s_hud.worldPos, &screenPos, &scaleX, &scaleY, true) &&
+		    screenPos.z > 0.0f &&
+		    screenPos.x >= 0.0f && screenPos.x <= SCREEN_WIDTH &&
+		    screenPos.y >= 0.0f && screenPos.y <= SCREEN_HEIGHT) {
+			const float dx = screenPos.x - cx;
+			const float dy = screenPos.y - cy;
+			const bool aligned = (dx * dx + dy * dy) <= sq(SCREEN_SCALE_Y(14.0f));
+
+			DrawMinimalistBarrelReticle(screenPos.x, screenPos.y, aligned, s_hud, baseAlpha);
+		}
 	}
 
 	RwRenderStateSet(rwRENDERSTATESHADEMODE, shade);
@@ -1844,7 +2427,23 @@ CVehicleWeaponMgr::GetAudioTagForVehicle(const CVehicle *pVeh, float &outTag)
 	if (spec->kind == VEHWEP_TANK_CANNON) outTag = 1.0f;
 	else if (spec->kind == VEHWEP_TURRET_MG) outTag = 2.0f;
 	else if (spec->kind == VEHWEP_AUTOCANNON) outTag = 3.0f;
+	else if (spec->kind == VEHWEP_SAM) outTag = 4.0f;
 	else return false;
+	return true;
+}
+
+bool
+CVehicleWeaponMgr::GetSamHudInfo(const CVehicle *pVeh, int32 &outLockState, float &outLockProgress)
+{
+	const CVehicleWeaponSpec *spec = GetSpec(pVeh);
+	if (!spec || spec->kind != VEHWEP_SAM)
+		return false;
+	const SamState &sam = s_live.sam;
+	if (sam.ownerVehRef != CPools::GetVehicleRef(const_cast<CVehicle *>(pVeh)) ||
+	    sam.lockState == 0 || CTimer::GetFrameCounter() - sam.lastUpdateFrame > 4)
+		return false;
+	outLockState = sam.lockState;
+	outLockProgress = sam.lockProgress;
 	return true;
 }
 
@@ -1890,6 +2489,11 @@ CVehicleWeaponMgr::RestoreAfterReplay(void)
 			p.ownerVehRef = -1;
 		if (p.ownerPedRef >= 0 && (!CPools::GetPedPool() || !CPools::GetPed(p.ownerPedRef)))
 			p.ownerPedRef = -1;
+	}
+	{
+		const CVehicleWeaponSpec *samSpec = GetSpec(ResolveVehicle(s_live.sam.ownerVehRef));
+		if (!samSpec || samSpec->kind != VEHWEP_SAM)
+			s_live.sam = SamState{};
 	}
 }
 #endif

@@ -1057,7 +1057,8 @@ GetTaskHeliBulletDamage(eWeaponType weapon, bool firstPerson = false)
 		return 10;
 	if (weapon == WEAPONTYPE_M16A1)
 		return 6;
-	if (weapon == WEAPONTYPE_M60 || weapon == (firstPerson ? WEAPONTYPE_HELICANNON : WEAPONTYPE_MINIGUN))
+	if (weapon == WEAPONTYPE_M60 || weapon == WEAPONTYPE_HELICANNON ||
+	    (!firstPerson && weapon == WEAPONTYPE_MINIGUN))
 		return 20;
 	return firstPerson ? 4 : 6;
 }
@@ -1685,11 +1686,11 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			CVector bulletPos;
 			if (
 #ifdef MODERN_TPS_COMBAT
-			TestTpsTaskHeliDamage(fireSource, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 6), shooter)
+				TestTpsTaskHeliDamage(fireSource, &target, &bulletPos, GetTaskHeliBulletDamage(m_eWeaponType), shooter)
 #else
-			CHeli::TestBulletCollision(fireSource, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 6))
+				CHeli::TestBulletCollision(fireSource, &target, &bulletPos, GetTaskHeliBulletDamage(m_eWeaponType))
 #endif
-		)
+			)
 			{
 				for (int32 i = 0; i < 16; i++)
 					CParticle::AddParticle(PARTICLE_SPARK, bulletPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.0f, rotSpeed);
@@ -1724,11 +1725,11 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			CVector bulletPos;
 			if (
 #ifdef MODERN_TPS_COMBAT
-			TestTpsTaskHeliDamage(fireSource, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 6), shooter)
+				TestTpsTaskHeliDamage(fireSource, &target, &bulletPos, GetTaskHeliBulletDamage(m_eWeaponType), shooter)
 #else
-			CHeli::TestBulletCollision(fireSource, &target, &bulletPos, (m_eWeaponType == WEAPONTYPE_HELICANNON ? 20 : 6))
+				CHeli::TestBulletCollision(fireSource, &target, &bulletPos, GetTaskHeliBulletDamage(m_eWeaponType))
 #endif
-		)
+			)
 			{
 				for (int32 i = 0; i < 16; i++)
 					CParticle::AddParticle(PARTICLE_SPARK, bulletPos, CVector(0.0f, 0.0f, 0.0f), nil, 0.0f, rotSpeed);

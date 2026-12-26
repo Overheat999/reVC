@@ -407,40 +407,31 @@ CMessages::InsertNumberInString(wchar *str, int32 n1, int32 n2, int32 n3, int32 
 void
 CMessages::InsertStringInString(wchar *str1, wchar *str2)
 {
-	wchar tempstr[256];
+	if (!str1 || !str2)
+		return;
 
-	if (!str1 || !str2) return;
-
-	int32 str1_size = GetWideStringLength(str1);
-	int32 str2_size = GetWideStringLength(str2);
-	int32 total_size = str1_size + str2_size;
-	if (total_size > 255)
-		total_size = 255;   // tempstr and str1 hold 255 characters and the terminator
-	
-	wchar *_str1 = str1;
-	uint16 i;
-	for (i = 0; i < total_size; ) {
+	wchar tempstr[256] = {};
+	const size_t limit = ARRAY_SIZE(tempstr) - 1;
+	size_t in = 0, out = 0;
+	while (in < limit && out < limit && str1[in]) {
+		const wchar *p = str1 + in;
+		bool marker = false;
+		if (in + 2 < limit) {
+			marker = p[0] == '~' && p[1] == 'a' && p[2] == '~';
 #ifdef MORE_LANGUAGES
-		if ((CFont::IsJapanese() && *_str1 == (0x8000 | '~') && *(_str1 + 1) == (0x8000 | 'a') && *(_str1 + 2) == (0x8000 | '~'))
-			|| (*_str1 == '~' && *(_str1 + 1) == 'a' && *(_str1 + 2) == '~')) {
-#else
-		if (*_str1 == '~' && *(_str1 + 1) == 'a' && *(_str1 + 2) == '~') {
+			if (p[0] == (0x8000 | '~') && CFont::IsJapanese())
+				marker = p[1] == (0x8000 | 'a') && p[2] == (0x8000 | '~');
 #endif
-			_str1 += 3;
-			for (int j = 0; j < str2_size && i < total_size; j++) {
-				tempstr[i++] = str2[j];
-			}
-		} else {
-			tempstr[i++] = *(_str1++);
 		}
+		if (!marker) {
+			tempstr[out++] = str1[in++];
+			continue;
+		}
+		in += 3;
+		for (size_t j = 0; out < limit && str2[j]; ++j)
+			tempstr[out++] = str2[j];
 	}
-	tempstr[i] = '\0';
-
-	for (i = 0; i < total_size; i++)
-		str1[i] = tempstr[i];
-
-	while (i < 256)
-		str1[i++] = '\0';
+	memcpy(str1, tempstr, sizeof(tempstr));
 }
 
 void

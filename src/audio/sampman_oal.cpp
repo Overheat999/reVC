@@ -1162,7 +1162,7 @@ cSampleManager::Initialise(void)
 static void DestroyJetEngineAudio(bool resetTriedInit);
 static void DestroyJetCannonAudio(bool resetTriedInit);
 static void DestroyJetRwrAudio(bool resetTriedInit);
-static void DestroyFcsSeekerAudio(bool releaseBuffers);
+static void DestroyFcsSeekerAudio(bool resetAttempts);
 #endif
 static void DestroySlowMoAudio(bool resetTriedInit);
 static void DestroyGameAudio();
@@ -3212,63 +3212,76 @@ cSampleManager::UpdateJetRwrAudio(int32 threatLevel, float missileUrgency01, boo
 static ALuint s_alFcsSrc       = AL_NONE;
 static ALuint s_alFcsAcqBuf    = AL_NONE;
 static ALuint s_alFcsLockBuf   = AL_NONE;
-static bool8  s_bFcsTried      = FALSE;
+static const uint32 FCS_MAX_ATTEMPTS = 3;
+static const uint32 FCS_RETRY_MS = 2000U;
+static uint32 s_nFcsFailures = 0;
+static uint32 s_nFcsFailureTime = 0;
 static bool8  s_bFcsReady      = FALSE;
 static bool8  s_bFcsPaused     = FALSE;
 static int32  s_nCurFcsMode    = 0; // 0=off, 2=acquiring growl, 3=solid lock tone
 
-static void DestroyFcsSeekerAudio(bool releaseBuffers)
+static void DestroyFcsSeekerAudio(bool resetAttempts)
 {
 	const bool hasContext = ALContext && alcGetCurrentContext() == ALContext;
 	if (s_alFcsSrc != AL_NONE) {
-		if (hasContext) {
+		if (hasContext && alIsSource(s_alFcsSrc)) {
 			alSourceStop(s_alFcsSrc);
 			alSourcei(s_alFcsSrc, AL_BUFFER, 0);
 			alDeleteSources(1, &s_alFcsSrc);
 		}
 		s_alFcsSrc = AL_NONE;
 	}
-	if (releaseBuffers) {
-		if (s_alFcsAcqBuf != AL_NONE) {
-			if (hasContext) alDeleteBuffers(1, &s_alFcsAcqBuf);
-			s_alFcsAcqBuf = AL_NONE;
-		}
-		if (s_alFcsLockBuf != AL_NONE) {
-			if (hasContext) alDeleteBuffers(1, &s_alFcsLockBuf);
-			s_alFcsLockBuf = AL_NONE;
-		}
-		s_bFcsTried = FALSE;
+	if (hasContext && s_alFcsAcqBuf != AL_NONE)
+		alDeleteBuffers(1, &s_alFcsAcqBuf);
+	if (hasContext && s_alFcsLockBuf != AL_NONE)
+		alDeleteBuffers(1, &s_alFcsLockBuf);
+	s_alFcsAcqBuf = s_alFcsLockBuf = AL_NONE;
+	if (resetAttempts) {
+		s_nFcsFailures = 0;
+		s_nFcsFailureTime = 0;
 	}
 	s_bFcsReady = FALSE;
 	s_bFcsPaused = FALSE;
 	s_nCurFcsMode = 0;
 }
 
+static bool FailFcsSeekerAudio(const char *stage)
+{
+	DestroyFcsSeekerAudio(false);
+	++s_nFcsFailures;
+	s_nFcsFailureTime = CTimer::GetTimeInMillisecondsPauseMode();
+	debug("FCS seeker: %s failed (%u/%u); using fallback tones.\n", stage, s_nFcsFailures, FCS_MAX_ATTEMPTS);
+	return false;
+}
+
 static bool InitFcsSeekerAudio(void)
 {
+	if (s_bDigitalHandleReleased || !ALDevice || !ALContext || alcGetCurrentContext() != ALContext)
+		return false;
 	if (s_bFcsReady)
 		return true;
-	if (s_bFcsTried || !ALDevice || !ALContext || alcGetCurrentContext() != ALContext)
+	if (s_nFcsFailures >= FCS_MAX_ATTEMPTS ||
+	    (s_nFcsFailures && CTimer::GetTimeInMillisecondsPauseMode() - s_nFcsFailureTime < FCS_RETRY_MS))
 		return false;
-	s_bFcsTried = TRUE;
-	LoadPcmWavToALBuffer("audio/fcs_acquiring_loop.wav", &s_alFcsAcqBuf);
-	LoadPcmWavToALBuffer("audio/fcs_locked_loop.wav", &s_alFcsLockBuf);
-	if (s_alFcsAcqBuf == AL_NONE || s_alFcsLockBuf == AL_NONE) {
-		DestroyFcsSeekerAudio(false);
-		return false;
-	}
+
+	if (!LoadPcmWavToALBuffer("audio/fcs_acquiring_loop.wav", &s_alFcsAcqBuf))
+		return FailFcsSeekerAudio("acquiring WAV");
+	if (!LoadPcmWavToALBuffer("audio/fcs_locked_loop.wav", &s_alFcsLockBuf))
+		return FailFcsSeekerAudio("locked WAV");
 	alGetError();
 	alGenSources(1, &s_alFcsSrc);
-	if (alGetError() != AL_NO_ERROR || s_alFcsSrc == AL_NONE) {
-		s_alFcsSrc = AL_NONE;
-		return false;
-	}
+	if (alGetError() != AL_NO_ERROR || s_alFcsSrc == AL_NONE)
+		return FailFcsSeekerAudio("source creation");
 	alSourcei(s_alFcsSrc, AL_LOOPING, AL_TRUE);
 	alSourcei(s_alFcsSrc, AL_SOURCE_RELATIVE, AL_TRUE);
 	alSource3f(s_alFcsSrc, AL_POSITION, 0.0f, 0.0f, 0.0f);
 	alSourcef(s_alFcsSrc, AL_ROLLOFF_FACTOR, 0.0f);
 	alSourcef(s_alFcsSrc, AL_GAIN, 0.0f);
 	alSourcef(s_alFcsSrc, AL_PITCH, 1.0f);
+	if (alGetError() != AL_NO_ERROR)
+		return FailFcsSeekerAudio("source setup");
+	s_nFcsFailures = 0;
+	s_nFcsFailureTime = 0;
 	s_bFcsReady = TRUE;
 	return true;
 }

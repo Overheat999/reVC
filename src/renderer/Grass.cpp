@@ -315,6 +315,8 @@ struct GroundTex
 static GroundTex s_aGround[MAX_GROUND_TEX];
 static int32 s_nGround;
 
+static bool CanReadBack(rw::Raster *raster);
+
 // Reduces the texture to a small grid of colours. Tileable grass uses one average colour;
 // a painted texture keeps the grid and marks which blocks are grass coloured.
 static void
@@ -326,11 +328,15 @@ SampleGround(GroundTex *ground, rw::Raster *raster)
 		ground->colour[i][2] = 48;
 		ground->grassy[i] = 1;
 	}
-	if(raster == nil)
+	if(raster == nil || !CanReadBack(raster)){
+		debug("Grass: skipping unsupported ground raster %.32s; using default colour.\n", ground->name);
 		return;
+	}
 	rw::Image *img = raster->toImage();
-	if(img == nil)
+	if(img == nil){
+		debug("Grass: ground readback failed for %.32s; using default colour.\n", ground->name);
 		return;
+	}
 	img->unpalettize();
 	if((img->depth == 24 || img->depth == 32) && img->pixels && img->width > 0 && img->height > 0){
 		static uint32 sum[GROUND_GRID * GROUND_GRID][3];
@@ -877,12 +883,14 @@ struct GrassCell
 	bool used;
 	int32 cx, cy;
 	uint32 signature;
+	uint32 failedSignature, failedAt;
 	uint32 lastUsed;
 	void *buffer;		// nil when the cell holds no tufts
 	int32 numQuads;
 	float minZ, maxZ;
 };
 
+static const uint32 GRASS_CELL_RETRY_MS = 2000U;
 static GrassCell s_aCells[MAX_GRASS_CELLS];
 static std::vector<GrassVertex> s_cellVerts;
 
@@ -974,8 +982,7 @@ AllocCell(void)
 	}
 	if(best){
 		CustomPipes::DestroyGrassCellBuffer(best->buffer);
-		best->buffer = nil;
-		best->used = false;
+		*best = GrassCell{};
 	}
 	return best;
 }
@@ -1067,19 +1074,28 @@ BuildCell(GrassCell *cell, int32 cx, int32 cy, uint32 signature, const GrassSett
 		}
 	}
 
-	CustomPipes::DestroyGrassCellBuffer(cell->buffer);
-	cell->buffer = nil;
-	cell->numQuads = 0;
-	if(!s_cellVerts.empty()){
-		cell->buffer = CustomPipes::CreateGrassCellBuffer(&s_cellVerts[0], (int32)s_cellVerts.size());
-		if(cell->buffer)
-			cell->numQuads = (int32)s_cellVerts.size() / 4;
-	}
 	cell->used = true;
 	cell->cx = cx;
 	cell->cy = cy;
-	cell->signature = signature;
 	cell->lastUsed = CTimer::GetFrameCounter();
+
+	// Keep the last drawable cell until its replacement is ready. An empty build is valid.
+	void *buffer = nil;
+	if(!s_cellVerts.empty()){
+		buffer = CustomPipes::CreateGrassCellBuffer(&s_cellVerts[0], (int32)s_cellVerts.size());
+		if(!buffer){
+			if(cell->failedSignature != signature)
+				debug("Grass: vertex buffer failed for cell (%d, %d); retry scheduled.\n", cx, cy);
+			cell->failedSignature = signature;
+			cell->failedAt = CTimer::GetTimeInMillisecondsPauseMode();
+			return;
+		}
+	}
+	CustomPipes::DestroyGrassCellBuffer(cell->buffer);
+	cell->buffer = buffer;
+	cell->numQuads = (int32)s_cellVerts.size() / 4;
+	cell->signature = signature;
+	cell->failedSignature = 0;
 	cell->minZ = minZ;
 	cell->maxZ = maxZ;
 }
@@ -1089,8 +1105,7 @@ ClearCells(void)
 {
 	for(int32 i = 0; i < MAX_GRASS_CELLS; i++){
 		CustomPipes::DestroyGrassCellBuffer(s_aCells[i].buffer);
-		s_aCells[i].buffer = nil;
-		s_aCells[i].used = false;
+		s_aCells[i] = GrassCell{};
 	}
 }
 
@@ -1181,6 +1196,7 @@ CGrass::Render(void)
 	const GrassSettings &set = s_aSettings[low ? 0 : 1];
 	const uint32 settingsKey = low ? 0x1001U : 0x2002U;
 	const uint32 frame = CTimer::GetFrameCounter();
+	const uint32 now = CTimer::GetTimeInMillisecondsPauseMode();
 	const CVector cam = TheCamera.GetPosition();
 
 	// A cell counts as in range by its nearest point; a building touching its farthest
@@ -1215,7 +1231,8 @@ CGrass::Render(void)
 			GrassCell *cell = FindCell(cx, cy);
 			if(cell)
 				cell->lastUsed = frame;
-			if((cell == nil || cell->signature != signature) && numPending < MAX_GRASS_CELLS){
+			const bool retryPending = cell && cell->failedSignature == signature && now - cell->failedAt < GRASS_CELL_RETRY_MS;
+			if(!retryPending && (cell == nil || cell->signature != signature) && numPending < MAX_GRASS_CELLS){
 				Pending &p = pending[numPending++];
 				p.cx = cx;
 				p.cy = cy;
