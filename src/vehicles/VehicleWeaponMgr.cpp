@@ -1187,21 +1187,30 @@ void DetonateProjectile(const VehProjectile &proj, const CVector &hitPos,
 	if (hitEntity) {
 		if (hitEntity->IsVehicle()) {
 			CVehicle *v = static_cast<CVehicle *>(hitEntity);
+#ifdef MODERN_TPS_COMBAT
+			const bool wasWrecked = (v->GetStatus() == STATUS_WRECKED);
+#endif
 			v->InflictDamage(culprit, (proj.kind == VEHWEP_AUTOCANNON) ? WEAPONTYPE_HELICANNON : WEAPONTYPE_M60,
 				proj.directDamage, hitPos);
 #ifdef MODERN_TPS_COMBAT
-			if (isCurrentTpsDriver() && CanReportTpsVehicleDamage(v)) {
+			if (!wasWrecked && v != ownerVeh && isCurrentTpsDriver()) {
 				ScopedTpsGunSource source(ownerVeh, true);
-				QueueTpsHitMarker(v->GetStatus() == STATUS_WRECKED ? TPS_KILL : TPS_HIT, &hitPos);
+				if (CanReportTpsVehicleDamage(v))
+					QueueTpsHitMarker(v->GetStatus() == STATUS_WRECKED ? TPS_KILL : TPS_HIT, &hitPos);
 			}
 #endif
 		} else if (hitEntity->IsPed()) {
 			CPed *p = static_cast<CPed *>(hitEntity);
-			const float beforeHp = p->m_fHealth + p->m_fArmour;
-			p->InflictDamage(culprit, (proj.kind == VEHWEP_AUTOCANNON) ? WEAPONTYPE_HELICANNON : WEAPONTYPE_M60,
-				proj.directDamage, PEDPIECE_TORSO, 0);
 #ifdef MODERN_TPS_COMBAT
-			if (isCurrentTpsDriver()) {
+			const bool wasDead = p->DyingOrDead();
+#endif
+			const float beforeHp = p->m_fHealth + p->m_fArmour;
+			const float pedDirectDmg = (proj.kind == VEHWEP_AUTOCANNON)
+				? Max(proj.directDamage, 150.0f) : proj.directDamage;
+			p->InflictDamage(culprit, (proj.kind == VEHWEP_AUTOCANNON) ? WEAPONTYPE_HELICANNON : WEAPONTYPE_M60,
+				pedDirectDmg, PEDPIECE_TORSO, 0);
+#ifdef MODERN_TPS_COMBAT
+			if (!wasDead && isCurrentTpsDriver()) {
 				ScopedTpsGunSource source(ownerVeh, true);
 				ScopedTpsGunImpact impact(&hitPos);
 				ReportTpsPedDamage(p, culprit, WEAPONTYPE_M60, beforeHp, false);
