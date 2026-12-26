@@ -3506,12 +3506,8 @@ CStreaming::MemoryCardLoad(uint8 *buf, uint32 size)
 {
 	uint32 i;
 
-#ifdef FORK_VERSIONED_SAVES
 	if (size > NUM_DEFAULT_MODELS)
 		size = NUM_DEFAULT_MODELS;
-#else
-	assert(size == NUM_DEFAULT_MODELS);
-#endif
 	for(i = 0; i < size; i++)
 		if(ms_aInfoForModel[i].m_loadState == STREAMSTATE_LOADED)
 			if(buf[i] != 0xFF)

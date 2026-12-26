@@ -141,7 +141,6 @@ CPools::MakeSureSlotInObjectPoolIsEmpty(int32 slot)
 void CPools::LoadVehiclePool(uint8* buf, uint32 size)
 {
 INITSAVEBUF
-#ifdef FORK_VERSIONED_SAVES
 	const uint8 *bufEnd = buf + size;
 	const uint32 kCountBytes = 3 * sizeof(int);
 	// type, model, handle, record length
@@ -150,12 +149,10 @@ INITSAVEBUF
 		SaveLoadFail("vehicle pool: block too short");
 		return;
 	}
-#endif
 	int nNumCars, nNumBoats, nNumBikes;
 	ReadSaveBuf(&nNumCars, buf);
 	ReadSaveBuf(&nNumBoats, buf);
 	ReadSaveBuf(&nNumBikes, buf);
-#ifdef FORK_VERSIONED_SAVES
 	const uint32 maxRecords = (size - kCountBytes) / kRecordHeadBytes;
 	if (nNumCars < 0 || nNumBoats < 0 || nNumBikes < 0 ||
 	    (uint32)nNumCars > maxRecords || (uint32)nNumBoats > maxRecords || (uint32)nNumBikes > maxRecords ||
@@ -163,13 +160,11 @@ INITSAVEBUF
 		SaveLoadFail("vehicle pool: counts");
 		return;
 	}
-#endif
 	for (int i = 0; i < nNumCars + nNumBoats + nNumBikes; i++) {
 		uint32 type;
 		int16 model;
 		int32 slot;
 
-#ifdef FORK_VERSIONED_SAVES
 		if ((uint32)(bufEnd - buf) < kRecordHeadBytes) {
 			SaveLoadFail("vehicle pool: record cut short");
 			return;
@@ -223,98 +218,6 @@ INITSAVEBUF
 			SaveLoadFail("vehicle pool: record length does not match this build");
 			return;
 		}
-#else
-		ReadSaveBuf(&type, buf);
-		ReadSaveBuf(&model, buf);
-		CStreaming::RequestModel(model, STREAMFLAGS_DEPENDENCY);
-		CStreaming::LoadAllRequestedModels(false);
-		ReadSaveBuf(&slot, buf);
-		CVehicle* pVehicle;
-#ifdef COMPATIBLE_SAVES
-		if (type == VEHICLE_TYPE_BOAT)
-			pVehicle = new(slot) CBoat(model, RANDOM_VEHICLE);
-		else if (type == VEHICLE_TYPE_CAR)
-			pVehicle = new(slot) CAutomobile(model, RANDOM_VEHICLE);
-		else if (type == VEHICLE_TYPE_BIKE)
-			pVehicle = new(slot) CBike(model, RANDOM_VEHICLE);
-		else
-			assert(0);
-		--CCarCtrl::NumRandomCars;
-		pVehicle->Load(buf);
-		CWorld::Add(pVehicle);
-#else
-		char* vbuf = new char[Max(CBike::nSaveStructSize, Max(CAutomobile::nSaveStructSize, CBoat::nSaveStructSize))];
-		if (type == VEHICLE_TYPE_BOAT) {
-			memcpy(vbuf, buf, sizeof(CBoat));
-			SkipSaveBuf(buf, sizeof(CBoat));
-			CBoat* pBoat = new(slot) CBoat(model, RANDOM_VEHICLE);
-			pVehicle = pBoat;
-			--CCarCtrl::NumRandomCars;
-		}
-		else if (type == VEHICLE_TYPE_CAR) {
-			memcpy(vbuf, buf, sizeof(CAutomobile));
-			SkipSaveBuf(buf, sizeof(CAutomobile));
-			CStreaming::RequestModel(model, 0); // is it needed?
-			CStreaming::LoadAllRequestedModels(false);
-			CAutomobile* pAutomobile = new(slot) CAutomobile(model, RANDOM_VEHICLE);
-			pVehicle = pAutomobile;
-			CCarCtrl::NumRandomCars--; // why?
-			pAutomobile->Damage = ((CAutomobile*)vbuf)->Damage;
-			pAutomobile->SetupDamageAfterLoad();
-		}
-		else if (type == VEHICLE_TYPE_BIKE) {
-#ifdef FIX_BUGS
-			memcpy(vbuf, buf, sizeof(CBike));
-#else
-			memcpy(vbuf, buf, sizeof(CAutomobile));
-#endif
-			SkipSaveBuf(buf, sizeof(CBike));
-			CBike* pBike = new(slot) CBike(model, RANDOM_VEHICLE);
-			pVehicle = pBike;
-			--CCarCtrl::NumRandomCars;
-		}
-		else
-			assert(0);
-		CVehicle* pBufferVehicle = (CVehicle*)vbuf;
-		pVehicle->GetMatrix() = pBufferVehicle->GetMatrix();
-		pVehicle->VehicleCreatedBy = pBufferVehicle->VehicleCreatedBy;
-		pVehicle->m_currentColour1 = pBufferVehicle->m_currentColour1;
-		pVehicle->m_currentColour2 = pBufferVehicle->m_currentColour2;
-		pVehicle->m_nAlarmState = pBufferVehicle->m_nAlarmState;
-		pVehicle->m_nNumMaxPassengers = pBufferVehicle->m_nNumMaxPassengers;
-		pVehicle->field_1D0[0] = pBufferVehicle->field_1D0[0];
-		pVehicle->field_1D0[1] = pBufferVehicle->field_1D0[1];
-		pVehicle->field_1D0[2] = pBufferVehicle->field_1D0[2];
-		pVehicle->field_1D0[3] = pBufferVehicle->field_1D0[3];
-		pVehicle->m_fSteerAngle = pBufferVehicle->m_fSteerAngle;
-		pVehicle->m_fGasPedal = pBufferVehicle->m_fGasPedal;
-		pVehicle->m_fBrakePedal = pBufferVehicle->m_fBrakePedal;
-		pVehicle->bIsLawEnforcer = pBufferVehicle->bIsLawEnforcer;
-		pVehicle->bIsLocked = pBufferVehicle->bIsLocked;
-		pVehicle->bEngineOn = pBufferVehicle->bEngineOn;
-		pVehicle->bIsHandbrakeOn = pBufferVehicle->bIsHandbrakeOn;
-		pVehicle->bLightsOn = pBufferVehicle->bLightsOn;
-		pVehicle->bFreebies = pBufferVehicle->bFreebies;
-		pVehicle->m_fHealth = pBufferVehicle->m_fHealth;
-		pVehicle->m_nCurrentGear = pBufferVehicle->m_nCurrentGear;
-		pVehicle->m_fChangeGearTime = pBufferVehicle->m_fChangeGearTime;
-		pVehicle->m_nTimeOfDeath = pBufferVehicle->m_nTimeOfDeath;
-#ifdef FIX_BUGS //must be copypaste
-		pVehicle->m_nBombTimer = pBufferVehicle->m_nBombTimer;
-#else
-		pVehicle->m_nTimeOfDeath = pBufferVehicle->m_nTimeOfDeath;
-#endif
-		pVehicle->m_nDoorLock = pBufferVehicle->m_nDoorLock;
-		pVehicle->SetStatus(pBufferVehicle->GetStatus());
-		pVehicle->SetType(pBufferVehicle->GetType());
-		(pVehicle->GetAddressOfEntityProperties())[0] = (pBufferVehicle->GetAddressOfEntityProperties())[0];
-		(pVehicle->GetAddressOfEntityProperties())[1] = (pBufferVehicle->GetAddressOfEntityProperties())[1];
-		pVehicle->AutoPilot = pBufferVehicle->AutoPilot;
-		CCarCtrl::UpdateCarCount(pVehicle, false);
-		CWorld::Add(pVehicle);
-		delete[] vbuf;
-#endif
-#endif
 	}
 VALIDATESAVEBUF(size)
 }
@@ -363,11 +266,6 @@ INITSAVEBUF
 #endif
 		}
 	}
-#ifndef FORK_VERSIONED_SAVES
-	*size = nNumCars * (sizeof(uint32) + sizeof(int16) + sizeof(int32) + CAutomobile::nSaveStructSize) + sizeof(int) +
-		nNumBoats * (sizeof(uint32) + sizeof(int16) + sizeof(int32) + CBoat::nSaveStructSize) + sizeof(int) +
-		nNumBikes * (sizeof(uint32) + sizeof(int16) + sizeof(int32) + CBike::nSaveStructSize) + sizeof(int);
-#endif
 	WriteSaveBuf(buf, nNumCars);
 	WriteSaveBuf(buf, nNumBoats);
 	WriteSaveBuf(buf, nNumBikes);
@@ -391,7 +289,6 @@ INITSAVEBUF
 #else
 		if (!pVehicle->pDriver && !bHasPassenger) {
 #endif
-#ifdef COMPATIBLE_SAVES
 #ifdef MISSION_REPLAY
 			if ((pVehicle->IsCar() || pVehicle->IsBoat() || pVehicle->IsBike()) && (pVehicle->VehicleCreatedBy == MISSION_VEHICLE || bForceSaving)) {
 #else
@@ -400,7 +297,6 @@ INITSAVEBUF
 				WriteSaveBuf(buf, pVehicle->m_vehType);
 				WriteSaveBuf(buf, pVehicle->GetModelIndex());
 				WriteSaveBuf(buf, GetVehicleRef(pVehicle));
-#ifdef FORK_VERSIONED_SAVES
 				// Record length, so a loader can step over a vehicle it cannot rebuild.
 				uint8 *pRecordBytes = buf;
 				SkipSaveBuf(buf, sizeof(uint32));
@@ -408,54 +304,13 @@ INITSAVEBUF
 				pVehicle->Save(buf);
 				const uint32 recordBytes = (uint32)(buf - recordStart);
 				memcpy(pRecordBytes, &recordBytes, sizeof(recordBytes));
-#else
-				pVehicle->Save(buf);
-#endif
 			}
-#else
-#ifdef MISSION_REPLAY
-			if (pVehicle->IsCar() && (pVehicle->VehicleCreatedBy == MISSION_VEHICLE || bForceSaving)) {
-#else
-			if (pVehicle->IsCar() && pVehicle->VehicleCreatedBy == MISSION_VEHICLE) {
-#endif
-				WriteSaveBuf(buf, pVehicle->m_vehType);
-				WriteSaveBuf(buf, pVehicle->GetModelIndex());
-				WriteSaveBuf(buf, GetVehicleRef(pVehicle));
-				memcpy(buf, pVehicle, sizeof(CAutomobile));
-				SkipSaveBuf(buf, sizeof(CAutomobile));
-			}
-#ifdef MISSION_REPLAY
-			if (pVehicle->IsBoat() && (pVehicle->VehicleCreatedBy == MISSION_VEHICLE || bForceSaving)) {
-#else
-			if (pVehicle->IsBoat() && pVehicle->VehicleCreatedBy == MISSION_VEHICLE) {
-#endif
-				WriteSaveBuf(buf, pVehicle->m_vehType);
-				WriteSaveBuf(buf, pVehicle->GetModelIndex());
-				WriteSaveBuf(buf, GetVehicleRef(pVehicle));
-				memcpy(buf, pVehicle, sizeof(CBoat));
-				SkipSaveBuf(buf, sizeof(CBoat));
-			}
-#ifdef MISSION_REPLAY
-			if (pVehicle->IsBike() && (pVehicle->VehicleCreatedBy == MISSION_VEHICLE || bForceSaving)) {
-#else
-			if (pVehicle->IsBike() && pVehicle->VehicleCreatedBy == MISSION_VEHICLE) {
-#endif
-				WriteSaveBuf(buf, pVehicle->m_vehType);
-				WriteSaveBuf(buf, pVehicle->GetModelIndex());
-				WriteSaveBuf(buf, GetVehicleRef(pVehicle));
-				memcpy(buf, pVehicle, sizeof(CBike));
-				SkipSaveBuf(buf, sizeof(CBike));
-			}
-#endif
 		}
 	}
-#ifdef FORK_VERSIONED_SAVES
 	*size = (uint32)(buf - bufStart);
-#endif
 VALIDATESAVEBUF(*size)
 }
 
-#ifdef FORK_VERSIONED_SAVES
 // A compressed matrix in a save: the position and the six axis bytes (18 bytes).
 // The padding and the alignment word that follow them in memory are not written.
 static const uint32 kSavedMatrixBytes = sizeof(CVector) + 6 * sizeof(int8);
@@ -477,14 +332,11 @@ static void ReadSavedMatrix(CCompressedMatrix &matrix, uint8 *&buf)
 	memcpy(&matrix, buf, kSavedMatrixBytes);
 	SkipSaveBuf(buf, kSavedMatrixBytes);
 }
-#endif
 
 void CPools::SaveObjectPool(uint8* buf, uint32* size)
 {
 INITSAVEBUF
-#ifdef FORK_VERSIONED_SAVES
 	uint8 *bufStart = buf;
-#endif
 	CProjectileInfo::RemoveAllProjectiles();
 	CObject::DeleteAllTempObjects();
 	int nObjects = 0;
@@ -499,12 +351,6 @@ INITSAVEBUF
 		if (pObject->ObjectCreatedBy == MISSION_OBJECT)
 			++nObjects;
 	}
-#ifndef FORK_VERSIONED_SAVES
-	*size = nObjects * (sizeof(int16) + sizeof(int) + sizeof(CCompressedMatrix) +
-		sizeof(float) + sizeof(CCompressedMatrix) + sizeof(int8) + 7 * sizeof(bool) + sizeof(int16) +
-		+ sizeof(int8) * 2 + sizeof(float) + sizeof(int8) + sizeof(int8) +
-		sizeof(uint32) + 2 * sizeof(uint32)) + sizeof(int);
-#endif
 	CopyToBuf(buf, nObjects);
 	for (int i = 0; i < nPoolSize; i++) {
 		CObject* pObject = GetObjectPool()->GetSlot(i);
@@ -526,18 +372,10 @@ INITSAVEBUF
 			int32 ref = GetObjectRef(pObject);
 			CopyToBuf(buf, ref);
 			tmp.CompressFromFullMatrix(pObject->GetMatrix());
-#ifdef FORK_VERSIONED_SAVES
 			WriteSavedMatrix(buf, tmp);
-#else
-			CopyToBuf(buf, tmp);
-#endif
 			CopyToBuf(buf, pObject->m_fUprootLimit);
 			tmp.CompressFromFullMatrix(pObject->m_objectMatrix);
-#ifdef FORK_VERSIONED_SAVES
 			WriteSavedMatrix(buf, tmp);
-#else
-			CopyToBuf(buf, tmp);
-#endif
 			CopyToBuf(buf, pObject->ObjectCreatedBy);
 			CopyToBuf(buf, bIsPickup);
 			CopyToBuf(buf, bPickupObjWithMessage);
@@ -548,26 +386,15 @@ INITSAVEBUF
 			CopyToBuf(buf, bUseVehicleColours);
 			CopyToBuf(buf, pObject->m_nCostValue);
 			CopyToBuf(buf, pObject->m_nBonusValue);
-#ifdef FORK_VERSIONED_SAVES
 			ZeroSaveBuf(buf, 1);
-#else
-			SkipSaveBuf(buf, 1);
-#endif
 			CopyToBuf(buf, pObject->m_fCollisionDamageMultiplier);
 			CopyToBuf(buf, pObject->m_nCollisionDamageEffect);
 			CopyToBuf(buf, pObject->m_nSpecialCollisionResponseCases);
 			CopyToBuf(buf, pObject->m_nEndOfLifeTime);
-#ifdef COMPATIBLE_SAVES
 			pObject->SaveEntityFlags(buf);
-#else
-			CopyToBuf(buf, (pObject->GetAddressOfEntityProperties())[0]);
-			CopyToBuf(buf, (pObject->GetAddressOfEntityProperties())[1]);
-#endif
 		}
 	}
-#ifdef FORK_VERSIONED_SAVES
 	*size = (uint32)(buf - bufStart);
-#endif
 VALIDATESAVEBUF(*size)
 }
 
@@ -575,19 +402,15 @@ void CPools::LoadObjectPool(uint8* buf, uint32 size)
 {
 INITSAVEBUF
 	int nObjects;
-#ifdef FORK_VERSIONED_SAVES
 	if (size < sizeof(nObjects)) {
 		SaveLoadFail("object pool: block too short");
 		return;
 	}
-#endif
 	CopyFromBuf(buf, nObjects);
-#ifdef FORK_VERSIONED_SAVES
 	if (nObjects < 0 || (uint32)nObjects > (size - sizeof(nObjects)) / kSavedObjectBytes) {
 		SaveLoadFail("object pool: count");
 		return;
 	}
-#endif
 	for (int i = 0; i < nObjects; i++) {
 		int16 mi;
 		CopyFromBuf(buf, mi);
@@ -596,18 +419,10 @@ INITSAVEBUF
 		char* obuf = new char[sizeof(CObject)];
 		CObject* pBufferObject = (CObject*)obuf;
 		CCompressedMatrix tmp;
-#ifdef FORK_VERSIONED_SAVES
 		ReadSavedMatrix(tmp, buf);
-#else
-		CopyFromBuf(buf, tmp);
-#endif
 		tmp.DecompressIntoFullMatrix(pBufferObject->GetMatrix());
 		CopyFromBuf(buf, pBufferObject->m_fUprootLimit);
-#ifdef FORK_VERSIONED_SAVES
 		ReadSavedMatrix(tmp, buf);
-#else
-		CopyFromBuf(buf, tmp);
-#endif
 		tmp.DecompressIntoFullMatrix(pBufferObject->m_objectMatrix);
 		CopyFromBuf(buf, pBufferObject->ObjectCreatedBy);
 		int8 bitFlag;
@@ -632,21 +447,11 @@ INITSAVEBUF
 		CopyFromBuf(buf, pBufferObject->m_nCollisionDamageEffect);
 		CopyFromBuf(buf, pBufferObject->m_nSpecialCollisionResponseCases);
 		CopyFromBuf(buf, pBufferObject->m_nEndOfLifeTime);
-#ifndef COMPATIBLE_SAVES
-		CopyFromBuf(buf, (pBufferObject->GetAddressOfEntityProperties())[0]);
-		CopyFromBuf(buf, (pBufferObject->GetAddressOfEntityProperties())[1]);
-#endif
-#ifdef FORK_VERSIONED_SAVES
 		// Also dropped: a model this build does not have, a handle outside the pool.
 		if ((IsExtendedWeaponModel(mi) && !CWeaponInfo::IsExtendedModelAvailable(mi)) ||
 		    mi < 0 || mi >= MODELINFOSIZE || CModelInfo::GetModelInfo(mi) == nil ||
 		    ref < 0 || (ref >> 8) >= GetObjectPool()->GetSize()) {
-#else
-		if (IsExtendedWeaponModel(mi) && !CWeaponInfo::IsExtendedModelAvailable(mi)) {
-#endif
-#ifdef COMPATIBLE_SAVES
 			pBufferObject->LoadEntityFlags(buf);
-#endif
 			delete[] obuf;
 			continue;
 		}
@@ -654,9 +459,7 @@ INITSAVEBUF
 			CPopulation::ConvertToDummyObject(GetObjectPool()->GetSlot(ref >> 8));
 		CObject* pObject = new(ref) CObject(mi, false);
 		pObject->GetMatrix() = pBufferObject->GetMatrix();
-#ifdef COMPATIBLE_SAVES
 		pObject->LoadEntityFlags(buf);
-#endif
 		pObject->m_fUprootLimit = pBufferObject->m_fUprootLimit;
 		pObject->m_objectMatrix = pBufferObject->m_objectMatrix;
 		pObject->ObjectCreatedBy = pBufferObject->ObjectCreatedBy;
@@ -671,10 +474,6 @@ INITSAVEBUF
 		pObject->m_nCollisionDamageEffect = pBufferObject->m_nCollisionDamageEffect;
 		pObject->m_nSpecialCollisionResponseCases = pBufferObject->m_nSpecialCollisionResponseCases;
 		pObject->m_nEndOfLifeTime = pBufferObject->m_nEndOfLifeTime;
-#ifndef COMPATIBLE_SAVES
-		(pObject->GetAddressOfEntityProperties())[0] = (pBufferObject->GetAddressOfEntityProperties())[0];
-		(pObject->GetAddressOfEntityProperties())[1] = (pBufferObject->GetAddressOfEntityProperties())[1];
-#endif
 		pObject->bHasCollided = false;
 		pObject->m_nCostValue = pBufferObject->m_nCostValue;
 		pObject->m_nBonusValue = pBufferObject->m_nBonusValue;
@@ -701,8 +500,6 @@ INITSAVEBUF
 #endif
 			nNumPeds++;
 	}
-	*size = sizeof(int) + nNumPeds * (sizeof(uint32) + sizeof(int16) + sizeof(int) + CPlayerPed::nSaveStructSize +
-		sizeof(CWanted::MaximumWantedLevel) + sizeof(CWanted::nMaximumWantedLevel) + MAX_MODEL_NAME);
 	CopyToBuf(buf, nNumPeds);
 	for (int i = 0; i < nPoolSize; i++) {
 		CPed* pPed = GetPedPool()->GetSlot(i);
@@ -717,29 +514,14 @@ INITSAVEBUF
 			CopyToBuf(buf, pPed->m_modelIndex);
 			int32 ref = GetPedRef(pPed);
 			CopyToBuf(buf, ref);
-#ifdef FORK_VERSIONED_SAVES
 			memcpy(buf, CModelInfo::GetModelInfo(pPed->GetModelIndex())->GetModelName(), MAX_MODEL_NAME);
 			SkipSaveBuf(buf, MAX_MODEL_NAME);
 			pPed->Save(buf);
 			CopyToBuf(buf, CWanted::MaximumWantedLevel);
 			CopyToBuf(buf, CWanted::nMaximumWantedLevel);
-#else
-#ifdef COMPATIBLE_SAVES
-			pPed->Save(buf);
-#else
-			memcpy(buf, pPed, sizeof(CPlayerPed));
-			SkipSaveBuf(buf, sizeof(CPlayerPed));
-#endif
-			CopyToBuf(buf, CWanted::MaximumWantedLevel);
-			CopyToBuf(buf, CWanted::nMaximumWantedLevel);
-			memcpy(buf, CModelInfo::GetModelInfo(pPed->GetModelIndex())->GetModelName(), MAX_MODEL_NAME);
-			SkipSaveBuf(buf, MAX_MODEL_NAME);
-#endif
 		}
 	}
-#ifdef FORK_VERSIONED_SAVES
 	*size = (uint32)(buf - bufStart);
-#endif
 VALIDATESAVEBUF(*size);
 #undef CopyToBuf
 }
@@ -753,16 +535,12 @@ INITSAVEBUF
 		return false;
 	}
 	CopyFromBuf(buf, nPeds);
-#ifdef FORK_VERSIONED_SAVES
 	// The packed v58 block omits padding and serializes exactly ten weapons.
 	const uint32 weaponBytes = sizeof(CWeapon::m_eWeaponType) + sizeof(CWeapon::m_eWeaponState) +
 		sizeof(CWeapon::m_nAmmoInClip) + sizeof(CWeapon::m_nAmmoTotal) +
 		sizeof(CWeapon::m_nTimer) + sizeof(CWeapon::m_bAddRotOffset);
 	const uint32 playerBytes = 5 * sizeof(float) + sizeof(CPed::CharCreatedBy) + 10 * weaponBytes +
 		sizeof(CPlayerPed::m_fMaxStamina) + sizeof(CPlayerPed::m_nTargettableObjects);
-#else
-	const uint32 playerBytes = CPlayerPed::nSaveStructSize;
-#endif
 	const uint32 expected = sizeof(nPeds) + sizeof(uint32) + sizeof(int16) + sizeof(int) + MAX_MODEL_NAME +
 		playerBytes + sizeof(CWanted::MaximumWantedLevel) + sizeof(CWanted::nMaximumWantedLevel);
 	if (nPeds != 1 || size != expected) {
@@ -783,7 +561,6 @@ INITSAVEBUF
 		}
 		if (model != MI_PLAYER)
 			Error("LoadPedPool: ignoring unexpected player model id %d\n", (int)model);
-#ifdef FORK_VERSIONED_SAVES
 		CPed* pPed;
 		char name[MAX_MODEL_NAME];
 		memcpy(name, buf, MAX_MODEL_NAME);
@@ -809,91 +586,6 @@ INITSAVEBUF
 			CWorld::Players[0].m_pPed = (CPlayerPed*)pPed;
 		}
 		CWorld::Add(pPed);
-#elif defined(COMPATIBLE_SAVES)
-		CPed* pPed;
-
-		char name[MAX_MODEL_NAME];
-		// Unfortunate hack: player model is stored after ped structure.
-		// It could be avoided by just using "player" because in practice it is always true.
-		memcpy(name, buf + CPlayerPed::nSaveStructSize + 2 * sizeof(int32), MAX_MODEL_NAME);
-		name[MAX_MODEL_NAME - 1] = '\0';
-		if (!PedConfig::LoadSavedPlayerModel(name)) {
-			return false;
-		}
-
-		if (pedtype == PEDTYPE_PLAYER1)
-			pPed = new(ref) CPlayerPed();
-		else
-			assert(0);
-
-		pPed->Load(buf);
-		if (pedtype == PEDTYPE_PLAYER1) {
-			CopyFromBuf(buf, CWanted::MaximumWantedLevel);
-			CopyFromBuf(buf, CWanted::nMaximumWantedLevel);
-			SkipSaveBuf(buf, MAX_MODEL_NAME);
-		}
-
-		if (pedtype == PEDTYPE_PLAYER1) {
-			pPed->m_wepAccuracy = 100;
-			CWorld::Players[0].m_pPed = (CPlayerPed*)pPed;
-		}
-		CWorld::Add(pPed);
-#else
-		char* pbuf = new char[sizeof(CPlayerPed)];
-		CPlayerPed* pBufferPlayer = (CPlayerPed*)pbuf;
-		CPed* pPed;
-		char name[MAX_MODEL_NAME];
-		// the code implies that there was idea to load non-player ped
-		if (pedtype == PEDTYPE_PLAYER1) { // always true
-			memcpy(pbuf, buf, sizeof(CPlayerPed));
-			SkipSaveBuf(buf, sizeof(CPlayerPed));
-			CopyFromBuf(buf, CWanted::MaximumWantedLevel);
-			CopyFromBuf(buf, CWanted::nMaximumWantedLevel);
-			CopyFromBuf(buf, name);
-		}
-		name[MAX_MODEL_NAME - 1] = '\0';
-		if (!PedConfig::LoadSavedPlayerModel(name)) {
-			delete[] pbuf;
-			return false;
-		}
-		if (pedtype == PEDTYPE_PLAYER1) {
-			CPlayerPed* pPlayerPed = new(ref) CPlayerPed();
-			for (int i = 0; i < ARRAY_SIZE(pPlayerPed->m_nTargettableObjects); i++)
-				pPlayerPed->m_nTargettableObjects[i] = pBufferPlayer->m_nTargettableObjects[i];
-			pPlayerPed->m_fMaxStamina = pBufferPlayer->m_fMaxStamina;
-			pPed = pPlayerPed;
-		}
-		pPed->SetPosition(pBufferPlayer->GetPosition());
-		pPed->m_fHealth = pBufferPlayer->m_fHealth;
-		pPed->m_fArmour = pBufferPlayer->m_fArmour;
-		pPed->CharCreatedBy = pBufferPlayer->CharCreatedBy;
-		pPed->m_currentWeapon = 0;
-		pPed->m_maxWeaponTypeAllowed = pBufferPlayer->m_maxWeaponTypeAllowed;
-		for (int i = 0; i < TOTAL_WEAPON_SLOTS; i++) {
-			if (pBufferPlayer->HasWeaponSlot(i)) {
-				eWeaponType weapon = pBufferPlayer->GetWeapon(i).m_eWeaponType;
-				int modelId = CWeaponInfo::GetWeaponInfo(weapon)->m_nModelId;
-				if (IsExtendedWeaponType(weapon) && !CWeaponInfo::IsExtendedModelAvailable(modelId))
-					continue;
-				if (modelId != -1) {
-					CStreaming::RequestModel(modelId, STREAMFLAGS_DEPENDENCY);
-					int modelId2 = CWeaponInfo::GetWeaponInfo(pBufferPlayer->GetWeapon(i).m_eWeaponType)->m_nModel2Id;
-					if (modelId2 != -1)
-						CStreaming::RequestModel(modelId2, STREAMFLAGS_DEPENDENCY);
-
-					CStreaming::LoadAllRequestedModels(false);
-				}
-				pPed->GiveWeapon(pBufferPlayer->GetWeapon(i).m_eWeaponType, pBufferPlayer->GetWeapon(i).m_nAmmoTotal, false);
-			}
-		}
-
-		if (pedtype == PEDTYPE_PLAYER1) {
-			pPed->m_wepAccuracy = 100;
-			CWorld::Players[0].m_pPed = (CPlayerPed*)pPed;
-		}
-		CWorld::Add(pPed);
-		delete[] pbuf;
-#endif
 	}
 VALIDATESAVEBUF(size)
 	return true;

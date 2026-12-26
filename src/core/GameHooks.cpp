@@ -3,9 +3,7 @@
 #include "GameHooks.h"
 #include "Game.h"
 #include "Replay.h"
-#ifdef FORK_VERSIONED_SAVES
 #include "SaveExtRegistry.h"
-#endif
 
 // The area the player was in when Update last looked.
 static int32 s_lastArea = AREA_MAIN_MAP;
@@ -32,10 +30,8 @@ void
 CGameHooks::Reset(void)
 {
 	RunStage(GAMESTAGE_RESET);
-#ifdef FORK_VERSIONED_SAVES
 	// Whatever a save chunk does not bring back starts from new-game state.
 	CSaveExtRegistry::ResetAll();
-#endif
 }
 
 void

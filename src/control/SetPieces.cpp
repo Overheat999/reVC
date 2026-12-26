@@ -56,7 +56,6 @@ void CSetPieces::Update(void)
 #endif // !MASTER
 }
 
-#ifdef FORK_VERSIONED_SAVES
 // One set piece in a save: every member in declaration order, no padding (53 bytes).
 static const uint32 kSavedSetPieceBytes = sizeof(uint8) + sizeof(uint32) + 6 * 2 * sizeof(float);
 
@@ -71,13 +70,11 @@ static void ReadSavedVector2D(CVector2D &v, uint8 *&buf)
 	ReadSaveBuf(&v.x, buf);
 	ReadSaveBuf(&v.y, buf);
 }
-#endif
 
 void CSetPieces::Save(uint8* buf, uint32* size)
 {
 INITSAVEBUF
 	WriteSaveBuf(buf, NumSetPieces);
-#ifdef FORK_VERSIONED_SAVES
 	for (int i = 0; i < NUM_SETPIECES; i++) {
 		const CSetPiece &piece = aSetPieces[i];
 		WriteSaveBuf(buf, piece.m_nType);
@@ -90,18 +87,12 @@ INITSAVEBUF
 		WriteSavedVector2D(buf, piece.m_vTarget2);
 	}
 	*size = sizeof(NumSetPieces) + NUM_SETPIECES * kSavedSetPieceBytes;
-#else
-	for (int i = 0; i < NUM_SETPIECES; i++)
-		WriteSaveBuf(buf, aSetPieces[i]);
-	*size = sizeof(NumSetPieces) + NUM_SETPIECES * sizeof(CSetPiece);
-#endif
 VALIDATESAVEBUF(*size)
 }
 
 void CSetPieces::Load(uint8* buf, uint32 size)
 {
 INITSAVEBUF
-#ifdef FORK_VERSIONED_SAVES
 	if (size != sizeof(NumSetPieces) + NUM_SETPIECES * kSavedSetPieceBytes) {
 		SaveLoadFail("set pieces: block length");
 		return;
@@ -120,11 +111,6 @@ INITSAVEBUF
 		ReadSavedVector2D(piece.m_vTarget1, buf);
 		ReadSavedVector2D(piece.m_vTarget2, buf);
 	}
-#else
-	ReadSaveBuf(&NumSetPieces, buf);
-	for (int i = 0; i < NUM_SETPIECES; i++)
-		ReadSaveBuf(&aSetPieces[i], buf);
-#endif
 VALIDATESAVEBUF(size)
 }
 

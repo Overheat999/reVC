@@ -184,15 +184,12 @@ CPedType::FindPedFlag(const char *type)
 	return 0;
 }
 
-#ifdef FORK_VERSIONED_SAVES
 // One ped type in a save: every member in declaration order (32 bytes).
 static const uint32 kSavedPedTypeBytes = sizeof(uint32) + 5 * sizeof(float) + 2 * sizeof(uint32);
-#endif
 
 void
 CPedType::Save(uint8 *buf, uint32 *size)
 {
-#ifdef FORK_VERSIONED_SAVES
 	*size = kSavedPedTypeBytes * NUM_PEDTYPES + SAVE_HEADER_SIZE;
 INITSAVEBUF
 	WriteSaveHeader(buf, 'P','T','P','\0', *size - SAVE_HEADER_SIZE);
@@ -207,13 +204,6 @@ INITSAVEBUF
 		WriteSaveBuf(buf, type->m_threats);
 		WriteSaveBuf(buf, type->m_avoid);
 	}
-#else
-	*size = sizeof(CPedType) * NUM_PEDTYPES + SAVE_HEADER_SIZE;
-INITSAVEBUF
-	WriteSaveHeader(buf, 'P','T','P','\0', *size - SAVE_HEADER_SIZE);
-	for(int i = 0; i < NUM_PEDTYPES; i++)
-		WriteSaveBuf(buf, *ms_apPedType[i]);
-#endif
 VALIDATESAVEBUF(*size)
 }
 
@@ -221,7 +211,6 @@ void
 CPedType::Load(uint8 *buf, uint32 size)
 {
 INITSAVEBUF
-#ifdef FORK_VERSIONED_SAVES
 	if (size != kSavedPedTypeBytes * NUM_PEDTYPES + SAVE_HEADER_SIZE) {
 		SaveLoadFail("ped types: block length");
 		return;
@@ -239,13 +228,6 @@ INITSAVEBUF
 		ReadSaveBuf(&type->m_threats, buf);
 		ReadSaveBuf(&type->m_avoid, buf);
 	}
-#else
-	// original: SkipSaveBuf(buf, SAVE_HEADER_SIZE);
-	CheckSaveHeader(buf, 'P', 'T', 'P', '\0', size - SAVE_HEADER_SIZE);
-
-	for(int i = 0; i < NUM_PEDTYPES; i++)
-		ReadSaveBuf(ms_apPedType[i], buf);
-#endif
 VALIDATESAVEBUF(size)
 }
 

@@ -10,11 +10,6 @@
 #define EXTENDED_RENDER_DISTANCE
 #endif
 
-#define COMPATIBLE_SAVES // keep field-by-field serialization instead of raw pointer memcpy
-#define FORK_VERSIONED_SAVES // drop legacy GTA VC save compatibility for versioned extensible chunks
-#ifndef FORK_VERSIONED_SAVES
-#define FIX_INCOMPATIBLE_SAVES // try to fix incompatible saves, requires COMPATIBLE_SAVES
-#endif
 #define AIRPORT_SAFEHOUSE // Purchasable $100,000 safehouse + save pickup at (-1776, -890, 15)
 #define PROPERTY_MGR // properties from data/properties.ini: purchase, save points, rent, 'PROP' save chunk
 
@@ -140,11 +135,7 @@ enum Config {
 	NUMPACMANPICKUPS = 256,
 	NUMEVENTS = 64,
 
-#if defined(FORK_VERSIONED_SAVES)
 	NUM_CARGENS = 512,
-#else
-	NUM_CARGENS = 185,
-#endif
 
 	NUM_PATH_NODES_IN_AUTOPILOT = 8,
 
@@ -388,7 +379,7 @@ enum Config {
 #undef PC_WATER
 #define WATER_CHEATS
 
-//#define USE_CUTSCENE_SHADOW_FOR_PED // requires COMPATIBLE_SAVES
+//#define USE_CUTSCENE_SHADOW_FOR_PED
 //#define DISABLE_CUTSCENE_SHADOWS
 
 // Pad
@@ -609,11 +600,6 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 	#undef EXTENDED_OFFSCREEN_DESPAWN_RANGE
 #endif
 
-// if these defines are enabled saves are not vanilla compatible without COMPATIBLE_SAVES
-#ifndef COMPATIBLE_SAVES
-#undef USE_CUTSCENE_SHADOW_FOR_PED
-#endif
-
 #ifdef GTA_HANDHELD
 	#define IGNORE_MOUSE_KEYBOARD // ignore mouse & keyboard input
 #endif
@@ -630,14 +616,8 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 #if defined(GTA_PS2) && defined(EXTERNAL_3D_SOUND)
 #error EXTERNAL_3D_SOUND cannot work on PS2
 #endif
-#if defined(FORK_VERSIONED_SAVES) && (!defined(COMPATIBLE_SAVES) || !defined(PC_MENU))
-#error "FORK_VERSIONED_SAVES requires COMPATIBLE_SAVES and PC_MENU"
-#endif
-#if defined(BRICK_PHONE) && !defined(FORK_VERSIONED_SAVES)
-#error "BRICK_PHONE saves through the extension chunk table and requires FORK_VERSIONED_SAVES"
-#endif
-#if defined(PROPERTY_MGR) && !defined(FORK_VERSIONED_SAVES)
-#error "PROPERTY_MGR saves through the extension chunk table and requires FORK_VERSIONED_SAVES"
+#ifndef PC_MENU
+#error "ACE1 saves require PC_MENU"
 #endif
 #if defined(AIRPORT_SAFEHOUSE) != defined(PROPERTY_MGR)
 #error "AIRPORT_SAFEHOUSE and PROPERTY_MGR are built together: the hangar is a facility of a property and shares its pickup hooks"

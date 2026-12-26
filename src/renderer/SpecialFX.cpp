@@ -4784,7 +4784,6 @@ CFighterVulcanTracers::GetGunHudStatus(CVehicle *pVeh, int32 maxAmmo, uint32 rel
 	if(pOutReloadProg) *pOutReloadProg = prog;
 }
 
-#ifdef FORK_VERSIONED_SAVES
 void
 CFighterVulcanTracers::GetGunSaveState(int32 *pOutVehRef, int32 *pOutAmmo, bool *pOutReloading, uint32 *pOutElapsedReloadMs)
 {
@@ -4836,7 +4835,6 @@ CFighterVulcanTracers::RestoreGunSaveState(int32 vehRef, int32 ammo, bool reload
 	aGunStates[0].m_nReloadStartMs = (reloading && nowMs >= elapsedReloadMs) ? (nowMs - elapsedReloadMs) : 0;
 	aGunStates[0].m_bFiringNow = false;
 }
-#endif
 
 #ifdef GTA_REPLAY
 static int32 s_aGunReplayVehRefs[MAX_FIGHTER_GUN_SLOTS];

@@ -56,12 +56,6 @@
 #include <cmath>
 #endif
 
-#ifdef COMPATIBLE_SAVES
-#define PICKUPS_SAVE_SIZE 0x4440
-#else
-#define PICKUPS_SAVE_SIZE sizeof(aPickUps)
-#endif
-
 CPickup CPickups::aPickUps[NUMPICKUPS];
 int16 CPickups::NumMessages;
 int32 CPickups::aPickUpsCollected[NUMCOLLECTEDPICKUPS];
@@ -2492,7 +2486,6 @@ CPickups::Load(uint8 *buf, uint32 size)
 INITSAVEBUF
 
 	for (int32 i = 0; i < NUMPICKUPS; i++) {
-#ifdef COMPATIBLE_SAVES
 		ReadSaveBuf(&aPickUps[i].m_vecPos, buf);
 		ReadSaveBuf(&aPickUps[i].m_fRevenue, buf);
 		int32 tmp_pObject;
@@ -2512,28 +2505,11 @@ INITSAVEBUF
 		ReadSaveBuf(&flags, buf);
 		aPickUps[i].m_bWasAmmoCollected = !!(flags & BIT(0));
 		aPickUps[i].m_bWasControlMessageShown = !!(flags & BIT(1));
-#ifndef FORK_VERSIONED_SAVES
-		SkipSaveBuf(buf, 3);
-#endif
 
 		if (IsExtendedWeaponModel(aPickUps[i].m_eModelIndex) && !CWeaponInfo::IsExtendedModelAvailable(aPickUps[i].m_eModelIndex))
 			aPickUps[i].m_eType = PICKUP_NONE;
 		aPickUps[i].m_pObject = aPickUps[i].m_eType != PICKUP_NONE ? SavePoolSlot(CPools::GetObjectPool(), tmp_pObject) : nil;
 		aPickUps[i].m_pExtraObject = aPickUps[i].m_eType != PICKUP_NONE ? SavePoolSlot(CPools::GetObjectPool(), tmp_pExtraObject) : nil;
-#else
-		ReadSaveBuf(&aPickUps[i], buf);
-		if (IsExtendedWeaponModel(aPickUps[i].m_eModelIndex) && !CWeaponInfo::IsExtendedModelAvailable(aPickUps[i].m_eModelIndex)) {
-			aPickUps[i].m_eType = PICKUP_NONE;
-			aPickUps[i].m_pObject = aPickUps[i].m_pExtraObject = nil;
-		}
-
-		if (aPickUps[i].m_eType != PICKUP_NONE) {
-			if (aPickUps[i].m_pObject != nil)
-				aPickUps[i].m_pObject = CPools::GetObjectPool()->GetSlot((uintptr)aPickUps[i].m_pObject - 1);
-			if (aPickUps[i].m_pExtraObject != nil)
-				aPickUps[i].m_pExtraObject = CPools::GetObjectPool()->GetSlot((uintptr)aPickUps[i].m_pExtraObject - 1);
-		}
-#endif
 	}
 
 	ReadSaveBuf(&CollectedPickUpIndex, buf);
@@ -2554,15 +2530,10 @@ void
 CPickups::Save(uint8 *buf, uint32 *size)
 {
 	uint8 *bufStart = buf;
-#ifndef FORK_VERSIONED_SAVES
-	*size = PICKUPS_SAVE_SIZE;
-	*size += sizeof(uint16) + sizeof(uint16) + sizeof(aPickUpsCollected);
-#endif
 
 INITSAVEBUF
 
 	for (int32 i = 0; i < NUMPICKUPS; i++) {
-#ifdef COMPATIBLE_SAVES
 		CPickup saved = aPickUps[i];
 		// What a module builds again after a load goes out as a free slot.
 		if (CGameHooks::IsRuntimePickup(saved)) {
@@ -2591,18 +2562,6 @@ INITSAVEBUF
 		if (saved.m_bWasAmmoCollected) flags |= BIT(0);
 		if (saved.m_bWasControlMessageShown) flags |= BIT(1);
 		WriteSaveBuf(buf, flags);
-#ifndef FORK_VERSIONED_SAVES
-		ZeroSaveBuf(buf, 3);
-#endif
-#else
-		CPickup *buf_pickup = WriteSaveBuf(buf, aPickUps[i]);
-		if (buf_pickup->m_eType != PICKUP_NONE) {
-			if (buf_pickup->m_pObject != nil)
-				buf_pickup->m_pObject = (CObject*)(CPools::GetObjectPool()->GetJustIndex_NoFreeAssert(buf_pickup->m_pObject) + 1);
-			if (buf_pickup->m_pExtraObject != nil)
-				buf_pickup->m_pExtraObject = (CObject*)(CPools::GetObjectPool()->GetJustIndex_NoFreeAssert(buf_pickup->m_pExtraObject) + 1);
-		}
-#endif
 	}
 
 	WriteSaveBuf(buf, CollectedPickUpIndex);
@@ -2611,9 +2570,7 @@ INITSAVEBUF
 	for (uint16 i = 0; i < NUMCOLLECTEDPICKUPS; i++)
 		WriteSaveBuf(buf, aPickUpsCollected[i]);
 
-#ifdef FORK_VERSIONED_SAVES
 	*size = (uint32)(buf - bufStart);
-#endif
 VALIDATESAVEBUF(*size)
 }
 

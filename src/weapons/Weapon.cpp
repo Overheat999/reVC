@@ -4253,7 +4253,6 @@ CWeapon::CheckForShootingVehicleOccupant(CEntity **victim, CColPoint *point, eWe
 	}
 }
 
-#ifdef COMPATIBLE_SAVES
 #define CopyFromBuf(buf, data) memcpy(&data, buf, sizeof(data)); SkipSaveBuf(buf, sizeof(data));
 #define CopyToBuf(buf, data) memcpy(buf, &data, sizeof(data)); SkipSaveBuf(buf, sizeof(data));
 void
@@ -4265,9 +4264,6 @@ CWeapon::Save(uint8*& buf)
 	CopyToBuf(buf, m_nAmmoTotal);
 	CopyToBuf(buf, m_nTimer);
 	CopyToBuf(buf, m_bAddRotOffset);
-#ifndef FORK_VERSIONED_SAVES
-	ZeroSaveBuf(buf, 3);
-#endif
 }
 
 void
@@ -4280,11 +4276,7 @@ CWeapon::Load(uint8*& buf)
 	CopyFromBuf(buf, m_nAmmoTotal);
 	CopyFromBuf(buf, m_nTimer);
 	CopyFromBuf(buf, m_bAddRotOffset);
-#ifndef FORK_VERSIONED_SAVES
-	SkipSaveBuf(buf, 3);
-#endif
 }
 
 #undef CopyFromBuf
 #undef CopyToBuf
-#endif

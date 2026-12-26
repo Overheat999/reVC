@@ -26,15 +26,8 @@ bool CheckDataNotCorrupt(int32 slot, char *name);
 bool RestoreForStartLoad();
 int align4bytes(int32 size);
 
-#ifdef FORK_VERSIONED_SAVES
 #define ACE_SAVE_MAGIC   0x31454341u // 'ACE1'
 #define ACE_SAVE_VERSION 4u          // 4: the airport leaves CStats::PropertyOwned for the 'PROP' chunk. Other versions are rejected.
-#endif
-
-#ifdef FIX_INCOMPATIBLE_SAVES
-uint8 GetSaveType(char *savename);
-bool FixSave(int32 slot, uint8 save_type);
-#endif
 
 extern char DefaultPCSaveFileName[260];
 extern char ValidSaveName[260];

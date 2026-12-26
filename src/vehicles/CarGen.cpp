@@ -516,15 +516,12 @@ void CTheCarGenerators::Init()
 	CurrentActiveCount = 0;
 }
 
-#ifdef FORK_VERSIONED_SAVES
 // One generator in a save: every member in declaration order, no padding (42 bytes).
 static const uint32 kSavedCarGenBytes = sizeof(int32) + 3 * sizeof(float) + sizeof(float) + 2 * sizeof(int16) +
 	3 * sizeof(uint8) + 2 * sizeof(int16) + sizeof(uint32) + sizeof(int32) + sizeof(uint16) + sizeof(bool);
-#endif
 
 void CTheCarGenerators::SaveAllCarGenerators(uint8 *buffer, uint32 *size)
 {
-#ifdef FORK_VERSIONED_SAVES
 	uint8 *bufStart = buffer;
 	const uint32 nGeneralDataSize = sizeof(NumOfCarGenerators) + sizeof(CurrentActiveCount) + sizeof(ProcessCounter) + sizeof(GenerateEvenIfPlayerIsCloseCounter);
 INITSAVEBUF
@@ -555,23 +552,6 @@ INITSAVEBUF
 	}
 	*size = (uint32)(buffer - bufStart);
 VALIDATESAVEBUF(*size)
-#else
-	const uint32 nGeneralDataSize = sizeof(NumOfCarGenerators) + sizeof(CurrentActiveCount) + sizeof(ProcessCounter) + sizeof(GenerateEvenIfPlayerIsCloseCounter) + sizeof(int16);
-	*size = sizeof(int) + nGeneralDataSize + sizeof(uint32) + sizeof(CarGeneratorArray) + SAVE_HEADER_SIZE;
-INITSAVEBUF
-	WriteSaveHeader(buffer, 'C','G','N','\0', *size - SAVE_HEADER_SIZE);
-
-	WriteSaveBuf(buffer, nGeneralDataSize);
-	WriteSaveBuf(buffer, NumOfCarGenerators);
-	WriteSaveBuf(buffer, CurrentActiveCount);
-	WriteSaveBuf(buffer, ProcessCounter);
-	WriteSaveBuf(buffer, GenerateEvenIfPlayerIsCloseCounter);
-	WriteSaveBuf(buffer, (int16)0); // alignment
-	WriteSaveBuf(buffer, (uint32)sizeof(CarGeneratorArray));
-	for (int i = 0; i < NUM_CARGENS; i++)
-		WriteSaveBuf(buffer, CarGeneratorArray[i]);
-VALIDATESAVEBUF(*size)
-#endif
 }
 
 void CTheCarGenerators::LoadAllCarGenerators(uint8* buffer, uint32 size)
@@ -581,7 +561,6 @@ void CTheCarGenerators::LoadAllCarGenerators(uint8* buffer, uint32 size)
 	CurrentActiveCount = 0;
 	ProcessCounter = 0;
 
-#ifdef FORK_VERSIONED_SAVES
 	const uint32 nGeneralDataSize = sizeof(NumOfCarGenerators) + sizeof(CurrentActiveCount) + sizeof(ProcessCounter) + sizeof(GenerateEvenIfPlayerIsCloseCounter);
 	Init();
 INITSAVEBUF
@@ -627,25 +606,6 @@ INITSAVEBUF
 	}
 	NumOfCarGenerators = toLoad;
 VALIDATESAVEBUF(size)
-#else
-	const int32 nGeneralDataSize = sizeof(NumOfCarGenerators) + sizeof(CurrentActiveCount) + sizeof(ProcessCounter) + sizeof(GenerateEvenIfPlayerIsCloseCounter) + sizeof(int16);
-	Init();
-INITSAVEBUF
-	CheckSaveHeader(buffer, 'C','G','N','\0', size - SAVE_HEADER_SIZE);
-	uint32 tmp;
-	ReadSaveBuf(&tmp, buffer);
-	assert(tmp == nGeneralDataSize);
-	ReadSaveBuf(&NumOfCarGenerators, buffer);
-	ReadSaveBuf(&CurrentActiveCount, buffer);
-	ReadSaveBuf(&ProcessCounter, buffer);
-	ReadSaveBuf(&GenerateEvenIfPlayerIsCloseCounter, buffer);
-	SkipSaveBuf(buffer, 2);
-	ReadSaveBuf(&tmp, buffer);
-	assert(tmp == sizeof(CarGeneratorArray));
-	for (int i = 0; i < NUM_CARGENS; i++) 
-		ReadSaveBuf(&CarGeneratorArray[i], buffer);
-VALIDATESAVEBUF(size)
-#endif
 #ifdef AIRPORT_SAFEHOUSE
 	// Parked cars are not restored with the generator block. Never adopt a saved pool reference.
 	for (uint32 i = 0; i < NumOfCarGenerators; i++)

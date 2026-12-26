@@ -112,13 +112,6 @@ ShowFighterWingAtomicCB(RwObject *object, void *data)
 
 bool CAutomobile::m_sAllTaxiLights;
 
-const uint32 CAutomobile::nSaveStructSize =
-#ifdef COMPATIBLE_SAVES
-	1500;
-#else
-	sizeof(CAutomobile);
-#endif
-
 CAutomobile::CAutomobile(int32 id, uint8 CreatedBy)
  : CVehicle(CreatedBy)
 {
@@ -6640,12 +6633,10 @@ CAutomobile::KnockPedOutCar(eWeaponType weapon, uint16 door, CPed *ped)
 	return ped;
 }
 
-#ifdef COMPATIBLE_SAVES
 void
 CAutomobile::Save(uint8*& buf)
 {
 	CVehicle::Save(buf);
-#ifdef FORK_VERSIONED_SAVES
 	// Damage state: every member in declaration order, no padding (24 bytes).
 	WriteSaveBuf(buf, Damage.m_fWheelDamageEffect);
 	WriteSaveBuf(buf, Damage.m_engineStatus);
@@ -6656,17 +6647,12 @@ CAutomobile::Save(uint8*& buf)
 	WriteSaveBuf(buf, Damage.m_lightStatus);
 	WriteSaveBuf(buf, Damage.m_panelStatus);
 	WriteSaveBuf(buf, Damage.field_18);
-#else
-	WriteSaveBuf(buf, Damage);
-	ZeroSaveBuf(buf, 1500 - 672 - sizeof(CDamageManager));
-#endif
 }
 
 void
 CAutomobile::Load(uint8*& buf)
 {
 	CVehicle::Load(buf);
-#ifdef FORK_VERSIONED_SAVES
 	ReadSaveBuf(&Damage.m_fWheelDamageEffect, buf);
 	ReadSaveBuf(&Damage.m_engineStatus, buf);
 	for (int i = 0; i < (int)ARRAY_SIZE(Damage.m_wheelStatus); i++)
@@ -6676,10 +6662,5 @@ CAutomobile::Load(uint8*& buf)
 	ReadSaveBuf(&Damage.m_lightStatus, buf);
 	ReadSaveBuf(&Damage.m_panelStatus, buf);
 	ReadSaveBuf(&Damage.field_18, buf);
-#else
-	ReadSaveBuf(&Damage, buf);
-	SkipSaveBuf(buf, 1500 - 672 - sizeof(CDamageManager));
-#endif
 	SetupDamageAfterLoad();
 }
-#endif

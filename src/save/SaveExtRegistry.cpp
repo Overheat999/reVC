@@ -1,7 +1,5 @@
 #include "common.h"
 
-#ifdef FORK_VERSIONED_SAVES
-
 #include "SaveExtRegistry.h"
 
 static bool s_bTableChecked;
@@ -156,5 +154,3 @@ CSaveExtRegistry::EndLoad(void)
 		if (s_aValid[i] && table[i].afterLoad != nil)
 			table[i].afterLoad();
 }
-
-#endif // FORK_VERSIONED_SAVES

@@ -34,15 +34,6 @@ AirUnitsVehicleDestroyed(CVehicle *vehicle, CEntity *)
 }
 #endif
 
-#if defined(AIR_VIGILANTE_MISSION) && !defined(FORK_VERSIONED_SAVES)
-// With the save chunk table the 'AVIG' chunk resets this.
-static void
-ResetAirVigilanteProgress(void)
-{
-	CAirVigilanteMgr::RestoreProgress(AirVig::Progress());
-}
-#endif
-
 const GameStageHook g_aGameStageHooks[] = {
 	// ---- read data files
 	{ GAMESTAGE_LOAD_DATA, CForkText::Load },
@@ -62,9 +53,6 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_RESET, ResetTpsCombat },
 #endif
 	{ GAMESTAGE_RESET, PedConfig::ResetEventPeds },
-#if defined(AIR_VIGILANTE_MISSION) && !defined(FORK_VERSIONED_SAVES)
-	{ GAMESTAGE_RESET, ResetAirVigilanteProgress },
-#endif
 	{ GAMESTAGE_RESET, CUiFocus::Reset },
 	{ GAMESTAGE_RESET, CInteractPoints::Reset },
 	{ GAMESTAGE_RESET, Comms::Reset },

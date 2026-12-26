@@ -9894,58 +9894,30 @@ CPed::Say(uint16 audio, int32 time)
 	}
 }
 
-#ifdef COMPATIBLE_SAVES
 #define CopyFromBuf(buf, data) memcpy(&data, buf, sizeof(data)); SkipSaveBuf(buf, sizeof(data));
 #define CopyToBuf(buf, data) memcpy(buf, &data, sizeof(data)); SkipSaveBuf(buf, sizeof(data));
 void
 CPed::Save(uint8*& buf)
 {
-#ifndef FORK_VERSIONED_SAVES
-	ZeroSaveBuf(buf, 52);
-#endif
 	CopyToBuf(buf, GetPosition().x);
 	CopyToBuf(buf, GetPosition().y);
 	CopyToBuf(buf, GetPosition().z);
-#ifndef FORK_VERSIONED_SAVES
-	ZeroSaveBuf(buf, 288);
-#endif
 	CopyToBuf(buf, CharCreatedBy);
-#ifndef FORK_VERSIONED_SAVES
-	ZeroSaveBuf(buf, 499);
-#endif
 	CopyToBuf(buf, m_fHealth);
 	CopyToBuf(buf, m_fArmour);
-#ifndef FORK_VERSIONED_SAVES
-	ZeroSaveBuf(buf, 172);
-#endif
 	for (int i = 0; i < 10; i++) // has to be hardcoded
 		m_weapons[i].Save(buf);
-#ifndef FORK_VERSIONED_SAVES
-	ZeroSaveBuf(buf, 252);
-#endif
 }
 
 void
 CPed::Load(uint8*& buf)
 {
-#ifndef FORK_VERSIONED_SAVES
-	SkipSaveBuf(buf, 52);
-#endif
 	CopyFromBuf(buf, GetMatrix().GetPosition().x);
 	CopyFromBuf(buf, GetMatrix().GetPosition().y);
 	CopyFromBuf(buf, GetMatrix().GetPosition().z);
-#ifndef FORK_VERSIONED_SAVES
-	SkipSaveBuf(buf, 288);
-#endif
 	CopyFromBuf(buf, CharCreatedBy);
-#ifndef FORK_VERSIONED_SAVES
-	SkipSaveBuf(buf, 499);
-#endif
 	CopyFromBuf(buf, m_fHealth);
 	CopyFromBuf(buf, m_fArmour);
-#ifndef FORK_VERSIONED_SAVES
-	SkipSaveBuf(buf, 172);
-#endif
 	m_currentWeapon = WEAPONTYPE_UNARMED;
 
 	CWeapon bufWeapon;
@@ -9967,10 +9939,6 @@ CPed::Load(uint8*& buf)
 			GiveWeapon(bufWeapon.m_eWeaponType, bufWeapon.m_nAmmoTotal, false);
 		}
 	}
-#ifndef FORK_VERSIONED_SAVES
-	SkipSaveBuf(buf, 252);
-#endif
 }
 #undef CopyFromBuf
 #undef CopyToBuf
-#endif

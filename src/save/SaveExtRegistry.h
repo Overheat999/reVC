@@ -1,10 +1,8 @@
 #ifndef __GTA_SAVEEXTREGISTRY_H__
 #define __GTA_SAVEEXTREGISTRY_H__
 
-#ifdef FORK_VERSIONED_SAVES
-
 // Extension chunks: everything this fork adds to a save lives in its own tagged block
-// behind the 22 base blocks. The base blocks are frozen; new state never goes into them.
+// after the initial variables/scripts block and 22 more base blocks. Their layout is frozen.
 //
 // To add a module, add one line to the table in SaveExtChunks.cpp. Nothing else in the
 // save code has to change.
@@ -118,7 +116,5 @@ public:
 	// After the file is closed: missing(), then afterLoad().
 	static void EndLoad(void);
 };
-
-#endif // FORK_VERSIONED_SAVES
 
 #endif // __GTA_SAVEEXTREGISTRY_H__

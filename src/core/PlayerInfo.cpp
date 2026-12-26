@@ -1024,12 +1024,7 @@ CPlayerInfo::IsPlayerInRemoteMode()
 void
 CPlayerInfo::SavePlayerInfo(uint8 *buf, uint32 *size)
 {
-#ifdef FORK_VERSIONED_SAVES
 	uint8 *bufStart = buf;
-#else
-	// Interesting
-	*size = sizeof(CPlayerInfo);
-#endif
 
 #define CopyToBuf(buf, data) memcpy(buf, &data, sizeof(data)); buf += sizeof(data);
 	CopyToBuf(buf, CWorld::Players[CWorld::PlayerInFocus].m_nMoney);
@@ -1051,18 +1046,14 @@ CPlayerInfo::SavePlayerInfo(uint8 *buf, uint32 *size)
 	CopyToBuf(buf, CWorld::Players[CWorld::PlayerInFocus].m_aPlayerName);
 	CopyToBuf(buf, CWorld::Players[CWorld::PlayerInFocus].m_nBustedAudioStatus);
 	CopyToBuf(buf, CWorld::Players[CWorld::PlayerInFocus].m_nCurrentBustedAudio);
-#ifdef FORK_VERSIONED_SAVES
 	*size = (uint32)(buf - bufStart);
-#endif
 #undef CopyToBuf
 }
 
 void
 CPlayerInfo::LoadPlayerInfo(uint8 *buf, uint32 size)
 {
-#ifdef FORK_VERSIONED_SAVES
 	uint8 *bufStart = buf;
-#endif
 #define CopyFromBuf(buf, data) memcpy(&data, buf, sizeof(data)); buf += sizeof(data);
 	CopyFromBuf(buf, CWorld::Players[CWorld::PlayerInFocus].m_nMoney);
 	CopyFromBuf(buf, CWorld::Players[CWorld::PlayerInFocus].m_WBState);
@@ -1084,10 +1075,8 @@ CPlayerInfo::LoadPlayerInfo(uint8 *buf, uint32 size)
 	CopyFromBuf(buf, CWorld::Players[CWorld::PlayerInFocus].m_nBustedAudioStatus);
 	CopyFromBuf(buf, CWorld::Players[CWorld::PlayerInFocus].m_nCurrentBustedAudio)
 #undef CopyFromBuf
-#ifdef FORK_VERSIONED_SAVES
 	if ((uint32)(buf - bufStart) != size)
 		SaveLoadFail("player info: block length");
-#endif
 	ResetHealthRegenState();
 	ResetSlowMoState();
 }

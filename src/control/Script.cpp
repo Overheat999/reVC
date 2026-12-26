@@ -234,13 +234,6 @@ bool AlreadySavedGame;
 
 #endif
 
-const uint32 CRunningScript::nSaveStructSize =
-#ifdef COMPATIBLE_SAVES
-	136;
-#else
-	sizeof(CRunningScript);
-#endif
-
 CMissionCleanup::CMissionCleanup()
 {
 	Init();

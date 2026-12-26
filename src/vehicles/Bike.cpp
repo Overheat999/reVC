@@ -40,13 +40,6 @@
 #include "Debug.h"
 #include "SaveBuf.h"
 
-const uint32 CBike::nSaveStructSize =
-#ifdef COMPATIBLE_SAVES
-	1260;
-#else
-	sizeof(CBoat);
-#endif
-
 
 // TODO: maybe put this somewhere else
 inline void
@@ -2946,22 +2939,14 @@ CBike::ReduceHornCounter(void)
 		m_nCarHornTimer--;
 }
 
-#ifdef COMPATIBLE_SAVES
 void
 CBike::Save(uint8*& buf)
 {
 	CVehicle::Save(buf);
-#ifndef FORK_VERSIONED_SAVES
-	ZeroSaveBuf(buf, 1260 - 672);
-#endif
 }
 
 void
 CBike::Load(uint8*& buf)
 {
 	CVehicle::Load(buf);
-#ifndef FORK_VERSIONED_SAVES
-	SkipSaveBuf(buf, 1260 - 672);
-#endif
 }
-#endif

@@ -18,9 +18,7 @@
 #include "Gangs.h"
 #include "Garages.h"
 #include "GenericGameStorage.h"
-#if defined(AIR_VIGILANTE_MISSION) || defined(FORK_VERSIONED_SAVES)
 #include "AirVigilanteMgr.h"
-#endif
 #include "ModelInfo.h"
 #include "Pad.h"
 #include "Particle.h"
@@ -46,17 +44,8 @@
 #include "Zones.h"
 #include "Timecycle.h"
 #include "Fluff.h"
-#ifdef FORK_VERSIONED_SAVES
 #include "SaveExtRegistry.h"
 #include <vector>
-#endif
-
-#define BLOCK_COUNT 22
-#ifndef FORK_VERSIONED_SAVES
-#define SIZE_OF_SIMPLEVARS 0xE4
-
-const uint32 SIZE_OF_ONE_GAME_IN_BYTES = 201729;
-#endif
 
 #ifdef MISSION_REPLAY
 int8 IsQuickSave;
@@ -135,7 +124,6 @@ SaveIsVehicleModel(int32 id)
 #define ReadDataFromBufferPointer(buf, to) memcpy(&to, buf, sizeof(to)); buf += align4bytes(sizeof(to));
 #define WriteDataToBufferPointer(buf, from) memcpy(buf, &from, sizeof(from)); buf += align4bytes(sizeof(from));
 
-#ifdef FORK_VERSIONED_SAVES
 static std::vector<uint8> s_saveIoBuf;
 
 static uint8 *
@@ -162,24 +150,6 @@ do {\
 	if (!ReadDataFromFile(file, buf, size))\
 		return false;\
 } while (0)
-#else
-#define SAVE_IO_BASE work_buff
-
-#define LoadSaveDataBlock()\
-do {\
-	if (!ReadDataFromFile(file, (uint8 *) &size, 4))\
-		return false;\
-	size = align4bytes(size);\
-	if (size < 4 || size > sizeof(work_buff)) {\
-		CloseFile(file);\
-		return false;\
-	}\
-	outerBlockSize = size;\
-	if (!ReadDataFromFile(file, work_buff, size))\
-		return false;\
-	buf = work_buff;\
-} while (0)
-#endif
 
 #define ReadDataFromBlock(msg,load_func)\
 do {\
@@ -213,7 +183,6 @@ do {\
 	CopySizeAndPreparePointer(presize, buf, postsize, reserved, size);\
 	if (!PcSaveHelper.PcClassSaveRoutine(file, blockBase, buf - blockBase))\
 		return false;\
-	totalSize += buf - blockBase;\
 } while (0)
 
 bool
@@ -223,8 +192,6 @@ GenericSave(int file)
 	uint32 size;
 	uint32 reserved;
 
-	uint32 totalSize;
-	
 	wchar *lastMissionPassed;
 	wchar suffix[6];
 	wchar saveName[24];
@@ -257,7 +224,6 @@ GenericSave(int file)
 	WriteDataToBufferPointer(buf, saveName);
 	GetLocalTime(&saveTime);
 	WriteDataToBufferPointer(buf, saveTime);
-#ifdef FORK_VERSIONED_SAVES
 	uint32 saveMagic = ACE_SAVE_MAGIC;
 	WriteDataToBufferPointer(buf, saveMagic);
 	WriteDataToBufferPointer(buf, CGame::currLevel);
@@ -272,18 +238,6 @@ GenericSave(int file)
 		uint32 verMeta = ((uint32)ACE_SAVE_VERSION & 0xFFFFu) | ((uint32)qsFlag << 24);
 		WriteDataToBufferPointer(buf, verMeta);
 	}
-#else
-#ifdef MISSION_REPLAY
-	int32 data = IsQuickSave << 24 | SIZE_OF_ONE_GAME_IN_BYTES;
-	WriteDataToBufferPointer(buf, data);
-#else
-	WriteDataToBufferPointer(buf, SIZE_OF_ONE_GAME_IN_BYTES);
-#endif
-	WriteDataToBufferPointer(buf, CGame::currLevel);
-	WriteDataToBufferPointer(buf, TheCamera.GetPosition().x);
-	WriteDataToBufferPointer(buf, TheCamera.GetPosition().y);
-	WriteDataToBufferPointer(buf, TheCamera.GetPosition().z);
-#endif
 	WriteDataToBufferPointer(buf, CClock::ms_nMillisecondsPerGameMinute);
 	WriteDataToBufferPointer(buf, CClock::ms_nLastClockTick);
 	WriteDataToBufferPointer(buf, CClock::ms_nGameClockHours);
@@ -304,17 +258,8 @@ GenericSave(int file)
 	WriteDataToBufferPointer(buf, CWeather::ForcedWeatherType);
 	WriteDataToBufferPointer(buf, CWeather::InterpolationValue);
 	WriteDataToBufferPointer(buf, CWeather::WeatherTypeInList);
-#if defined(COMPATIBLE_SAVES) && !defined(FORK_VERSIONED_SAVES)
-	// converted to float for compatibility with original format
-	// TODO: maybe remove this? not really gonna break anything vital
-	float f = TheCamera.CarZoomIndicator;
-	WriteDataToBufferPointer(buf, f);
-	f = TheCamera.PedZoomIndicator;
-	WriteDataToBufferPointer(buf, f);
-#else
 	WriteDataToBufferPointer(buf, TheCamera.CarZoomIndicator);
 	WriteDataToBufferPointer(buf, TheCamera.PedZoomIndicator);
-#endif
 	WriteDataToBufferPointer(buf, CGame::currArea);
 	WriteDataToBufferPointer(buf, CVehicle::bAllTaxisHaveNitro);
 	WriteDataToBufferPointer(buf, CPad::bInvertLook4Pad);
@@ -323,9 +268,6 @@ GenericSave(int file)
 	WriteDataToBufferPointer(buf, CTimeCycle::m_ExtraColourInter);
 	PopulateRadioStationPositionList();
 	WriteDataToBufferPointer(buf, RadioStationPosition);
-#ifndef FORK_VERSIONED_SAVES
-	assert(buf - work_buff == SIZE_OF_SIMPLEVARS);
-#endif
 
 	// Save scripts, block is nested within the same block as simple vars for some reason
 	presize = buf;
@@ -338,8 +280,6 @@ GenericSave(int file)
 	CopySizeAndPreparePointer(presize, buf, postsize, reserved, size);
 	if (!PcSaveHelper.PcClassSaveRoutine(file, block0Base, buf - block0Base))
 		return false;
-
-	totalSize = buf - block0Base;
 
 	// Save the rest
 	WriteSaveDataBlock(CPools::SavePedPool, "PedPoolSize");
@@ -365,7 +305,6 @@ GenericSave(int file)
 	WriteSaveDataBlock(CStreaming::MemoryCardSave, "StreamingSize");
 	WriteSaveDataBlock(CPedType::Save, "PedTypeSize");
 
-#ifdef FORK_VERSIONED_SAVES
 	// One block per entry of the chunk table in SaveExtChunks.cpp.
 	for (uint32 chunkIdx = 0; chunkIdx < CSaveExtRegistry::GetCount(); chunkIdx++) {
 		uint8 *blockBase = SAVE_IO_BASE;
@@ -382,29 +321,10 @@ GenericSave(int file)
 		CopySizeAndPreparePointer(presize, buf, postsize, reserved, size);
 		if (!PcSaveHelper.PcClassSaveRoutine(file, blockBase, buf - blockBase))
 			return false;
-		totalSize += buf - blockBase;
 	}
 	// Write zero-length end-of-blocks sentinel instead of fixed-size padding
 	if (!PcSaveHelper.PcClassSaveRoutine(file, SAVE_IO_BASE, 0))
 		return false;
-#else
-	// sure just write garbage data repeatedly ...
-#ifndef THIS_IS_STUPID
-	memset(work_buff, 0, sizeof(work_buff));
-#endif
-
-	// Write padding
-	for (int i = 0; i < 4; i++) {
-		size = align4bytes(SIZE_OF_ONE_GAME_IN_BYTES - totalSize - 4);
-		if (size > sizeof(work_buff))
-			size = sizeof(work_buff);
-		if (size > 4) {
-			if (!PcSaveHelper.PcClassSaveRoutine(file, work_buff, size))
-				return false;
-			totalSize += size;
-		}
-	}
-#endif
 	
 	if (CFileMgr::Write(file, (const char *)&CheckSum, sizeof(CheckSum)) != sizeof(CheckSum)) {
 		PcSaveHelper.nErrorCode = SAVESTATUS_ERR_SAVE_WRITE;
@@ -429,9 +349,6 @@ GenericLoad()
 	int8 qs;
 #endif
 
-#ifndef FORK_VERSIONED_SAVES
-	int32 saveSize;
-#endif
 	CPad *currPad;
 
 	// Load SimpleVars and Scripts
@@ -441,7 +358,6 @@ GenericLoad()
 	if (!ReadInSizeofSaveFileBuffer(file, size))
 		return false;
 	size = align4bytes(size);
-#ifdef FORK_VERSIONED_SAVES
 	if (size < 0xEC || size > 16 * 1024 * 1024) {
 		CloseFile(file);
 		return false;
@@ -476,19 +392,6 @@ GenericLoad()
 		qs = (int8)((verMeta >> 24) & 0xFFu);
 #endif
 	}
-#else
-	uint32 block0Total = size;
-	ReadDataFromFile(file, work_buff, size);
-	buf = (work_buff + 0x40);
-	ReadDataFromBufferPointer(buf, saveSize);
-#ifdef MISSION_REPLAY // a hack to keep compatibility but get new data from save
-	qs = saveSize >> 24;
-#endif
-	ReadDataFromBufferPointer(buf, CGame::currLevel);
-	ReadDataFromBufferPointer(buf, TheCamera.GetMatrix().GetPosition().x);
-	ReadDataFromBufferPointer(buf, TheCamera.GetMatrix().GetPosition().y);
-	ReadDataFromBufferPointer(buf, TheCamera.GetMatrix().GetPosition().z);
-#endif
 	ReadDataFromBufferPointer(buf, CClock::ms_nMillisecondsPerGameMinute);
 	ReadDataFromBufferPointer(buf, CClock::ms_nLastClockTick);
 	ReadDataFromBufferPointer(buf, CClock::ms_nGameClockHours);
@@ -514,18 +417,8 @@ GenericLoad()
 #endif
 	ReadDataFromBufferPointer(buf, CWeather::InterpolationValue);
 	ReadDataFromBufferPointer(buf, CWeather::WeatherTypeInList);
-#if defined(COMPATIBLE_SAVES) && !defined(FORK_VERSIONED_SAVES)
-	// converted to float for compatibility with original format
-	// TODO: maybe remove this? not really gonna break anything vital
-	float f;
-	ReadDataFromBufferPointer(buf, f);
-	TheCamera.CarZoomIndicator = f;
-	ReadDataFromBufferPointer(buf, f);
-	TheCamera.PedZoomIndicator = f;
-#else
 	ReadDataFromBufferPointer(buf, TheCamera.CarZoomIndicator);
 	ReadDataFromBufferPointer(buf, TheCamera.PedZoomIndicator);
-#endif
 	ReadDataFromBufferPointer(buf, CGame::currArea);
 	ReadDataFromBufferPointer(buf, CVehicle::bAllTaxisHaveNitro);
 #ifdef LOAD_INI_SETTINGS
@@ -537,15 +430,11 @@ GenericLoad()
 	ReadDataFromBufferPointer(buf, CTimeCycle::m_bExtraColourOn);
 	ReadDataFromBufferPointer(buf, CTimeCycle::m_ExtraColourInter);
 	ReadDataFromBufferPointer(buf, RadioStationPosition);
-#ifndef FORK_VERSIONED_SAVES
-	assert(buf - work_buff == SIZE_OF_SIMPLEVARS);
-#endif
 #ifdef MISSION_REPLAY
 	WaitForSave = 0;
 	if (FrontEndMenuManager.m_nCurrSaveSlot == PAUSE_SAVE_SLOT && qs == 3)
 		WaitForMissionActivate = CTimer::GetTimeInMilliseconds() + 2000;
 #endif
-#ifdef FORK_VERSIONED_SAVES
 	if (buf + sizeof(uint32) > block0End) {
 		CloseFile(file);
 		return false;
@@ -560,9 +449,6 @@ GenericLoad()
 		}
 	}
 	outerBlockSize = (buf < block0End) ? (uint32)(block0End - buf) : 0;
-#else
-	outerBlockSize = (buf < work_buff + block0Total) ? (uint32)((work_buff + block0Total) - buf) : 0;
-#endif
 	ReadDataFromBlock("Loading Scripts \n", CTheScripts::LoadAllScripts);
 
 	// Load the rest
@@ -629,7 +515,6 @@ GenericLoad()
 	ReadDataFromBlock("Loading Streaming Stuff \n", CStreaming::MemoryCardLoad);
 	LoadSaveDataBlock();
 	ReadDataFromBlock("Loading PedType Stuff \n", CPedType::Load);
-#ifdef FORK_VERSIONED_SAVES
 	bool bLoadedTerminator = false;
 	CSaveExtRegistry::BeginLoad();
 	for (int32 extIdx = 0; extIdx <= SAVE_EXT_MAX_BLOCKS; extIdx++) {
@@ -663,7 +548,6 @@ GenericLoad()
 		CloseFile(file);
 		return false;
 	}
-#endif
 
 	DMAudio.SetMusicMasterVolume(FrontEndMenuManager.m_PrefsMusicVolume);
 	DMAudio.SetEffectsMasterVolume(FrontEndMenuManager.m_PrefsSfxVolume);
@@ -672,9 +556,7 @@ GenericLoad()
 		return false;
 	}
 
-#ifdef FORK_VERSIONED_SAVES
 	CSaveExtRegistry::EndLoad();
-#endif
 	CGameHooks::AfterLoad();
 	DoGameSpecificStuffAfterSucessLoad();
 	debug("Game successfully loaded \n");
@@ -807,13 +689,11 @@ CheckDataNotCorrupt(int32 slot, char *name)
 	int32 blocknum = 0;
 	eLevelName level = LEVEL_GENERIC;
 	CheckSum = 0;
-	uint32 bytes_processed = 0;
 	sprintf(filename, "%s%i%s", DefaultPCSaveFileName, slot + 1, ".b");
 	int file = CFileMgr::OpenFile(filename, "rb");
 	if (file == 0)
 		return false;
 	strcpy(name, filename);
-#ifdef FORK_VERSIONED_SAVES
 	bool bSawTerminator = false;
 	while (blocknum < 128) {
 		uint32 blocksize = 0;
@@ -840,10 +720,8 @@ CheckDataNotCorrupt(int32 slot, char *name)
 			return false;
 		}
 		uint8 *p = blockBuf;
-		for (uint32 i = 0; i < alignedSize; i++) {
+		for (uint32 i = 0; i < alignedSize; i++)
 			CheckSum += *p++;
-			bytes_processed++;
-		}
 		if (blocknum == 0) {
 			if (alignedSize < 0x40 + sizeof(uint32) + sizeof(level) + 3 * sizeof(float) + sizeof(uint32)) {
 				CloseFile(file);
@@ -870,35 +748,6 @@ CheckDataNotCorrupt(int32 slot, char *name)
 		CloseFile(file);
 		return false;
 	}
-#else
-	while (SIZE_OF_ONE_GAME_IN_BYTES - sizeof(uint32) > bytes_processed && blocknum < 40) {
-		int32 blocksize;
-		if (!ReadDataFromFile(file, (uint8*)&blocksize, sizeof(blocksize))) {
-			CloseFile(file);
-			return false;
-		}
-		if (blocksize > align4bytes(sizeof(work_buff)))
-			blocksize = sizeof(work_buff) - sizeof(uint32);
-		if (!ReadDataFromFile(file, work_buff, align4bytes(blocksize))) {
-			CloseFile(file);
-			return false;
-		}
-
-		CheckSum += ((uint8*)&blocksize)[0];
-		CheckSum += ((uint8*)&blocksize)[1];
-		CheckSum += ((uint8*)&blocksize)[2];
-		CheckSum += ((uint8*)&blocksize)[3];
-		uint8 *_work_buf = work_buff;
-		for (int i = 0; i < align4bytes(blocksize); i++) {
-			CheckSum += *_work_buf++;
-			bytes_processed++;
-		}
-
-		if (blocknum == 0)
-			memcpy(&level, work_buff+4, sizeof(level));
-		blocknum++;
-	}
-#endif
 	int32 _checkSum;
 	if (ReadDataFromFile(file, (uint8*)&_checkSum, sizeof(_checkSum))) {
 		if (CloseFile(file)) {
@@ -954,576 +803,6 @@ align4bytes(int32 size)
 {
 	return (size + 3) & 0xFFFFFFFC;
 }
-
-#ifdef FIX_INCOMPATIBLE_SAVES
-#define LoadSaveDataBlockNoCheck(buf, file, size) \
-do { \
-	CFileMgr::Read(file, (char *)&size, sizeof(size)); \
-	size = align4bytes(size); \
-	CFileMgr::Read(file, (char *)work_buff, size); \
-	buf = work_buff; \
-} while(0)
-
-#define WriteSavaDataBlockNoFunc(buf, file, size) \
-do { \
-	if (!PcSaveHelper.PcClassSaveRoutine(file, buf, size)) \
-		goto fail; \
-	totalSize += size; \
-} while(0)
-
-#define FixSaveDataBlock(fix_func, file, size) \
-do { \
-	ReadDataFromBufferPointer(buf, size); \
-	memset(work_buff2, 0, sizeof(work_buff2)); \
-	buf2 = work_buff2; \
-	reserved = 0; \
-	MakeSpaceForSizeInBufferPointer(presize, buf2, postsize); \
-	fix_func(save_type, buf, buf2, &size); \
-	CopySizeAndPreparePointer(presize, buf2, postsize, reserved, size); \
-	if (!PcSaveHelper.PcClassSaveRoutine(file, work_buff2, buf2 - work_buff2)) \
-		goto fail; \
-	totalSize += buf2 - work_buff2; \
-} while(0)
-
-#define ReadDataFromBufferPointerWithSize(buf, to, size) memcpy(&to, buf, size); buf += align4bytes(size)
-
-#define ReadBuf(buf, to) memcpy(&to, buf, sizeof(to)); buf += sizeof(to)
-#define WriteBuf(buf, from) memcpy(buf, &from, sizeof(from)); buf += sizeof(from)
-#define CopyBuf(from, to, size) memcpy(to, from, size); to += (size); from += (size)
-#define CopyPtr(from, to) memcpy(to, from, 4); to += 4; from += 8
-#define SkipBuf(buf, size) buf += (size)
-#define SkipBoth(from, to, size) to += (size); from += (size)
-#define SkipPtr(from, to) to += 4; from += 8
-
-// unfortunately we need a 2nd buffer of the same size to store the fixed output ...
-static uint8 work_buff2[sizeof(work_buff)];
-
-enum
-{
-	SAVE_TYPE_NONE = 0,
-	SAVE_TYPE_32_BIT = 1,
-	SAVE_TYPE_64_BIT = 2,
-	SAVE_TYPE_MSVC = 4,
-	SAVE_TYPE_GCC = 8,
-	SAVE_TYPE_STEAM = 16,
-};
-
-uint8
-GetSaveType(char *savename)
-{
-	uint8 save_type = SAVE_TYPE_NONE;
-	int file = CFileMgr::OpenFile(savename, "rb");
-
-	uint32 size;
-	CFileMgr::Read(file, (char *)&size, sizeof(size));
-
-	uint8 *buf = work_buff;
-	CFileMgr::Read(file, (char *)work_buff, size); // simple vars + scripts
-
-	buf += 0x40 + sizeof(int32) + sizeof(int32) + sizeof(float) * 3;
-
-	int8 steam_byte;
-	ReadDataFromBufferPointer(buf, steam_byte);
-
-	if (steam_byte == -3)
-		save_type |= SAVE_TYPE_STEAM;
-
-	LoadSaveDataBlockNoCheck(buf, file, size); // ped pool
-
-	LoadSaveDataBlockNoCheck(buf, file, size); // garages
-	ReadDataFromBufferPointer(buf, size);
-
-	// store for later after we know how much data we need to skip
-	ReadDataFromBufferPointerWithSize(buf, work_buff2, size);
-
-	LoadSaveDataBlockNoCheck(buf, file, size); // game logic
-	LoadSaveDataBlockNoCheck(buf, file, size); // vehicle pool
-	LoadSaveDataBlockNoCheck(buf, file, size); // object pool
-	LoadSaveDataBlockNoCheck(buf, file, size); // paths
-
-	LoadSaveDataBlockNoCheck(buf, file, size); // cranes
-
-	CFileMgr::CloseFile(file);
-
-	ReadDataFromBufferPointer(buf, size);
-
-	if (size == 1000)
-		save_type |= SAVE_TYPE_32_BIT;
-	else if (size == 1160)
-		save_type |= SAVE_TYPE_64_BIT;
-	else
-		assert(0); // this should never happen
-
-	buf = work_buff2;
-
-	buf += 1964; // skip everything before the first garage
-	buf += save_type & SAVE_TYPE_32_BIT ? 28 : 40; // skip first garage up to m_vecCorner1
-
-	CVector2D vecCorner1;
-	float fInfZ, fSupZ;
-
-	ReadBuf(buf, vecCorner1);
-	ReadBuf(buf, fInfZ);
-	SkipBuf(buf, sizeof(CVector2D));
-	SkipBuf(buf, sizeof(CVector2D));
-	ReadBuf(buf, fSupZ);
-
-	// SET_GARAGE -914.129028 -1263.540039 10.706000 -907.137024 -1246.625977 -906.299988 -1266.900024 14.421000
-	if (vecCorner1.x == -914.129028f && vecCorner1.y == -1263.540039f &&
-		fInfZ == 10.706000f && fSupZ == 14.421000f)
-		save_type |= SAVE_TYPE_MSVC;
-	else
-		save_type |= SAVE_TYPE_GCC;
-
-	return save_type;
-}
-
-static void
-FixSimpleVarsAndScripts(uint8 save_type, uint8 *buf, uint8 *buf2, uint32 *size)
-{
-	uint8 *buf_start = buf;
-	uint8 *buf2_start = buf2;
-	uint32 read = *size;
-	uint32 written = *size - (sizeof(int8) + 3);
-
-	uint32 pre_steam = 0x40 + sizeof(int32) + sizeof(int32) + sizeof(float) * 3;
-	uint32 post_steam = *size - (sizeof(int8) + 3) - pre_steam;
-
-	CopyBuf(buf, buf2, pre_steam);
-	SkipBuf(buf, sizeof(int8) + 3);
-	CopyBuf(buf, buf2, post_steam);
-
-	*size = 0;
-
-	assert(buf - buf_start == read);
-	assert(buf2 - buf2_start == written);
-
-	*size = written;
-}
-
-static void
-FixGarages(uint8 save_type, uint8 *buf, uint8 *buf2, uint32 *size)
-{
-	// hardcoded: 7876
-	// x86 msvc: 7340
-	// x86 gcc: 7020
-	// amd64 msvc: 7852
-	// amd64 gcc: 7660
-
-	uint8 *buf_start = buf;
-	uint8 *buf2_start = buf2;
-	uint32 read;
-	uint32 written = 7340;
-
-	if (save_type & SAVE_TYPE_32_BIT && save_type & SAVE_TYPE_GCC)
-		read = 7020;
-	else if (save_type & SAVE_TYPE_64_BIT && save_type & SAVE_TYPE_GCC)
-		read = 7660;
-	else
-		read = 7852;
-
-	uint32 ptrsize = save_type & SAVE_TYPE_32_BIT ? 4 : 8;
-
-	CopyBuf(buf, buf2, 4 * 6);
-	CopyBuf(buf, buf2, 4 * TOTAL_COLLECTCARS_GARAGES);
-	CopyBuf(buf, buf2, 4);
-
-	if (save_type & SAVE_TYPE_GCC)
-	{
-		for (int32 i = 0; i < NUM_GARAGE_STORED_CARS; i++)
-		{
-			for (int32 j = 0; j < TOTAL_HIDEOUT_GARAGES; j++)
-			{
-				CopyBuf(buf, buf2, 4 + sizeof(CVector) + sizeof(CVector));
-				uint8 nFlags8;
-				ReadBuf(buf, nFlags8);
-				int32 nFlags32 = nFlags8;
-				WriteBuf(buf2, nFlags32);
-				CopyBuf(buf, buf2, 1 * 6);
-				SkipBuf(buf, 1);
-				SkipBuf(buf2, 2);
-			}
-		}
-	}
-	else
-	{
-		CopyBuf(buf, buf2, sizeof(CStoredCar) * NUM_GARAGE_STORED_CARS * TOTAL_HIDEOUT_GARAGES);
-	}
-
-	for (int32 i = 0; i < NUM_GARAGES; i++)
-	{
-		CopyBuf(buf, buf2, 1 * 7);
-		SkipBoth(buf, buf2, 1);
-		CopyBuf(buf, buf2, 4);
-		SkipBuf(buf, ptrsize - 4); // write 4 bytes padding if 8 byte pointer, if not, write 0
-		SkipBuf(buf, ptrsize * 2);
-		SkipBuf(buf2, 4 * 2);
-		CopyBuf(buf, buf2, 1 * 7);
-		SkipBoth(buf, buf2, 1);
-		CopyBuf(buf, buf2, sizeof(CVector2D) * 3 + 4 * 17 + 1);
-		SkipBoth(buf, buf2, 3);
-		SkipBuf(buf, ptrsize);
-		SkipBuf(buf2, 4);
-
-		if (save_type & SAVE_TYPE_GCC)
-			SkipBuf(buf, save_type & SAVE_TYPE_64_BIT ? 36 + 4 : 36); // sizeof(CStoredCar) on gcc 64/32 before fix
-		else
-			SkipBuf(buf, sizeof(CStoredCar));
-
-		SkipBuf(buf2, sizeof(CStoredCar));
-	}
-
-	*size = 0;
-
-	assert(buf - buf_start == read);
-	assert(buf2 - buf2_start == written);
-
-	*size = 7876;
-}
-
-static void
-FixCranes(uint8 save_type, uint8 *buf, uint8 *buf2, uint32 *size)
-{
-	uint8 *buf_start = buf;
-	uint8 *buf2_start = buf2;
-	uint32 read = 2 * sizeof(uint32) + 0x480; // sizeof(aCranes)
-	uint32 written = 2 * sizeof(uint32) + 0x3E0; // see CRANES_SAVE_SIZE
-
-	CopyBuf(buf, buf2, 4 + 4);
-
-	for (int32 i = 0; i < NUM_CRANES; i++)
-	{
-		CopyPtr(buf, buf2);
-		CopyPtr(buf, buf2);
-		CopyBuf(buf, buf2, 14 * 4 + sizeof(CVector) * 3 + sizeof(CVector2D));
-		SkipBuf(buf, 4);
-		CopyPtr(buf, buf2);
-		CopyBuf(buf, buf2, 4 + 7 * 1);
-		SkipBuf(buf, 5);
-		SkipBuf(buf2, 1);
-	}
-
-	*size = 0;
-
-	assert(buf - buf_start == read);
-	assert(buf2 - buf2_start == written);
-
-	*size = written;
-}
-
-static void
-FixPickups(uint8 save_type, uint8 *buf, uint8 *buf2, uint32 *size)
-{
-	uint8 *buf_start = buf;
-	uint8 *buf2_start = buf2;
-	uint32 read = 0x5400 + sizeof(uint16) + sizeof(uint16) + sizeof(int32) * NUMCOLLECTEDPICKUPS; // sizeof(aPickUps)
-	uint32 written = 0x4440 + sizeof(uint16) + sizeof(uint16) + sizeof(int32) * NUMCOLLECTEDPICKUPS; // see PICKUPS_SAVE_SIZE
-
-	for (int32 i = 0; i < NUMPICKUPS; i++)
-	{
-		CopyBuf(buf, buf2, sizeof(CVector) + 4);
-		CopyPtr(buf, buf2);
-		CopyPtr(buf, buf2);
-		CopyBuf(buf, buf2, 4 * 2 + 2 * 3 + 8 + 1 * 3);
-		SkipBuf(buf, 7);
-		SkipBuf(buf2, 3);
-	}
-
-	CopyBuf(buf, buf2, 2);
-	SkipBoth(buf, buf2, 2);
-
-	CopyBuf(buf, buf2, NUMCOLLECTEDPICKUPS * 4);
-
-	*size = 0;
-
-	assert(buf - buf_start == read);
-	assert(buf2 - buf2_start == written);
-
-	*size = written;
-}
-
-static void
-FixPhoneInfo(uint8 save_type, uint8 *buf, uint8 *buf2, uint32 *size)
-{
-	uint8 *buf_start = buf;
-	uint8 *buf2_start = buf2;
-	uint32 read = 0x1138; // sizeof(CPhoneInfo)
-	uint32 written = 0xA30; // see PHONEINFO_SAVE_SIZE
-
-	CopyBuf(buf, buf2, 4 + 4);
-
-	for (int32 i = 0; i < NUMPHONES; i++)
-	{
-		CopyBuf(buf, buf2, sizeof(CVector));
-		SkipBuf(buf, 4);
-		SkipPtr(buf, buf2);
-		SkipPtr(buf, buf2);
-		SkipPtr(buf, buf2);
-		SkipPtr(buf, buf2);
-		SkipPtr(buf, buf2);
-		SkipPtr(buf, buf2);
-		CopyBuf(buf, buf2, 4);
-		SkipBuf(buf, 4);
-		CopyPtr(buf, buf2);
-		CopyBuf(buf, buf2, 4 + 1);
-		SkipBoth(buf, buf2, 3);
-	}
-
-	*size = 0;
-
-	assert(buf - buf_start == read);
-	assert(buf2 - buf2_start == written);
-
-	*size = written;
-}
-
-static void
-FixParticles(uint8 save_type, uint8 *buf, uint8 *buf2, uint32 *size)
-{
-	uint8 *buf_start = buf;
-	uint8 *buf2_start = buf2;
-
-	int32 numObjects;
-	ReadBuf(buf, numObjects);
-	WriteBuf(buf2, numObjects);
-
-	uint32 read = 0x98 * (numObjects + 1) + 4; // sizeof(CParticleObject)
-	uint32 written = 0x84 * (numObjects + 1) + 4; // see PARTICLE_OBJECT_SIZEOF
-
-	for (int32 i = 0; i < numObjects; i++)
-	{
-		// CPlaceable
-		CopyBuf(buf, buf2, 4 * 4 * 4);
-		SkipPtr(buf, buf2);
-		CopyBuf(buf, buf2, 1);
-		SkipBuf(buf, 7);
-		SkipBuf(buf2, 3);
-
-		// CParticleObject
-		SkipPtr(buf, buf2);
-		SkipPtr(buf, buf2);
-		SkipPtr(buf, buf2);
-		CopyBuf(buf, buf2, 4 * 3 + 2 * 1 + 2 * 2);
-		SkipBoth(buf, buf2, 2);
-		CopyBuf(buf, buf2, sizeof(CVector) + 2 * 4 + sizeof(CRGBA) + 2 * 1);
-		SkipBoth(buf, buf2, 2);
-	}
-
-	SkipBuf(buf, 0x98); // sizeof(CParticleObject)
-	SkipBuf(buf2, 0x84); // see PARTICLE_OBJECT_SIZEOF
-
-	*size = 0;
-
-	assert(buf - buf_start == read);
-	assert(buf2 - buf2_start == written);
-
-	*size = written;
-}
-
-static void
-FixScriptPaths(uint8 save_type, uint8 *buf, uint8 *buf2, uint32 *size)
-{
-	uint8 *buf_start = buf;
-	uint8 *buf2_start = buf2;
-	uint32 read = 0x108; // sizeof(CScriptPath) * 3
-	uint32 written = 0x9C; // see SCRIPTPATHS_SAVE_SIZE
-
-	for (int32 i = 0; i < 3; i++)
-	{
-		int32 numNodes;
-		ReadBuf(buf, numNodes);
-		WriteBuf(buf2, numNodes);
-		SkipBuf(buf, 4);
-		SkipPtr(buf, buf2);
-		CopyBuf(buf, buf2, 4 * 5);
-		SkipBuf(buf, 4);
-
-		for (int32 i = 0; i < 6; i++)
-		{
-			CopyPtr(buf, buf2);
-		}
-
-		for (int32 i = 0; i < numNodes; i++)
-		{
-			CopyBuf(buf, buf2, sizeof(CPlaneNode));
-			read += sizeof(CPlaneNode);
-			written += sizeof(CPlaneNode);
-		}
-	}
-
-	*size = 0;
-
-	assert(buf - buf_start == read);
-	assert(buf2 - buf2_start == written);
-
-	*size = written;
-}
-
-bool
-FixSave(int32 slot, uint8 save_type)
-{
-	if (save_type & SAVE_TYPE_32_BIT && save_type & SAVE_TYPE_MSVC && !(save_type & SAVE_TYPE_STEAM))
-		return true;
-
-	bool success = false;
-
-	uint8 *buf, *presize, *postsize, *buf2;
-	uint32 size;
-	uint32 reserved;
-
-	uint32 totalSize;
-
-	char savename[MAX_PATH];
-	char savename_bak[MAX_PATH];
-
-	sprintf(savename, "%s%i%s", DefaultPCSaveFileName, slot + 1, ".b");
-	sprintf(savename_bak, "%s%i%s.%lld.bak", DefaultPCSaveFileName, slot + 1, ".b", time(nil));
-
-	assert(caserename(savename, savename_bak) == 0);
-
-	int file_in = CFileMgr::OpenFile(savename_bak, "rb");
-	int file_out = CFileMgr::OpenFileForWriting(savename);
-
-	CheckSum = 0;
-	totalSize = 0;
-
-	CFileMgr::Read(file_in, (char *)&size, sizeof(size));
-	size = align4bytes(size);
-
-	buf = work_buff;
-	CFileMgr::Read(file_in, (char *)work_buff, size); // simple vars + scripts
-
-	if (save_type & SAVE_TYPE_STEAM && save_type & SAVE_TYPE_MSVC && save_type & SAVE_TYPE_32_BIT) {
-		memset(work_buff2, 0, sizeof(work_buff2));
-		buf2 = work_buff2;
-		FixSimpleVarsAndScripts(save_type, buf, buf2, &size);
-		if (!PcSaveHelper.PcClassSaveRoutine(file_out, work_buff2, size))
-			goto fail;
-		totalSize += size;
-	} else
-		WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // ped pool
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // garages
-	if (!(save_type & SAVE_TYPE_STEAM && save_type & SAVE_TYPE_MSVC && save_type & SAVE_TYPE_32_BIT))
-		FixSaveDataBlock(FixGarages, file_out, size);
-	else
-		WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // game logic
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // vehicle pool
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // object pool
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // paths
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // cranes
-	if (save_type & SAVE_TYPE_64_BIT)
-		FixSaveDataBlock(FixCranes, file_out, size);
-	else
-		WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // pickups
-	if (save_type & SAVE_TYPE_64_BIT)
-		FixSaveDataBlock(FixPickups, file_out, size);
-	else
-		WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // phoneinfo
-	if (save_type & SAVE_TYPE_64_BIT)
-		FixSaveDataBlock(FixPhoneInfo, file_out, size);
-	else
-		WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // restart
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // radar blips
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // zones
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // gang data
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // car generators
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // particles
-	if (save_type & SAVE_TYPE_64_BIT)
-		FixSaveDataBlock(FixParticles, file_out, size);
-	else
-		WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // audio script objects
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // script paths
-	if (save_type & SAVE_TYPE_64_BIT)
-		FixSaveDataBlock(FixScriptPaths, file_out, size);
-	else
-		WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // player info
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // stats
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // set pieces
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // streaming
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	LoadSaveDataBlockNoCheck(buf, file_in, size); // ped type
-	WriteSavaDataBlockNoFunc(buf, file_out, size);
-
-	memset(work_buff, 0, sizeof(work_buff));
-
-	for (int i = 0; i < 4; i++) {
-		size = align4bytes(SIZE_OF_ONE_GAME_IN_BYTES - totalSize - 4);
-		if (size > sizeof(work_buff))
-			size = sizeof(work_buff);
-		if (size > 4) {
-			if (!PcSaveHelper.PcClassSaveRoutine(file_out, work_buff, size))
-				goto fail;
-			totalSize += size;
-		}
-	}
-
-	if (!CFileMgr::Write(file_out, (const char *)&CheckSum, sizeof(CheckSum)))
-		goto fail;
-
-	success = true;
-
-fail:;
-	CFileMgr::CloseFile(file_in);
-	CFileMgr::CloseFile(file_out);
-
-	return success;
-}
-
-#undef LoadSaveDataBlockNoCheck
-#undef WriteSavaDataBlockNoFunc
-#undef FixSaveDataBlock
-#undef ReadDataFromBufferPointerWithSize
-#undef ReadBuf
-#undef WriteBuf
-#undef CopyBuf
-#undef CopyPtr
-#undef SkipBuf
-#undef SkipBoth
-#undef SkipPtr
-#endif
 
 #ifdef MISSION_REPLAY
 

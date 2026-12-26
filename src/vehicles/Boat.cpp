@@ -52,13 +52,6 @@ float fTimeMult = 1.2f/CBoat::WAKE_LIFETIME;
 
 CBoat *CBoat::apFrameWakeGeneratingBoats[4];
 
-const uint32 CBoat::nSaveStructSize =
-#ifdef COMPATIBLE_SAVES
-	1216;
-#else
-	sizeof(CBoat);
-#endif
-
 CBoat::CBoat(int mi, uint8 owner) : CVehicle(owner)
 {
 	CVehicleModelInfo *minfo = (CVehicleModelInfo*)CModelInfo::GetModelInfo(mi);
@@ -1141,7 +1134,8 @@ CBoat::PreRender(void)
 		}
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_SEAPLANE);
 	}else if(GetModelIndex() == MI_COASTG || GetModelIndex() == MI_DINGHY || GetModelIndex() == MI_RIO ||
-	         GetModelIndex() == MI_SQUALO || GetModelIndex() == MI_MARQUIS){
+	         GetModelIndex() == MI_SQUALO || GetModelIndex() == MI_MARQUIS ||
+	         VehicleConfig::Candidate(GetModelIndex())){
 		if(m_aBoatNodes[BOAT_RUDDER]){
 			matrix.Attach(RwFrameGetMatrix(m_aBoatNodes[BOAT_RUDDER]));
 			pos = matrix.GetPosition();
@@ -1311,6 +1305,28 @@ CBoat::RenderWaterOutPolys(void)
 		RwIm3DVertexSetPos(&KeepWaterOutVertices[3],  1.023f, -5.322f, 0.787f);
 		break;
 	default:
+		if(VehicleConfig::Candidate(GetModelIndex())){
+			const CColModel *col = GetColModel();
+			if(!col)
+				return;
+			const CBox &box = col->boundingBox;
+			const float cx = 0.5f * (box.min.x + box.max.x);
+			const float halfX = 0.5f * (box.max.x - box.min.x);
+			if(halfX <= 0.1f || box.max.y <= box.min.y)
+				return;
+			const float hwF = halfX * 0.45f;
+			const float hwB = halfX * 0.60f;
+			const float yF = box.max.y * 0.72f;
+			const float yB = box.min.y * 0.68f;
+			const float zBase = Max(0.35f, -box.min.z * 0.55f);
+			const float zCap = Min(zBase, box.max.z * 0.65f);
+			const float zH = Clamp(zCap, 0.15f, 0.85f);
+			RwIm3DVertexSetPos(&KeepWaterOutVertices[0], cx - hwF, yF, zH);
+			RwIm3DVertexSetPos(&KeepWaterOutVertices[1], cx + hwF, yF, zH);
+			RwIm3DVertexSetPos(&KeepWaterOutVertices[2], cx - hwB, yB, zH);
+			RwIm3DVertexSetPos(&KeepWaterOutVertices[3], cx + hwB, yB, zH);
+			break;
+		}
 		return;
 	}
 	KeepWaterOutVertices[0].u = 0.0f;
@@ -1598,22 +1614,14 @@ CBoat::DoDriveByShootings(void)
 	}
 }
 
-#ifdef COMPATIBLE_SAVES
 void
 CBoat::Save(uint8*& buf)
 {
 	CVehicle::Save(buf);
-#ifndef FORK_VERSIONED_SAVES
-	ZeroSaveBuf(buf, 1216 - 672);
-#endif
 }
 
 void
 CBoat::Load(uint8*& buf)
 {
 	CVehicle::Load(buf);
-#ifndef FORK_VERSIONED_SAVES
-	SkipSaveBuf(buf, 1216 - 672);
-#endif
 }
-#endif

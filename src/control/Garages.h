@@ -88,10 +88,8 @@ public:
 	const CStoredCar &operator=(const CStoredCar& other);
 	void StoreCar(CVehicle*);
 	CVehicle* RestoreCar();
-#ifdef FORK_VERSIONED_SAVES
 	void Save(uint8 *&buf) const;
 	void Load(uint8 *&buf);
-#endif
 };
 
 VALIDATE_SIZE(CStoredCar, 0x28);

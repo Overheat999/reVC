@@ -10,12 +10,6 @@
 #include "DMAudio.h"
 #include "screendroplets.h"
 
-#ifdef COMPATIBLE_SAVES
-#define PARTICLE_OBJECT_SIZEOF 0x84
-#else
-#define PARTICLE_OBJECT_SIZEOF sizeof(CParticleObject)
-#endif
-
 
 CParticleObject gPObjectArray[MAX_PARTICLEOBJECTS];
 
@@ -1057,30 +1051,19 @@ CParticleObject::UpdateFar(void)
 	}
 }
 
-#ifdef COMPATIBLE_SAVES
 static inline void
 SaveOneParticle(CParticleObject *p, uint8 *&buffer)
 {
 #define SkipBuf(buf, num) buf += num
-#ifdef FORK_VERSIONED_SAVES
-#define ZeroBuf(buf, num) ((void)0)
-#else
-#define ZeroBuf(buf, num) memset(buf, 0, num); SkipBuf(buf, num)
-#endif
 #define CopyToBuf(buf, data) memcpy(buf, &data, sizeof(data)); SkipBuf(buf, sizeof(data))
 	// CPlaceable
 	{
 		CopyToBuf(buffer, p->GetMatrix().f);
-		ZeroBuf(buffer, 4);
 		CopyToBuf(buffer, p->GetMatrix().m_hasRwMatrix);
-		ZeroBuf(buffer, 3);
 	}
 
 	// CParticleObject
 	{
-		ZeroBuf(buffer, 4);
-		ZeroBuf(buffer, 4);
-		ZeroBuf(buffer, 4);
 		CopyToBuf(buffer, p->m_nRemoveTimer);
 		CopyToBuf(buffer, p->m_Type);
 		CopyToBuf(buffer, p->m_ParticleType);
@@ -1088,20 +1071,16 @@ SaveOneParticle(CParticleObject *p, uint8 *&buffer)
 		CopyToBuf(buffer, p->m_nSkipFrames);
 		CopyToBuf(buffer, p->m_nFrameCounter);
 		CopyToBuf(buffer, p->m_nState);
-		ZeroBuf(buffer, 2);
 		CopyToBuf(buffer, p->m_vecTarget);
 		CopyToBuf(buffer, p->m_fRandVal);
 		CopyToBuf(buffer, p->m_fSize);
 		CopyToBuf(buffer, p->m_Color);
 		CopyToBuf(buffer, p->m_bRemove);
 		CopyToBuf(buffer, p->m_nCreationChance);
-		ZeroBuf(buffer, 2);
 	}
 #undef SkipBuf
-#undef ZeroBuf
 #undef CopyToBuf
 }
-#endif
 
 bool
 CParticleObject::SaveParticle(uint8 *buffer, uint32 *length)
@@ -1121,42 +1100,17 @@ CParticleObject::SaveParticle(uint8 *buffer, uint32 *length)
 	*(int32 *)buffer = numObjects;
 	buffer += sizeof(int32);
 	
-	int32 objectsLength = PARTICLE_OBJECT_SIZEOF * (numObjects + 1);
-	int32 dataLength = objectsLength + sizeof(int32);
-	
 	for ( CParticleObject *p = pCloseListHead; p != nil; p = p->m_pNext )
 	{
-#ifdef COMPATIBLE_SAVES
 		SaveOneParticle(p, buffer);
-#else
-#ifdef THIS_IS_STUPID
-		*(CParticleObject*)buffer = *p;
-#else
-		memcpy(buffer, p, sizeof(CParticleObject));
-#endif
-		buffer += sizeof(CParticleObject);
-#endif
 	}
 	
 	for ( CParticleObject *p = pFarListHead; p != nil; p = p->m_pNext )
 	{
-#ifdef COMPATIBLE_SAVES
 		SaveOneParticle(p, buffer);
-#else
-#ifdef THIS_IS_STUPID
-		*(CParticleObject*)buffer = *p;
-#else
-		memcpy(buffer, p, sizeof(CParticleObject));
-#endif
-		buffer += sizeof(CParticleObject);
-#endif
 	}
 	
-#ifdef FORK_VERSIONED_SAVES
 	*length = (uint32)(buffer - bufStart);
-#else
-	*length = dataLength;
-#endif
   
 	return true;
 }
@@ -1168,14 +1122,11 @@ CParticleObject::LoadParticle(uint8 *buffer, uint32  length)
 	
 	RemoveAllParticleObjects();
 	
-#ifdef FORK_VERSIONED_SAVES
 	if ( length < sizeof(int32) )
 		return false;
-#endif
 	int32 numObjects = *(int32 *)buffer;
 	buffer += sizeof(int32);
 	
-#ifdef FORK_VERSIONED_SAVES
 	const size_t kSavedParticleBytes =
 		sizeof(CMatrix::f) + sizeof(CMatrix::m_hasRwMatrix) + sizeof(uint32) +
 		sizeof(eParticleObjectType) + sizeof(tParticleType) +
@@ -1184,10 +1135,6 @@ CParticleObject::LoadParticle(uint8 *buffer, uint32  length)
 		sizeof(uint8) + sizeof(int8);
 	if ( numObjects < 0 || (size_t)numObjects > (length - sizeof(int32)) / kSavedParticleBytes )
 		return false;
-#else
-	if ( length != PARTICLE_OBJECT_SIZEOF * (numObjects + 1) + sizeof(int32) )
-		return false;
-#endif
 	
 	if ( numObjects == 0 )
 		return true;
@@ -1197,57 +1144,26 @@ CParticleObject::LoadParticle(uint8 *buffer, uint32  length)
 	while ( i < numObjects )
 	{
 		CParticleObject *dst = pUnusedListHead;
-#ifndef COMPATIBLE_SAVES
-		CParticleObject *src = (CParticleObject *)buffer;
-		buffer += sizeof(CParticleObject);
-#endif
 		
 		if ( dst == nil )
 			return false;
 		
 		MoveToList(&pUnusedListHead, &pCloseListHead, dst);
 
-#ifndef COMPATIBLE_SAVES
-		dst->m_nState           = POBJECTSTATE_UPDATE_CLOSE;
-		dst->m_Type             = src->m_Type;
-		dst->m_ParticleType     = src->m_ParticleType;
-		dst->SetPosition(src->GetPosition());
-		dst->m_vecTarget        = src->m_vecTarget;
-		dst->m_nFrameCounter    = src->m_nFrameCounter;
-		dst->m_bRemove          = src->m_bRemove;
-		dst->m_pParticle        = nil;
-		dst->m_nRemoveTimer     = src->m_nRemoveTimer;
-		dst->m_Color            = src->m_Color;
-		dst->m_fSize            = src->m_fSize;
-		dst->m_fRandVal         = src->m_fRandVal;
-		dst->m_nNumEffectCycles = src->m_nNumEffectCycles;
-		dst->m_nSkipFrames      = src->m_nSkipFrames;
-		dst->m_nCreationChance  = src->m_nCreationChance;
-#else
 		dst->m_nState = POBJECTSTATE_UPDATE_CLOSE;
 		dst->m_pParticle = NULL;
 
-#ifdef FORK_VERSIONED_SAVES
-#define SkipBuf(buf, num) ((void)0)
-#else
-#define SkipBuf(buf, num) buf += num
-#endif
 #define CopyFromBuf(buf, data) memcpy(&data, buf, sizeof(data)); buf += sizeof(data)
 		// CPlaceable
 		{
 			CMatrix matrix;
 			CopyFromBuf(buffer, matrix.f);
-			SkipBuf(buffer, 4);
 			CopyFromBuf(buffer, matrix.m_hasRwMatrix);
-			SkipBuf(buffer, 3);
 			dst->SetPosition(matrix.GetPosition());
 		}
 
 		// CParticleObject
 		{
-			SkipBuf(buffer, 4);
-			SkipBuf(buffer, 4);
-			SkipBuf(buffer, 4);
 			CopyFromBuf(buffer, dst->m_nRemoveTimer);
 			CopyFromBuf(buffer, dst->m_Type);
 			CopyFromBuf(buffer, dst->m_ParticleType);
@@ -1259,18 +1175,14 @@ CParticleObject::LoadParticle(uint8 *buffer, uint32  length)
 				CopyFromBuf(buffer, savedState);
 				(void)savedState;
 			}
-			SkipBuf(buffer, 2);
 			CopyFromBuf(buffer, dst->m_vecTarget);
 			CopyFromBuf(buffer, dst->m_fRandVal);
 			CopyFromBuf(buffer, dst->m_fSize);
 			CopyFromBuf(buffer, dst->m_Color);
 			CopyFromBuf(buffer, dst->m_bRemove);
 			CopyFromBuf(buffer, dst->m_nCreationChance);
-			SkipBuf(buffer, 2);
 		}
 #undef CopyFromBuf
-#undef SkipBuf
-#endif
 		
 		i++;
 	}

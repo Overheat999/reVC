@@ -47,7 +47,6 @@ void CAutoPilot::RemoveOnePathNode()
 		m_aPathFindNodesInfo[i] = m_aPathFindNodesInfo[i + 1];
 }
 
-#ifdef COMPATIBLE_SAVES
 void CAutoPilot::Save(uint8*& buf)
 {
 	WriteSaveBuf(buf, m_nCurrentRouteNode);
@@ -72,9 +71,6 @@ void CAutoPilot::Save(uint8*& buf)
 	WriteSaveBuf(buf, m_fMaxTrafficSpeed);
 	WriteSaveBuf(buf, m_nCruiseSpeed);
 	WriteSaveBuf(buf, m_nCruiseSpeedMultiplierType);
-#ifndef FORK_VERSIONED_SAVES
-	ZeroSaveBuf(buf, 2);
-#endif
 	WriteSaveBuf(buf, m_fCruiseSpeedMultiplier);
 	uint8 flags = 0;
 	if (m_bSlowedDownBecauseOfCars) flags |= BIT(0);
@@ -84,19 +80,10 @@ void CAutoPilot::Save(uint8*& buf)
 	if (m_bIgnorePathfinding) flags |= BIT(4);
 	WriteSaveBuf(buf, flags);
 	WriteSaveBuf(buf, m_nSwitchDistance);
-#ifndef FORK_VERSIONED_SAVES
-	ZeroSaveBuf(buf, 2);
-#endif
 	WriteSaveBuf(buf, m_vecDestinationCoors.x);
 	WriteSaveBuf(buf, m_vecDestinationCoors.y);
 	WriteSaveBuf(buf, m_vecDestinationCoors.z);
-#ifndef FORK_VERSIONED_SAVES
-	ZeroSaveBuf(buf, 32);
-#endif
 	WriteSaveBuf(buf, m_nPathFindNodesCount);
-#ifndef FORK_VERSIONED_SAVES
-	ZeroSaveBuf(buf, 6);
-#endif
 }
 
 void CAutoPilot::Load(uint8*& buf)
@@ -123,9 +110,6 @@ void CAutoPilot::Load(uint8*& buf)
 	ReadSaveBuf(&m_fMaxTrafficSpeed, buf);
 	ReadSaveBuf(&m_nCruiseSpeed, buf);
 	ReadSaveBuf(&m_nCruiseSpeedMultiplierType, buf);
-#ifndef FORK_VERSIONED_SAVES
-	SkipSaveBuf(buf, 2);
-#endif
 	ReadSaveBuf(&m_fCruiseSpeedMultiplier, buf);
 	uint8 flags;
 	ReadSaveBuf(&flags, buf);
@@ -135,18 +119,8 @@ void CAutoPilot::Load(uint8*& buf)
 	m_bStayInFastLane = !!(flags & BIT(3));
 	m_bIgnorePathfinding = !!(flags & BIT(4));
 	ReadSaveBuf(&m_nSwitchDistance, buf);
-#ifndef FORK_VERSIONED_SAVES
-	SkipSaveBuf(buf, 2);
-#endif
 	ReadSaveBuf(&m_vecDestinationCoors.x, buf);
 	ReadSaveBuf(&m_vecDestinationCoors.y, buf);
 	ReadSaveBuf(&m_vecDestinationCoors.z, buf);
-#ifndef FORK_VERSIONED_SAVES
-	SkipSaveBuf(buf, 32);
-#endif
 	ReadSaveBuf(&m_nPathFindNodesCount, buf);
-#ifndef FORK_VERSIONED_SAVES
-	SkipSaveBuf(buf, 6);
-#endif
 }
-#endif

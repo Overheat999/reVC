@@ -2258,17 +2258,8 @@ void CGarages::SetAllDoorsBackToOriginalHeight()
 
 void CGarages::Save(uint8 * buf, uint32 * size)
 {
-#ifdef FORK_VERSIONED_SAVES
 	INITSAVEBUF
-#endif
 	uint8 *bufStart = buf;
-#ifndef FORK_VERSIONED_SAVES
-	*size = 7876; // for some reason it's not actual size again
-	//*size = (6 * sizeof(uint32) + TOTAL_COLLECTCARS_GARAGES * sizeof(*CarTypesCollected) + sizeof(uint32) + TOTAL_HIDEOUT_GARAGES * NUM_GARAGE_STORED_CARS * sizeof(CStoredCar) + NUM_GARAGES * sizeof(CGarage));
-#if !defined THIS_IS_STUPID && defined COMPATIBLE_SAVES
-	memset(buf + 7340, 0, *size - 7340); // garbage data is written otherwise
-#endif
-#endif
 	CloseHideOutGaragesBeforeSave();
 	WriteSaveBuf(buf, NumGarages);
 	WriteSaveBuf(buf, (uint32)BombsAreFree);
@@ -2281,15 +2272,10 @@ void CGarages::Save(uint8 * buf, uint32 * size)
 	WriteSaveBuf(buf, LastTimeHelpMessage);
 	for (int i = 0; i < NUM_GARAGE_STORED_CARS; i++) {
 		for (int j = 0; j < TOTAL_HIDEOUT_GARAGES; j++) {
-#ifdef FORK_VERSIONED_SAVES
 			aCarsInSafeHouses[j][i].Save(buf);
-#else
-			WriteSaveBuf(buf, aCarsInSafeHouses[j][i]);
-#endif
 		}
 	}
 	for (int i = 0; i < NUM_GARAGES; i++) {
-#ifdef COMPATIBLE_SAVES
 		WriteSaveBuf(buf, aGarages[i].m_eGarageType);
 		WriteSaveBuf(buf, aGarages[i].m_eGarageState);
 		WriteSaveBuf(buf, aGarages[i].m_nMaxStoredCars);
@@ -2297,13 +2283,7 @@ void CGarages::Save(uint8 * buf, uint32 * size)
 		WriteSaveBuf(buf, aGarages[i].m_bClosingWithoutTargetCar);
 		WriteSaveBuf(buf, aGarages[i].m_bDeactivated);
 		WriteSaveBuf(buf, aGarages[i].m_bResprayHappened);
-#ifndef FORK_VERSIONED_SAVES
-		ZeroSaveBuf(buf, 1);
-#endif
 		WriteSaveBuf(buf, aGarages[i].m_nTargetModelIndex);
-#ifndef FORK_VERSIONED_SAVES
-		ZeroSaveBuf(buf, 4 + 4);
-#endif
 		WriteSaveBuf(buf, aGarages[i].m_bDoor1PoolIndex);
 		WriteSaveBuf(buf, aGarages[i].m_bDoor2PoolIndex);
 		WriteSaveBuf(buf, aGarages[i].m_bDoor1IsDummy);
@@ -2311,9 +2291,6 @@ void CGarages::Save(uint8 * buf, uint32 * size)
 		WriteSaveBuf(buf, aGarages[i].m_bRecreateDoorOnNextRefresh);
 		WriteSaveBuf(buf, aGarages[i].m_bRotatedDoor);
 		WriteSaveBuf(buf, aGarages[i].m_bCameraFollowsPlayer);
-#ifndef FORK_VERSIONED_SAVES
-		ZeroSaveBuf(buf, 1);
-#endif
 		WriteSaveBuf(buf, aGarages[i].m_vecCorner1);
 		WriteSaveBuf(buf, aGarages[i].m_fInfZ);
 		WriteSaveBuf(buf, aGarages[i].m_vDir1);
@@ -2335,18 +2312,9 @@ void CGarages::Save(uint8 * buf, uint32 * size)
 		WriteSaveBuf(buf, aGarages[i].m_fDoor2Z);
 		WriteSaveBuf(buf, aGarages[i].m_nTimeToStartAction);
 		WriteSaveBuf(buf, aGarages[i].m_bCollectedCarsState);
-#ifndef FORK_VERSIONED_SAVES
-		ZeroSaveBuf(buf, 3 + 4);
-		ZeroSaveBuf(buf, sizeof(aGarages[i].m_sStoredCar));
-#endif
-#else
-		WriteSaveBuf(buf, aGarages[i]);
-#endif
 	}
-#ifdef FORK_VERSIONED_SAVES
 	*size = (uint32)(buf - bufStart);
 	VALIDATESAVEBUF(*size);
-#endif
 }
 
 const CStoredCar &CStoredCar::operator=(const CStoredCar & other)
@@ -2364,7 +2332,6 @@ const CStoredCar &CStoredCar::operator=(const CStoredCar & other)
 	return *this;
 }
 
-#ifdef FORK_VERSIONED_SAVES
 // A stored car in a save: every member in declaration order, no padding (38 bytes).
 void CStoredCar::Save(uint8 *&buf) const
 {
@@ -2404,16 +2371,10 @@ void CStoredCar::Load(uint8 *&buf)
 	if (m_nModelIndex != 0 && !SaveIsVehicleModel(m_nModelIndex))
 		Clear();
 }
-#endif
 
 void CGarages::Load(uint8* buf, uint32 size)
 {
-#ifdef FORK_VERSIONED_SAVES
 	INITSAVEBUF
-#else
-	assert(size == 7876);
-#endif
-	//assert(size == (6 * sizeof(uint32) + TOTAL_COLLECTCARS_GARAGES * sizeof(*CarTypesCollected) + sizeof(uint32) + TOTAL_HIDEOUT_GARAGES * NUM_GARAGE_STORED_CARS * sizeof(CStoredCar) + NUM_GARAGES * sizeof(CGarage)));
 	CloseHideOutGaragesBeforeSave();
 	ReadSaveBuf(&NumGarages, buf);
 	int32 tempInt;
@@ -2429,15 +2390,10 @@ void CGarages::Load(uint8* buf, uint32 size)
 	ReadSaveBuf(&LastTimeHelpMessage, buf);
 	for (int i = 0; i < NUM_GARAGE_STORED_CARS; i++) {
 		for (int j = 0; j < TOTAL_HIDEOUT_GARAGES; j++) {
-#ifdef FORK_VERSIONED_SAVES
 			aCarsInSafeHouses[j][i].Load(buf);
-#else
-			ReadSaveBuf(&aCarsInSafeHouses[j][i], buf);
-#endif
 		}
 	}
 	for (int i = 0; i < NUM_GARAGES; i++) {
-#ifdef COMPATIBLE_SAVES
 		ReadSaveBuf(&aGarages[i].m_eGarageType, buf);
 		ReadSaveBuf(&aGarages[i].m_eGarageState, buf);
 		ReadSaveBuf(&aGarages[i].m_nMaxStoredCars, buf);
@@ -2445,13 +2401,7 @@ void CGarages::Load(uint8* buf, uint32 size)
 		ReadSaveBuf(&aGarages[i].m_bClosingWithoutTargetCar, buf);
 		ReadSaveBuf(&aGarages[i].m_bDeactivated, buf);
 		ReadSaveBuf(&aGarages[i].m_bResprayHappened, buf);
-#ifndef FORK_VERSIONED_SAVES
-		SkipSaveBuf(buf, 1);
-#endif
 		ReadSaveBuf(&aGarages[i].m_nTargetModelIndex, buf);
-#ifndef FORK_VERSIONED_SAVES
-		SkipSaveBuf(buf, 4 + 4);
-#endif
 		ReadSaveBuf(&aGarages[i].m_bDoor1PoolIndex, buf);
 		ReadSaveBuf(&aGarages[i].m_bDoor2PoolIndex, buf);
 		ReadSaveBuf(&aGarages[i].m_bDoor1IsDummy, buf);
@@ -2459,9 +2409,6 @@ void CGarages::Load(uint8* buf, uint32 size)
 		ReadSaveBuf(&aGarages[i].m_bRecreateDoorOnNextRefresh, buf);
 		ReadSaveBuf(&aGarages[i].m_bRotatedDoor, buf);
 		ReadSaveBuf(&aGarages[i].m_bCameraFollowsPlayer, buf);
-#ifndef FORK_VERSIONED_SAVES
-		SkipSaveBuf(buf, 1);
-#endif
 		ReadSaveBuf(&aGarages[i].m_vecCorner1, buf);
 		ReadSaveBuf(&aGarages[i].m_fInfZ, buf);
 		ReadSaveBuf(&aGarages[i].m_vDir1, buf);
@@ -2483,13 +2430,6 @@ void CGarages::Load(uint8* buf, uint32 size)
 		ReadSaveBuf(&aGarages[i].m_fDoor2Z, buf);
 		ReadSaveBuf(&aGarages[i].m_nTimeToStartAction, buf);
 		ReadSaveBuf(&aGarages[i].m_bCollectedCarsState, buf);
-#ifndef FORK_VERSIONED_SAVES
-		SkipSaveBuf(buf, 3 + 4);
-		SkipSaveBuf(buf, sizeof(aGarages[i].m_sStoredCar));
-#endif
-#else
-		ReadSaveBuf(&aGarages[i], buf);
-#endif
 		aGarages[i].m_pDoor1 = nil;
 		aGarages[i].m_pDoor2 = nil;
 		aGarages[i].m_pTarget = nil;
@@ -2500,9 +2440,7 @@ void CGarages::Load(uint8* buf, uint32 size)
 		else
 			aGarages[i].UpdateDoorsHeight();
 	}
-#ifdef FORK_VERSIONED_SAVES
 	VALIDATESAVEBUF(size);
-#endif
 
 	MessageEndTime = 0;
 	bCamShouldBeOutisde = false;

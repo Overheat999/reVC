@@ -1801,10 +1801,8 @@ CPathFind::Save(uint8 *buf, uint32 *size)
 
 	*size = 2*n;
 
-#ifdef FORK_VERSIONED_SAVES
 	// The loops below set one bit per node; the spare bits of the last byte start out as zero.
 	memset(buf, 0, 2*n);
-#endif
 
 	for(i = 0; i < m_numPathNodes; i++)
 		if(m_pathNodes[i].bDisabled)
@@ -1825,13 +1823,11 @@ CPathFind::Load(uint8 *buf, uint32 size)
 	int i;
 	int n = m_numPathNodes/8 + 1;
 
-#ifdef FORK_VERSIONED_SAVES
 	// The node count differs from the build that saved: keep the flags the map came with.
 	if(size != (uint32)(2*n)){
 		debug("CPathFind::Load: %u bytes saved, %d expected, node flags left alone\n", size, 2*n);
 		return;
 	}
-#endif
 
 	for(i = 0; i < m_numPathNodes; i++)
 		if(buf[i/8] & (1 << i%8))

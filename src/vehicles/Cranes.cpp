@@ -37,12 +37,6 @@
 #define MIN_VALID_POSITION (-10000.0f)
 #define DEFAULT_OFFSET (20.0f)
 
-#ifdef COMPATIBLE_SAVES
-#define CRANES_SAVE_SIZE 0x3E0
-#else
-#define CRANES_SAVE_SIZE sizeof(aCranes)
-#endif
-
 uint32 TimerForCamInterpolation;
 
 uint32 CCranes::CarsCollectedMilitaryCrane;
@@ -629,13 +623,9 @@ void CCranes::Save(uint8* buf, uint32* size)
 	INITSAVEBUF
 
 	uint8 *bufStart = buf;
-#ifndef FORK_VERSIONED_SAVES
-	*size = 2 * sizeof(uint32) + CRANES_SAVE_SIZE;
-#endif
 	WriteSaveBuf(buf, NumCranes);
 	WriteSaveBuf(buf, CarsCollectedMilitaryCrane);
 	for (int i = 0; i < NUM_CRANES; i++) {
-#ifdef COMPATIBLE_SAVES
 		int32 tmp = aCranes[i].m_pCraneEntity != nil ? CPools::GetBuildingPool()->GetJustIndex_NoFreeAssert(aCranes[i].m_pCraneEntity) + 1 : 0;
 		WriteSaveBuf(buf, tmp);
 		tmp = aCranes[i].m_pHook != nil ? CPools::GetObjectPool()->GetJustIndex_NoFreeAssert(aCranes[i].m_pHook) + 1 : 0;
@@ -668,23 +658,9 @@ void CCranes::Save(uint8* buf, uint32* size)
 		WriteSaveBuf(buf, aCranes[i].m_bIsMilitaryCrane);
 		WriteSaveBuf(buf, aCranes[i].m_bWasMilitaryCrane);
 		WriteSaveBuf(buf, aCranes[i].m_bIsTop);
-#ifndef FORK_VERSIONED_SAVES
-		ZeroSaveBuf(buf, 1);
-#endif
-#else
-		CCrane *pCrane = WriteSaveBuf(buf, aCranes[i]);
-		if (pCrane->m_pCraneEntity != nil)
-			pCrane->m_pCraneEntity = (CBuilding*)(CPools::GetBuildingPool()->GetJustIndex_NoFreeAssert(pCrane->m_pCraneEntity) + 1);
-		if (pCrane->m_pHook != nil)
-			pCrane->m_pHook = (CObject*)(CPools::GetObjectPool()->GetJustIndex_NoFreeAssert(pCrane->m_pHook) + 1);
-		if (pCrane->m_pVehiclePickedUp != nil)
-			pCrane->m_pVehiclePickedUp = (CVehicle*)(CPools::GetVehiclePool()->GetJustIndex_NoFreeAssert(pCrane->m_pVehiclePickedUp) + 1);
-#endif
 	}
 
-#ifdef FORK_VERSIONED_SAVES
 	*size = (uint32)(buf - bufStart);
-#endif
 	VALIDATESAVEBUF(*size);
 }
 
@@ -695,7 +671,6 @@ void CCranes::Load(uint8* buf, uint32 size)
 	ReadSaveBuf(&NumCranes, buf);
 	ReadSaveBuf(&CarsCollectedMilitaryCrane, buf);
 	for (int i = 0; i < NUM_CRANES; i++) {
-#ifdef COMPATIBLE_SAVES
 		int32 tmp;
 		ReadSaveBuf(&tmp, buf);
 		aCranes[i].m_pCraneEntity = SavePoolSlot(CPools::GetBuildingPool(), tmp);
@@ -729,21 +704,6 @@ void CCranes::Load(uint8* buf, uint32 size)
 		ReadSaveBuf(&aCranes[i].m_bIsMilitaryCrane, buf);
 		ReadSaveBuf(&aCranes[i].m_bWasMilitaryCrane, buf);
 		ReadSaveBuf(&aCranes[i].m_bIsTop, buf);
-#ifndef FORK_VERSIONED_SAVES
-		SkipSaveBuf(buf, 1);
-#endif
-#else
-		ReadSaveBuf(&aCranes[i], buf);
-	}
-	for (int i = 0; i < NUM_CRANES; i++) {
-		CCrane *pCrane = &aCranes[i];
-		if (pCrane->m_pCraneEntity != nil)
-			pCrane->m_pCraneEntity = CPools::GetBuildingPool()->GetSlot((uintptr)pCrane->m_pCraneEntity - 1);
-		if (pCrane->m_pHook != nil)
-			pCrane->m_pHook = CPools::GetObjectPool()->GetSlot((uintptr)pCrane->m_pHook - 1);
-		if (pCrane->m_pVehiclePickedUp != nil)
-			pCrane->m_pVehiclePickedUp = CPools::GetVehiclePool()->GetSlot((uintptr)pCrane->m_pVehiclePickedUp - 1);
-#endif
 	}
 
 	VALIDATESAVEBUF(size);

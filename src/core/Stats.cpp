@@ -11,9 +11,6 @@
 #include "Font.h"
 #include "Frontend.h"
 #include "audio_enums.h"
-#ifdef AIRPORT_SAFEHOUSE
-#include "Pickups.h"
-#endif
 
 #include <climits>
 
@@ -499,94 +496,6 @@ void CStats::SaveStats(uint8 *buf, uint32 *size)
 {
 	CheckPointReachedSuccessfully();
 	uint8 *buf_start = buf;
-	*size = sizeof(PeopleKilledByPlayer) +
-		sizeof(PeopleKilledByOthers) +
-		sizeof(CarsExploded) +
-		sizeof(BoatsExploded) +
-		sizeof(TyresPopped) +
-		sizeof(RoundsFiredByPlayer) +
-		sizeof(PedsKilledOfThisType) +
-		sizeof(HelisDestroyed) +
-		sizeof(ProgressMade) +
-		sizeof(TotalProgressInGame) +
-		sizeof(KgsOfExplosivesUsed) +
-		sizeof(BulletsThatHit) +
-		sizeof(HeadsPopped) +
-		sizeof(WantedStarsAttained) +
-		sizeof(WantedStarsEvaded) +
-		sizeof(TimesArrested) +
-		sizeof(TimesDied) +
-		sizeof(DaysPassed) +
-		sizeof(SafeHouseVisits) +
-		sizeof(Sprayings) +
-		sizeof(MaximumJumpDistance) +
-		sizeof(MaximumJumpHeight) +
-		sizeof(MaximumJumpFlips) +
-		sizeof(MaximumJumpSpins) +
-		sizeof(BestStuntJump) +
-		sizeof(NumberOfUniqueJumpsFound) +
-		sizeof(TotalNumberOfUniqueJumps) +
-		sizeof(MissionsGiven) +
-		sizeof(PassengersDroppedOffWithTaxi) +
-		sizeof(MoneyMadeWithTaxi) +
-		sizeof(IndustrialPassed) +
-		sizeof(CommercialPassed) +
-		sizeof(SuburbanPassed) +
-		sizeof(PamphletMissionPassed) +
-		sizeof(NoMoreHurricanes) +
-		sizeof(DistanceTravelledOnFoot) +
-		sizeof(DistanceTravelledByCar) +
-		sizeof(DistanceTravelledByBike) +
-		sizeof(DistanceTravelledByBoat) +
-		sizeof(DistanceTravelledByGolfCart) +
-		sizeof(DistanceTravelledByHelicoptor) +
-		sizeof(DistanceTravelledByPlane) +
-		sizeof(LivesSavedWithAmbulance) +
-		sizeof(CriminalsCaught) +
-		sizeof(FiresExtinguished) +
-		sizeof(HighestLevelVigilanteMission) +
-		sizeof(HighestLevelAmbulanceMission) +
-		sizeof(HighestLevelFireMission) +
-		sizeof(PhotosTaken) +
-		sizeof(NumberKillFrenziesPassed) +
-		sizeof(TotalNumberKillFrenzies) +
-		sizeof(TotalNumberMissions) +
-		sizeof(FlightTime) +
-		sizeof(TimesDrowned) +
-		sizeof(SeagullsKilled) +
-		sizeof(WeaponBudget) +
-		sizeof(FashionBudget) +
-		sizeof(LoanSharks) +
-		sizeof(StoresKnockedOff) +
-		sizeof(MovieStunts) +
-		sizeof(Assassinations) +
-		sizeof(PizzasDelivered) +
-		sizeof(GarbagePickups) +
-		sizeof(IceCreamSold) +
-		sizeof(TopShootingRangeScore) +
-		sizeof(ShootingRank) +
-		sizeof(LongestWheelie) +
-		sizeof(LongestStoppie) +
-		sizeof(Longest2Wheel) +
-		sizeof(LongestWheelieDist) +
-		sizeof(LongestStoppieDist) +
-		sizeof(Longest2WheelDist) +
-		sizeof(PropertyBudget) +
-		sizeof(AutoPaintingBudget) +
-		sizeof(PropertyDestroyed) +
-		sizeof(NumPropertyOwned) +
-		sizeof(BloodRingKills) +
-		sizeof(BloodRingTime) +
-		sizeof(PropertyOwned) +
-		sizeof(HighestChaseValue) +
-		sizeof(FastestTimes) +
-		sizeof(HighestScores) +
-		sizeof(BestPositions) +
-		sizeof(KillsSinceLastCheckpoint) +
-		sizeof(TotalLegitimateKills) +
-		sizeof(LastMissionPassedName) +
-		sizeof(CheatedCount) +
-		sizeof(FavoriteRadioStationList);
 
 #define CopyToBuf(buf, data) memcpy(buf, &data, sizeof(data)); buf += sizeof(data);
 	CopyToBuf(buf, PeopleKilledByPlayer);
@@ -679,11 +588,7 @@ void CStats::SaveStats(uint8 *buf, uint32 *size)
 	PopulateFavoriteRadioStationList();
 	CopyToBuf(buf, FavoriteRadioStationList);
 
-#ifdef FORK_VERSIONED_SAVES
 	*size = (uint32)(buf - buf_start);
-#else
-	assert(buf - buf_start == *size);
-#endif
 #undef CopyToBuf
 }
 
@@ -782,12 +687,8 @@ void CStats::LoadStats(uint8 *buf, uint32 size)
 	CopyFromBuf(buf, CheatedCount);
 	CopyFromBuf(buf, FavoriteRadioStationList);
 
-#ifdef FORK_VERSIONED_SAVES
 	if ((uint32)(buf - buf_start) != size)
 		SaveLoadFail("stats: block length");
-#else
-	assert(buf - buf_start == size);
-#endif
 #undef CopyFromBuf
 }
 
@@ -1426,14 +1327,8 @@ CStats::ConstructStatLine(int rowIdx)
 	STAT_LINE_1(float, "ST_AUTO", AutoPaintingBudget, 3);
 	STAT_LINE_1(float, "ST_DAMA", PropertyBudget, 3);
 
-#if defined(AIRPORT_SAFEHOUSE) && !defined(FORK_VERSIONED_SAVES)
-	bool bAirportHangarOwned = CPickups::IsAirportSafehouseOwned();
-	if (NumPropertyOwned > 0 || bAirportHangarOwned) {
-		STAT_LINE_1(int, "PROPOWN", NumPropertyOwned > 0 ? NumPropertyOwned : 1, 0);
-#else
 	if (NumPropertyOwned > 0) {
 		STAT_LINE_1(int, "PROPOWN", NumPropertyOwned, 0);
-#endif
 		if (PropertyOwned[0]) TEXT_ON_RIGHT(TheText.Get("STPR_1"));
 		if (PropertyOwned[1]) TEXT_ON_RIGHT(TheText.Get("STPR_2"));
 		if (PropertyOwned[2]) TEXT_ON_RIGHT(TheText.Get("STPR_3"));

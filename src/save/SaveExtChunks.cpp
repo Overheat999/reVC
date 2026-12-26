@@ -1,7 +1,5 @@
 #include "common.h"
 
-#ifdef FORK_VERSIONED_SAVES
-
 #include "Vehicle.h"
 #include "Pickups.h"
 #include "SpecialFX.h"
@@ -136,5 +134,3 @@ GetSaveChunkTable(uint32 *count)
 	*count = ARRAY_SIZE(s_aSaveChunks);
 	return s_aSaveChunks;
 }
-
-#endif // FORK_VERSIONED_SAVES

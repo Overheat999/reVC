@@ -813,7 +813,6 @@ bool IsEntityPointerValid(CEntity* pEntity)
 	return false;
 }
 
-#ifdef COMPATIBLE_SAVES
 void
 CEntity::SaveEntityFlags(uint8*& buf)
 {
@@ -926,5 +925,3 @@ CEntity::LoadEntityFlags(uint8*& buf)
 	bUnderwater = !!(tmp & BIT(13));
 	bHasPreRenderEffects = !!(tmp & BIT(14));
 }
-
-#endif

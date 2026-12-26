@@ -2121,13 +2121,8 @@ INITSAVEBUF
 	uint32 runningScripts = 0;
 	for (CRunningScript* pScript = pActiveScripts; pScript; pScript = pScript->GetNext())
 		runningScripts++;
-#ifdef FORK_VERSIONED_SAVES
 	uint8 *hdrSizePos = buf + 4;
 	WriteSaveHeader(buf, 'S', 'C', 'R', '\0', 0);
-#else
-	*size = CRunningScript::nSaveStructSize * runningScripts + varSpace + SCRIPT_DATA_SIZE + SAVE_HEADER_SIZE + 3 * sizeof(uint32);
-	WriteSaveHeader(buf, 'S', 'C', 'R', '\0', *size - SAVE_HEADER_SIZE);
-#endif
 	WriteSaveBuf(buf, varSpace);
 #ifdef AIR_VIGILANTE_MISSION
 	uint8 *savedVariables = buf;
@@ -2203,13 +2198,11 @@ INITSAVEBUF
 	WriteSaveBuf(buf, runningScripts);
 	for (CRunningScript* pScript = pActiveScripts; pScript; pScript = pScript->GetNext())
 		pScript->Save(buf);
-#ifdef FORK_VERSIONED_SAVES
 	*size = (uint32)(buf - bufStart);
 	{
 		uint32 payloadSize = *size - SAVE_HEADER_SIZE;
 		memcpy(hdrSizePos, &payloadSize, sizeof(payloadSize));
 	}
-#endif
 VALIDATESAVEBUF(*size)
 }
 
@@ -2222,12 +2215,10 @@ INITSAVEBUF
 	uint32 tmp;
 
 	ReadSaveBuf(&varSpace, buf);
-#ifdef FORK_VERSIONED_SAVES
 	if (varSpace > SIZE_SCRIPT_SPACE || varSpace > size) {
 		SaveLoadFail("scripts: variable space");
 		return;
 	}
-#endif
 	for (uint32 i = 0; i < varSpace; i++)
 		ReadSaveBuf(&ScriptSpace[i], buf);
 	ReadSaveBuf(&tmp, buf);
@@ -2296,12 +2287,10 @@ INITSAVEBUF
 	script_assert(tmp16 == NumberOfExclusiveMissionScripts);
 	uint32 runningScripts;
 	ReadSaveBuf(&runningScripts, buf);
-#ifdef FORK_VERSIONED_SAVES
 	if (runningScripts > MAX_NUM_SCRIPTS) {
 		SaveLoadFail("scripts: running script count");
 		return;
 	}
-#endif
 	for (uint32 i = 0; i < runningScripts; i++)
 		StartNewScript(0)->Load(buf);
 VALIDATESAVEBUF(size)
@@ -2311,25 +2300,12 @@ VALIDATESAVEBUF(size)
 
 void CRunningScript::Save(uint8*& buf)
 {
-#ifdef COMPATIBLE_SAVES
-#ifndef FORK_VERSIONED_SAVES
-	ZeroSaveBuf(buf, 8);
-#endif
 	for (int i = 0; i < 8; i++)
 		WriteSaveBuf(buf, m_abScriptName[i]);
 	WriteSaveBuf(buf, m_nIp);
-#if defined(CHECK_STRUCT_SIZES) && !defined(FORK_VERSIONED_SAVES)
-	static_assert(MAX_STACK_DEPTH == 6, "Compatibility loss: MAX_STACK_DEPTH != 6");
-#endif
 	for (int i = 0; i < MAX_STACK_DEPTH; i++)
 		WriteSaveBuf(buf, m_anStack[i]);
 	WriteSaveBuf(buf, m_nStackPointer);
-#ifndef FORK_VERSIONED_SAVES
-	ZeroSaveBuf(buf, 2);
-#endif
-#if defined(CHECK_STRUCT_SIZES) && !defined(FORK_VERSIONED_SAVES)
-	static_assert(NUM_LOCAL_VARS + NUM_TIMERS == 18, "Compatibility loss: NUM_LOCAL_VARS + NUM_TIMERS != 18");
-#endif
 	for (int i = 0; i < NUM_LOCAL_VARS + NUM_TIMERS; i++)
 		WriteSaveBuf(buf, m_anLocalVariables[i]);
 	WriteSaveBuf(buf, m_bIsActive);
@@ -2342,35 +2318,16 @@ void CRunningScript::Save(uint8*& buf)
 	WriteSaveBuf(buf, m_bDeatharrestEnabled);
 	WriteSaveBuf(buf, m_bDeatharrestExecuted);
 	WriteSaveBuf(buf, m_bMissionFlag);
-#ifndef FORK_VERSIONED_SAVES
-	ZeroSaveBuf(buf, 2);
-#endif
-#else
-	WriteSaveBuf(buf, *this);
-#endif
 }
 
 void CRunningScript::Load(uint8*& buf)
 {
-#ifdef COMPATIBLE_SAVES
-#ifndef FORK_VERSIONED_SAVES
-	SkipSaveBuf(buf, 8);
-#endif
 	for (int i = 0; i < 8; i++)
 		ReadSaveBuf(&m_abScriptName[i], buf);
 	ReadSaveBuf(&m_nIp, buf);
-#if defined(CHECK_STRUCT_SIZES) && !defined(FORK_VERSIONED_SAVES)
-	static_assert(MAX_STACK_DEPTH == 6, "Compatibility loss: MAX_STACK_DEPTH != 6");
-#endif
 	for (int i = 0; i < MAX_STACK_DEPTH; i++)
 		ReadSaveBuf(&m_anStack[i], buf);
 	ReadSaveBuf(&m_nStackPointer, buf);
-#ifndef FORK_VERSIONED_SAVES
-	SkipSaveBuf(buf, 2);
-#endif
-#if defined(CHECK_STRUCT_SIZES) && !defined(FORK_VERSIONED_SAVES)
-	static_assert(NUM_LOCAL_VARS + NUM_TIMERS == 18, "Compatibility loss: NUM_LOCAL_VARS + NUM_TIMERS != 18");
-#endif
 	for (int i = 0; i < NUM_LOCAL_VARS + NUM_TIMERS; i++)
 		ReadSaveBuf(&m_anLocalVariables[i], buf);
 	ReadSaveBuf(&m_bIsActive, buf);
@@ -2383,16 +2340,6 @@ void CRunningScript::Load(uint8*& buf)
 	ReadSaveBuf(&m_bDeatharrestEnabled, buf);
 	ReadSaveBuf(&m_bDeatharrestExecuted, buf);
 	ReadSaveBuf(&m_bMissionFlag, buf);
-#ifndef FORK_VERSIONED_SAVES
-	SkipSaveBuf(buf, 2);
-#endif
-#else
-	CRunningScript* n = next;
-	CRunningScript* p = prev;
-	ReadSaveBuf(this, buf);
-	next = n;
-	prev = p;
-#endif
 }
 
 void CTheScripts::ClearSpaceForMissionEntity(const CVector& pos, CEntity* pEntity)
