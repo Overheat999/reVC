@@ -121,6 +121,8 @@ extern const GameOwnsVehicleFn g_aRuntimeVehicleOwners[];
 extern const GameOwnsObjectFn g_aRuntimeObjectOwners[];
 extern const GameOwnsPickupFn g_aRuntimePickupOwners[];
 extern const GameOwnsRadarBlipFn g_aRuntimeRadarBlipOwners[];
+// Also in GameModules.cpp, declared in TaskMgr.h: the tasks (g_aGameTasks) and who hears
+// that one has ended (g_aTaskEndedHooks).
 
 class CGameHooks
 {

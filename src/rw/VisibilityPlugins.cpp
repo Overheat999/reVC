@@ -254,6 +254,14 @@ CVisibilityPlugins::RenderBoatAlphaAtomics(void)
 
 #ifdef LIBRW
 static const uint32 foliageAlphaRef = 144;
+
+static bool
+UseFoliageCutout(const CSimpleModelInfo *mi)
+{
+	return (mi->GetModelType() == MITYPE_SIMPLE || mi->GetModelType() == MITYPE_TIME) &&
+	       mi->m_foliageCutout && mi->m_drawLast && !mi->m_additive && !mi->m_noZwrite &&
+	       !rw::GetRenderState(rw::GSALPHATEST);
+}
 #endif
 
 static RpAtomic *RenderFadingAtomicScaled(RpAtomic *atomic, float camdist, float scale);
@@ -278,9 +286,7 @@ CVisibilityPlugins::RenderFadingEntities(CLinkList<AlphaObjectInfo> &list)
 #ifdef LIBRW
 		// A blended fringe writing depth hides terrain drawn later in this
 		// list. Keep depth for solid leaves and trunks, discard the gaps.
-		const bool cutout = mi->GetModelType() == MITYPE_SIMPLE && mi->m_foliageCutout &&
-			mi->m_drawLast && !mi->m_additive && !mi->m_noZwrite &&
-			!e->bDistanceFade && !rw::GetRenderState(rw::GSALPHATEST);
+		const bool cutout = !e->bDistanceFade && UseFoliageCutout(mi);
 		uint32 oldRef = 0, oldSrc = 0, oldDst = 0;
 		if(cutout){
 			oldRef = rw::GetRenderState(rw::ALPHATESTREF);
@@ -453,9 +459,7 @@ RenderFadingAtomicScaled(RpAtomic *atomic, float camdist, float scale)
 #ifdef LIBRW
 			// The material alpha already includes distance/streaming fade.
 			// Scale the test with it, but keep blending during the transition.
-			const bool foliage = mi->GetModelType() == MITYPE_SIMPLE && mi->m_foliageCutout &&
-				mi->m_drawLast && !mi->m_additive && !mi->m_noZwrite &&
-				!rw::GetRenderState(rw::GSALPHATEST);
+			const bool foliage = UseFoliageCutout(mi);
 			uint32 oldRef = 0;
 			if(foliage){
 				oldRef = rw::GetRenderState(rw::ALPHATESTREF);

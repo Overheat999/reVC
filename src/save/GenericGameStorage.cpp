@@ -18,7 +18,7 @@
 #include "Gangs.h"
 #include "Garages.h"
 #include "GenericGameStorage.h"
-#include "AirVigilanteMgr.h"
+#include "ActivitySlot.h"
 #include "ModelInfo.h"
 #include "Pad.h"
 #include "Particle.h"
@@ -811,10 +811,8 @@ void DisplaySaveResult(int unk, char* name)
 
 bool SaveGameForPause(int type)
 {
-#ifdef AIR_VIGILANTE_MISSION
-	if (CAirVigilanteMgr::BlockSave())
+	if (CActivitySlot::BlockSave())
 		return false;
-#endif
 	if (AllowMissionReplay != MISSION_RETRY_STAGE_NORMAL && AllowMissionReplay != MISSION_RETRY_STAGE_WAIT_FOR_TIMER_AFTER_RESTART) {
 		debug("SaveGameForPause failed during AllowMissionReplay %d", AllowMissionReplay);
 		return false;

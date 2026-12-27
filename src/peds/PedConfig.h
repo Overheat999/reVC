@@ -76,6 +76,8 @@ struct PlayerOutfitProfile {
 	AssocGroupId animGroup;         // NUM_ANIM_ASSOC_GROUPS = keep model default
 	int32        voiceModel;        // -1 = keep Tommy's voice
 	bool         suppressBmpSkin;   // also disable legacy BMP for a single material
+	bool         actsAsCopUniform;  // satisfy script IS_PLAYER_WEARING("player6") checks
+	bool         fireProof;         // block normal ignition and flame/Molotov damage; scripts can still ignite
 	bool         available;
 };
 
@@ -136,6 +138,8 @@ AssocGroupId GetPlayerLocomotion(AssocGroupId fallback);
 AssocGroupId GetPlayerMoveGroup(AssocGroupId group, AnimationId move);
 const char *GetOutfitTxdOverride(const char *modelName);
 bool ShouldSuppressBmpSkin(const char *modelName);
+bool DoesActiveOutfitActAsCop(void);
+bool IsOutfitFireProof(const CPed *ped);
 int32 GetActivePlayerVoiceOverride(void);
 
 // Temporary event actors, never mission-owned

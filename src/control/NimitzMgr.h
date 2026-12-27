@@ -45,8 +45,10 @@ public:
 	// Ownership query used by CPools::SaveVehiclePool so unowned display aircraft
 	// are never written into disk saves.
 	static bool IsManagedVehicle(const CVehicle *pVeh);
+	// The carrier's blip on the radar. It is built again after a load, so saves leave it out.
+	static bool OwnsRadarBlip(int32 arrayIndex);
 
-	// Carrier world anchor (2D/3D) for Radar beacons and external modules.
+	// Carrier world anchor (2D/3D) for external modules.
 	static CVector GetCarrierOrigin(void);
 	static CVector GetReservedHeliSpotWorldPos(void);
 

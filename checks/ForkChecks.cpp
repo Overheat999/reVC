@@ -1,8 +1,9 @@
 // Checks of the fork's logic that needs no game to run: UI focus, interaction points,
-// police helicopter navigation, communications, the data-file reader and the text table.
+// police helicopter navigation, communications, the activity slot and tasks, the data-file
+// reader and the text table.
 //
-// The sources under src are compiled as they are. CommsQueue, DataFile and ForkText use a few
-// engine names; ForkStandins.h supplies those.
+// The sources under src are compiled as they are. CommsQueue, TaskMgr, DataFile and ForkText
+// use a few engine names; ForkStandins.h and the stand-ins below supply those.
 //
 // From a Visual Studio Developer PowerShell, in build/:
 //   cl /nologo /EHsc /std:c++17 /W4 /D_CRT_SECURE_NO_WARNINGS /I ..\src\core ..\checks\ForkChecks.cpp /Fe:ForkChecks.exe
@@ -20,6 +21,41 @@
 #include "../src/vehicles/PolMavRules.h"
 #include "../src/core/DataFile.h"
 #include "../src/text/ForkText.cpp"
+#include "../src/control/ActivityRules.h"
+#include "../src/control/TaskMgr.h"
+
+// What TaskMgr.cpp asks of the game. The slot is the real rule set, over a world the checks arrange;
+// writing the script's variable is the caller's part, as in ActivitySlot.cpp.
+namespace Standins {
+static Activity::World world;
+static Activity::Slot slot;
+static eTaskEnd playerOut = NUM_TASKENDS;   // NUM_TASKENDS: the player plays
+}
+
+class CActivitySlot
+{
+public:
+	static eActivityBusy WhyBusy() { return Standins::slot.WhyBusy(Standins::world); }
+	static bool Take(eActivity who)
+	{
+		if (!Standins::slot.Take(who, Standins::world))
+			return false;
+		if (Standins::world.flagOffset)
+			Standins::world.flagValue = 1;
+		return true;
+	}
+	static bool Interrupted(eActivity who) { return Standins::slot.Interrupted(who, Standins::world); }
+	static void Release(eActivity who)
+	{
+		if (Standins::slot.Release(who, Standins::world))
+			Standins::world.flagValue = 0;
+	}
+};
+
+static eTaskEnd PlayerOut() { return Standins::playerOut; }
+
+#include "../src/control/TaskMgr.cpp"
+#include "../src/core/RadarRules.h"
 
 #include <cstdlib>
 #include <fstream>
@@ -870,6 +906,292 @@ static void CheckComms()
 	Reset();
 }
 
+static void CheckActivitySlot()
+{
+	using namespace Activity;
+
+	// Where the script may keep "on a mission".
+	CHECK(UsableFlagOffset(8, 12, 1000) == 8);
+	CHECK(UsableFlagOffset(7, 12, 1000) == 0);    // inside the 8 bytes that open the variable space
+	CHECK(UsableFlagOffset(8, 11, 1000) == 0);    // no room for a variable
+	CHECK(UsableFlagOffset(96, 100, 1000) == 96 && UsableFlagOffset(97, 100, 1000) == 0);
+	CHECK(UsableFlagOffset(996, 2000, 1000) == 996 && UsableFlagOffset(997, 2000, 1000) == 0);
+	CHECK(UsableFlagOffset(0, 100, 1000) == 0);   // the script has declared none
+
+	const World quiet = {false, false, false, 40, 0};
+	Slot slot;
+
+	// What has the player, in the order it is looked for.
+	World w = quiet;
+	CHECK(slot.WhyBusy(w) == ACTIVITYBUSY_NO);
+	w.flagValue = 2;
+	CHECK(slot.WhyBusy(w) == ACTIVITYBUSY_MISSION_FLAG);
+	w.missionThread = true;
+	CHECK(slot.WhyBusy(w) == ACTIVITYBUSY_MISSION);
+	w.rampage = true;
+	CHECK(slot.WhyBusy(w) == ACTIVITYBUSY_RAMPAGE);
+	w.cutscene = true;
+	CHECK(slot.WhyBusy(w) == ACTIVITYBUSY_CUTSCENE);
+	CHECK(!slot.Take(ACTIVITY_TASK, w) && slot.Holder() == ACTIVITY_NONE);
+	CHECK(!slot.Take(ACTIVITY_NONE, quiet));
+
+	// Taken, held, given back.
+	w = quiet;
+	CHECK(slot.Take(ACTIVITY_AIR_VIGILANTE, w) && slot.Holder() == ACTIVITY_AIR_VIGILANTE);
+	w.flagValue = 1;   // the caller has written it
+	CHECK(slot.WhyBusy(w) == ACTIVITYBUSY_ACTIVITY && !slot.Take(ACTIVITY_TASK, w));
+	CHECK(slot.OwnedFlag(w) == 40 && !slot.Interrupted(ACTIVITY_AIR_VIGILANTE, w));
+	CHECK(slot.Interrupted(ACTIVITY_TASK, w));   // not the holder
+	CHECK(slot.Release(ACTIVITY_TASK, w) == 0 && slot.Holder() == ACTIVITY_AIR_VIGILANTE);
+	CHECK(slot.Release(ACTIVITY_AIR_VIGILANTE, w) == 40 && slot.Holder() == ACTIVITY_NONE);
+	CHECK(slot.Release(ACTIVITY_AIR_VIGILANTE, w) == 0);
+
+	// The script starts a mission over the holder: the variable is that mission's and stays set.
+	w = quiet;
+	CHECK(slot.Take(ACTIVITY_AIR_VIGILANTE, w));
+	w.flagValue = 1;
+	w.missionThread = true;
+	CHECK(slot.Interrupted(ACTIVITY_AIR_VIGILANTE, w));
+	CHECK(slot.Holder() == ACTIVITY_AIR_VIGILANTE);   // the holder until it lets go
+	w.missionThread = false;                          // and no less so if the thread is gone by then
+	CHECK(slot.OwnedFlag(w) == 0 && slot.Release(ACTIVITY_AIR_VIGILANTE, w) == 0);
+
+	// The same with a cutscene on top: the thread is looked at first.
+	w = quiet;
+	CHECK(slot.Take(ACTIVITY_TASK, w));
+	w.flagValue = 1;
+	w.missionThread = true;
+	w.cutscene = true;
+	CHECK(slot.Interrupted(ACTIVITY_TASK, w) && slot.OwnedFlag(w) == 0 && slot.Release(ACTIVITY_TASK, w) == 0);
+
+	// A cutscene or a rampage: the variable is still the holder's to clear.
+	for (int i = 0; i < 2; i++) {
+		w = quiet;
+		CHECK(slot.Take(ACTIVITY_TASK, w));
+		w.flagValue = 1;
+		(i ? w.rampage : w.cutscene) = true;
+		CHECK(slot.Interrupted(ACTIVITY_TASK, w) && slot.OwnedFlag(w) == 40);
+		CHECK(slot.Release(ACTIVITY_TASK, w) == 40);
+	}
+
+	// Somebody else writes to the variable, or the script declares another one: it is left alone.
+	w = quiet;
+	CHECK(slot.Take(ACTIVITY_TASK, w));
+	CHECK(slot.Interrupted(ACTIVITY_TASK, w) && slot.Release(ACTIVITY_TASK, w) == 0);   // back to 0
+	CHECK(slot.Take(ACTIVITY_TASK, w));
+	w.flagValue = 2;
+	CHECK(slot.Interrupted(ACTIVITY_TASK, w) && slot.Release(ACTIVITY_TASK, w) == 0);
+	w = quiet;
+	CHECK(slot.Take(ACTIVITY_TASK, w));
+	w.flagValue = 1;
+	w.flagOffset = 44;
+	CHECK(slot.Interrupted(ACTIVITY_TASK, w) && slot.OwnedFlag(w) == 0 && slot.Release(ACTIVITY_TASK, w) == 0);
+
+	// A script that keeps no such variable: the slot works without one.
+	w = quiet;
+	w.flagOffset = 0;
+	CHECK(slot.Take(ACTIVITY_TASK, w) && !slot.Interrupted(ACTIVITY_TASK, w));
+	CHECK(slot.OwnedFlag(w) == 0 && slot.Release(ACTIVITY_TASK, w) == 0 && slot.Holder() == ACTIVITY_NONE);
+}
+
+namespace TaskLog {
+static std::string events;   // S start, U update, E and the reason: end
+static std::string heard;    // what the listener was told; '!' if the slot was not free yet
+static eTaskEnd endInUpdate = NUM_TASKENDS;
+static eTaskEnd endInStart = NUM_TASKENDS;
+static const GameTask *startWhenHeard;   // the listener starts this one, once
+static bool allowed = true;
+static uint32 ranAtEnd;
+
+static bool CanStart() { return allowed; }
+static void Start()
+{
+	events += 'S';
+	if (endInStart != NUM_TASKENDS)
+		CTaskMgr::End(endInStart);
+}
+static void Update()
+{
+	events += 'U';
+	if (endInUpdate != NUM_TASKENDS)
+		CTaskMgr::End(endInUpdate);
+}
+static void End(eTaskEnd why)
+{
+	events += 'E';
+	events += char('0' + why);
+	ranAtEnd = CTaskMgr::RunningMs();
+	CTaskMgr::End(TASKEND_FAILED);   // from inside the end: ignored
+}
+static void Ended(const GameTask *task, eTaskEnd why)
+{
+	heard += task->name;
+	heard += char('0' + why);
+	if (Standins::slot.Holder() != ACTIVITY_NONE || CTaskMgr::Current())
+		heard += '!';
+	if (startWhenHeard) {
+		const GameTask *next = startWhenHeard;
+		startWhenHeard = nullptr;
+		if (CTaskMgr::Start(next) != TASKSTART_OK)
+			heard += '?';
+	}
+}
+} // namespace TaskLog
+
+const GameTask g_aGameTasks[] = {
+	{ "first", TaskLog::CanStart, TaskLog::Start, TaskLog::Update, TaskLog::End },
+	{ "second", nullptr, TaskLog::Start, TaskLog::Update, TaskLog::End },
+	{ nullptr, nullptr, nullptr, nullptr, nullptr }
+};
+const GameTaskEndedFn g_aTaskEndedHooks[] = { TaskLog::Ended, nullptr };
+
+static void CheckTasks()
+{
+	using namespace TaskLog;
+	Activity::World &world = Standins::world;
+	const Activity::World quiet = {false, false, false, 40, 0};
+	world = quiet;
+	Standins::slot = Activity::Slot();
+	Standins::radio = Standins::RadioState();
+	Standins::timeStep = 2.5f;   // 50 ms a frame
+	CTaskMgr::Reset();
+
+	const GameTask *first = CTaskMgr::Find("first"), *second = CTaskMgr::Find("second");
+	CHECK(first == &g_aGameTasks[0] && second == &g_aGameTasks[1] && !CTaskMgr::Find("third"));
+	CHECK(CTaskMgr::Start(nullptr) == TASKSTART_REFUSED);
+
+	// What stops a start, in the order it is looked at; none of it calls the task.
+	Standins::playerOut = TASKEND_PLAYER_WASTED;
+	world.cutscene = true;
+	allowed = false;
+	CHECK(CTaskMgr::Start(first) == TASKSTART_NO_PLAYER);
+	Standins::playerOut = NUM_TASKENDS;
+	Standins::radio.replay = true;
+	CHECK(CTaskMgr::Start(first) == TASKSTART_NO_PLAYER);
+	Standins::radio.replay = false;
+	CHECK(CTaskMgr::Start(first) == TASKSTART_BUSY);
+	world.cutscene = false;
+	CHECK(CTaskMgr::Start(first) == TASKSTART_REFUSED);
+	CHECK(events.empty() && !CTaskMgr::Current() && Standins::slot.Holder() == ACTIVITY_NONE && world.flagValue == 0);
+	allowed = true;
+
+	// It starts, holds the slot and runs.
+	CHECK(CTaskMgr::Start(first) == TASKSTART_OK && CTaskMgr::Current() == first);
+	CHECK(Standins::slot.Holder() == ACTIVITY_TASK && world.flagValue == 1);
+	CHECK(CTaskMgr::Start(second) == TASKSTART_RUNNING);
+	CTaskMgr::Update();
+	CTaskMgr::Update();
+	CHECK(events == "SUU" && CTaskMgr::RunningMs() == 100);
+	// A replay neither updates it nor counts as its time.
+	Standins::radio.replay = true;
+	CTaskMgr::Update();
+	Standins::radio.replay = false;
+	CHECK(events == "SUU" && CTaskMgr::RunningMs() == 100);
+
+	// It ends itself: one end, then the slot is free, then the listener hears of it.
+	endInUpdate = TASKEND_PASSED;
+	CTaskMgr::Update();
+	endInUpdate = NUM_TASKENDS;
+	CHECK(events == "SUUUE0" && ranAtEnd == 150 && heard == "first0");
+	CHECK(!CTaskMgr::Current() && CTaskMgr::RunningMs() == 0);
+	CHECK(Standins::slot.Holder() == ACTIVITY_NONE && world.flagValue == 0);
+	CTaskMgr::End(TASKEND_FAILED);   // nothing runs
+	CTaskMgr::Update();
+	CHECK(events == "SUUUE0" && heard == "first0");
+
+	// What ends it from outside. flag: the script's variable afterwards.
+	auto restart = [&]() {
+		events.clear();
+		heard.clear();
+		world = quiet;
+		Standins::playerOut = NUM_TASKENDS;
+		CHECK(CTaskMgr::Start(second) == TASKSTART_OK);
+	};
+	auto ended = [&](eTaskEnd why, int flag) {
+		const std::string code(1, char('0' + why));
+		CHECK(events == "SE" + code && heard == "second" + code);
+		CHECK(!CTaskMgr::Current() && Standins::slot.Holder() == ACTIVITY_NONE && world.flagValue == flag);
+	};
+	restart();
+	CTaskMgr::OnPlayerDown(PLAYERDOWN_WASTED);
+	ended(TASKEND_PLAYER_WASTED, 0);
+	restart();
+	CTaskMgr::OnPlayerDown(PLAYERDOWN_BUSTED);
+	ended(TASKEND_PLAYER_BUSTED, 0);
+	restart();
+	CTaskMgr::OnPlayerDown(PLAYERDOWN_FAILED_MISSION);
+	ended(TASKEND_INTERRUPTED, 0);
+	restart();
+	Standins::playerOut = TASKEND_PLAYER_BUSTED;   // no signal: Update sees it
+	CTaskMgr::Update();
+	ended(TASKEND_PLAYER_BUSTED, 0);
+	restart();
+	world.cutscene = true;
+	CTaskMgr::Update();
+	ended(TASKEND_INTERRUPTED, 0);
+	restart();
+	world.missionThread = true;                    // that mission keeps the variable
+	CTaskMgr::Update();
+	ended(TASKEND_INTERRUPTED, 1);
+	restart();
+	CTaskMgr::EndSession();
+	ended(TASKEND_SESSION, 0);
+
+	// A task that cannot set itself up ends inside its start.
+	events.clear();
+	heard.clear();
+	endInStart = TASKEND_FAILED;
+	CHECK(CTaskMgr::Start(first) == TASKSTART_OK);
+	endInStart = NUM_TASKENDS;
+	CHECK(events == "SE1" && heard == "first1" && !CTaskMgr::Current());
+	CHECK(Standins::slot.Holder() == ACTIVITY_NONE && world.flagValue == 0);
+
+	// A listener may start the next task; it is updated from the next frame on.
+	restart();
+	startWhenHeard = first;
+	endInUpdate = TASKEND_PASSED;
+	CTaskMgr::Update();
+	endInUpdate = NUM_TASKENDS;
+	CHECK(events == "SUE0S" && heard == "second0" && CTaskMgr::Current() == first && CTaskMgr::RunningMs() == 0);
+	CHECK(Standins::slot.Holder() == ACTIVITY_TASK && world.flagValue == 1);
+	CTaskMgr::Update();
+	CHECK(events == "SUE0SU" && CTaskMgr::RunningMs() == 50);
+	CTaskMgr::End(TASKEND_CANCELLED);
+	CHECK(events == "SUE0SUE3" && heard == "second0first3");
+
+	// Reset forgets the task without calling it.
+	restart();
+	CTaskMgr::Reset();
+	CHECK(events == "S" && heard.empty() && !CTaskMgr::Current() && CTaskMgr::Start(nullptr) == TASKSTART_REFUSED);
+
+	Standins::slot = Activity::Slot();
+	world = quiet;
+	Standins::playerOut = NUM_TASKENDS;
+	Standins::timeStep = 1.0f;
+	Standins::Log().clear();
+}
+
+static void CheckRadarRules()
+{
+	using namespace RadarRules;
+
+	// The legend of the pause map: every sprite once, in the order they came, and never past the end.
+	int16 list[5] = {0, 0, 0, 0, 99};   // room for 4; the fifth is not the legend's
+	int16 count = 0;
+	CHECK(AddLegend(list, count, 4, 19) && count == 1 && list[0] == 19);
+	CHECK(!AddLegend(list, count, 4, 19) && count == 1);
+	CHECK(AddLegend(list, count, 4, -1) && AddLegend(list, count, 4, -2) && !AddLegend(list, count, 4, -1));
+	CHECK(AddLegend(list, count, 4, RADAR_ICON_FIRST) && count == 4);
+	CHECK(list[1] == -1 && list[2] == -2 && list[3] == RADAR_ICON_FIRST);
+	CHECK(!AddLegend(list, count, 4, 7) && count == 4 && list[4] == 99);   // full: left out
+	CHECK(!AddLegend(list, count, 4, 19) && count == 4);
+
+	// Which of the fork's icons a sprite number is.
+	CHECK(IconIndex(RADAR_ICON_FIRST - 1, 3) == -1 && IconIndex(RADAR_ICON_FIRST, 3) == 0);
+	CHECK(IconIndex(RADAR_ICON_FIRST + 2, 3) == 2 && IconIndex(RADAR_ICON_FIRST + 3, 3) == -1);
+	CHECK(IconIndex(0, 3) == -1 && IconIndex(-2, 3) == -1 && IconIndex(RADAR_ICON_FIRST, 0) == -1);
+}
+
 // The file the game ships: every entry loads, and no line of it draws a remark.
 static void CheckShippedTable(const std::string &root)
 {
@@ -913,6 +1235,9 @@ int main(int argc, char **argv)
 	CheckPolMavRecovery();
 	CheckRadioSlots();
 	CheckComms();
+	CheckActivitySlot();
+	CheckTasks();
+	CheckRadarRules();
 	CheckValues();
 	CheckUtf8();
 	CheckRead();

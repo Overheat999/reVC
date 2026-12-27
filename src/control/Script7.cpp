@@ -17,6 +17,7 @@
 #include "Hud.h"
 #include "MBlur.h"
 #include "Pad.h"
+#include "PedConfig.h"
 #include "Pickups.h"
 #include "Pools.h"
 #include "Population.h"
@@ -623,14 +624,16 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 	case COMMAND_IS_PLAYER_WEARING:
 	{
 		CollectParameters(&m_nIp, 1);
-		char key[12];
+		char key[KEY_LENGTH_IN_SCRIPT + 1] = {};
 		CTheScripts::ReadTextLabelFromScript(&m_nIp, key);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
 		for (int i = 0; i < KEY_LENGTH_IN_SCRIPT; i++)
-			key[i] = tolower(key[i]);
+			key[i] = (char)tolower((unsigned char)key[i]);
 		CPed* pPed = CWorld::Players[ScriptParams[0]].m_pPed;
 		script_assert(pPed);
-		UpdateCompareFlag(strcmp(key, CModelInfo::GetModelInfo(pPed->GetModelIndex())->GetModelName()) == 0);
+		const bool matchesModel = strcmp(key, CModelInfo::GetModelInfo(pPed->GetModelIndex())->GetModelName()) == 0;
+		const bool matchesCopTag = strcmp(key, "player6") == 0 && PedConfig::DoesActiveOutfitActAsCop();
+		UpdateCompareFlag(matchesModel || matchesCopTag);
 		return 0;
 	}
 	case COMMAND_SET_PLAYER_CAN_DO_DRIVE_BY:

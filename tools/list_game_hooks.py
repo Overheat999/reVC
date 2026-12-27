@@ -36,6 +36,7 @@ TABLES = [
     ("g_aVehicleDestroyedHooks", "信号：载具炸毁"),
     ("g_aPlayerDownHooks", "信号：玩家死亡、被捕或关键任务失败"),
     ("g_aAreaChangedHooks", "信号：玩家所在区域变化"),
+    ("g_aTaskEndedHooks", "信号：一个任务结束"),
     ("g_aRuntimeVehicleOwners", "不进存档的载具，由谁认领"),
     ("g_aRuntimeObjectOwners", "不进存档的物体，由谁认领"),
     ("g_aRuntimePickupOwners", "不进存档的拾取物，由谁认领"),
@@ -213,6 +214,25 @@ def main(argv):
             if fns.count(fn) > 1:
                 problems.append("%s 在 %s 里出现了 %d 次" % (fn, name, fns.count(fn)))
 
+    names = []
+    inside = False
+    for line in lines:
+        if re.match(r"const \w+ g_aGameTasks\[\] = \{", line):
+            inside = True
+        elif line.startswith("};"):
+            inside = False
+        elif inside:
+            m = re.match(r'\s*\{\s*"([\w.]+)"', line)
+            if m:
+                names.append(m.group(1))
+    print("任务（g_aGameTasks）")
+    for name in names:
+        print("        %s" % name)
+    if not names:
+        print("        （没有任务）")
+    for name in sorted(set(names)):
+        if names.count(name) > 1:
+            problems.append("任务 %s 在 g_aGameTasks 里出现了 %d 次" % (name, names.count(name)))
     print()
     print("共 %d 行生效" % total)
     for p in problems:

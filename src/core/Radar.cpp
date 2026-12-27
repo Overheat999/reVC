@@ -10,6 +10,7 @@
 
 #include "RwHelper.h"
 #include "Radar.h"
+#include "RadarIcons.h"
 #include "Camera.h"
 #include "Hud.h"
 #include "World.h"
@@ -538,6 +539,8 @@ void CRadar::Draw3dMarkers()
 static bool
 IsAirScopePlaceSprite(int32 sprite)
 {
+	if (CRadarIcons::IsIcon(sprite))
+		return true;   // none of the fork's icons is on the air scope
 	switch (sprite) {
 	case RADAR_SPRITE_AVERY:
 	case RADAR_SPRITE_BIKER:
@@ -621,31 +624,6 @@ void CRadar::DrawBlips()
 			LimitRadarPoint(in);
 			TransformRadarPointToScreenSpace(out, in);
 			DrawRadarSprite(RADAR_SPRITE_NORTH, out.x, out.y, 255);
-#ifdef EXTENDED_AIRSPACE
-			if (!bAirScope && (Abs(vec2DRadarOrigin.x) > RADAR_MAX_X || Abs(vec2DRadarOrigin.y) > RADAR_MAX_Y)) {
-				// Pin airport & Ocean Beach / city center beacons on radar rim when over far ocean
-				CVector2D airportPos(-1440.0f, -920.0f);
-				TransformRealWorldPointToRadarSpace(in, airportPos);
-				LimitRadarPoint(in);
-				TransformRadarPointToScreenSpace(out, in);
-				ShowRadarTrace(out.x, out.y, 2, 0, 220, 255, 220);
-
-				CVector2D cityPos(215.0f, -1275.0f);
-				TransformRealWorldPointToRadarSpace(in, cityPos);
-				LimitRadarPoint(in);
-				TransformRadarPointToScreenSpace(out, in);
-				ShowRadarTrace(out.x, out.y, 2, 255, 210, 64, 220);
-			}
-#endif
-#if defined(FIGHTER_MISSILES) && defined(ACE_COMBAT_MISSILE_FCS)
-			if (bAirScope) {
-				CVector2D airportPos(-1440.0f, -920.0f);
-				TransformRealWorldPointToRadarSpace(in, airportPos);
-				LimitRadarPoint(in);
-				TransformRadarPointToScreenSpace(out, in);
-				ShowRadarTrace(out.x, out.y, 2, 40, 210, 185, 170);
-			}
-#endif
 		}
 
 		if (!bAirScope) for(int blipId = 0; blipId < NUMRADARBLIPS; blipId++) {
@@ -1121,24 +1099,27 @@ void CRadar::DrawRadarSection(int32 x, int32 y)
 	RwIm2DRenderPrimitive(rwPRIMTYPETRIFAN, CSprite2d::GetVertices(), numVertices);
 }
 
+// The picture of a sprite number, the game's or the fork's; nil when there is none to draw.
+static CSprite2d *
+RadarSpriteFor(int32 sprite)
+{
+	if (sprite > RADAR_SPRITE_NONE && sprite < RADAR_SPRITE_COUNT)
+		return CRadar::RadarSprites[sprite];
+	return CRadarIcons::GetSprite(sprite);
+}
+
 void CRadar::DrawRadarSprite(uint16 sprite, float x, float y, uint8 alpha)
 {
 #ifdef MAP_ENHANCEMENTS
 	if(sprite == RADAR_SPRITE_WAYPOINT) alpha = 255;
 #endif
-	RadarSprites[sprite]->Draw(CRect(x - SCREEN_SCALE_X(8.0f), y - SCREEN_SCALE_Y(8.0f), x + SCREEN_SCALE_X(8.0f), y + SCREEN_SCALE_Y(8.0f)), CRGBA(255, 255, 255, alpha));
+	CSprite2d *picture = RadarSpriteFor(sprite);
+	if (picture == nil)
+		return;   // a number without a picture: an icon that is not installed, or a blip from another build
+	picture->Draw(CRect(x - SCREEN_SCALE_X(8.0f), y - SCREEN_SCALE_Y(8.0f), x + SCREEN_SCALE_X(8.0f), y + SCREEN_SCALE_Y(8.0f)), CRGBA(255, 255, 255, alpha));
 
-	if (FrontEndMenuManager.m_bMenuMapActive) {
-		bool alreadyThere = false;
-		for (int i = 0; i < NUM_MAP_LEGENDS; i++) {
-			if (MapLegendList[i] == sprite)
-				alreadyThere = true;
-		}
-		if (!alreadyThere) {
-			MapLegendList[MapLegendCounter] = sprite;
-			MapLegendCounter++;
-		}
-	}
+	if (FrontEndMenuManager.m_bMenuMapActive)
+		RadarRules::AddLegend(MapLegendList, MapLegendCounter, NUM_MAP_LEGENDS, sprite);
 }
 
 void CRadar::DrawRotatingRadarSprite(CSprite2d* sprite, float x, float y, float angle, int32 alpha)
@@ -1446,6 +1427,7 @@ CRadar::LoadTextures()
 	}
 #endif
 	CTxdStore::PopCurrentTxd();
+	CRadarIcons::LoadTextures();
 }
 
 void CRadar::RemoveRadarSections()
@@ -1642,6 +1624,7 @@ void CRadar::Shutdown()
 #ifdef MAP_ENHANCEMENTS
 	WaypointSprite.Delete();
 #endif
+	CRadarIcons::Shutdown();
 	RemoveRadarSections();
 }
 
@@ -1813,7 +1796,7 @@ CRadar::DrawYouAreHereSprite(float x, float y)
 		CFont::SetDropShadowPosition(0);
 		CFont::DrawFonts();
 	}
-	MapLegendList[MapLegendCounter++] = RADAR_SPRITE_MAP_HERE;
+	RadarRules::AddLegend(MapLegendList, MapLegendCounter, NUM_MAP_LEGENDS, RADAR_SPRITE_MAP_HERE);
 }
 
 #ifdef MAP_ENHANCEMENTS
@@ -1910,18 +1893,9 @@ CRadar::DrawEntityBlip(int32 blipId)
 					}
 					ShowRadarTraceWithHeight(out.x, out.y, ms_RadarTrace[blipId].m_wScale, (uint8)(color >> 24), (uint8)(color >> 16), (uint8)(color >> 8), 255, mode);
 
-					if (FrontEndMenuManager.m_bMenuMapActive) {
-						bool alreadyThere = false;
-						for (int i = 0; i < NUM_MAP_LEGENDS; i++) {
-							if (MapLegendList[i] == -2)
-								alreadyThere = true;
-						}
-						if (!alreadyThere) {
-							MapLegendList[MapLegendCounter] = -2;
-							MapLegendCounter++;
-							ArrowBlipColour2 = CRGBA((uint8)(color >> 24), (uint8)(color >> 16), (uint8)(color >> 8), 255);
-						}
-					}
+					if (FrontEndMenuManager.m_bMenuMapActive &&
+					    RadarRules::AddLegend(MapLegendList, MapLegendCounter, NUM_MAP_LEGENDS, RADAR_SPRITE_ENTITY_BLIP))
+						ArrowBlipColour2 = CRGBA((uint8)(color >> 24), (uint8)(color >> 16), (uint8)(color >> 8), 255);
 				}
 			}
 		}
@@ -1968,18 +1942,9 @@ CRadar::DrawCoordBlip(int32 blipId)
 					}
 					ShowRadarTraceWithHeight(out.x, out.y, ms_RadarTrace[blipId].m_wScale, (uint8)(color >> 24), (uint8)(color >> 16), (uint8)(color >> 8), 255, mode);
 
-					if (FrontEndMenuManager.m_bMenuMapActive) {
-						bool alreadyThere = false;
-						for (int i = 0; i < NUM_MAP_LEGENDS; i++) {
-							if (MapLegendList[i] == -1)
-								alreadyThere = true;
-						}
-						if (!alreadyThere) {
-							MapLegendList[MapLegendCounter] = -1;
-							MapLegendCounter++;
-							ArrowBlipColour1 = CRGBA((uint8)(color >> 24), (uint8)(color >> 16), (uint8)(color >> 8), 255);
-						}
-					}
+					if (FrontEndMenuManager.m_bMenuMapActive &&
+					    RadarRules::AddLegend(MapLegendList, MapLegendCounter, NUM_MAP_LEGENDS, RADAR_SPRITE_COORD_BLIP))
+						ArrowBlipColour1 = CRGBA((uint8)(color >> 24), (uint8)(color >> 16), (uint8)(color >> 8), 255);
 				}
 			}
 		}
@@ -2023,11 +1988,11 @@ CRadar::DrawLegend(int32 x, int32 y, int32 sprite)
 				break;
 		}
 
-	} else {
-		RadarSprites[sprite]->Draw(CRect(x, y, x + SCREEN_SCALE_X(16.f), y + SCREEN_SCALE_X(16.f)), CRGBA(255, 255, 255, 255));
+	} else if (CSprite2d *picture = RadarSpriteFor(sprite)) {
+		picture->Draw(CRect(x, y, x + SCREEN_SCALE_X(16.f), y + SCREEN_SCALE_X(16.f)), CRGBA(255, 255, 255, 255));
 	}
 
-	wchar *text;
+	wchar *text = CRadarIcons::GetLegendText(sprite);   // the fork's icons; the switch names the game's
 	switch ( sprite ) {
 		case RADAR_SPRITE_ENTITY_BLIP:
 			text = TheText.Get("LG_38");
@@ -2154,5 +2119,6 @@ CRadar::DrawLegend(int32 x, int32 y, int32 sprite)
 		default:
 		break;
 	}
-	CFont::PrintString(SCREEN_SCALE_X(20.f) + x, SCREEN_SCALE_Y(3.0f) + y, text);
+	if (text != nil)
+		CFont::PrintString(SCREEN_SCALE_X(20.f) + x, SCREEN_SCALE_Y(3.0f) + y, text);
 }

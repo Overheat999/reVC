@@ -8,6 +8,7 @@
 #include "General.h"
 #include "Timer.h"
 #include "Ped.h"
+#include "PedConfig.h"
 #include "Fire.h"
 
 CShotInfo gaShotInfo[NUMSHOTINFOS];
@@ -141,6 +142,7 @@ CShotInfo::Update()
 				CPed *nearPed = ped->m_nearPeds[i];
 				if (nearPed->IsPointerValid()) {
 					if (nearPed->IsPedInControl() && (nearPed->GetPosition() - shot.m_startPos).MagnitudeSqr() < radius && !nearPed->bFireProof &&
+					    !PedConfig::IsOutfitFireProof(nearPed) &&
 					    CWorld::IsFlamePathClear(shot.m_startPos, nearPed->GetPosition())) {
 
 						if (!nearPed->IsPlayer()) {

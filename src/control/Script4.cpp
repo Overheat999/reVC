@@ -3,9 +3,7 @@
 
 #include "Script.h"
 #include "ScriptCommands.h"
-#ifdef AIR_VIGILANTE_MISSION
-#include "AirVigilanteMgr.h"
-#endif
+#include "ActivitySlot.h"
 
 #include "AnimBlendAssociation.h"
 #include "BulletInfo.h"
@@ -2105,10 +2103,8 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 	}
 	case COMMAND_ACTIVATE_SAVE_MENU:
 	{
-#ifdef AIR_VIGILANTE_MISSION
-		if(CAirVigilanteMgr::BlockSave())
+		if(CActivitySlot::BlockSave())
 			return 0;
-#endif
 		CStats::SafeHouseVisits++;
 		FrontEndMenuManager.m_bActivateSaveMenu = true;
 		FindPlayerPed()->SetMoveSpeed(0.0f, 0.0f, 0.0f);

@@ -16,6 +16,12 @@ python utils/install_fixedwing_assets.py --release-dir "<你的 GTA Vice City �
 # 首次生成 20 款独立航空物理 INI（已存在时绝不覆盖用户调参）：--prepare-v53-physics
 ```
 
+### 玩家制服扩展包
+
+完整部署会同时复制 `data/ped_models.ini` 和 `models/PEDS_EXT.IMG`、`models/PEDS_EXT.DIR`，无需注入 `gta3.img`。
+扩展包包含军装、两款 FBI 制服、消防服和 SWAT 制服。若目标目录已有自定义同名包，先成对备份；安装器按文件覆盖，不合并归档。
+军装、FBI 和 SWAT 满足脚本的 `player6` 警服检查。消防服仅在穿戴期间防止普通引燃、火焰及燃烧瓶伤害，不改写永久奖励，也不阻止剧情脚本点火。
+
 ### 棕榈树群：近景、远景与碰撞
 
 完整部署需同时更新程序、IMG 和 `data/maps/palms/`，不要只跑 `--models-only`。

@@ -24,6 +24,8 @@
 #include "PlayerInfo.h"
 #include "PlayerPed.h"
 #include "Pools.h"
+#include "Radar.h"
+#include "RadarIcons.h"
 #include "Replay.h"
 #include "SpecialFX.h"
 #include "Streaming.h"
@@ -975,6 +977,37 @@ CNimitzMgr::Shutdown(void)
 	s_bInitialised    = false;
 }
 
+// The carrier on the radar and the map: one blip that shows when the carrier is near, with the
+// carrier's own icon (RadarIcons.h). The blip is known by that icon, which nothing else uses, so
+// no handle has to outlive a load or a replay.
+static bool
+IsCarrierBlip(int32 arrayIndex, int32 icon)
+{
+	const sRadarTrace &trace = CRadar::ms_RadarTrace[arrayIndex];
+	return trace.m_bInUse && trace.m_eRadarSprite == icon;
+}
+
+static void
+EnsureRadarBlip(void)
+{
+	const int32 icon = CRadarIcons::Find("carrier");
+	if(icon < 0)
+		return;   // the icon is not installed: nothing on the radar
+	for(int32 i = 0; i < NUMRADARBLIPS; i++)
+		if(IsCarrierBlip(i, icon))
+			return;
+	const int32 blip = CRadar::SetShortRangeCoordBlip(BLIP_COORD, kCarrierOrigin, RADAR_TRACE_GREEN, BLIP_DISPLAY_BLIP_ONLY);
+	if(blip != -1)
+		CRadar::SetBlipSprite(blip, icon);
+}
+
+bool
+CNimitzMgr::OwnsRadarBlip(int32 arrayIndex)
+{
+	const int32 icon = CRadarIcons::Find("carrier");
+	return icon >= 0 && arrayIndex >= 0 && arrayIndex < NUMRADARBLIPS && IsCarrierBlip(arrayIndex, icon);
+}
+
 void
 CNimitzMgr::Update(void)
 {
@@ -984,6 +1017,8 @@ CNimitzMgr::Update(void)
 	if(CReplay::IsPlayingBack())
 		return;
 #endif
+
+	EnsureRadarBlip();
 
 	const CVector playerPos = FindPlayerCoors();
 	const float dist2D = (playerPos - kCarrierOrigin).Magnitude2D();

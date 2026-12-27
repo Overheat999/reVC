@@ -296,9 +296,11 @@ void InitDefaultOutfit(PlayerOutfitProfile &o, const char *secName)
 	strcpy(o.sectionName, secName);
 	strcpy(o.displayName, secName);
 	strcpy(o.modelName, secName);
-	o.animGroup       = NUM_ANIM_ASSOC_GROUPS;
-	o.voiceModel      = -1;
-	o.suppressBmpSkin = false;
+	o.animGroup        = NUM_ANIM_ASSOC_GROUPS;
+	o.voiceModel       = -1;
+	o.suppressBmpSkin  = false;
+	o.actsAsCopUniform = false;
+	o.fireProof        = false;
 }
 
 bool ParseStat(CPedStats &st, const char *key, const char *val, bool first)
@@ -405,6 +407,8 @@ bool ParseOutfit(PlayerOutfitProfile &o, const char *key, const char *val)
 	if (Same(key, "model")) return ReadIdent(o.modelName, val);
 	if (Same(key, "txd")) return ReadIdent(o.txdOverride, val);
 	if (Same(key, "suppressBmpSkin")) return ParseBool(val, o.suppressBmpSkin);
+	if (Same(key, "actsAsCopUniform")) return ParseBool(val, o.actsAsCopUniform);
+	if (Same(key, "fireProof")) return ParseBool(val, o.fireProof);
 	if (Same(key, "display") && strlen(val) < sizeof(o.displayName)) {
 		strcpy(o.displayName, val);
 		return true;
@@ -1390,6 +1394,24 @@ const PlayerOutfitProfile *LiveOutfit(void)
 	const PlayerOutfitProfile *o = mi ? Outfit(mi->GetModelName(), false) : nil;
 	return o && o->available ? o : nil;
 }
+
+} // namespace
+
+bool DoesActiveOutfitActAsCop(void)
+{
+	const PlayerOutfitProfile *o = LiveOutfit();
+	return o && o->actsAsCopUniform;
+}
+
+bool IsOutfitFireProof(const CPed *ped)
+{
+	if (!ped || !ped->IsPlayer())
+		return false;
+	const PlayerOutfitProfile *o = LiveOutfit();
+	return o && o->fireProof;
+}
+
+namespace {
 
 bool MatchesPlayer(const CPlayerModelSource &source)
 {

@@ -14,6 +14,7 @@
 #include "EventList.h"
 #include "DamageManager.h"
 #include "Ped.h"
+#include "PedConfig.h"
 #include "Fire.h"
 #include "GameLogic.h"
 #include "CarAI.h"
@@ -109,7 +110,7 @@ CFire::ProcessFire(void)
 #ifdef FIX_BUGS
 		FindPlayerPed() &&
 #endif
-		!FindPlayerPed()->m_pFire && !(FindPlayerPed()->bFireProof)
+		!FindPlayerPed()->m_pFire && !(FindPlayerPed()->bFireProof) && !PedConfig::IsOutfitFireProof(FindPlayerPed())
 		&& ((FindPlayerPed()->GetPosition() - m_vecPos).MagnitudeSqr() < 2.0f)) {
 		FindPlayerPed()->DoStuffToGoOnFire();
 		gFireManager.StartFire(FindPlayerPed(), m_pSource, 0.8f, 1);

@@ -78,7 +78,7 @@ CSimpleModelInfo::Init(void)
 // Check once on streaming, not per draw. Mixed scenery (glass, water,
 // fences, etc.) must retain its original blending even if it contains leaves.
 static bool
-IsFoliageGeometry(RpGeometry *geo)
+IsFoliageGeometry(RpGeometry *geo, bool timed)
 {
 	if(!geo)
 		return false;
@@ -103,6 +103,12 @@ IsFoliageGeometry(RpGeometry *geo)
 		const char *name = RwTextureGetName(tex);
 		if(!name)
 			return false;
+		// The hotel's timed plants share geometry with opaque pots and soil.
+		// Accessories alone must not opt a model into alpha cutout.
+		if(timed && (!CGeneral::faststricmp(name, "kb_teracota_pot64") ||
+		             !CGeneral::faststricmp(name, "kb_teracota_pot2_64") ||
+		             !CGeneral::faststricmp(name, "dirtgaz64b")))
+			continue;
 		// Short accessory names are not sufficient to identify a tree.
 		if(!CGeneral::faststricmp(name, "a") || !CGeneral::faststricmp(name, "1c") ||
 		   !CGeneral::faststricmp(name, "yz1") || !CGeneral::faststricmp(name, "zt1"))
@@ -129,7 +135,8 @@ CSimpleModelInfo::SetAtomic(int n, RpAtomic *atomic)
 		for(int i = 0; i < m_numAtomics; ++i)
 			if(i != n && m_atomics[i])
 				first = false;
-		m_foliageCutout = atomic && (first || m_foliageCutout) && IsFoliageGeometry(RpAtomicGetGeometry(atomic));
+		m_foliageCutout = atomic && (first || m_foliageCutout) &&
+		                   IsFoliageGeometry(RpAtomicGetGeometry(atomic), GetModelType() == MITYPE_TIME);
 	}
 	m_atomics[n] = atomic;
 	if(GetAnimFileIndex() != -1)

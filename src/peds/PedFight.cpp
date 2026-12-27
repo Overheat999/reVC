@@ -16,6 +16,7 @@
 #include "Pad.h"
 #include "Particle.h"
 #include "Ped.h"
+#include "PedConfig.h"
 #include "PlayerPed.h"
 #include "Stats.h"
 #include "Streaming.h"
@@ -3034,7 +3035,8 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 		if (damagedBy && damagedBy->IsPed() && ((CPed*)damagedBy)->m_nPedType == PEDTYPE_GANG7)
 			return false;
 
-		if ((method == WEAPONTYPE_FLAMETHROWER || method == WEAPONTYPE_MOLOTOV) && CWorld::Players[CWorld::PlayerInFocus].m_bFireproof)
+		if ((method == WEAPONTYPE_FLAMETHROWER || method == WEAPONTYPE_MOLOTOV) &&
+		    (CWorld::Players[CWorld::PlayerInFocus].m_bFireproof || PedConfig::IsOutfitFireProof(this)))
 			return false;
 
 		player->AnnoyPlayerPed(false);

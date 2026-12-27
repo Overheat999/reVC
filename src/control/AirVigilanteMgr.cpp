@@ -17,11 +17,10 @@ void CAirVigilanteMgr::RestoreProgress(const AirVig::Progress &savedProgress)
 
 #ifdef AIR_VIGILANTE_MISSION
 
+#include "ActivitySlot.h"
 #include "AirUnitMgr.h"
 #include "AirVigRadio.h"
 #include "Automobile.h"
-#include "CutsceneMgr.h"
-#include "Darkel.h"
 #include "DMAudio.h"
 #include "Fire.h"
 #include "ForkText.h"
@@ -33,7 +32,6 @@ void CAirVigilanteMgr::RestoreProgress(const AirVig::Progress &savedProgress)
 #include "Pools.h"
 #include "Radar.h"
 #include "Replay.h"
-#include "Script.h"
 #include "Stats.h"
 #include "Streaming.h"
 #include "Timer.h"
@@ -62,7 +60,6 @@ Message cancelled{"airvig.cancelled"};
 Message flightTimeout{"airvig.timeout"};
 Message reentry{"airvig.reentry"};
 Message targetLabel{"airvig.targets"};
-Message saveBlocked{"airvig.no_save"};
 Message escaped{"airvig.escaped"};
 Message failed{"airvig.failed"};
 Message kills{"airvig.kills"};
@@ -73,6 +70,7 @@ Message missionBusy{"airvig.mission_busy"};
 Message missionFlagBusy{"airvig.mission_flag"};
 Message cutsceneBusy{"airvig.cutscene"};
 Message rampageBusy{"airvig.rampage"};
+Message otherActivity{"activity.busy.other"};
 Message unavailableControls{"airvig.controls"};
 Message pilotSeatRequired{"airvig.pilot_seat"};
 Message wrongAircraft{"airvig.wrong_aircraft"};
@@ -84,7 +82,6 @@ AirVig::SlotBook slots;
 AirVig::TargetKeys keys;
 AirVig::Wave wave;
 std::array<AirVig::Entry, AirVig::MaxTargets> spawnEntries;
-uint32 ownedMissionOffset;
 int32 routeSeed;
 int waveLevel = 1;
 int sessionKills;
@@ -105,26 +102,6 @@ struct TargetBlip {
 std::array<TargetBlip, AirVig::MaxTargets> blips{};
 int32 lastReentrySecond = -1;
 bool clockJustOpened;
-
-uint32 DeclaredMissionOffset()
-{
-	const uint32 offset = CTheScripts::OnAMissionFlag;
-	const int32 size = CTheScripts::GetSizeOfVariableSpace();
-	return size >= 12 && offset >= 8 && offset <= sizeof(CTheScripts::ScriptSpace) - sizeof(int32) &&
-		offset <= static_cast<uint32>(size - sizeof(int32)) ? offset : 0;
-}
-
-int32 ReadMissionFlag(uint32 offset)
-{
-	int32 value = 0;
-	memcpy(&value, CTheScripts::ScriptSpace + offset, sizeof(value));
-	return value;
-}
-
-void WriteMissionFlag(uint32 offset, int32 value)
-{
-	memcpy(CTheScripts::ScriptSpace + offset, &value, sizeof(value));
-}
 
 int32 FindOwnedBlipIndex(const TargetBlip &blip)
 {
@@ -166,29 +143,17 @@ void RefreshTargetBlips()
 	}
 }
 
-bool HasExternalMissionThread()
+// What has the player, in this mission's words.
+Message *BusyMessage(eActivityBusy why)
 {
-	if(CTheScripts::bAlreadyRunningAMissionScript)
-		return true;
-	for(CRunningScript *script = CTheScripts::pActiveScripts; script; script = script->next){
-		if(script->m_bIsActive && AirVig::BlocksVigilante(script->m_abScriptName,
-			script->m_bMissionFlag, script->m_bIsMissionScript, script->m_bDeatharrestEnabled)){
-			debug("Air Vigilante blocked by SCM thread %.8s at IP %u\n", script->m_abScriptName, script->m_nIp);
-			return true;
-		}
+	switch(why){
+	case ACTIVITYBUSY_NO: return nil;
+	case ACTIVITYBUSY_ACTIVITY: return &otherActivity;
+	case ACTIVITYBUSY_CUTSCENE: return &cutsceneBusy;
+	case ACTIVITYBUSY_RAMPAGE: return &rampageBusy;
+	case ACTIVITYBUSY_MISSION_FLAG: return &missionFlagBusy;
+	default: return &missionBusy;
 	}
-	return false;
-}
-
-Message *ExternalMissionRejection(uint32 offset)
-{
-	if(CCutsceneMgr::IsRunning())
-		return &cutsceneBusy;
-	if(CDarkel::FrenzyOnGoing())
-		return &rampageBusy;
-	if(HasExternalMissionThread())
-		return &missionBusy;
-	return offset && ReadMissionFlag(offset) != 0 ? &missionFlagBusy : nil;
 }
 
 Message *GetPilotRejection(CPlayerPed *ped, CVehicle *vehicle)
@@ -371,12 +336,6 @@ bool CAirVigilanteMgr::IsActive()
 	return run.GetPhase() != AirVig::Phase::Idle;
 }
 
-uint32 CAirVigilanteMgr::MissionFlagOffsetForSave()
-{
-	return ownedMissionOffset && ownedMissionOffset == DeclaredMissionOffset() && ReadMissionFlag(ownedMissionOffset) == 1
-		? ownedMissionOffset : 0;
-}
-
 bool CAirVigilanteMgr::OwnsRadarBlip(int index)
 {
 	if(index < 0)
@@ -479,9 +438,7 @@ void CAirVigilanteMgr::Shutdown()
 	ReleaseWave();
 	AirVigRadio::Reset();
 	banner = {};
-	if(const uint32 offset = MissionFlagOffsetForSave())
-		WriteMissionFlag(offset, 0);
-	ownedMissionOffset = 0;
+	CActivitySlot::Release(ACTIVITY_AIR_VIGILANTE);
 	run = {};
 	wave = {};
 	sessionKills = 0;
@@ -517,8 +474,7 @@ void CAirVigilanteMgr::Update()
 				CHud::SetHelpMessage((pilotRejection ? pilotRejection : &unavailableControls)->Get(), true);
 			return;
 		}
-		const uint32 offset = DeclaredMissionOffset();
-		if(Message *rejection = ExternalMissionRejection(offset)){
+		if(Message *rejection = BusyMessage(CActivitySlot::WhyBusy())){
 			CHud::SetHelpMessage(rejection->Get(), true);
 			return;
 		}
@@ -526,20 +482,13 @@ void CAirVigilanteMgr::Update()
 		wave = AirVig::MakeWave(waveLevel, CGeneral::GetRandomNumber(), 0);
 		if(!run.Begin(wave.count, wave.baseMs))
 			return;
-		if(offset){
-			WriteMissionFlag(offset, 1);
-			ownedMissionOffset = offset;
-		}
+		CActivitySlot::Take(ACTIVITY_AIR_VIGILANTE);
 		banner = {&title, CTimer::GetTimeInMilliseconds(), 1500};
 		PrepareWave();
 	}else if(!playerOK){
 		run.Finish(AirVig::End::PlayerLost);
-	}else if(run.IsRunning() && HasExternalMissionThread()){
-		// If a script forcibly entered another mission, it now owns its flag.
-		ownedMissionOffset = 0;
-		run.Finish(AirVig::End::ExternalMission);
-	}else if(run.IsRunning() && (CCutsceneMgr::IsRunning() || CDarkel::FrenzyOnGoing() ||
-		(ownedMissionOffset && (ownedMissionOffset != DeclaredMissionOffset() || ReadMissionFlag(ownedMissionOffset) != 1)))){
+	}else if(run.IsRunning() && CActivitySlot::Interrupted(ACTIVITY_AIR_VIGILANTE)){
+		// A mission of the script, a cutscene or a rampage has begun, or the mission flag is no longer ours.
 		run.Finish(AirVig::End::ExternalMission);
 	}else if(toggle){
 		run.Finish(AirVig::End::Cancelled);
@@ -629,14 +578,6 @@ wchar *CAirVigilanteMgr::GetHudBanner(uint8 &alpha)
 wchar *CAirVigilanteMgr::TargetsLabel()
 {
 	return targetLabel.Get();
-}
-
-bool CAirVigilanteMgr::BlockSave()
-{
-	if(!IsActive())
-		return false;
-	CHud::SetHelpMessage(saveBlocked.Get(), false);
-	return true;
 }
 
 #endif

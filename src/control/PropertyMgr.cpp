@@ -596,8 +596,9 @@ EnsureProperty(int32 idx)
 		ok = NotReady(idx, "icon");
 	if (!EnsureIcon(idx, SLOT_RENT, WantedRentRole(idx)))
 		ok = NotReady(idx, "rent icon");
-	// On sale or locked: property sign. Owned safehouse: save sign. Owned business: nothing.
-	if (!EnsureBlip(idx, bOwned ? (p.bSavePoint ? RADAR_SPRITE_SAVE : -1) : RADAR_SPRITE_PROPERTY))
+	// Owned safehouse: save sign. On sale, locked, or an owned business: nothing on the radar.
+	// (A property sign on a blip of this kind is one the radar never draws.)
+	if (!EnsureBlip(idx, bOwned && p.bSavePoint ? RADAR_SPRITE_SAVE : -1))
 		ok = NotReady(idx, "radar blip");
 	return ok;
 }

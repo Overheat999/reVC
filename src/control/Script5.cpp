@@ -2,9 +2,7 @@
 
 #include "Script.h"
 #include "ScriptCommands.h"
-#ifdef AIR_VIGILANTE_MISSION
-#include "AirVigilanteMgr.h"
-#endif
+#include "ActivitySlot.h"
 
 #include "CarCtrl.h"
 #include "BulletInfo.h"
@@ -1377,11 +1375,9 @@ void CRunningScript::DoDeatharrestCheck()
 {
 	if (!m_bDeatharrestEnabled)
 		return;
-#ifdef AIR_VIGILANTE_MISSION
-	// The C++ mission handles its own failure; do not unwind an unrelated script.
-	if (CAirVigilanteMgr::IsActive())
+	// An activity of the fork handles its own failure; do not unwind an unrelated script.
+	if (CActivitySlot::IsHeld())
 		return;
-#endif
 	if (!CTheScripts::IsPlayerOnAMission())
 		return;
 	CPlayerInfo* pPlayer = &CWorld::Players[CWorld::PlayerInFocus];
@@ -2124,15 +2120,12 @@ INITSAVEBUF
 	uint8 *hdrSizePos = buf + 4;
 	WriteSaveHeader(buf, 'S', 'C', 'R', '\0', 0);
 	WriteSaveBuf(buf, varSpace);
-#ifdef AIR_VIGILANTE_MISSION
 	uint8 *savedVariables = buf;
-#endif
 	for (uint32 i = 0; i < varSpace; i++)
 		WriteSaveBuf(buf, ScriptSpace[i]);
-#ifdef AIR_VIGILANTE_MISSION
-	if (const uint32 offset = CAirVigilanteMgr::MissionFlagOffsetForSave())
+	// An activity of the fork is never in a save: the "on a mission" it has set goes out as 0.
+	if (const uint32 offset = CActivitySlot::MissionFlagOffsetForSave())
 		memset(savedVariables + offset, 0, sizeof(int32));
-#endif
 #ifdef CHECK_STRUCT_SIZES
 	static_assert(SCRIPT_DATA_SIZE == 968, "CTheScripts::SaveAllScripts");
 #endif

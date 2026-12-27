@@ -3266,29 +3266,44 @@ AirStepArmed(const CFighterMissile &m, uint32 elapsed, bool solidOrWater, const 
 }
 
 // Would a guided missile of owner, launched from pos along dir, be lost before it arms? For a
-// launcher that can wait. The line looked at is the one AirStepArmed leaves unarmed: out to the
-// edge of the sphere around the owner, and as far as the missile flies in the steps that begin
-// within the arming time. The steps are taken as long as this frame's; the owner as standing still.
+// launcher that can wait. The line looked at is the one AirStepArmed leaves unarmed: as far as
+// the missile flies in the steps that begin within the arming time, and on to where it leaves
+// the sphere around the owner. The owner keeps its speed, and a step is measured from where the
+// owner is at the end of it, as AirStepArmed does; the steps are taken as long as this frame's.
 bool
 CFighterMissiles::IsLaunchBlocked(CVehicle *owner, const CVector &pos, const CVector &dir,
 	float initFwdSpeed, float cruiseSpeed, float accel)
 {
-	float reach = 0.0f;
-	const CVector fromOwner = pos - owner->GetPosition();
-	const float along = DotProduct(fromOwner, dir);
-	const float inside = SQR(along) - fromOwner.MagnitudeSqr() + SQR(FIGHTER_MISSILE_ARM_RADIUS);
-	if(inside > 0.0f)
-		reach = Max(0.0f, Sqrt(inside) - along);
-
 	// The step of the launch frame itself begins at 0 ms: Update runs after the vehicles.
 	const float dt = Max(CTimer::GetTimeStep(), 0.1f);
+	const CVector ownerStep = owner->m_vecMoveSpeed;
+	CVector fromOwner = pos - owner->GetPosition();   // the missile, as its owner sees it
 	float speed = MissileLaunchSpeed(initFwdSpeed);
-	float flown = 0.0f;
-	for(float ms = 0.0f; ms < (float)FIGHTER_MISSILE_ARM_TIME_MS; ms += dt * 20.0f){
+	float flown = 0.0f;   // at the start of the step
+	float reach = 0.0f;   // the farthest point at which the missile is unarmed
+	float ms = 0.0f;
+	for(int step = 0; step < 64; step++){
+		const bool timed = ms < (float)FIGHTER_MISSILE_ARM_TIME_MS;
 		speed = Min(Max(cruiseSpeed, speed), speed + accel * dt);
+		const CVector flight = dir * (speed * dt);
+		const CVector start = fromOwner - ownerStep * dt;   // of this step, from the owner at its end
+		float part = 1.0f;
+		if(!timed){
+			// Past the arming time only what is inside the sphere is unarmed: up to where this step leaves it.
+			const float c = start.MagnitudeSqr() - SQR(FIGHTER_MISSILE_ARM_RADIUS);
+			if(c >= 0.0f)
+				break;
+			const float a = flight.MagnitudeSqr();
+			const float b = DotProduct(start, flight);
+			if(a > 1.0e-8f)
+				part = Min(1.0f, (-b + Sqrt(b * b - a * c)) / a);
+		}
+		// A step that leaves the sphere is not the last one: a fast owner can catch up with the next.
+		reach = flown + speed * dt * part;
 		flown += speed * dt;
+		fromOwner = start + flight;
+		ms += dt * 20.0f;
 	}
-	reach = Max(reach, flown);
 
 	CVector hit;
 	CEntity *entity;

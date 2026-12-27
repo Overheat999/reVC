@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "GameHooks.h"
+#include "ActivitySlot.h"
 #include "AirUnitMgr.h"
 #include "AirVigilanteMgr.h"
 #include "BrickPhone.h"
@@ -16,6 +17,8 @@
 #include "PropertyMgr.h"
 #include "SkyFx.h"
 #include "SpecialFX.h"
+#include "TaskDemo.h"
+#include "TaskMgr.h"
 #include "TpsCombat.h"
 #include "UiFocus.h"
 #include "Vehicle.h"
@@ -60,6 +63,8 @@ const GameStageHook g_aGameStageHooks[] = {
 #ifdef ACE_SKY_WEATHER
 	{ GAMESTAGE_RESET, CSkyFx::ResetRain },
 #endif
+	{ GAMESTAGE_RESET, CActivitySlot::Reset },
+	{ GAMESTAGE_RESET, CTaskMgr::Reset },
 
 	// ---- the session's world is set up
 #ifdef AIR_UNIT_MANAGER
@@ -100,12 +105,15 @@ const GameStageHook g_aGameStageHooks[] = {
 #ifdef PROPERTY_MGR
 	{ GAMESTAGE_UPDATE, CPropertyMgr::Update },
 #endif
+	{ GAMESTAGE_UPDATE, CTaskMgr::Update },
 	{ GAMESTAGE_UPDATE, Comms::EndUpdate },
 
 	// ---- the session's world is about to go
 #ifdef DEBUGMENU
 	{ GAMESTAGE_SESSION_END, DebugMenuResetSession },
 #endif
+	// A task ends before the modules below shut down: it may hold something of theirs.
+	{ GAMESTAGE_SESSION_END, CTaskMgr::EndSession },
 #ifdef AIR_UNIT_MANAGER
 	{ GAMESTAGE_SESSION_END, CAirUnitMgr::Shutdown },
 #endif
@@ -182,6 +190,7 @@ const GameStageHook g_aGameStageHooks[] = {
 #ifdef PROPERTY_MGR
 	{ GAMESTAGE_DEBUG_MENU, CPropertyMgr::RegisterDebugMenu },
 #endif
+	{ GAMESTAGE_DEBUG_MENU, TaskDemo::RegisterDebugMenu },
 #endif // DEBUGMENU
 
 	{ GAMESTAGE_NONE, nil }
@@ -213,11 +222,27 @@ const GameVehicleDestroyedFn g_aVehicleDestroyedHooks[] = {
 };
 
 const GamePlayerDownFn g_aPlayerDownHooks[] = {
+	CTaskMgr::OnPlayerDown,
 	nil
 };
 
 const GameAreaChangedFn g_aAreaChangedHooks[] = {
 	nil
+};
+
+const GameTaskEndedFn g_aTaskEndedHooks[] = {
+	nil
+};
+
+// ---------------------------------------------------------------------------
+// Tasks (TaskMgr.h): name, canStart, start, update, end. Started by name.
+// ---------------------------------------------------------------------------
+
+const GameTask g_aGameTasks[] = {
+#ifdef DEBUGMENU
+	{ "demo", nil, TaskDemo::Start, TaskDemo::Update, TaskDemo::End },
+#endif
+	{ nil, nil, nil, nil, nil }
 };
 
 // ---------------------------------------------------------------------------
@@ -254,6 +279,9 @@ const GameOwnsRadarBlipFn g_aRuntimeRadarBlipOwners[] = {
 #endif
 #ifdef PROPERTY_MGR
 	CPropertyMgr::OwnsRadarBlip,
+#endif
+#ifdef USS_NIMITZ_CARRIER
+	CNimitzMgr::OwnsRadarBlip,
 #endif
 	nil
 };

@@ -20,8 +20,6 @@ public:
 	static bool GetHudTimer(int &seconds, int &remaining, int &level);
 	static wchar *GetHudBanner(uint8 &alpha);
 	static wchar *TargetsLabel();
-	static bool BlockSave();
-	static uint32 MissionFlagOffsetForSave();
 	static bool OwnsRadarBlip(int index);
 	static void RestoreAfterReplay();
 	static bool IsMissionTargetVehicle(const CVehicle *vehicle);

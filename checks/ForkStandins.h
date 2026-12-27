@@ -100,16 +100,21 @@ struct RadioState {
 	GameAudio::Result result = GameAudio::Result::Started;
 };
 static RadioState radio;
+static float timeStep = 1.0f;   // CTimer::GetTimeStep: 50 is a second
 
 } // namespace Standins
 
 struct CTimer {
 	static uint32 GetTimeInMilliseconds() { return Standins::radio.now; }
 	static bool GetIsPaused() { return Standins::radio.paused; }
+	static float GetTimeStep() { return Standins::timeStep; }
 };
 struct CReplay {
 	static bool IsPlayingBack() { return Standins::radio.replay; }
 };
+
+// GameHooks.h
+enum ePlayerDownReason { PLAYERDOWN_WASTED, PLAYERDOWN_BUSTED, PLAYERDOWN_FAILED_MISSION };
 namespace GameAudio {
 inline bool VoiceBlocked() { return Standins::radio.blocked || Standins::radio.playing; }
 inline unsigned VoiceId() { return Standins::radio.voiceId; }
