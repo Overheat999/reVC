@@ -234,6 +234,8 @@ constexpr float kSamHoldConeDeg = 28.0f;
 constexpr float kSamLockTimeMs = 1350.0f;
 constexpr uint32 kSamHoldGraceMs = 300u;
 constexpr uint32 kSamMissileLifetimeMs = 5800u; // ~1500m max flight @ 260m/s
+constexpr uint32 kSamManualHoldMs = 6000u;  // a target chosen with the switch key is kept this long
+constexpr int32 kSamRackMemory = 4;         // launchers whose rack is remembered after the player left
 
 struct SamState
 {
@@ -254,6 +256,22 @@ struct SamState
 	int32 nextTubeIdx = 0;
 	uint32 reloadStartMs = 0;
 	bool reloading = false;
+	uint32 manualPickMs = 0;
+	bool manualPick = false; // the target was chosen with the switch key
+	uint32 tubeBlockedMs = 0;
+	bool tubeBlockedSaid = false;
+};
+
+// What a launcher had loaded when the player moved to another one, so that changing
+// vehicles neither refills a rack nor skips its reload.
+struct SamRack
+{
+	int32 vehRef = -1;
+	int32 readyMissiles = kSamRackSize;
+	int32 nextTubeIdx = 0;
+	uint32 reloadStartMs = 0;
+	bool reloading = false;
+	uint32 storedMs = 0;
 };
 
 struct VehicleRuntime
@@ -264,6 +282,7 @@ struct VehicleRuntime
 	AutocannonImpactFx autoImpacts[kMaxAutoImpacts];
 	VehicleFireSlot slots[kMaxVehicleSlots];
 	SamState sam;
+	SamRack samRacks[kSamRackMemory];
 	uint32 lastAutoImpactSfxMs = 0;
 	CVector lastAutoImpactSfxPos = CVector(0.0f, 0.0f, 0.0f);
 };
@@ -474,6 +493,60 @@ void ResetSamLockTarget(SamState &sam)
 	sam.targetDist = 0.0f;
 	sam.holdGraceStartMs = 0;
 	sam.holdGraceActive = false;
+	sam.manualPick = false;
+}
+
+SamRack *FindSamRack(int32 vehRef)
+{
+	for (SamRack &rack : s_live.samRacks)
+		if (rack.vehRef == vehRef)
+			return &rack;
+	return nil;
+}
+
+// The seeker is about to serve another launcher: keep what this one had in its tubes.
+void StoreSamRack(const SamState &sam, uint32 now)
+{
+	if (sam.ownerVehRef < 0)
+		return;
+	SamRack *slot = FindSamRack(sam.ownerVehRef);
+	if (!sam.reloading && sam.readyMissiles >= kSamRackSize) {
+		if (slot)
+			*slot = SamRack{}; // a full rack needs no memory
+		return;
+	}
+	for (SamRack &rack : s_live.samRacks) {
+		if (slot)
+			break;
+		if (rack.vehRef < 0 || !ResolveVehicle(rack.vehRef))
+			slot = &rack;
+	}
+	if (!slot) {
+		// All in use: the one stored longest ago gives way.
+		slot = &s_live.samRacks[0];
+		for (SamRack &rack : s_live.samRacks)
+			if (now - rack.storedMs > now - slot->storedMs)
+				slot = &rack;
+	}
+	slot->vehRef = sam.ownerVehRef;
+	slot->readyMissiles = sam.readyMissiles;
+	slot->nextTubeIdx = sam.nextTubeIdx;
+	slot->reloadStartMs = sam.reloadStartMs;
+	slot->reloading = sam.reloading;
+	slot->storedMs = now;
+}
+
+// sam has just been reset for its owner: give it back the rack that launcher was left with.
+void TakeSamRack(SamState &sam)
+{
+	SamRack *rack = FindSamRack(sam.ownerVehRef);
+	if (!rack)
+		return;
+	sam.readyMissiles = rack->readyMissiles;
+	sam.nextTubeIdx = rack->nextTubeIdx;
+	sam.reloadStartMs = rack->reloadStartMs;
+	sam.reloading = rack->reloading;
+	*rack = SamRack{};
 }
 
 void UpdateSamSeeker(CAutomobile *car, const CVehicleWeaponSpec &spec, bool switchTarget)
@@ -481,11 +554,13 @@ void UpdateSamSeeker(CAutomobile *car, const CVehicleWeaponSpec &spec, bool swit
 #ifdef ACE_COMBAT_MISSILE_FCS
 	SamState &sam = s_live.sam;
 	const int32 ownerRef = CPools::GetVehicleRef(car);
+	const uint32 now = CTimer::GetTimeInMilliseconds();
 	if (sam.ownerVehRef != ownerRef) {
+		StoreSamRack(sam, now);
 		sam = SamState{};
 		sam.ownerVehRef = ownerRef;
+		TakeSamRack(sam);
 	}
-	const uint32 now = CTimer::GetTimeInMilliseconds();
 	const float dtSec = CTimer::GetTimeStepInSeconds();
 	sam.lastUpdateFrame = CTimer::GetFrameCounter();
 
@@ -581,6 +656,9 @@ void UpdateSamSeeker(CAutomobile *car, const CVehicleWeaponSpec &spec, bool swit
 			bestUnvisited = i;
 	}
 
+	// A target the player chose stays for a while, even outside the cone: the automatic choice
+	// below would otherwise take it back in the next frame.
+	const bool manualHeld = sam.manualPick && now - sam.manualPickMs < kSamManualHoldMs;
 	if (switchTarget && nCands > 1) {
 		if (bestUnvisited < 0)
 			sam.visitedCount = 0;
@@ -594,19 +672,22 @@ void UpdateSamSeeker(CAutomobile *car, const CVehicleWeaponSpec &spec, bool swit
 			sam.lockProgress = 0.0f;
 			sam.holdGraceStartMs = 0;
 			sam.holdGraceActive = false;
+			sam.manualPick = true;
+			sam.manualPickMs = now;
 			curTarget = ResolveVehicle(sam.targetRef);
 			if (!CCutsceneMgr::IsRunning() && !CTimer::GetIsUserPaused())
 				DMAudio.PlayFrontEndSound(SOUND_FRONTEND_HIGHLIGHT_OPTION, 0);
 		}
 	} else if (bestAuto >= 0 &&
 	           (!curTarget ||
-	            (sam.lockState <= FIGHTER_LOCK_TRACKING && !curInCone &&
+	            (!manualHeld && sam.lockState <= FIGHTER_LOCK_TRACKING && !curInCone &&
 	             (cands[bestAuto].inCone || (!curHostile && cands[bestAuto].hostile))))) {
 		sam.targetRef = cands[bestAuto].ref;
 		sam.lockState = FIGHTER_LOCK_TRACKING;
 		sam.lockProgress = 0.0f;
 		sam.holdGraceStartMs = 0;
 		sam.holdGraceActive = false;
+		sam.manualPick = false;
 		curTarget = ResolveVehicle(sam.targetRef);
 	}
 	sam.nextRef = (bestUnvisited >= 0) ? cands[bestUnvisited].ref : (bestAlt >= 0 ? cands[bestAlt].ref : -1);
@@ -713,8 +794,31 @@ bool FireSamMissile(CAutomobile *car, const CVehicleWeaponSpec &spec)
 	// CFighterMissiles uses units/frame (m/s / 50).
 	const float carrierFwd = Max(0.0f, DotProduct(car->m_vecMoveSpeed, launchDir));
 	const float speedUnits = Max(2.5f, spec.muzzleSpeedMps / 50.0f);
-	CFighterMissiles::Spawn(nil, launchMat, launchDir, carrierFwd + 0.85f, car, car->pDriver, target,
-		speedUnits, 62.0f, 55.0f, 0.45f, -1, false, kSamMissileLifetimeMs);
+	const float launchSpeed = carrierFwd + 0.85f;
+	const float accel = 0.45f;
+
+	// The lock looks at buildings only. With a lamp post, a tree, a car, a ped or water so close in
+	// front of the tube that the missile would be lost before it arms, the missile stays in the tube.
+	if (CFighterMissiles::IsLaunchBlocked(car, launchPos, launchDir, launchSpeed, speedUnits, accel)) {
+		const uint32 now = CTimer::GetTimeInMilliseconds();
+		if (!sam.tubeBlockedSaid || now - sam.tubeBlockedMs >= 700u) {
+			sam.tubeBlockedSaid = true;
+			sam.tubeBlockedMs = now;
+			DMAudio.PlayFrontEndSound(SOUND_FRONTEND_FAIL, 0);
+		}
+		return false;
+	}
+
+	// Drawn with the game's rocket model, as the rockets of the aircraft pods are.
+	RpAtomic *missileAtomic = nil;
+	int32 missileModelId = -1;
+	CBaseModelInfo *missileInfo = CModelInfo::GetModelInfo(MI_MISSILE);
+	if (missileInfo && missileInfo->GetRwObject() && RwObjectGetType(missileInfo->GetRwObject()) == rpATOMIC) {
+		missileAtomic = (RpAtomic*)missileInfo->GetRwObject();
+		missileModelId = MI_MISSILE;
+	}
+	CFighterMissiles::Spawn(missileAtomic, launchMat, launchDir, launchSpeed, car, car->pDriver, target,
+		speedUnits, 62.0f, 55.0f, accel, missileModelId, false, kSamMissileLifetimeMs);
 
 	// Strela-1M launch flash at tube mouth + solid-propellant backblast plume behind canister
 	const RwRGBA flashCol = { 255, 226, 150, 255 };

@@ -14,6 +14,7 @@
 #include "NpcCombatAI.h"
 #include "PedConfig.h"
 #include "PropertyMgr.h"
+#include "SkyFx.h"
 #include "SpecialFX.h"
 #include "TpsCombat.h"
 #include "UiFocus.h"
@@ -56,6 +57,9 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_RESET, CUiFocus::Reset },
 	{ GAMESTAGE_RESET, CInteractPoints::Reset },
 	{ GAMESTAGE_RESET, Comms::Reset },
+#ifdef ACE_SKY_WEATHER
+	{ GAMESTAGE_RESET, CSkyFx::ResetRain },
+#endif
 
 	// ---- the session's world is set up
 #ifdef AIR_UNIT_MANAGER

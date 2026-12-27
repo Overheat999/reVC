@@ -101,6 +101,8 @@ CAnimViewer::Initialise(void) {
 		if(CModelInfo::GetModelInfo(i))
 			CModelInfo::GetModelInfo(i)->ConvertAnimFileIndex();
 	CStreaming::LoadInitialPeds();
+	// PedConfig::ValidateSkin checks a skinned model against the cop's skeleton: the cop comes in first.
+	CStreaming::LoadAllRequestedModels(false);
 	CStreaming::RequestSpecialModel(MI_PLAYER, "player", STREAMFLAGS_DONT_REMOVE);
 	CStreaming::LoadAllRequestedModels(false);
 	CRenderer::Init();

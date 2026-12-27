@@ -2480,10 +2480,21 @@ CPickups::RemoveUnnecessaryPickups(const CVector& center, float radius)
 	}
 }
 
+// One pickup in a save: every member in declaration order, no padding (49 bytes). The two objects
+// go out as pool indices, the two flags as one byte.
+static const uint32 kSavedPickupBytes = sizeof(CVector) + sizeof(float) + 2 * sizeof(int32) + 2 * sizeof(uint32) +
+	3 * sizeof(uint16) + sizeof(CPickup::m_sTextKey) + 3 * sizeof(uint8);
+static const uint32 kSavedPickupsBytes = NUMPICKUPS * kSavedPickupBytes + 2 * sizeof(int16) +
+	NUMCOLLECTEDPICKUPS * sizeof(int32);
+
 void
 CPickups::Load(uint8 *buf, uint32 size)
 {
 INITSAVEBUF
+	if (size != kSavedPickupsBytes) {
+		SaveLoadFail("pickups: block length");
+		return;
+	}
 
 	for (int32 i = 0; i < NUMPICKUPS; i++) {
 		ReadSaveBuf(&aPickUps[i].m_vecPos, buf);

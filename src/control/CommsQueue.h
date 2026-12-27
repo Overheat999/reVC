@@ -86,6 +86,8 @@ struct Subtitle {
 void Schedule(Channel &channel);
 void ClearPending(Channel &channel);
 void Stop(const Channel &channel);
+// Takes the channel's voice off the air and leaves its caption up for the time it has left.
+void Mute(const Channel &channel);
 void Cancel(Channel &channel);
 void ResetChannel(Channel &channel, bool stopCurrent = true);
 void Reset();

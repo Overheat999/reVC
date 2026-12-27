@@ -90,6 +90,15 @@ void Stop(const Channel &channel)
 	current = {};
 }
 
+void Mute(const Channel &channel)
+{
+	if (current.subtitle.channel != &channel || !current.voiceId)
+		return;
+	if (current.voiceId == GameAudio::VoiceId())
+		GameAudio::StopVoice();
+	current.voiceId = 0;
+}
+
 void Cancel(Channel &channel)
 {
 	ClearPending(channel);

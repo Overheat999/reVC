@@ -2997,6 +2997,13 @@ CFighterMissiles::UpdateAiFlareDefense(CVehicle *target, uint32 now, uint32 cool
 }
 #endif
 
+// The speed a missile leaves its launcher with, in units a frame.
+static float
+MissileLaunchSpeed(float initFwdSpeed)
+{
+	return Max(initFwdSpeed, 0.0f) + 0.35f;
+}
+
 void
 CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVector &initFwd,
 #ifdef ACE_COMBAT_MISSILE_FCS
@@ -3076,7 +3083,7 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 		m.m_fwd = m.m_mat.GetForward();
 
 	m.m_pAtomic = cloned;
-	m.m_fSpeed = Max(initFwdSpeed, 0.0f) + 0.35f;
+	m.m_fSpeed = MissileLaunchSpeed(initFwdSpeed);
 	m.m_fTargetSpeed = 5.50f;
 	m.m_fAccel = 0.32f;
 #ifdef ACE_COMBAT_MISSILE_FCS
@@ -3242,11 +3249,11 @@ TraceAirStep(const CVector &from, const CVector &to, CVehicle *owner,
 static bool
 AirStepArmed(const CFighterMissile &m, uint32 elapsed, bool solidOrWater, const CVector &hit)
 {
-	if(elapsed < 80u)
+	if(elapsed < FIGHTER_MISSILE_ARM_TIME_MS)
 		return false;
 	if(!m.m_pOwnerVeh)
 		return true;
-	const float radius = m.m_bNoDrop ? 4.5f : 14.0f;
+	const float radius = m.m_bNoDrop ? 4.5f : FIGHTER_MISSILE_ARM_RADIUS;
 	const CVector owner = m.m_pOwnerVeh->GetPosition();
 	CVector test = hit;
 	if(!solidOrWater){
@@ -3256,6 +3263,37 @@ AirStepArmed(const CFighterMissile &m, uint32 elapsed, bool solidOrWater, const 
 		test = m.m_prevPos + step * t;
 	}
 	return (test - owner).MagnitudeSqr() >= SQR(radius);
+}
+
+// Would a guided missile of owner, launched from pos along dir, be lost before it arms? For a
+// launcher that can wait. The line looked at is the one AirStepArmed leaves unarmed: out to the
+// edge of the sphere around the owner, and as far as the missile flies in the steps that begin
+// within the arming time. The steps are taken as long as this frame's; the owner as standing still.
+bool
+CFighterMissiles::IsLaunchBlocked(CVehicle *owner, const CVector &pos, const CVector &dir,
+	float initFwdSpeed, float cruiseSpeed, float accel)
+{
+	float reach = 0.0f;
+	const CVector fromOwner = pos - owner->GetPosition();
+	const float along = DotProduct(fromOwner, dir);
+	const float inside = SQR(along) - fromOwner.MagnitudeSqr() + SQR(FIGHTER_MISSILE_ARM_RADIUS);
+	if(inside > 0.0f)
+		reach = Max(0.0f, Sqrt(inside) - along);
+
+	// The step of the launch frame itself begins at 0 ms: Update runs after the vehicles.
+	const float dt = Max(CTimer::GetTimeStep(), 0.1f);
+	float speed = MissileLaunchSpeed(initFwdSpeed);
+	float flown = 0.0f;
+	for(float ms = 0.0f; ms < (float)FIGHTER_MISSILE_ARM_TIME_MS; ms += dt * 20.0f){
+		speed = Min(Max(cruiseSpeed, speed), speed + accel * dt);
+		flown += speed * dt;
+	}
+	reach = Max(reach, flown);
+
+	CVector hit;
+	CEntity *entity;
+	bool water;
+	return TraceAirStep(pos, pos + dir * reach, owner, false, false, hit, entity, water);
 }
 
 void

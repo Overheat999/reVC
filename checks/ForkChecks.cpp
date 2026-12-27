@@ -852,6 +852,22 @@ static void CheckComms()
 	CHECK(audio.playing && !GetSubtitle());
 	Reset();
 	CHECK(!audio.playing && Ready());
+
+	// Mute takes a channel's voice off the air and leaves its caption up.
+	audio.result = Result::Started;
+	two.Push(2, Priority::Required, Policy::Fifo, audio.now, 0);
+	Schedule(second);
+	tick();
+	CHECK(audio.playing && GetSubtitle() && GetSubtitle()->channel == &second);
+	Mute(first);
+	CHECK(audio.playing); // not the one speaking
+	Mute(second);
+	CHECK(!audio.playing && GetSubtitle() && GetSubtitle()->channel == &second);
+	audio.playing = true; // somebody else's sound from here on
+	Mute(second);
+	CHECK(audio.playing);
+	audio.playing = false;
+	Reset();
 }
 
 // The file the game ships: every entry loads, and no line of it draws a remark.

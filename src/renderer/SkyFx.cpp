@@ -7,6 +7,7 @@
 #include "Game.h"
 #include "PlayerPed.h"
 #include "Renderer.h"
+#include "Replay.h"
 #include "Timecycle.h"
 #include "Timer.h"
 #include "Weather.h"
@@ -270,12 +271,17 @@ struct RainBoxConfig
 	bool affectedByRoof;
 };
 
-static const RainBoxConfig s_aRainBoxes[RAIN_BOXES] = {
+// bright is a number to tune in the game; the two below are a first setting.
+static constexpr RainBoxConfig s_aRainBoxes[RAIN_BOXES] = {
 	// Near box right around the camera and player: crisp streaks, dims under roofs.
-	{ 0, RAIN_NEAR_DROPS, 360, 10.0f, 10.0f, 8.0f, 0.018f, 0.90f, true },
+	{ 0, RAIN_NEAR_DROPS, 360, 10.0f, 10.0f, 8.0f, 0.018f, 0.90f, 1.0f, true },
 	// Mid box filling streets and skyline; stays bright outside when player is under cover.
-	{ RAIN_NEAR_DROPS, RAIN_MID_DROPS, 280, 24.0f, 24.0f, 15.0f, 0.036f, 1.45f, false }
+	{ RAIN_NEAR_DROPS, RAIN_MID_DROPS, 280, 24.0f, 24.0f, 15.0f, 0.036f, 1.45f, 0.6f, false }
 };
+// A row that is one value short puts its last value into the field before and compiles.
+static_assert(s_aRainBoxes[0].bright > 0.0f && s_aRainBoxes[0].affectedByRoof &&
+              s_aRainBoxes[1].bright > 0.0f && !s_aRainBoxes[1].affectedByRoof,
+              "every rain box gives its brightness and whether a roof dims it");
 
 struct RainDrop
 {
@@ -395,6 +401,20 @@ SeedRainDrops(const CVector &cam)
 	s_bRainDropsSeeded = true;
 }
 
+// True while the camera travels with the player, which makes the player's velocity the
+// observer's. Not so in a replay, with a remote-controlled car, or with a scripted, cinematic,
+// free or debug camera: there the camera's own movement is what the eye sees.
+static bool
+RainFollowsPlayer(void)
+{
+	if(CCutsceneMgr::IsRunning() || CReplay::IsPlayingBack() || FindPlayerPed() == nil)
+		return false;
+	if(CWorld::Players[CWorld::PlayerInFocus].IsPlayerInRemoteMode())
+		return false;
+	return TheCamera.WhoIsInControlOfTheCamera == CAMCONTROL_GAME && TheCamera.m_bLookingAtPlayer &&
+		!TheCamera.WorldViewerBeingUsed && TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_DEBUG;
+}
+
 // Advances the smoothed state and returns the overall rain level for this frame.
 static float
 UpdateRain(const CVector &cam, float dt)
@@ -410,14 +430,9 @@ UpdateRain(const CVector &cam, float dt)
 		s_fRainSmoothed += (target - s_fRainSmoothed) * Min(1.0f, dt / RAIN_SMOOTH_TIME);
 		// Use the player's velocity in gameplay so orbiting the camera with the mouse does not tilt the rain.
 		CVector observerVel(0.0f, 0.0f, 0.0f);
-		bool havePlayerVel = false;
-		if(!CCutsceneMgr::IsRunning()){
-			if(FindPlayerPed() != nil){
-				observerVel = FindPlayerSpeed() * 50.0f;
-				havePlayerVel = true;
-			}
-		}
-		if(!havePlayerVel){
+		if(RainFollowsPlayer())
+			observerVel = FindPlayerSpeed() * 50.0f;
+		else{
 			const CVector move = cam - s_vecRainPrevCam;
 			if(move.MagnitudeSqr() < SQR(RAIN_TELEPORT_DISTANCE))
 				observerVel = move * (1.0f / dt);
@@ -582,6 +597,13 @@ void
 CSkyFx::SnapRain(void)
 {
 	s_fRainSmoothed = Clamp(CWeather::Rain, 0.0f, 1.0f);
+}
+
+void
+CSkyFx::ResetRain(void)
+{
+	// The next frame takes the rain level, the observer and the cover as the session then has them.
+	s_bRainPrimed = false;
 }
 
 bool

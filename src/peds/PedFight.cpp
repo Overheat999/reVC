@@ -236,6 +236,19 @@ void ApplyTpsAimPose(CPlayerPed *player, bool canEnterPose)
 }
 #endif
 
+#ifdef MODERN_TPS_COMBAT
+// SetPointGunAt deletes a fire animation left over from another weapon's group. A caller that
+// holds an association across it asks here whether it is still there.
+static bool
+IsAssociationOnClump(RpClump *clump, const CAnimBlendAssociation *assoc)
+{
+	for (CAnimBlendAssociation *a = RpAnimBlendClumpGetFirstAssociation(clump); a; a = RpAnimBlendGetNextAssociation(a))
+		if (a == assoc)
+			return true;
+	return false;
+}
+#endif
+
 void
 CPed::SetPointGunAt(CEntity *to)
 {
@@ -1369,6 +1382,13 @@ CPed::Attack(void)
 		}
 	}
 
+#ifdef MODERN_TPS_COMBAT
+	// The aim pose set above goes through SetPointGunAt, which may have deleted this association.
+	if (IsPlayer() && !IsAssociationOnClump(GetClump(), weaponAnimAssoc)) {
+		bIsAttacking = attackShouldContinue;
+		return;
+	}
+#endif
 	if (weaponAnimAssoc->currentTime > delayBetweenAnimAndFire)
 		attackShouldContinue = false;
 

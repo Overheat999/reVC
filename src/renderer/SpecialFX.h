@@ -285,6 +285,10 @@ class CVehicle;
 
 #ifdef FIGHTER_MISSILES
 #define MAX_FIGHTER_MISSILES 64
+// A missile that meets something within this time of its launch, or (a guided one) this close
+// to its launcher, is lost without going off.
+#define FIGHTER_MISSILE_ARM_TIME_MS 80u
+#define FIGHTER_MISSILE_ARM_RADIUS 14.0f
 
 class CPed;
 
@@ -433,6 +437,8 @@ public:
 		uint32 overrideLifetimeMs = 0u);
 #endif
 	static void Update(void);
+	static bool IsLaunchBlocked(CVehicle *owner, const CVector &pos, const CVector &dir,
+		float initFwdSpeed, float cruiseSpeed, float accel);
 	static bool TestVehicleFuse(CVehicle *v, const CVector &p0, const CVector &p1,
 		float radius, float &fraction);
 	static void Render(void);

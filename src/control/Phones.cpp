@@ -194,10 +194,18 @@ CPhoneInfo::IsMessageBeingDisplayed(int phoneId)
 	return pPhoneDisplayingMessages == &m_aPhones[phoneId];
 }
 
+// One phone in a save: position, time, building pool index, state, flag; no padding (25 bytes).
+static const uint32 kSavedPhoneBytes = sizeof(CVector) + sizeof(uint32) + sizeof(int32) + sizeof(PhoneState) + sizeof(bool);
+static const uint32 kSavedPhonesBytes = 2 * sizeof(int32) + NUMPHONES * kSavedPhoneBytes;
+
 void
 CPhoneInfo::Load(uint8 *buf, uint32 size)
 {
 INITSAVEBUF
+	if (size != kSavedPhonesBytes) {
+		SaveLoadFail("phones: block length");
+		return;
+	}
 	ReadSaveBuf(&m_nMax, buf);
 	ReadSaveBuf(&m_nScriptPhonesMax, buf);
 	for (int i = 0; i < NUMPHONES; i++) {

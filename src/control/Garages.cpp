@@ -2256,6 +2256,15 @@ void CGarages::SetAllDoorsBackToOriginalHeight()
 	}
 }
 
+// The garages in a save, without padding. A stored car: every member in declaration order (38 bytes).
+static const uint32 kSavedStoredCarBytes = 2 * sizeof(int32) + 6 * sizeof(float) + 6 * sizeof(int8);
+// A garage: every member but the three pointers, in declaration order (111 bytes).
+static const uint32 kSavedGarageBytes = 6 * sizeof(uint8) + 9 * sizeof(bool) + sizeof(int32) +
+	3 * sizeof(CVector2D) + 16 * sizeof(float) + sizeof(uint32);
+// Before them: the number of garages, two flags, three counters, the cars collected per type and a time.
+static const uint32 kSavedGaragesBytes = (7 + TOTAL_COLLECTCARS_GARAGES) * sizeof(int32) +
+	TOTAL_HIDEOUT_GARAGES * NUM_GARAGE_STORED_CARS * kSavedStoredCarBytes + NUM_GARAGES * kSavedGarageBytes;
+
 void CGarages::Save(uint8 * buf, uint32 * size)
 {
 	INITSAVEBUF
@@ -2375,6 +2384,10 @@ void CStoredCar::Load(uint8 *&buf)
 void CGarages::Load(uint8* buf, uint32 size)
 {
 	INITSAVEBUF
+	if (size != kSavedGaragesBytes) {
+		SaveLoadFail("garages: block length");
+		return;
+	}
 	CloseHideOutGaragesBeforeSave();
 	ReadSaveBuf(&NumGarages, buf);
 	int32 tempInt;

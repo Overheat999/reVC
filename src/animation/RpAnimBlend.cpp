@@ -697,7 +697,17 @@ RpAnimBlendClumpUpdateAnimations(RpClump *clump, float timeDelta, bool doRender)
 		if(assoc->UpdateBlend(timeDelta)){
 			if(assoc->hierarchy->sequences){
 				if(!assoc->nodes || assoc->numNodes < clumpData->numFrames){
-					debug("Skipping anim %s: %d nodes for %d frames\n", assoc->hierarchy->name, assoc->numNodes, clumpData->numFrames);
+					// Said once for an animation, not every frame it stays on a clump.
+					static const void *reported[8];
+					static int nextReported;
+					bool known = false;
+					for(int k = 0; k < 8; k++)
+						known = known || reported[k] == assoc->hierarchy;
+					if(!known){
+						reported[nextReported] = assoc->hierarchy;
+						nextReported = (nextReported + 1) % 8;
+						debug("Skipping anim %s: %d nodes for %d frames\n", assoc->hierarchy->name, assoc->numNodes, clumpData->numFrames);
+					}
 					continue;
 				}
 				CAnimManager::UncompressAnimation(assoc->hierarchy);

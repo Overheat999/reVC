@@ -517,14 +517,16 @@ struct SolidTexEntry
 static std::vector<SolidTexEntry> s_solidTex;
 
 // librw's D3D9 rasterToImage returns nil without unlocking for some formats (C565, C4444, LUM8),
-// which would leave the texture locked; only formats it reads back are asked for.
+// which would leave the texture locked; only the formats it reads back are asked for:
+// DXT, and C8888, C1555, C888, C555 with or without a palette.
 static bool
 CanReadBack(rw::Raster *raster)
 {
 	if(GETD3DRASTEREXT(raster)->customFormat)	// DXT
 		return true;
 	const int32 fmt = raster->format & 0xF00;
-	return fmt == rw::Raster::C8888 || fmt == rw::Raster::C1555;
+	return fmt == rw::Raster::C8888 || fmt == rw::Raster::C1555 ||
+	       fmt == rw::Raster::C888 || fmt == rw::Raster::C555;
 }
 
 static bool

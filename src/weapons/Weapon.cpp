@@ -12,6 +12,7 @@
 #include "Explosion.h"
 #include "General.h"
 #include "Glass.h"
+#include "GroundVehicleMgr.h"
 #include "Heli.h"
 #include "ModelIndices.h"
 #include "Object.h"
@@ -4129,24 +4130,15 @@ CWeapon::CheckForShootingVehicleOccupant(CEntity **victim, CColPoint *point, eWe
 	float radius = 1.0f;
 	bool found = false;
 	CColLine shootLine(source, target);
-	const CVector ray = target - source;
-	const float lengthSq = ray.MagnitudeSqr();
-	if (lengthSq < .000001f)
+	if ((target - source).MagnitudeSqr() < .000001f)
 		return;
-#ifdef AIR_VIGILANTE_MISSION
-	const bool vigilanteCockpit = weapon == WEAPONTYPE_HELICANNON && CAirUnitMgr::IsVigilanteVehicle(veh);
-#else
-	const bool vigilanteCockpit = false;
-#endif
-	if (veh->IsCar() && !vigilanteCockpit) {
-		// ProcessLineSphere accepts a segment fraction. Limit it to the first opaque surface.
-		if (origPoint.surfaceB != SURFACE_GLASS) {
-			radius = Clamp(DotProduct(origPoint.point - source, ray) / lengthSq, 0.0f, 1.0f);
-		} else {
-			CColPoint hull;
-			CCollision::ProcessLineOfSight(shootLine, veh->GetMatrix(), *veh->GetColModel(), hull, radius, true, true);
-		}
-	}
+	// The whole shot line counts, as in the original game. A car's collision model cannot tell a
+	// window from a door: spheres wrap the cabin and the side windows have no collision at all, so
+	// stopping at the first surface that is not glass left nobody in a car who could be hit.
+	// Keep sealed-cabin and armored ground vehicles protected from occupant headshots through armor.
+	if (veh->IsCar() &&
+	    (CGroundVehicleMgr::HasSealedCabin(veh) || CGroundVehicleMgr::GetArmorClass(veh) != GROUND_ARMOR_NONE))
+		return;
 
 	if (veh->pDriver && veh->pDriver->bCanBeShotInVehicle && veh->pDriver->HasPedNode(PED_HEAD)) {
 		CVector pos(0.f, 0.f, 0.f);
@@ -4215,8 +4207,7 @@ CWeapon::CheckForShootingVehicleOccupant(CEntity **victim, CColPoint *point, eWe
 			}
 		}
 	}
-	if (veh->IsCar() && origPoint.surfaceB == SURFACE_GLASS &&
-	    (!found || (origPoint.point - source).MagnitudeSqr() < (point->point - source).MagnitudeSqr())) {
+	if (veh->IsCar()) {
 		CVector distVec = target - source;
 		if (DotProduct(distVec, veh->GetForward()) < 0.0f && DotProduct(distVec, veh->GetUp()) <= 0.0f) {
 			CColModel *colModel = veh->GetColModel();

@@ -940,8 +940,13 @@ bool ValidateSkin(RpClump *clump)
 	const uint32 n = RpSkinGetNumBones(skin);
 	const int vertices = RpGeometryGetNumVertices(geometry);
 	if (n == 0 || n > 64 || int(n) != hier->numNodes || vertices <= 0) return false;
+	CBaseModelInfo *cop = CModelInfo::GetModelInfo(MI_COP);
+	if (!cop || !cop->GetRwObject()) {
+		Error("PedConfig: MI_COP is not loaded yet, a skinned model cannot be checked against its skeleton\n");
+		return false;
+	}
 	if (!MatchesPedAnimationSkeleton(hier)) {
-		Error("PedConfig: missing or incompatible MI_COP animation skeleton (%u bones)\n", n);
+		Error("PedConfig: skeleton differs from the MI_COP animation skeleton (%u bones)\n", n);
 		return false;
 	}
 	for (int node = PED_MID; node < PED_NODE_MAX; ++node) {

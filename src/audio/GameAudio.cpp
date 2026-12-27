@@ -36,9 +36,8 @@ bool WavPath(const char *name, char (&path)[PathSize])
 
 Result Report(Result result, const char *path)
 {
-	if (result == Result::LoadFailed)
-		Error("GameAudio: could not load PCM WAV %s\n", path);
-	else if (result == Result::PlaybackFailed)
+	// A file that cannot be read is reported by the sample manager, the one time it is tried.
+	if (result == Result::PlaybackFailed)
 		Error("GameAudio: could not start source for %s\n", path);
 	else if (result == Result::Unavailable)
 		debug("GameAudio: no audio backend for %s\n", path);

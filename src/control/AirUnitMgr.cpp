@@ -110,10 +110,10 @@ GuardHeldByMission()
 }
 
 static bool
-GuardCanStart(uint32 now)
+GuardCanStart(uint32)
 {
 	// The mission may have started later in this very update.
-	return !GuardHeldByMission() && s_lastGuard.Passed(now, 11000u);
+	return !GuardHeldByMission();
 }
 
 static void
@@ -1234,7 +1234,8 @@ UpdateWantedF18Director(CAirUnitSlot *aSlots, uint32 nowMs, float dtSec)
 		}
 
 		if(bInFixedWing && bAnyWantedEngaging && s_nWantedWaveNumber >= 1 && !s_bAwaitingReinforceWave){
-			if(GuardCanStart(nowMs) && s_lastEngage.Passed(nowMs, 28000u))
+			// The gaps hold back the chatter of an engagement only; a scramble or reinforcement call is not delayed.
+			if(s_lastGuard.Passed(nowMs, 11000u) && s_lastEngage.Passed(nowMs, 28000u))
 				QueueGuardComms(GUARD_POOL_ENGAGE, nowMs);
 		}
 	}else{

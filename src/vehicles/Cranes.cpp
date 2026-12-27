@@ -618,6 +618,12 @@ bool CCranes::IsThisCarBeingTargettedByAnyCrane(CVehicle* pVehicle)
 	return false;
 }
 
+// One crane in a save: every member in declaration order, no padding (123 bytes). The crane,
+// its hook and the car it carries go out as pool indices.
+static const uint32 kSavedCraneBytes = 3 * sizeof(int32) + 14 * sizeof(float) + 3 * sizeof(CVector) +
+	sizeof(CVector2D) + sizeof(uint32) + 3 * sizeof(uint8) + 4 * sizeof(bool);
+static const uint32 kSavedCranesBytes = sizeof(int32) + sizeof(uint32) + NUM_CRANES * kSavedCraneBytes;
+
 void CCranes::Save(uint8* buf, uint32* size)
 {
 	INITSAVEBUF
@@ -667,6 +673,10 @@ void CCranes::Save(uint8* buf, uint32* size)
 void CCranes::Load(uint8* buf, uint32 size)
 {
 	INITSAVEBUF
+	if (size != kSavedCranesBytes) {
+		SaveLoadFail("cranes: block length");
+		return;
+	}
 
 	ReadSaveBuf(&NumCranes, buf);
 	ReadSaveBuf(&CarsCollectedMilitaryCrane, buf);

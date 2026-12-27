@@ -4,7 +4,9 @@
 #include "AirVigRadio.h"
 #include "AirUnitMgr.h"
 #include "ForkText.h"
+#include "PlayerInfo.h"
 #include "Timer.h"
+#include "Vehicle.h"
 
 namespace AirVigRadio {
 namespace {
@@ -70,6 +72,10 @@ void Queue(Pool pool, bool required)
 void Update(bool eligiblePilot)
 {
 	eligible = eligiblePilot;
+	// Out of the cockpit the headset is off: the voice stops, the caption runs out by itself.
+	CVehicle *vehicle = FindPlayerVehicle();
+	if(!vehicle || !CVehicle::IsFixedWingAircraft(vehicle))
+		Comms::Mute(channel);
 }
 
 wchar *GetSubtitle()

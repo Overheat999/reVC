@@ -4016,13 +4016,13 @@ struct OneShotBank
 	{
 		Entry *slot = nil;
 		for (Entry &entry : cache) {
-			if (entry.buffer == AL_NONE) {
+			if (!entry.path[0]) {
 				slot = &entry;
 				break;
 			}
 			if (strcmp(entry.path, path) == 0) {
 				entry.used = ++sequence;
-				return entry.buffer;
+				return entry.buffer;	// AL_NONE: the file could not be read before and is not tried again
 			}
 		}
 		// A stopped OpenAL source can still have a buffer attached.
@@ -4032,27 +4032,36 @@ struct OneShotBank
 			for (int i = 0; i < Sources; ++i)
 				if (sources[i] != AL_NONE)
 					alGetSourcei(sources[i], AL_BUFFER, &bound[i]);
-			if (alGetError() != AL_NO_ERROR)
+			if (alGetError() != AL_NO_ERROR) {
+				Error("GameAudio: the sources cannot be asked for their buffers, %s is not loaded\n", path);
 				return AL_NONE;
+			}
 			for (Entry &entry : cache) {
 				bool attached = false;
 				for (ALint id : bound)
-					attached |= entry.buffer == (ALuint)id;
+					attached |= entry.buffer != AL_NONE && entry.buffer == (ALuint)id;
 				if (!attached && (!slot || entry.used < slot->used))
 					slot = &entry;
 			}
 		}
-		ALuint buffer = AL_NONE;
-		if (!slot || !LoadPcmWavToALBuffer(path, &buffer))
+		if (!slot)
 			return AL_NONE;
+		ALuint buffer = AL_NONE;
+		if (!LoadPcmWavToALBuffer(path, &buffer))
+			buffer = AL_NONE;
 		if (slot->buffer != AL_NONE) {
 			alGetError();
 			alDeleteBuffers(1, &slot->buffer);
 			if (alGetError() != AL_NO_ERROR) {
-				alDeleteBuffers(1, &buffer);
+				if (buffer != AL_NONE)
+					alDeleteBuffers(1, &buffer);
+				Error("GameAudio: the oldest cached sound cannot be freed, %s is not loaded\n", path);
 				return AL_NONE;
 			}
 		}
+		// A file that cannot be read keeps its entry: the disk is asked once and the log told once.
+		if (buffer == AL_NONE)
+			Error("GameAudio: could not load PCM WAV %s\n", path);
 		memcpy(slot->path, path, strlen(path) + 1);
 		slot->buffer = buffer;
 		slot->used = ++sequence;

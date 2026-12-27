@@ -39,4 +39,6 @@ public:
 	static bool RenderRain(void);
 	// Snaps the smoothed rain level to CWeather::Rain (used by forced/debug weather switches).
 	static void SnapRain(void);
+	// GAMESTAGE_RESET: the smoothed rain state of the session before is not carried over.
+	static void ResetRain(void);
 };
