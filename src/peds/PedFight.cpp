@@ -380,6 +380,24 @@ CPed::ClearPointGunAt(void)
 }
 
 #ifdef MODERN_TPS_COMBAT
+static float
+TpsReloadFireLead(eWeaponType weapon)
+{
+	switch (weapon) {
+	case WEAPONTYPE_COLT45:
+	case WEAPONTYPE_TEC9:
+	case WEAPONTYPE_SILENCED_INGRAM:
+		return 0.125f; // One full blend at 8/s.
+	case WEAPONTYPE_PYTHON:
+	case WEAPONTYPE_M4:
+	case WEAPONTYPE_RUGER:
+	case WEAPONTYPE_M16A1:
+		return 0.20f;
+	default:
+		return 0.0f;
+	}
+}
+
 static bool
 UsesTpsAimedFlameLoop(eWeaponType weapon)
 {
@@ -913,6 +931,9 @@ CPed::Attack(void)
 	const bool keepFlameLoopFiring = aimedFlameLoop && CPad::GetPad(0)->GetWeapon() && GetWeapon()->m_nAmmoTotal > 0;
 	if (aimedFlameLoop)
 		animLoopStart = Max(0.0f, Min(animLoopStart, delayBetweenAnimAndFire) - .001f);
+	const bool tpsFlamethrower = tps && GetWeapon()->m_eWeaponType == WEAPONTYPE_FLAMETHROWER;
+	if (tpsFlamethrower)
+		animLoopEnd = animLoopStart + 2.0f / 30.0f; // 15 emissions/s, independent of the aim-pose offset.
 #endif
 
 	if (GetWeapon()->m_eWeaponType == WEAPONTYPE_M249 && GetWeapon()->m_reloadPose == 2 && GetCrouchReloadAnim(ourWeapon))
@@ -1027,6 +1048,20 @@ CPed::Attack(void)
 					weaponAnimAssoc->SetFinishCallback(FinishedAttackCB, this);
 					weaponAnimAssoc->SetRun();
 
+#ifdef MODERN_TPS_COMBAT
+					// A completed reload already leaves the weapon raised. Blend into the
+					// lead-in, not the draw pose; the normal fire key still dispatches the shot.
+					if (tps && reloadAnimAssoc && reloadAnimAssoc->groupId == ourWeapon->m_AnimToPlay &&
+					    reloadAnimAssoc->GetTimeLeft() <= 0.0f && CPad::GetPad(0)->GetWeapon() &&
+					    GetWeapon()->m_eWeaponState == WEAPONSTATE_READY && GetWeapon()->m_nAmmoInClip > 0) {
+						const float lead = TpsReloadFireLead(GetWeapon()->m_eWeaponType);
+						if (lead > 0.0f) {
+							const float key = fireAnimId == ANIM_WEAPON_CROUCHFIRE ?
+								ourWeapon->m_fAnim2FrameFire : ourWeapon->m_fAnimFrameFire;
+							weaponAnimAssoc->SetCurrentTime(Max(0.0f, key - lead));
+						}
+					}
+#endif
 					if (weaponAnimAssoc->currentTime == weaponAnimAssoc->hierarchy->totalLength)
 						weaponAnimAssoc->SetCurrentTime(0.0f);
 
@@ -1067,10 +1102,12 @@ CPed::Attack(void)
 	bool crossedFireKey = weaponAnimTime > delayBetweenAnimAndFire &&
 		weaponAnimTime - weaponAnimAssoc->timeStep <= delayBetweenAnimAndFire;
 #ifdef MODERN_TPS_COMBAT
-	if (tps && attackShouldContinue && ourWeapon->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT
+	// Ingram fires on the seam itself. Preserve overshoot there too, but never wrap a zero-length loop.
+	if (tps && (attackShouldContinue || (tpsFlamethrower && keepFlameLoopFiring))
+		&& (ourWeapon->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT || tpsFlamethrower)
 		&& !GetSecondFireAnim(ourWeapon) && weaponAnimTime > animLoopEnd
 		&& weaponAnimTime - weaponAnimAssoc->timeStep <= animLoopEnd
-		&& animLoopStart <= delayBetweenAnimAndFire && delayBetweenAnimAndFire < animLoopEnd) {
+		&& animLoopStart < animLoopEnd && animLoopStart <= delayBetweenAnimAndFire && delayBetweenAnimAndFire <= animLoopEnd) {
 		const float overshoot = weaponAnimTime - animLoopEnd;
 		restartTime += fmodf(overshoot, animLoopEnd - animLoopStart);
 		// A long step can cross the next fire key as well as the seam. Never dispatch two shots per update.
@@ -1284,7 +1321,7 @@ CPed::Attack(void)
 				AnimationId reloadAnimId = (bIsDucking && GetCrouchReloadAnim(ourWeapon))
 					? GetCrouchReloadAnim(ourWeapon) : GetReloadAnim(ourWeapon);
 				CWeapon *weapon = GetWeapon();
-				const bool singleReload = weapon->m_eWeaponType == WEAPONTYPE_M249;
+				const bool singleReload = weapon->m_eWeaponType == WEAPONTYPE_M249 || weapon->m_eWeaponType == WEAPONTYPE_M60;
 				const int32 remainingReloadMs = int32(weapon->m_nTimer - CTimer::GetTimeInMilliseconds());
 				const uint8 reloadPose = reloadAnimId == GetReloadAnim(ourWeapon) ? 1 : 2;
 				if ((!IsPlayer() || !CWorld::Players[CWorld::PlayerInFocus].m_bFastReload)
@@ -1292,8 +1329,13 @@ CPed::Attack(void)
 					&& EnsureWeaponAnimReady(ourWeapon->m_AnimToPlay, reloadAnimId)) {
 					CAnimBlendAssociation *newReloadAssoc = CAnimManager::BlendAnimation(
 						GetClump(), ourWeapon->m_AnimToPlay, reloadAnimId, 8.0f);
+#ifdef MODERN_TPS_COMBAT
+					// Colt, TEC-9 and Ingram share the long Colt reload. Keep the whole clip.
+					if (tps && ourWeapon->m_AnimToPlay == ASSOCGRP_COLT && TpsReloadFireLead(weapon->m_eWeaponType) > 0.0f)
+						newReloadAssoc->speed = 1.10f;
+#endif
 					if (singleReload) {
-						// The rifle clip is shorter than the M249 timer. Fit one pass to the remaining reload.
+						// Both machine guns have short reload clips. Fit one pass to the remaining timer.
 						const float remainingSeconds = remainingReloadMs * 0.001f;
 						newReloadAssoc->speed = Min(newReloadAssoc->speed, newReloadAssoc->hierarchy->totalLength / remainingSeconds);
 						weapon->m_reloadPose = reloadPose;
@@ -1316,6 +1358,10 @@ CPed::Attack(void)
 #endif
 				)
 			&& (GetWeapon()->m_eWeaponState != WEAPONSTATE_RELOADING
+#ifdef MODERN_TPS_COMBAT
+				// Keep the firing pose across the short refill; CWeapon::Fire still gates emission.
+				|| (tpsFlamethrower && CPad::GetPad(0)->GetWeapon())
+#endif
 				|| GetWeapon()->m_eWeaponType == WEAPONTYPE_MINIGUN)) {
 
 			PedOnGroundState pedOnGroundState;

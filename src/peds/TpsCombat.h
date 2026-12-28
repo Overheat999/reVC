@@ -21,6 +21,7 @@ struct CTpsWeaponTuning {
 };
 
 struct CTpsCombatState {
+	uint32 lastKickFrame;
 	float aimBlend, recoilPitch, recoilYaw, killFov, shoulder, hold, bloom, bloomHold;
 	float smoothRemainBeta, smoothRemainAlpha;
 	float locomotionBlend;

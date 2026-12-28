@@ -482,7 +482,11 @@ void CAirVigilanteMgr::Update()
 		wave = AirVig::MakeWave(waveLevel, CGeneral::GetRandomNumber(), 0);
 		if(!run.Begin(wave.count, wave.baseMs))
 			return;
-		CActivitySlot::Take(ACTIVITY_AIR_VIGILANTE);
+		if(!CActivitySlot::Take(ACTIVITY_AIR_VIGILANTE)){
+			// Something took the player between the question above and here.
+			run = {};
+			return;
+		}
 		banner = {&title, CTimer::GetTimeInMilliseconds(), 1500};
 		PrepareWave();
 	}else if(!playerOK){

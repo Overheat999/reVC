@@ -54,8 +54,8 @@ struct GameTask
 	                            // GAMESTAGE_SESSION_END, where the player may be gone already
 };
 
-// The task has ended and the slot is free again. A listener may start the next task, but not
-// for TASKEND_SESSION: the session is going, and a task started then would never get its end.
+// The task has ended and the slot is free again. A listener may start the next task. Not for
+// TASKEND_SESSION: the session is going, and Start refuses (TASKSTART_NO_PLAYER) until the next one.
 typedef void (*GameTaskEndedFn)(const GameTask *task, eTaskEnd why);
 
 // GameModules.cpp. The tasks end with a row whose name is nil, the listeners with nil.

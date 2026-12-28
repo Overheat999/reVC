@@ -56,6 +56,7 @@ static eTaskEnd PlayerOut() { return Standins::playerOut; }
 
 #include "../src/control/TaskMgr.cpp"
 #include "../src/core/RadarRules.h"
+#include "../src/control/DeliveryRules.h"
 
 #include <cstdlib>
 #include <fstream>
@@ -1136,6 +1137,14 @@ static void CheckTasks()
 	restart();
 	CTaskMgr::EndSession();
 	ended(TASKEND_SESSION, 0);
+	// Nothing starts while the session goes, not even from a listener; the next session starts clean.
+	CHECK(CTaskMgr::Start(first) == TASKSTART_NO_PLAYER && events == "SE7");
+	CTaskMgr::Reset();
+	restart();
+	startWhenHeard = first;
+	CTaskMgr::EndSession();
+	CHECK(events == "SE7" && heard == "second7?" && !CTaskMgr::Current() && startWhenHeard == nullptr);
+	CTaskMgr::Reset();
 
 	// A task that cannot set itself up ends inside its start.
 	events.clear();
@@ -1192,6 +1201,77 @@ static void CheckRadarRules()
 	CHECK(IconIndex(0, 3) == -1 && IconIndex(-2, 3) == -1 && IconIndex(RADAR_ICON_FIRST, 0) == -1);
 }
 
+static void CheckDeliveryRules()
+{
+	using namespace Dispatch;
+
+	// What ships: one tier, 50 m.
+	const Limits shipped = DefaultLimits();
+	CHECK(shipped.nearDist == 50.0f && shipped.maxDist == shipped.nearDist && shipped.minDist == 8.0f);
+	CHECK(TierOf(50.0f, shipped) == TIER_NEAR && TierOf(50.01f, shipped) == TIER_NONE);
+
+	// With a roadside tier, as it will be once such a vehicle has a radar blip.
+	Limits l = shipped;
+	l.maxDist = 200.0f;
+	CHECK(TierOf(0.0f, l) == TIER_NEAR && TierOf(50.0f, l) == TIER_NEAR);
+	CHECK(TierOf(50.01f, l) == TIER_ROADSIDE && TierOf(200.0f, l) == TIER_ROADSIDE && TierOf(200.01f, l) == TIER_NONE);
+
+	// The player's level: 10 m either way, and 1 m more for every 10 m beyond 30 m.
+	CHECK(SameLevel(5.0f, 10.0f, l) && SameLevel(5.0f, -10.0f, l));
+	CHECK(!SameLevel(5.0f, 10.1f, l) && !SameLevel(5.0f, -10.1f, l));
+	CHECK(SameLevel(30.0f, 10.0f, l) && !SameLevel(30.0f, 10.1f, l));
+	CHECK(SameLevel(130.0f, -19.9f, l) && !SameLevel(130.0f, -20.1f, l));
+	CHECK(!SameLevel(20.0f, 12.0f, l));          // a bridge overhead
+	CHECK(SameLevel(107.0f, -8.3f, shipped));    // the road below the airport hangar
+
+	// Every candidate is counted once, under the first rule it fails.
+	const Candidate mixed[] = {
+		{ 201.0f, 0.0f, true, false },    // too far
+		{ 20.0f, 13.0f, true, false },    // other level
+		{ 5.0f, 0.0f, true, false },      // too close
+		{ 30.0f, 0.0f, false, false },    // blocked
+		{ 60.0f, 1.0f, true, true },      // usable, seen
+		{ 90.0f, -2.0f, true, false },    // usable, unseen: this one
+		{ 120.0f, 0.0f, true, false },    // usable, unseen, farther
+	};
+	Report r;
+	CHECK(Pick(mixed, 7, l, &r) == 5);
+	CHECK(r.total == 7 && r.tooFar == 1 && r.otherLevel == 1 && r.tooClose == 1 && r.blocked == 1 && r.usable == 3 && r.unseen == 2);
+	CHECK(Pick(mixed, 7, l, nullptr) == 5);
+	// Under the shipped limits everything beyond 50 m is too far and nothing is left.
+	CHECK(Pick(mixed, 7, shipped, &r) == -1 && r.tooFar == 4 && r.usable == 0 && WhyNone(r) == REFUSE_BLOCKED);
+
+	// A spot the camera does not see before one it sees; among equals the nearest; the first of two alike.
+	const Candidate seen[] = { { 40.0f, 0.0f, true, true }, { 20.0f, 0.0f, true, true }, { 20.0f, 0.0f, true, true } };
+	CHECK(Pick(seen, 3, l, &r) == 1 && r.usable == 3 && r.unseen == 0);
+	const Candidate unseen[] = { { 15.0f, 0.0f, true, true }, { 45.0f, 0.0f, true, false }, { 35.0f, 0.0f, true, false } };
+	CHECK(Pick(unseen, 3, l, &r) == 2 && r.unseen == 2);
+	const Candidate edge[] = { { 8.0f, 0.0f, true, true }, { 7.9f, 0.0f, true, false } };
+	CHECK(Pick(edge, 2, l, &r) == 0 && r.tooClose == 1);
+
+	// Why there is none.
+	CHECK(Pick(mixed, 0, l, &r) == -1 && r.total == 0 && WhyNone(r) == REFUSE_NO_ROAD);
+	const Candidate away[] = { { 300.0f, 0.0f, true, false }, { 20.0f, 15.0f, true, false } };
+	CHECK(Pick(away, 2, l, &r) == -1 && WhyNone(r) == REFUSE_NO_ROAD);
+	const Candidate full[] = { { 300.0f, 0.0f, true, false }, { 20.0f, 0.0f, false, false } };
+	CHECK(Pick(full, 2, l, &r) == -1 && WhyNone(r) == REFUSE_BLOCKED);
+	const Candidate tight[] = { { 3.0f, 0.0f, true, false } };
+	CHECK(Pick(tight, 1, l, &r) == -1 && WhyNone(r) == REFUSE_BLOCKED);
+
+	// The road network: the group with the most nodes, of equals the first; the rest is off it.
+	const int32 vice[] = { 0, 2498, 264, 135, 76 };   // Vice City's, as paths.ipl has them
+	CHECK(LargestGroup(vice, 5) == 1 && LargestGroup(vice + 2, 3) == 0);
+	const int32 late[] = { 0, 3, 9, 9, 0 };
+	CHECK(LargestGroup(late, 5) == 2 && LargestGroup(late, 2) == 1 && LargestGroup(late, 1) == -1 && LargestGroup(late, 0) == -1);
+	CHECK(r.offNetwork == 0);   // Pick leaves it to its caller
+
+	// The lane a parked vehicle stands in.
+	CHECK(LaneOffset(1, 1, 0.0f) == 2.5f && LaneOffset(2, 2, 0.0f) == 7.5f && LaneOffset(1, 1, 0.625f) == 3.125f);
+	CHECK(LaneOffset(2, 1, 0.0f) == 2.5f && LaneOffset(1, 3, 0.0f) == 2.5f);   // never past the narrower side
+	CHECK(LaneOffset(0, 1, 0.0f) == 0.0f && LaneOffset(1, 0, 0.0f) == 0.0f);   // one lane, one way: on the node
+	CHECK(LaneOffset(0, 2, 0.0f) == 2.5f && LaneOffset(3, 0, 0.0f) == 5.0f && LaneOffset(0, 0, 0.0f) == 0.0f);
+}
+
 // The file the game ships: every entry loads, and no line of it draws a remark.
 static void CheckShippedTable(const std::string &root)
 {
@@ -1238,6 +1318,7 @@ int main(int argc, char **argv)
 	CheckActivitySlot();
 	CheckTasks();
 	CheckRadarRules();
+	CheckDeliveryRules();
 	CheckValues();
 	CheckUtf8();
 	CheckRead();

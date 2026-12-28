@@ -1569,7 +1569,9 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 		const float absorbed = Min(gTpsCombat.recoilPitch, Max(0.0f, -AlphaOffset));
 		AlphaOffset += absorbed;
 		gTpsCombat.recoilPitch -= absorbed;
-		if(!CPad::GetPad(0)->GetWeapon()) {
+		// An empty clip enters RELOADING on the shot itself. Show its full kick before recovery.
+		if(!CPad::GetPad(0)->GetWeapon() || (player->GetWeapon()->m_eWeaponState == WEAPONSTATE_RELOADING
+			&& gTpsCombat.lastKickFrame != CTimer::GetFrameCounter())) {
 			gTpsCombat.recoilPitch *= expf(-10.0f * dt);
 			gTpsCombat.recoilYaw *= expf(-10.0f * dt);
 		}

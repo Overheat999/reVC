@@ -113,7 +113,7 @@ struct CReplay {
 	static bool IsPlayingBack() { return Standins::radio.replay; }
 };
 
-// GameHooks.h
+// GameHooks.h. A copy: when the enum there changes, this one has to follow by hand.
 enum ePlayerDownReason { PLAYERDOWN_WASTED, PLAYERDOWN_BUSTED, PLAYERDOWN_FAILED_MISSION };
 namespace GameAudio {
 inline bool VoiceBlocked() { return Standins::radio.blocked || Standins::radio.playing; }

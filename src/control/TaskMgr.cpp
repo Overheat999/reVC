@@ -14,6 +14,7 @@
 static const GameTask *s_runningTask;   // nil for none
 static double s_taskRunningMs;
 static bool s_taskEnding;               // the task's end function is being called
+static bool s_taskSessionEnding;        // the session is going: nothing starts until the next one is reset
 
 #ifndef FORK_CHECKS
 // Why the player is not playing; NUM_TASKENDS when he is.
@@ -53,6 +54,7 @@ CTaskMgr::Reset(void)
 	s_runningTask = nil;
 	s_taskRunningMs = 0.0;
 	s_taskEnding = false;
+	s_taskSessionEnding = false;
 }
 
 const GameTask *
@@ -83,7 +85,7 @@ CTaskMgr::Start(const GameTask *task)
 		return TASKSTART_REFUSED;
 	if (s_runningTask != nil)
 		return TASKSTART_RUNNING;
-	if (CReplay::IsPlayingBack() || PlayerOut() != NUM_TASKENDS)
+	if (s_taskSessionEnding || CReplay::IsPlayingBack() || PlayerOut() != NUM_TASKENDS)
 		return TASKSTART_NO_PLAYER;
 	if (CActivitySlot::WhyBusy() != ACTIVITYBUSY_NO)
 		return TASKSTART_BUSY;
@@ -137,6 +139,8 @@ CTaskMgr::Update(void)
 void
 CTaskMgr::EndSession(void)
 {
+	// Set first: a listener that hears of this end must not start the next task.
+	s_taskSessionEnding = true;
 	End(TASKEND_SESSION);
 }
 

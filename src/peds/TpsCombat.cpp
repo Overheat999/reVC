@@ -28,24 +28,26 @@ GetTpsWeaponTuning(eWeaponType weapon)
 {
 	static const CTpsWeaponTuning colt = {TPS_CAM_LIGHT, false, false, 1.65f, .55f, 1.10f, .42f, 3.80f, .45f, .38f, .12f};
 	static const CTpsWeaponTuning python = {TPS_CAM_LIGHT, false, false, 1.55f, .35f, 1.35f, 1.40f, 4.50f, .35f, 1.35f, .25f};
-	static const CTpsWeaponTuning smg = {TPS_CAM_LIGHT, false, false, 1.65f, .85f, 1.45f, .30f, 5.20f, .55f, .26f, .18f};
-	static const CTpsWeaponTuning mp5 = {TPS_CAM_LIGHT, false, false, 1.55f, .60f, 1.20f, .26f, 4.20f, .48f, .24f, .14f};
+	static const CTpsWeaponTuning tec9 = {TPS_CAM_LIGHT, false, false, 1.65f, 1.05f, 1.65f, .2f, 3.5f, .56f, .32f, .24f};
+	static const CTpsWeaponTuning uzi = {TPS_CAM_LIGHT, false, false, 1.65f, .86f, 1.4f, .115f, 3.2f, .54f, .27f, .2f};
+	static const CTpsWeaponTuning ingram = {TPS_CAM_LIGHT, false, false, 1.65f, .78f, 1.35f, .13f, 3.0f, .54f, .25f, .21f};
+	static const CTpsWeaponTuning mp5 = {TPS_CAM_LIGHT, false, false, 1.55f, .6f, 1.2f, .12f, 2.65f, .48f, .24f, .14f};
 	static const CTpsWeaponTuning shotgun = {TPS_CAM_LIGHT, true, false, 1.38f, 3.60f, .85f, .90f, 6.00f, .72f, 1.45f, .30f};
 	static const CTpsWeaponTuning spas = {TPS_CAM_LIGHT, true, false, 1.38f, 4.10f, .90f, .90f, 6.20f, .72f, 1.45f, .30f};
 	static const CTpsWeaponTuning stubby = {TPS_CAM_LIGHT, true, false, 1.38f, 4.80f, .95f, .90f, 6.80f, .76f, 1.45f, .30f};
-	static const CTpsWeaponTuning ruger = {TPS_CAM_RIFLE, false, false, 1.35f, .40f, 1.50f, .34f, 4.80f, .38f, .44f, .18f};
-	static const CTpsWeaponTuning m4 = {TPS_CAM_RIFLE, false, false, 1.35f, .32f, 1.45f, .28f, 4.50f, .36f, .36f, .14f};
-	static const CTpsWeaponTuning m60 = {TPS_CAM_HEAVY, false, true, .90f, .90f, 1.80f, .22f, 5.60f, .52f, .32f, .22f};
-	static const CTpsWeaponTuning minigun = {TPS_CAM_HEAVY, false, true, .90f, .90f, 1.80f, .16f, 5.60f, .52f, .14f, .16f};
+	static const CTpsWeaponTuning ruger = {TPS_CAM_RIFLE, false, false, 1.35f, .44f, 1.5f, .2f, 3.0f, .4f, .52f, .21f};
+	static const CTpsWeaponTuning m4 = {TPS_CAM_RIFLE, false, false, 1.35f, .36f, 1.45f, .14f, 2.9f, .38f, .36f, .14f};
+	static const CTpsWeaponTuning m60 = {TPS_CAM_HEAVY, false, true, .90f, .8f, 1.8f, .23f, 3.9f, .52f, .48f, .25f};
+	static const CTpsWeaponTuning minigun = {TPS_CAM_HEAVY, false, true, .90f, .9f, 1.8f, .06f, 4.2f, .52f, .14f, .16f};
 	static const CTpsWeaponTuning flamethrower = {TPS_CAM_HEAVY, false, true, .90f, 0, 0, 0, 0, 0, 0, 0};
-	static const CTpsWeaponTuning m249 = {TPS_CAM_HEAVY, false, false, 1.08f, .62f, 1.55f, .16f, 5.20f, .44f, .25f, .19f};
-	static const CTpsWeaponTuning m16a1 = {TPS_CAM_RIFLE, false, false, 1.32f, .34f, 1.55f, .32f, 4.90f, .38f, .30f, .16f};
+	static const CTpsWeaponTuning m249 = {TPS_CAM_HEAVY, false, false, 1.08f, .62f, 1.55f, .13f, 3.7f, .44f, .25f, .19f};
+	static const CTpsWeaponTuning m16a1 = {TPS_CAM_RIFLE, false, false, 1.32f, .48f, 1.55f, .23f, 3.6f, .4f, .34f, .18f};
 	switch(weapon) {
 	case WEAPONTYPE_COLT45: return &colt;
 	case WEAPONTYPE_PYTHON: return &python;
-	case WEAPONTYPE_TEC9:
-	case WEAPONTYPE_UZI:
-	case WEAPONTYPE_SILENCED_INGRAM: return &smg;
+	case WEAPONTYPE_TEC9: return &tec9;
+	case WEAPONTYPE_UZI: return &uzi;
+	case WEAPONTYPE_SILENCED_INGRAM: return &ingram;
 	case WEAPONTYPE_MP5: return &mp5;
 	case WEAPONTYPE_SHOTGUN: return &shotgun;
 	case WEAPONTYPE_SPAS12_SHOTGUN: return &spas;
@@ -182,14 +184,12 @@ TpsFireKick(CPlayerPed *player)
 	if(!tuning || tuning->maxSpread == 0.0f)
 		return;
 	const float brace = 1.0f - .30f * gTpsCombat.aimBlend;
+	gTpsCombat.lastKickFrame = CTimer::GetFrameCounter();
 	gTpsCombat.bloom = Min(tuning->maxSpread, gTpsCombat.bloom + tuning->bloom);
-	const eWeaponType weapon = player->GetWeapon()->m_eWeaponType;
-	if(weapon == WEAPONTYPE_M249 || weapon == WEAPONTYPE_M16A1) {
-		const CWeaponInfo *info = player->GetWeapon()->GetInfo();
-		const float cycle = player->bIsDucking ? info->m_fAnim2LoopEnd - info->m_fAnim2LoopStart
-		                                     : info->m_fAnimLoopEnd - info->m_fAnimLoopStart;
-		// Timers advance later in the firing frame; protect one full cycle after it.
-		gTpsCombat.bloomHold = Max(0.0f, cycle) + CTimer::GetTimeStepInSeconds();
+	const int slot = player->GetWeapon()->GetInfo()->m_nWeaponSlot;
+	if(slot == WEAPONSLOT_SUBMACHINEGUN || slot == WEAPONSLOT_RIFLE || slot == WEAPONSLOT_HEAVY) {
+		// UpdateTpsPlayer advances the timer later in the firing frame.
+		gTpsCombat.bloomHold = .18f + CTimer::GetTimeStepInSeconds();
 	}
 	gTpsCombat.recoilPitch = Min(DEGTORAD(7.0f), gTpsCombat.recoilPitch + DEGTORAD(tuning->pitchKick * brace));
 	gTpsCombat.recoilYaw = Clamp(gTpsCombat.recoilYaw

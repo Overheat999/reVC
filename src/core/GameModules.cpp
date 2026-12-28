@@ -8,6 +8,7 @@
 #include "CarAI.h"
 #include "CommsQueue.h"
 #include "ForkText.h"
+#include "GroundUnitMgr.h"
 #include "GroundVehicleMgr.h"
 #include "Heli.h"
 #include "InteractPoints.h"
@@ -65,6 +66,7 @@ const GameStageHook g_aGameStageHooks[] = {
 #endif
 	{ GAMESTAGE_RESET, CActivitySlot::Reset },
 	{ GAMESTAGE_RESET, CTaskMgr::Reset },
+	{ GAMESTAGE_RESET, CGroundUnitMgr::Reset },
 
 	// ---- the session's world is set up
 #ifdef AIR_UNIT_MANAGER
@@ -105,6 +107,7 @@ const GameStageHook g_aGameStageHooks[] = {
 #ifdef PROPERTY_MGR
 	{ GAMESTAGE_UPDATE, CPropertyMgr::Update },
 #endif
+	{ GAMESTAGE_UPDATE, CGroundUnitMgr::Update },
 	{ GAMESTAGE_UPDATE, CTaskMgr::Update },
 	{ GAMESTAGE_UPDATE, Comms::EndUpdate },
 
@@ -114,6 +117,7 @@ const GameStageHook g_aGameStageHooks[] = {
 #endif
 	// A task ends before the modules below shut down: it may hold something of theirs.
 	{ GAMESTAGE_SESSION_END, CTaskMgr::EndSession },
+	{ GAMESTAGE_SESSION_END, CGroundUnitMgr::EndSession },
 #ifdef AIR_UNIT_MANAGER
 	{ GAMESTAGE_SESSION_END, CAirUnitMgr::Shutdown },
 #endif
@@ -191,6 +195,7 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_DEBUG_MENU, CPropertyMgr::RegisterDebugMenu },
 #endif
 	{ GAMESTAGE_DEBUG_MENU, TaskDemo::RegisterDebugMenu },
+	{ GAMESTAGE_DEBUG_MENU, CGroundUnitMgr::RegisterDebugMenu },
 #endif // DEBUGMENU
 
 	{ GAMESTAGE_NONE, nil }
@@ -223,6 +228,7 @@ const GameVehicleDestroyedFn g_aVehicleDestroyedHooks[] = {
 
 const GamePlayerDownFn g_aPlayerDownHooks[] = {
 	CTaskMgr::OnPlayerDown,
+	CGroundUnitMgr::OnPlayerDown,
 	nil
 };
 
@@ -256,6 +262,7 @@ const GameOwnsVehicleFn g_aRuntimeVehicleOwners[] = {
 #ifdef USS_NIMITZ_CARRIER
 	CNimitzMgr::IsManagedVehicle,
 #endif
+	CGroundUnitMgr::IsManagedVehicle,
 	nil
 };
 
@@ -283,5 +290,6 @@ const GameOwnsRadarBlipFn g_aRuntimeRadarBlipOwners[] = {
 #ifdef USS_NIMITZ_CARRIER
 	CNimitzMgr::OwnsRadarBlip,
 #endif
+	CGroundUnitMgr::OwnsRadarBlip,
 	nil
 };

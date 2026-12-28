@@ -183,9 +183,9 @@ CWeaponInfo::LoadWeaponData(void)
 		info.m_eWeaponFire = WEAPON_FIRE_INSTANT_HIT;
 		info.m_fRange = isM249 ? 90.0f : 85.0f;
 		info.m_nFiringRate = isM249 ? 72 : 120;
-		info.m_nReload = isM249 ? 2400 : 1600;
+		info.m_nReload = isM249 ? 2400 : 1200;
 		info.m_nAmountofAmmunition = isM249 ? 150 : 20;
-		info.m_nDamage = isM249 ? 48 : 22;
+		info.m_nDamage = isM249 ? 48 : 32;
 		info.m_fSpeed = info.m_fRadius = info.m_fLifespan = info.m_fSpread = -1.0f;
 		// Measured in the supplied models' grip-local coordinates, just ahead of the muzzle.
 		info.m_vecFireOffset = isM249 ? CVector(0.76f, -0.02f, 0.168f) : CVector(0.87f, -0.028f, 0.154f);

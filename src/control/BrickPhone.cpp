@@ -5,12 +5,15 @@
 #include "BrickPhone.h"
 #include "Camera.h"
 #include "Clock.h"
+#include "DeliveryPoint.h"
 #include "CutsceneMgr.h"
 #include "Font.h"
 #include "ForkText.h"
 #include "Frontend.h"
 #include "GameAudio.h"
+#include "GroundUnitMgr.h"
 #include "Hud.h"
+#include "ModelIndices.h"
 #include "Pad.h"
 #include "Ped.h"
 #include "PlayerInfo.h"
@@ -76,6 +79,12 @@ const uint32 kBribeDeliveryMs = 1800;
 const uint32 kBribeCooldownMs = 30000;
 const uint32 kBribeCostDown1  = 2000;
 const uint32 kBribeCostClear  = 5000;
+
+const int32  kMechanicModel      = MI_ADMIRAL;   // an ordinary four-door
+const uint32 kMechanicCost       = 200;
+const uint32 kMechanicDelayMs    = 4000;     // from the call to the car
+const uint32 kMechanicWaitMs     = 180000;   // how long the car waits to be taken
+const uint32 kMechanicCooldownMs = 30000;    // from one delivery to the next call
 
 const CRGBA kColLcd(20, 13, 8, 255);
 const CRGBA kColAmber(255, 176, 48, 255);
@@ -171,6 +180,7 @@ uint32 s_keysPressed = 0;       // went down this frame
 uint32 s_keysLatched = 0;       // owned keys still held since the phone had them
 
 bool   s_bBribePending = false;
+uint32 s_mechanicUnit = 0;   // the car on its way, as CGroundUnitMgr knows it; 0 for none
 
 // ============================================================================
 // Small helpers
@@ -379,13 +389,101 @@ BribeReset(void)
 	s_bBribePending = false;
 }
 
+// ============================================================================
+// Built-in contact: mechanic (brings a car to a road near the player)
+// ============================================================================
+bool
+MechanicIsUnlocked(void)
+{
+	return true;
+}
+
+const wchar *
+MechanicBadge(void)
+{
+	static wchar buf[12];
+	if (s_mechanicUnit != 0)
+		return CForkText::Get("phone.badge.coming");
+	char ascii[12];
+	const uint32 cooldown = CPhoneServiceMgr::GetCooldownMs("mechanic");
+	if (cooldown > 0)
+		sprintf(ascii, "[%us]", (cooldown + 999) / 1000);
+	else
+		sprintf(ascii, "$%u", kMechanicCost);
+	buf[0] = 0;
+	WAppendAscii(buf, ARRAY_SIZE(buf), ascii);
+	return buf;
+}
+
+// Asked by the unit manager right before it makes the car.
+bool
+MechanicMayDeliver(void)
+{
+	return CWorld::Players[CWorld::PlayerInFocus].m_nMoney >= (int32)kMechanicCost;
+}
+
+void
+MechanicEvent(uint32 unit, eGroundUnitEvent event, Dispatch::eRefusal)
+{
+	// A car that was delivered earlier is none of the phone's business any more.
+	if (unit != s_mechanicUnit)
+		return;
+	s_mechanicUnit = 0;
+	if (event == GROUNDUNIT_DELIVERED) {
+		// The money is taken here, not when the order is placed, so an order that gets lost
+		// (wasted, busted, a load during the call) costs nothing.
+		CWorld::Players[CWorld::PlayerInFocus].m_nMoney -= (int32)kMechanicCost;
+		CPhoneServiceMgr::SetCooldown("mechanic", kMechanicCooldownMs);
+		CPhoneServiceMgr::PlayUiSound("phone_delivered.wav");
+		CPhoneServiceMgr::ShowHelp("phone.help.car_delivered");
+	} else if (event == GROUNDUNIT_FAILED) {
+		CPhoneServiceMgr::ShowHelp("phone.help.car_failed");
+	}
+}
+
+bool
+MechanicInvoke(const char *, wchar *outLine1, int32 l1Cap, wchar *outLine2, int32 l2Cap)
+{
+	static const GroundUnitOrder order = {
+		"mechanic", kMechanicModel, kMechanicDelayMs, kMechanicWaitMs, MechanicMayDeliver, MechanicEvent
+	};
+	const wchar *err = nil;
+	if (s_mechanicUnit != 0)
+		err = CForkText::Get("phone.err.busy");
+	else if (CPhoneServiceMgr::GetCooldownMs("mechanic") > 0)
+		err = CForkText::Get("phone.err.mechanic_busy");
+	else if (!MechanicMayDeliver())
+		err = CForkText::Get("phone.err.no_money");
+	else {
+		// The place is looked for now: where no car can be brought, the call costs nothing.
+		Dispatch::eRefusal why = Dispatch::REFUSE_NONE;
+		s_mechanicUnit = CGroundUnitMgr::Order(order, &why);
+		if (s_mechanicUnit == 0)
+			err = CDeliveryPoint::RefusalText(why);
+	}
+	if (err) {
+		WCopy(outLine1, l1Cap, err);
+		return false;
+	}
+	WCopy(outLine1, l1Cap, CForkText::Get("phone.call.mechanic"));
+	WCopy(outLine2, l2Cap, CForkText::Get("phone.call.hold"));
+	return true;
+}
+
+// The unit manager forgets its orders with the session as well.
+void
+MechanicReset(void)
+{
+	s_mechanicUnit = 0;
+}
+
 void
 RegisterBuiltinServices(void)
 {
-	// Placeholder until phase 2: listed, always locked.
 	static const PhoneServiceDesc mechanic = {
 		"mechanic", "phone.mechanic", false,
-		nil, nil, nil, nil, nil, nil, nil, nil
+		MechanicIsUnlocked, MechanicBadge, nil, nil, nil, MechanicInvoke,
+		nil, MechanicReset
 	};
 	static const PhoneServiceDesc bribe = {
 		"bribe", "phone.bribe", false,
