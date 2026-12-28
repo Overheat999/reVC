@@ -3,9 +3,9 @@
 // Where a vehicle can be brought to the player: the rules of DeliveryPoint.h, which
 // GroundUnitMgr.h delivers by. Free of engine types, so that checks/ForkChecks.cpp runs the same code.
 //
-// The engine side finds the road nodes around the player and says of each how far it is, how
-// much higher or lower, whether there is room and whether the camera sees it. These rules say
-// which of them takes the vehicle, or why none does.
+// The engine side finds the road nodes around the player, or around the point a vehicle is
+// sent to, and says of each how far it is, how much higher or lower, whether there is room and
+// whether the camera sees it. These rules say which of them takes the vehicle, or why none does.
 
 namespace Dispatch {
 
@@ -35,6 +35,7 @@ struct Limits
 	float levelBase;
 	float levelFrom;
 	float levelSlope;
+	bool preferUnseen;  // pick out-of-view spots before nearer seen ones (for instant placement)
 };
 
 // Numbers to tune in the game. Read against the map: where two roads cross on different levels
@@ -44,7 +45,7 @@ struct Limits
 inline Limits
 DefaultLimits(void)
 {
-	Limits l = { 50.0f, 50.0f, 8.0f, 10.0f, 30.0f, 0.1f };
+	Limits l = { 50.0f, 50.0f, 8.0f, 10.0f, 30.0f, 0.1f, true };
 	return l;
 }
 
@@ -93,8 +94,8 @@ struct Report
 	int32 offNetwork;
 };
 
-// The candidate that takes the vehicle: one the camera does not see before one it sees, and
-// among those the nearest. -1 when none will do. report may be nil.
+// The candidate that takes the vehicle: when l.preferUnseen is set, one the camera does not
+// see before one it sees; otherwise simply the nearest. -1 when none will do. report may be nil.
 inline int32
 Pick(const Candidate *c, int32 n, const Limits &l, Report *report)
 {
@@ -113,7 +114,7 @@ Pick(const Candidate *c, int32 n, const Limits &l, Report *report)
 			r.usable++;
 			if (!c[i].visible)
 				r.unseen++;
-			if (best < 0 || (c[i].visible != c[best].visible ? !c[i].visible : c[i].dist < c[best].dist))
+			if (best < 0 || (l.preferUnseen && c[i].visible != c[best].visible ? !c[i].visible : c[i].dist < c[best].dist))
 				best = i;
 		}
 	}
@@ -143,18 +144,27 @@ LargestGroup(const int32 *sizes, int32 n)
 	return best;
 }
 
-// How far to the right of a road node, seen along the road, a parked vehicle stands: in the
-// middle of the outermost lane of its side. left and right are the node's lanes in the two
-// directions, halfMedian half the strip between them. A one-way road is laid out around its node.
+// A vehicle at a road node faces along the road. ahead and back are the road's lanes in the
+// direction it faces and in the other one. Does it face the way the traffic goes? Not on a
+// one-way road that runs the other way.
+inline bool
+FacesTraffic(int32 ahead, int32 back)
+{
+	return ahead > 0 || back <= 0;
+}
+
+// How far to the right of the node that vehicle stands: in the middle of the outermost lane
+// of its direction. halfMedian is half the strip between the two directions. A one-way road
+// is laid out around its node.
 inline float
-LaneOffset(int32 left, int32 right, float halfMedian)
+LaneOffset(int32 ahead, int32 back, float halfMedian)
 {
 	const float lane = 5.0f;   // LANE_WIDTH of PathFind.h
-	if (left <= 0 || right <= 0) {
-		const int32 lanes = left + right;
+	if (ahead <= 0 || back <= 0) {
+		const int32 lanes = (ahead > 0 ? ahead : 0) + (back > 0 ? back : 0);
 		return lanes > 1 ? (lanes - 1) * 0.5f * lane : 0.0f;
 	}
-	return halfMedian + ((left < right ? left : right) - 0.5f) * lane;
+	return halfMedian + (ahead - 0.5f) * lane;
 }
 
 } // namespace Dispatch

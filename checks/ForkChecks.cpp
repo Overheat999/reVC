@@ -57,6 +57,7 @@ static eTaskEnd PlayerOut() { return Standins::playerOut; }
 #include "../src/control/TaskMgr.cpp"
 #include "../src/core/RadarRules.h"
 #include "../src/control/DeliveryRules.h"
+#include "../src/control/DriveRules.h"
 
 #include <cstdlib>
 #include <fstream>
@@ -1205,9 +1206,9 @@ static void CheckDeliveryRules()
 {
 	using namespace Dispatch;
 
-	// What ships: one tier, 50 m.
+	// What ships: one tier, 50 m, preferring spots out of view.
 	const Limits shipped = DefaultLimits();
-	CHECK(shipped.nearDist == 50.0f && shipped.maxDist == shipped.nearDist && shipped.minDist == 8.0f);
+	CHECK(shipped.nearDist == 50.0f && shipped.maxDist == shipped.nearDist && shipped.minDist == 8.0f && shipped.preferUnseen);
 	CHECK(TierOf(50.0f, shipped) == TIER_NEAR && TierOf(50.01f, shipped) == TIER_NONE);
 
 	// With a roadside tier, as it will be once such a vehicle has a radar blip.
@@ -1246,6 +1247,10 @@ static void CheckDeliveryRules()
 	CHECK(Pick(seen, 3, l, &r) == 1 && r.usable == 3 && r.unseen == 0);
 	const Candidate unseen[] = { { 15.0f, 0.0f, true, true }, { 45.0f, 0.0f, true, false }, { 35.0f, 0.0f, true, false } };
 	CHECK(Pick(unseen, 3, l, &r) == 2 && r.unseen == 2);
+	Limits nearest = l;
+	nearest.preferUnseen = false;
+	CHECK(Pick(unseen, 3, nearest, &r) == 0 && r.usable == 3 && r.unseen == 2);
+	CHECK(Pick(mixed, 7, nearest, &r) == 4 && r.usable == 3 && r.unseen == 2);
 	const Candidate edge[] = { { 8.0f, 0.0f, true, true }, { 7.9f, 0.0f, true, false } };
 	CHECK(Pick(edge, 2, l, &r) == 0 && r.tooClose == 1);
 
@@ -1265,11 +1270,165 @@ static void CheckDeliveryRules()
 	CHECK(LargestGroup(late, 5) == 2 && LargestGroup(late, 2) == 1 && LargestGroup(late, 1) == -1 && LargestGroup(late, 0) == -1);
 	CHECK(r.offNetwork == 0);   // Pick leaves it to its caller
 
-	// The lane a parked vehicle stands in.
+	// The lane a vehicle stands in: the outermost of the direction it faces.
 	CHECK(LaneOffset(1, 1, 0.0f) == 2.5f && LaneOffset(2, 2, 0.0f) == 7.5f && LaneOffset(1, 1, 0.625f) == 3.125f);
-	CHECK(LaneOffset(2, 1, 0.0f) == 2.5f && LaneOffset(1, 3, 0.0f) == 2.5f);   // never past the narrower side
+	CHECK(LaneOffset(2, 1, 0.0f) == 7.5f && LaneOffset(1, 3, 0.0f) == 2.5f);   // the lanes behind it do not count
 	CHECK(LaneOffset(0, 1, 0.0f) == 0.0f && LaneOffset(1, 0, 0.0f) == 0.0f);   // one lane, one way: on the node
 	CHECK(LaneOffset(0, 2, 0.0f) == 2.5f && LaneOffset(3, 0, 0.0f) == 5.0f && LaneOffset(0, 0, 0.0f) == 0.0f);
+	// A link the map gives no lanes says -1: that is none.
+	CHECK(LaneOffset(-1, 2, 0.0f) == 2.5f && LaneOffset(2, -1, 0.0f) == 2.5f && LaneOffset(-1, -1, 9.0f) == 0.0f);
+
+	// A vehicle left to itself faces the way the traffic goes: it is turned round on a one-way
+	// road that runs the other way, and nowhere else.
+	CHECK(FacesTraffic(1, 1) && FacesTraffic(2, 0) && !FacesTraffic(0, 1) && !FacesTraffic(0, 3));
+	CHECK(FacesTraffic(0, 0) && FacesTraffic(-1, -1) && FacesTraffic(1, -1) && !FacesTraffic(-1, 1));
+}
+
+// Frames of 100 ms at one spot until the watchdog says something or a minute is over; ms is
+// how long that took. A metre's wobble is no getting on.
+static Drive::eStep StandStill(Drive::Watch &w, bool held, const Drive::WatchLimits &l, int32 &ms)
+{
+	for (ms = 100; ms <= 60000; ms += 100) {
+		const Drive::eStep step = Drive::Step(w, w.x + 1.0f, w.y, 100.0f, held, l);
+		if (step != Drive::STEP_NONE)
+			return step;
+	}
+	ms = 60000;
+	return Drive::STEP_NONE;
+}
+
+static void CheckDriveRules()
+{
+	using namespace Drive;
+
+	// What ships.
+	const Profile fast = DefaultProfile(false), lawful = DefaultProfile(true);
+	CHECK(!fast.lawful && lawful.lawful && fast.locked && lawful.locked && !fast.remote && !lawful.remote);
+	CHECK(fast.speed == 18 && lawful.speed == 12 && fast.range == 300.0f && lawful.range == 300.0f);
+	CHECK(fast.watch.windowMs == 8000.0f && fast.watch.gain == 5.0f && fast.watch.totalMs == 90000.0f && fast.watch.strikes == 3);
+	CHECK(lawful.watch.windowMs == 20000.0f && lawful.watch.totalMs == 150000.0f && lawful.watch.strikes == 3);
+	const EntryLimits ring = DefaultEntryLimits();
+	CHECK(ring.minDist == 80.0f && ring.maxDist == 160.0f && ring.minFromPlayer == 80.0f && ring.needCollision);
+	CHECK(ring.maxFromPlayer == 0.0f && RemoteEntryLimits().maxFromPlayer == 0.0f);   // the order's profile sets it
+	CHECK(ring.maxDetour == 2.5f && ring.maxRoute == 400.0f);
+	CHECK(!RemoteEntryLimits().needCollision && RemoteEntryLimits().minDist > ring.maxDist);
+
+	// Slowly over the last stretch, and never faster than the profile says.
+	CHECK(ApproachSpeed(18, 200.0f) == 18 && ApproachSpeed(18, 25.0f) == 18 && ApproachSpeed(18, 24.0f) == 17);
+	CHECK(ApproachSpeed(18, 17.5f) == 12 && ApproachSpeed(18, 10.0f) == 7 && ApproachSpeed(18, 0.0f) == 7);
+	CHECK(ApproachSpeed(5, 0.0f) == 5 && ApproachSpeed(7, 20.0f) == 7 && ApproachSpeed(8, 11.0f) == 7);
+	for (int32 d = 0; d < 60; d++)
+		CHECK(ApproachSpeed(18, (float)d) <= ApproachSpeed(18, (float)(d + 1)) && ApproachSpeed(18, (float)d) >= 7);
+	CHECK(IsAtPlace(0.0f) && IsAtPlace(12.0f) && !IsAtPlace(12.1f));
+
+	// Every candidate is counted once, under the first rule it fails; the usable ones come out
+	// the unseen first, nearest to the place, then the seen, farthest from the player.
+	const Drive::Entry mixed[] = {
+		{ 70.0f, 120.0f, true, false },     // 0: inside the ring
+		{ 170.0f, 200.0f, true, false },    // 1: outside it
+		{ 100.0f, 60.0f, true, false },     // 2: too near the player
+		{ 100.0f, 150.0f, false, false },   // 3: the map is not loaded there
+		{ 120.0f, 140.0f, true, true },     // 4: usable, seen
+		{ 130.0f, 150.0f, true, false },    // 5: usable, unseen
+		{ 90.0f, 100.0f, true, false },     // 6: usable, unseen, nearer to the place: the first
+		{ 150.0f, 180.0f, true, true },     // 7: usable, seen, farther from the player: before 4
+	};
+	int32 order[8];
+	EntryReport r;
+	CHECK(RankEntries(mixed, 8, ring, order, 8, &r) == 4);
+	CHECK(order[0] == 6 && order[1] == 5 && order[2] == 7 && order[3] == 4);
+	CHECK(r.total == 8 && r.outOfRing == 2 && r.nearPlayer == 1 && r.notLoaded == 1 && r.usable == 4 && r.unseen == 2);
+	CHECK(r.farFromPlayer == 0 && r.tried == 0 && r.noRoute == 0 && r.blocked == 0);   // the last three are the caller's
+	// No farther from the player than the unit's range: 150 m is in it, 180 m is not.
+	EntryLimits inRange = ring;
+	inRange.maxFromPlayer = 150.0f;
+	CHECK(RankEntries(mixed, 8, inRange, order, 8, &r) == 3 && order[0] == 6 && order[1] == 5 && order[2] == 4);
+	CHECK(r.farFromPlayer == 1 && r.usable == 3 && r.unseen == 2 && r.notLoaded == 1);
+	// With room for fewer the best stay, whatever order they came in.
+	CHECK(RankEntries(mixed, 8, ring, order, 2, &r) == 2 && order[0] == 6 && order[1] == 5 && r.usable == 4);
+	CHECK(RankEntries(mixed, 8, ring, order, 3, nullptr) == 3 && order[0] == 6 && order[1] == 5 && order[2] == 7);
+	CHECK(RankEntries(mixed, 8, ring, order, 1, nullptr) == 1 && order[0] == 6);
+	CHECK(RankEntries(mixed, 8, ring, order, 0, &r) == 0 && r.usable == 4);
+	CHECK(RankEntries(mixed, 0, ring, order, 8, &r) == 0 && r.total == 0 && r.usable == 0);
+	// The edges of the ring are of it.
+	const Drive::Entry edges[] = {
+		{ 80.0f, 80.0f, true, false }, { 160.0f, 300.0f, true, false },
+		{ 79.9f, 90.0f, true, false }, { 160.1f, 300.0f, true, false }, { 100.0f, 79.9f, true, false },
+	};
+	CHECK(RankEntries(edges, 5, ring, order, 8, &r) == 2 && order[0] == 0 && order[1] == 1 && r.outOfRing == 2 && r.nearPlayer == 1);
+	CHECK(r.usable == 2 && r.unseen == 2);
+	// Where the map need not be loaded, the one it is not loaded at is as good as any.
+	EntryLimits anywhere = ring;
+	anywhere.needCollision = false;
+	CHECK(RankEntries(mixed, 8, anywhere, order, 8, &r) == 5 && r.notLoaded == 0 && order[0] == 6 && order[1] == 3 && order[2] == 5);
+	// Of equals the earlier one.
+	const Drive::Entry twins[] = {
+		{ 100.0f, 100.0f, true, false }, { 100.0f, 100.0f, true, false },
+		{ 100.0f, 100.0f, true, true }, { 100.0f, 100.0f, true, true },
+	};
+	CHECK(RankEntries(twins, 4, ring, order, 4, nullptr) == 4 && order[0] == 0 && order[1] == 1 && order[2] == 2 && order[3] == 3);
+	CHECK(RankEntries(twins, 4, ring, order, 1, nullptr) == 1 && order[0] == 0);
+	CHECK(RankEntries(twins + 2, 2, ring, order, 1, nullptr) == 1 && order[0] == 0);
+
+	// The way by road: no longer than 2.5 times the straight line, and 400 m at most.
+	CHECK(RouteOk(100.0f, 80.0f, ring) && RouteOk(200.0f, 80.0f, ring) && !RouteOk(200.1f, 80.0f, ring));
+	CHECK(RouteOk(400.0f, 160.0f, ring) && !RouteOk(400.1f, 160.0f, ring));
+	CHECK(RouteOk(400.0f, 200.0f, ring) && !RouteOk(401.0f, 200.0f, ring));   // within the detour, too far in metres
+	CHECK(!RouteOk(0.0f, 100.0f, ring) && !RouteOk(-1.0f, 100.0f, ring));
+
+	// The watchdog. A vehicle that drives draws no step.
+	const WatchLimits wl = fast.watch;
+	Watch w;
+	StartWatch(w, 10.0f, 20.0f);
+	CHECK(w.x == 10.0f && w.y == 20.0f && w.stillMs == 0.0f && w.totalMs == 0.0f && w.strikes == 0);
+	for (int32 i = 1; i <= 100; i++)
+		CHECK(Step(w, 10.0f + i, 20.0f, 100.0f, false, wl) == STEP_NONE);
+	CHECK(w.strikes == 0 && w.totalMs == 10000.0f && w.stillMs < 500.0f && w.x == 110.0f);
+
+	// One that stands: the order again after 8 s, a new entry after 16, the end after 24.
+	int32 ms = 0;
+	StartWatch(w, 0.0f, 0.0f);
+	CHECK(StandStill(w, false, wl, ms) == STEP_REJOIN && ms == 8000 && w.strikes == 1);
+	CHECK(StandStill(w, false, wl, ms) == STEP_RELOCATE && ms == 8000 && w.strikes == 2);
+	Relocated(w, 500.0f, 400.0f);
+	CHECK(w.x == 500.0f && w.y == 400.0f && w.stillMs == 0.0f && w.strikes == 2 && w.totalMs == 16000.0f);
+	CHECK(StandStill(w, false, wl, ms) == STEP_GIVE_UP && ms == 8000);
+	// Watched it is never put elsewhere; nothing else changes for being watched.
+	CHECK(IfWatched(STEP_RELOCATE, true) == STEP_REJOIN && IfWatched(STEP_RELOCATE, false) == STEP_RELOCATE);
+	CHECK(IfWatched(STEP_NONE, true) == STEP_NONE && IfWatched(STEP_REJOIN, true) == STEP_REJOIN && IfWatched(STEP_GIVE_UP, true) == STEP_GIVE_UP);
+	CHECK(IfWatched(STEP_NONE, false) == STEP_NONE && IfWatched(STEP_REJOIN, false) == STEP_REJOIN && IfWatched(STEP_GIVE_UP, false) == STEP_GIVE_UP);
+	// The whole of it for a vehicle the player looks at: the order twice, then the end.
+	StartWatch(w, 0.0f, 0.0f);
+	CHECK(IfWatched(StandStill(w, false, wl, ms), true) == STEP_REJOIN && w.strikes == 1);
+	CHECK(IfWatched(StandStill(w, false, wl, ms), true) == STEP_REJOIN && w.strikes == 2);
+	CHECK(IfWatched(StandStill(w, false, wl, ms), true) == STEP_GIVE_UP && w.totalMs == 24000.0f);
+	// Getting on takes the strikes away: 5 m from where it was, not 4.9, in any direction.
+	StartWatch(w, 0.0f, 0.0f);
+	CHECK(StandStill(w, false, wl, ms) == STEP_REJOIN && w.strikes == 1);
+	CHECK(Step(w, 4.9f, 0.0f, 100.0f, false, wl) == STEP_NONE && w.strikes == 1 && w.x == 0.0f && w.stillMs == 100.0f);
+	CHECK(Step(w, -3.0f, -4.0f, 100.0f, false, wl) == STEP_NONE && w.strikes == 0 && w.x == -3.0f && w.y == -4.0f && w.stillMs == 0.0f);
+	CHECK(StandStill(w, false, wl, ms) == STEP_REJOIN && ms == 8000);
+	// Held up at a light it draws no strike; the time on the way runs on, and that ends it.
+	StartWatch(w, 0.0f, 0.0f);
+	CHECK(StandStill(w, true, wl, ms) == STEP_NONE && w.strikes == 0 && w.stillMs == 0.0f && w.totalMs == 60000.0f);
+	CHECK(StandStill(w, true, wl, ms) == STEP_GIVE_UP && ms == 30100);
+	// So does driving round in circles: 90 s and no more.
+	StartWatch(w, 0.0f, 0.0f);
+	for (int32 i = 1; i <= 900; i++)
+		CHECK(Step(w, (i & 1) ? 6.0f : 0.0f, 0.0f, 100.0f, false, wl) == STEP_NONE);
+	CHECK(Step(w, 6.0f, 0.0f, 100.0f, false, wl) == STEP_GIVE_UP);
+
+	// What ends a unit: the first that holds.
+	Health h = { false, false, false, false };
+	CHECK(WhyOver(h) == END_NONE);
+	h.outOfRange = true;
+	CHECK(WhyOver(h) == END_OUT_OF_RANGE);
+	h.driverLost = true;
+	CHECK(WhyOver(h) == END_CREW_LOST);
+	h.wrecked = true;
+	CHECK(WhyOver(h) == END_DESTROYED);
+	const Health gone = { true, false, false, false };
+	CHECK(WhyOver(gone) == END_DESTROYED);
 }
 
 // The file the game ships: every entry loads, and no line of it draws a remark.
@@ -1319,6 +1478,7 @@ int main(int argc, char **argv)
 	CheckTasks();
 	CheckRadarRules();
 	CheckDeliveryRules();
+	CheckDriveRules();
 	CheckValues();
 	CheckUtf8();
 	CheckRead();

@@ -65,22 +65,44 @@ GroundAt(CVector &pos)
 	return true;
 }
 
-// Where a vehicle stands at a road node: in the outermost lane, facing along the road.
-// False when the ground is missing; pos is then the node's height.
+// Where a vehicle stands at a road node: in the outermost lane of its direction, facing along
+// the road. See CDeliveryPoint::PointAtNode for neighbour and away. False when the ground is
+// missing; pos is then at the node's height.
 static bool
-SpotAtNode(int32 index, CVector &pos, float &heading)
+SpotAtNode(int32 index, int32 neighbour, bool away, CVector &pos, float &heading, bool *withTraffic)
 {
 	CPathNode &node = ThePaths.m_pathNodes[index];
 	pos = node.GetPosition();
-	CVector along = ThePaths.m_pathNodes[ThePaths.ConnectedNode(node.firstLink)].GetPosition() - pos;
+	int32 slot = -1;
+	for (int32 i = 0; i < node.numLinks && neighbour >= 0; i++)
+		if (ThePaths.ConnectedNode(node.firstLink + i) == neighbour)
+			slot = node.firstLink + i;
+	const bool given = slot >= 0;
+	if (!given)
+		slot = node.firstLink;
+	const int32 other = ThePaths.ConnectedNode(slot);
+	// A link's left lanes lead to the node it names, its right lanes away from it
+	// (CCarCtrl::GenerateOneRandomCar, CCarCtrl::PickNextNodeToFollowPath).
+	const CCarPathLink &link = ThePaths.m_carPathLinks[ThePaths.m_carPathConnections[slot]];
+	int32 ahead = link.pathNodeIndex == other ? link.numLeftLanes : link.numRightLanes;
+	int32 back = link.pathNodeIndex == other ? link.numRightLanes : link.numLeftLanes;
+	CVector along = ThePaths.m_pathNodes[other].GetPosition() - pos;
 	along.z = 0.0f;
 	if (along.MagnitudeSqr() < 0.01f)
 		along = CVector(0.0f, 1.0f, 0.0f);
 	along.Normalise();
+	// Told which way to face, it does; left to itself it faces the way the traffic goes.
+	if (given ? away : !Dispatch::FacesTraffic(ahead, back)) {
+		along = CVector(-along.x, -along.y, 0.0f);
+		const int32 lanes = ahead;
+		ahead = back;
+		back = lanes;
+	}
 	heading = along.Heading();
+	if (withTraffic != nil)
+		*withTraffic = Dispatch::FacesTraffic(ahead, back);
 
-	const CCarPathLink &link = ThePaths.m_carPathLinks[ThePaths.m_carPathConnections[node.firstLink]];
-	const float offset = Dispatch::LaneOffset(link.numLeftLanes, link.numRightLanes, node.GetDividerWidth());
+	const float offset = Dispatch::LaneOffset(ahead, back, node.GetDividerWidth());
 	pos.x += along.y * offset;   // to the right of the way the vehicle faces
 	pos.y -= along.x * offset;
 	return GroundAt(pos);
@@ -102,8 +124,8 @@ IsClear(const CVector &ground)
 }
 
 // In the picture and not behind a building.
-static bool
-IsSeen(const CVector &ground)
+bool
+CDeliveryPoint::IsSeen(const CVector &ground)
 {
 	const CVector centre(ground.x, ground.y, ground.z + 1.0f);
 	return TheCamera.IsSphereVisible(centre, 3.0f) &&
@@ -144,12 +166,16 @@ CDeliveryPoint::Find(DeliveryPoint &point, Dispatch::Report *report)
 	const Dispatch::eRefusal state = PlayerState();
 	if (state != Dispatch::REFUSE_NONE)
 		return state;
+	return FindAround(FindPlayerCoors(), Dispatch::DefaultLimits(), point, report);
+}
 
-	const Dispatch::Limits limits = Dispatch::DefaultLimits();
-	const CVector player = FindPlayerCoors();
-	const float feet = player.z - 1.0f;   // a ped's or a car's centre is about a metre above the ground
+Dispatch::eRefusal
+CDeliveryPoint::FindAround(const CVector &centre, const Dispatch::Limits &limits, DeliveryPoint &point,
+	Dispatch::Report *report)
+{
+	const float feet = centre.z - 1.0f;   // a ped's or a car's centre is about a metre above the ground
 
-	// The nodes of the road network around the player, nearest first.
+	// The nodes of the road network around the centre, nearest first.
 	const int32 network = MainNetwork();
 	int32 offNetwork = 0;
 	int32 nodes[MAX_DELIVERY_CANDIDATES];
@@ -161,7 +187,7 @@ CDeliveryPoint::Find(DeliveryPoint &point, Dispatch::Report *report)
 		// Not on water, and not where roads meet: a car parked there stands in the junction.
 		if (node.bWaterPath || node.numLinks == 0 || node.numLinks > 2)
 			continue;
-		const float dx = node.x / 8.0f - player.x, dy = node.y / 8.0f - player.y;
+		const float dx = node.x / 8.0f - centre.x, dy = node.y / 8.0f - centre.y;
 		const float d2 = dx * dx + dy * dy;
 		if (d2 > SQR(reach))
 			continue;
@@ -185,9 +211,7 @@ CDeliveryPoint::Find(DeliveryPoint &point, Dispatch::Report *report)
 	Dispatch::Candidate candidates[MAX_DELIVERY_CANDIDATES];
 	for (int32 i = 0; i < count; i++) {
 		DeliveryPoint &spot = spots[i];
-		const bool ground = SpotAtNode(nodes[i], spot.pos, spot.heading);
-		spot.dist = (spot.pos - player).Magnitude2D();
-		spot.visible = IsSeen(spot.pos);
+		const bool ground = PointAtNode(nodes[i], -1, false, centre, spot);
 		candidates[i].dist = spot.dist;
 		candidates[i].dz = spot.pos.z - feet;
 		candidates[i].clear = ground && IsClear(spot.pos);
@@ -203,6 +227,17 @@ CDeliveryPoint::Find(DeliveryPoint &point, Dispatch::Report *report)
 		return Dispatch::WhyNone(local);
 	point = spots[best];
 	return Dispatch::REFUSE_NONE;
+}
+
+bool
+CDeliveryPoint::PointAtNode(int32 node, int32 neighbour, bool away, const CVector &centre, DeliveryPoint &point,
+	bool *withTraffic)
+{
+	const bool ground = SpotAtNode(node, neighbour, away, point.pos, point.heading, withTraffic);
+	point.dist = (point.pos - centre).Magnitude2D();
+	point.visible = IsSeen(point.pos);
+	point.node = node;
+	return ground;
 }
 
 bool

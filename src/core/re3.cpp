@@ -1882,6 +1882,38 @@ void re3_debug(const char *format, ...)
     __android_log_print(ANDROID_LOG_DEBUG, "reVC-DEBUG", re3_buff);
 #endif
 	printf("%s", re3_buff);
+#if defined(_WIN32) && !defined(MASTER)
+	if (strncmp(re3_buff, "[DBG]: Drive", 12) == 0 || strncmp(re3_buff, "[DBG]: Dispatch", 15) == 0) {
+		static FILE *s_driveLog = nil;
+		static bool s_driveLogTried = false;
+		if (!s_driveLogTried) {
+			s_driveLogTried = true;
+			char szExePath[MAX_PATH];
+			char szLogPath[MAX_PATH];
+			GetModuleFileNameA(NULL, szExePath, MAX_PATH);
+			char *pSlash = strrchr(szExePath, '\\');
+			if (!pSlash) pSlash = strrchr(szExePath, '/');
+			if (pSlash) *(pSlash + 1) = '\0';
+			_snprintf(szLogPath, sizeof(szLogPath), "%sreVC_drive.log", szExePath);
+			szLogPath[sizeof(szLogPath) - 1] = '\0';
+			s_driveLog = fopen(szLogPath, "a");
+			if (s_driveLog) {
+				SYSTEMTIME st;
+				GetLocalTime(&st);
+				fprintf(s_driveLog, "\n=== session %04u-%02u-%02u %02u:%02u:%02u ===\n",
+					st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+				fflush(s_driveLog);
+			}
+		}
+		if (s_driveLog) {
+			SYSTEMTIME st;
+			GetLocalTime(&st);
+			fprintf(s_driveLog, "[%02u:%02u:%02u.%03u] %s",
+				st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, re3_buff + 7);
+			fflush(s_driveLog);
+		}
+	}
+#endif
 	CDebug::DebugAddText(re3_buff);
 #endif
 }

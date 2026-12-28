@@ -2,47 +2,65 @@
 #define __GTA_GROUNDUNITMGR_H__
 
 #include "DeliveryRules.h"
+#include "DriveRules.h"
 #include "GameHooks.h"
 
 class CVehicle;
 
-// Ground units: vehicles the fork brings to the player at run time. A service orders one
-// (the phone's mechanic is the first), the manager finds the place (DeliveryPoint.h), makes
-// the vehicle there when the time has come, marks it with the arrow the game puts over mission
-// cars, and lets it go when the player has taken it or has not come for it.
+// Ground units: vehicles the fork brings to the player, or to a point, at run time. A service
+// orders one (the phone's mechanic is the first) and the manager finds the place
+// (DeliveryPoint.h). What the vehicle then does is one of two things.
 //
-// What a unit is, for now: one empty car that appears at its place. Units that drive up, crews
-// and boats come with the services that need them; an order then says more, the rest stays.
+// Placed: an empty car appears at its place when the time has come, marked with the arrow the
+// game puts over mission cars, and is let go when the player has taken it or has not come.
 //
-// A unit's vehicle is the manager's from the moment it is made until it is let go. While it
-// waits it is a mission vehicle that no save holds (g_aRuntimeVehicleOwners) and its marker a
-// blip no save holds (g_aRuntimeRadarBlipOwners); the marker shows over the car only, not on
-// the radar. Let go, the car is an ordinary car of the world: taken by the player it is kept
-// like any car he has driven, otherwise the engine takes it away in time. The manager never
-// deletes a vehicle.
+// Driven: a car with a driver enters the world out of sight on the road network, drives to
+// its place (GroundDrive.h), stands there as long as the order says and drives off. On the
+// way a watchdog sees to it that it gets on (DriveRules.h). While it is the manager's it does
+// one of three things: drive to a point, stand, leave. Crews that get out, units that follow,
+// chase or patrol, and boats come with the services that need them.
+//
+// A unit's vehicle is the manager's from the moment it is made until it is let go. Until then
+// it is a mission vehicle that no save holds (g_aRuntimeVehicleOwners) and its marker a blip
+// no save holds (g_aRuntimeRadarBlipOwners); the marker shows over the car only, not on the
+// radar. Let go, the car is an ordinary car of the world, and so is its driver: taken by the
+// player a placed car is kept like any car he has driven, otherwise the engine takes it away
+// in time. The manager never deletes a vehicle.
 
 enum eGroundUnitEvent
 {
-	GROUNDUNIT_DELIVERED,   // the vehicle stands at its place and waits for the player
+	GROUNDUNIT_DELIVERED,   // the vehicle stands at its place
 	GROUNDUNIT_FAILED,      // the order came to nothing: why says what was in the way
-	GROUNDUNIT_CANCELLED,   // the order was dropped: the player went down, or Cancel
+	GROUNDUNIT_CANCELLED,   // the order was dropped: the player went down or too far away, or Cancel
 	GROUNDUNIT_TAKEN,       // the player sits in it
 	GROUNDUNIT_EXPIRED,     // nobody came for it, or the same owner got another one
-	GROUNDUNIT_DESTROYED,   // it was wrecked while it waited
+	GROUNDUNIT_DESTROYED,   // it was wrecked
+	// Of driven units only.
+	GROUNDUNIT_BLOCKED,     // it did not get to its place and has driven off
+	GROUNDUNIT_CREW_LOST,   // its driver is dead or out of his seat; the vehicle is left where it is
+	GROUNDUNIT_LEFT,        // it has driven off: its time at the place was over, or Leave
 };
 
 struct GroundUnitOrder
 {
-	const char *owner;       // who orders, a string that stays. One vehicle waits per owner:
-	                         // the next one delivered lets the one before go
+	const char *owner;       // who orders, a string that stays. One placed vehicle waits per
+	                         // owner: the next one delivered lets the one before go
 	int32 model;             // a car
 	uint32 delayMs;          // from the order to the vehicle, in game time
-	uint32 waitMs;           // how long the vehicle waits for the player
+	uint32 waitMs;           // placed: how long the vehicle waits for the player.
+	                         // Driven: how long it stands at its place before it leaves
 	// May be nil. Asked right before the vehicle is made; false drops the order (GROUNDUNIT_FAILED).
 	bool (*mayDeliver)(void);
 	// May be nil. unit is the handle Order gave. After every event but GROUNDUNIT_DELIVERED the
 	// unit is gone and the handle stands for nothing; a new order may be placed from here.
 	void (*onEvent)(uint32 unit, eGroundUnitEvent event, Dispatch::eRefusal why);
+
+	// The rest is for a driven unit. An order that leaves it out is for a placed one.
+	bool driven;
+	bool toPoint;            // to point instead of to the player
+	CVector point;           // about a metre above the ground, as a ped's centre is
+	int32 driverModel;       // a ped
+	Drive::Profile profile;
 };
 
 class CGroundUnitMgr
@@ -58,11 +76,21 @@ public:
 	// Places an order. The place is looked for now, so that an order that cannot be met costs
 	// nothing, and again when the vehicle is due. 0 when it is refused; why (may be nil) says why.
 	static uint32 Order(const GroundUnitOrder &order, Dispatch::eRefusal *why = nil);
-	// Drops an order that is not delivered yet, or lets a waiting vehicle go. No event.
+	// Drops an order whose vehicle is not made yet, or lets the vehicle go. No event.
 	static void Cancel(uint32 unit);
-	static bool IsOrdered(uint32 unit);     // on its way
-	static bool IsWaiting(uint32 unit);     // delivered and not taken yet
-	static CVehicle *GetVehicle(uint32 unit);   // of a waiting unit; nil otherwise
+	static bool IsOrdered(uint32 unit);     // ordered, the vehicle is not made yet
+	static bool IsOnTheWay(uint32 unit);    // driven: the vehicle drives to its place
+	static bool IsWaiting(uint32 unit);     // the vehicle stands at its place
+	static CVehicle *GetVehicle(uint32 unit);   // nil while it is only ordered
+
+	// What a driven unit that has its vehicle can be told; each takes the place of what it
+	// was doing. DriveTo: to a place near point, GROUNDUNIT_DELIVERED when it stands there; a
+	// reason instead of REFUSE_NONE when there is no such place, and the unit goes on as it was.
+	// Hold: stand where it is for waitMs, then leave. Leave: drive off now, GROUNDUNIT_LEFT.
+	// Hold and Leave are false for a unit that cannot be told so.
+	static Dispatch::eRefusal DriveTo(uint32 unit, const CVector &point);
+	static bool Hold(uint32 unit, uint32 waitMs);
+	static bool Leave(uint32 unit);
 
 	static bool IsManagedVehicle(const CVehicle *vehicle);   // g_aRuntimeVehicleOwners
 	static bool OwnsRadarBlip(int32 arrayIndex);             // g_aRuntimeRadarBlipOwners
