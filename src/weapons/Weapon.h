@@ -50,7 +50,8 @@ public:
 	
 	static void AddGunFlashBigGuns(CVector start, CVector end);
 	void AddGunshell   (CEntity *shooter, CVector const &source, CVector2D const &direction, float size);
-	void DoBulletImpact(CEntity *shooter, CEntity *victim, CVector *source, CVector *target, CColPoint *point, CVector2D ahead, float customDamage = -1.0f);
+	void DoBulletImpact(CEntity *shooter, CEntity *victim, CVector *source, CVector *target, CColPoint *point,
+	                    CVector2D ahead, const CVector &rayOrigin, float customDamage = -1.0f);
 	
 	bool FireShotgun   (CEntity *shooter, CVector *fireSource);
 	bool FireProjectile(CEntity *shooter, CVector *fireSource, float power);

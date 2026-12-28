@@ -1211,7 +1211,8 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 
 	CWeaponInfo *info = GetInfo();
 
-	CVector source, target;
+	// NPC rays start at the muzzle; camera and TPS paths override the ray origin.
+	CVector source = *fireSource, target;
 	CColPoint point;
 	float fAceCustomDmg = -1.0f;
 	CEntity *victim = nil;
@@ -1976,7 +1977,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 		default: break;
 	}
 
-	DoBulletImpact(shooter, victim, fireSource, &target, &point, ahead, fAceCustomDmg);
+	DoBulletImpact(shooter, victim, fireSource, &target, &point, ahead, source, fAceCustomDmg);
 #ifdef MODERN_TPS_COMBAT
 	if(tps)
 		TpsFireKick(player);
@@ -2082,7 +2083,7 @@ CWeapon::AddGunshell(CEntity *shooter, CVector const &source, CVector2D const &d
 
 void
 CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
-		CVector *source, CVector *target, CColPoint *point, CVector2D ahead, float customDamage)
+		CVector *source, CVector *target, CColPoint *point, CVector2D ahead, const CVector &rayOrigin, float customDamage)
 {
 	ASSERT(shooter!=nil);
 	ASSERT(source!=nil);
@@ -2172,6 +2173,13 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 			CPed *victimPed = (CPed *)victim;
 			if ( !victimPed->DyingOrDead() && victim != shooter )
 			{
+				// Shared handheld damage only. Keep muzzle effects and special rounds independent.
+				if (customDamage <= 0.0f && (m_eWeaponType == WEAPONTYPE_PYTHON || m_eWeaponType == WEAPONTYPE_MP5)) {
+					const bool python = m_eWeaponType == WEAPONTYPE_PYTHON;
+					const float distance = (point->point - rayOrigin).Magnitude();
+					const float t = Clamp((distance - (python ? 15.0f : 20.0f)) / (python ? 15.0f : 25.0f), 0.0f, 1.0f);
+					impactDamage *= 1.0f - (python ? 0.35f : 0.20f) * t * t * (3.0f - 2.0f * t);
+				}
 				CVector pos = victimPed->GetPosition();
 
 				CVector2D posOffset(source->x-pos.x, source->y-pos.y);
@@ -3297,7 +3305,7 @@ CWeapon::FireM16_1stPerson(CEntity *shooter)
 	CVector2D front(cam->Front.x, cam->Front.y);
 	front.Normalise();
 
-	DoBulletImpact(shooter, victim, &source, &target, &point, front);
+	DoBulletImpact(shooter, victim, &source, &target, &point, front, source);
 
 	CVector bulletPos;
 
