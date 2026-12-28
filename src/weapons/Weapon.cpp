@@ -131,6 +131,8 @@ CWeapon::UpdateWeapons(void)
 void
 CWeapon::Initialise(eWeaponType type, int32 ammo)
 {
+	m_driveByPhase = 0;
+	m_driveByTopOff = false;
 	m_reloadPose = 0;
 	m_eWeaponType = type;
 	m_eWeaponState = WEAPONSTATE_READY;
@@ -457,45 +459,79 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
 		return fired;
 }
 
-bool
-CWeapon::FireFromCar(CVehicle *shooter, bool left, bool right)
+struct DriveByProfile
 {
-	ASSERT(shooter!=nil);
+	uint16 rpm, reloadMs;
+	uint8 pedDamage, vehicleDamage;
+};
 
-	if ( m_eWeaponState != WEAPONSTATE_READY && m_eWeaponState != WEAPONSTATE_FIRING )
-		return false;
+static const DriveByProfile &
+GetDriveByProfile(eWeaponType type)
+{
+	static const DriveByProfile tec9   = { 450, 1200, 24, 18 };
+	static const DriveByProfile uzi    = { 750, 1100, 20, 16 };
+	static const DriveByProfile ingram = { 900, 1250, 19, 15 };
+	static const DriveByProfile mp5    = { 600, 1200, 34, 24 };
+	switch (type) {
+	case WEAPONTYPE_TEC9: return tec9;
+	case WEAPONTYPE_SILENCED_INGRAM: return ingram;
+	case WEAPONTYPE_MP5: return mp5;
+	default: return uzi;
+	}
+}
 
-	if ( m_nAmmoInClip <= 0 )
-		return false;
+void
+CWeapon::UpdateDriveBy(CVehicle *shooter, bool left, bool right, bool firing, bool stowed)
+{
+	const DriveByProfile &profile = GetDriveByProfile(m_eWeaponType);
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	const uint32 reloadMs = CWorld::Players[CWorld::PlayerInFocus].m_bFastReload ?
+		profile.reloadMs / 4 : profile.reloadMs;
 
-	if ( FireInstantHitFromCar(shooter, left, right) )
-	{
+	if (!firing)
+		m_driveByPhase = 0;
+
+	// Only a voluntary top-off can be interrupted, never an empty magazine.
+	if (m_eWeaponState == WEAPONSTATE_RELOADING) {
+		if (!firing || !m_driveByTopOff || m_nAmmoInClip <= 0)
+			return;
+		m_eWeaponState = WEAPONSTATE_READY;
+		m_nTimer = 0;
+		m_driveByTopOff = false;
+	}
+	if (m_eWeaponState != WEAPONSTATE_READY && m_eWeaponState != WEAPONSTATE_FIRING)
+		return;
+	if (m_nAmmoTotal <= 0 || now <= m_nTimer)
+		return;
+
+	const bool topOff = stowed && m_nAmmoInClip < Min(m_nAmmoTotal, (int32)GetInfo()->m_nAmountofAmmunition);
+	if (!topOff && m_nAmmoInClip > 0) {
+		if (!firing || !FireInstantHitFromCar(shooter, left, right))
+			return;
+
 		DMAudio.PlayOneShot(shooter->m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
+		--m_nAmmoInClip;
+		if (m_nAmmoTotal < 25000 && (shooter->GetStatus() != STATUS_PLAYER || CStats::GetPercentageProgress() < 100.f))
+			--m_nAmmoTotal;
 
-		if ( m_nAmmoInClip > 0 )
-			m_nAmmoInClip--;
-
-		if ( m_nAmmoTotal < 25000 && m_nAmmoTotal > 0 && (!shooter || shooter->GetStatus() != STATUS_PLAYER || CStats::GetPercentageProgress() < 100.f))
-			m_nAmmoTotal--;
-
+		// Update() tests strictly greater than m_nTimer. Carry only the current
+		// frame's overshoot, never bank shots across a pause or trigger release.
+		const uint32 due = m_nTimer + 1;
+		const bool continuous = m_driveByPhase && due > CTimer::GetPreviousTimeInMilliseconds()
+			&& now - due < 60000u / profile.rpm;
+		const uint32 thirds = 180000u / profile.rpm + (continuous ? m_driveByPhase - 1 : 0);
+		m_nTimer = (continuous ? due : now) + thirds / 3 - 1;
+		m_driveByPhase = 1 + thirds % 3;
 		m_eWeaponState = WEAPONSTATE_FIRING;
-
-		if ( m_nAmmoInClip == 0 )
-		{
-			if ( m_nAmmoTotal == 0 )
-				return true;
-
-			m_eWeaponState = WEAPONSTATE_RELOADING;
-			m_reloadPose = 0;
-			m_nTimer = CTimer::GetTimeInMilliseconds() + GetInfo()->m_nReload;
-
-			return true;
-		}
-
-		m_nTimer = CTimer::GetTimeInMilliseconds() + 1000;
+		if (m_nAmmoInClip || !m_nAmmoTotal)
+			return;
 	}
 
-	return true;
+	m_eWeaponState = WEAPONSTATE_RELOADING;
+	m_driveByPhase = 0;
+	m_driveByTopOff = m_nAmmoInClip > 0;
+	m_reloadPose = 0;
+	m_nTimer = now + reloadMs - 1;
 }
 
 bool
@@ -3454,7 +3490,7 @@ CWeapon::FireInstantHitFromCar(CVehicle *shooter, bool left, bool right)
 				asoc->blendAmount = 0.0f;
 				asoc->blendDelta  = 8.0f;
 
-				victimPed->InflictDamage(shooter, WEAPONTYPE_UZI_DRIVEBY, 3*info->m_nDamage, (ePedPieceTypes)point.pieceB, localDir);
+				victimPed->InflictDamage(shooter, WEAPONTYPE_UZI_DRIVEBY, GetDriveByProfile(m_eWeaponType).pedDamage, (ePedPieceTypes)point.pieceB, localDir);
 
 				pos.z += 0.8f;
 
@@ -3484,7 +3520,7 @@ CWeapon::FireInstantHitFromCar(CVehicle *shooter, bool left, bool right)
 #ifdef MODERN_TPS_COMBAT
 			ScopedTpsGunSource driverAlias(shooter, true);
 #endif
-			((CVehicle *)victim)->InflictDamage(FindPlayerPed(), WEAPONTYPE_UZI_DRIVEBY, info->m_nDamage);
+			((CVehicle *)victim)->InflictDamage(FindPlayerPed(), WEAPONTYPE_UZI_DRIVEBY, GetDriveByProfile(m_eWeaponType).vehicleDamage);
 		}
 		else
 			CGlass::WasGlassHitByBullet(victim, point.point);
@@ -3750,6 +3786,8 @@ CWeapon::DoDriveByAutoAiming(CEntity *driver, CVehicle *vehicle, CVector *source
 void
 CWeapon::Reload(void)
 {
+	m_driveByPhase = 0;
+	m_driveByTopOff = false;
 	if (m_nAmmoTotal == 0)
 		return;
 
@@ -4261,6 +4299,8 @@ CWeapon::Save(uint8*& buf)
 void
 CWeapon::Load(uint8*& buf)
 {
+	m_driveByPhase = 0;
+	m_driveByTopOff = false;
 	m_reloadPose = 0;
 	CopyFromBuf(buf, m_eWeaponType);
 	CopyFromBuf(buf, m_eWeaponState);

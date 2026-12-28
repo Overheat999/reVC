@@ -24,6 +24,9 @@ public:
 	bool m_bAddRotOffset;
 	uint8 m_reloadPose = 0; // Runtime only; occupies existing weapon padding.
 	
+	uint8 m_driveByPhase = 0; // 0: idle; 1..3: fractional deadline in thirds of a millisecond.
+	bool m_driveByTopOff = false;
+
 	static bool bPhotographHasBeenTaken;
 	
 	CWeapon() {
@@ -41,7 +44,7 @@ public:
 	void Shutdown();
 	
 	bool Fire          (CEntity *shooter, CVector *fireSource);
-	bool FireFromCar   (CVehicle *shooter, bool left, bool right);
+	void UpdateDriveBy(CVehicle *shooter, bool left, bool right, bool firing, bool stowed);
 	bool FireMelee     (CEntity *shooter, CVector &fireSource);
 	bool FireInstantHit(CEntity *shooter, CVector *fireSource);
 	

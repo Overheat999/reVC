@@ -2061,14 +2061,10 @@ CBike::DoDriveByShootings(void)
 				anim = CAnimManager::AddAnimation(pDriver->GetClump(), m_bikeAnimType, ANIM_BIKE_DRIVEBY_FORWARD);
 		}
 
-		if (!anim || !anim->IsRunning()) {
-			if (CPad::GetPad(0)->GetCarGunFired() && CTimer::GetTimeInMilliseconds() > weapon->m_nTimer) {
-				weapon->FireFromCar(this, lookingLeft, lookingRight);
-				weapon->m_nTimer = CTimer::GetTimeInMilliseconds() + 70;
-			}
-		}
+		weapon->UpdateDriveBy(this, lookingLeft, lookingRight,
+			(!anim || !anim->IsRunning()) && CPad::GetPad(0)->GetCarGunFired(), false);
 	}else{
-		weapon->Reload();
+		weapon->UpdateDriveBy(this, false, false, false, true);
 		anim = RpAnimBlendClumpGetAssociation(pDriver->GetClump(), ANIM_BIKE_DRIVEBY_LHS);
 		if(anim)
 			anim->blendDelta = -1000.0f;
