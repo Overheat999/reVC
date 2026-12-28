@@ -3364,14 +3364,17 @@ CWeapon::FireInstantHitFromCar(CVehicle *shooter, bool left, bool right)
 			source = info->m_vecFireOffset;
 			
 			shooter->pDriver->TransformToNode(source, PED_HANDR);
-			source += CTimer::GetTimeStep() * shooter->m_vecMoveSpeed;
-			
+
 			if ( left )
 				target = source - info->m_fRange * shooter->GetRight();
 			else if ( right )
 				target = source + info->m_fRange * shooter->GetRight();
-			else
+			else {
+				// Keep forward lead, but aim slightly below the raised hand.
+				source += CTimer::GetTimeStep() * shooter->m_vecMoveSpeed;
 				target = source + info->m_fRange * shooter->GetForward();
+				target.z -= 0.02f * info->m_fRange;
+			}
 				
 		}
 		else if ( left )
@@ -3419,9 +3422,9 @@ CWeapon::FireInstantHitFromCar(CVehicle *shooter, bool left, bool right)
 			source.z -= 0.1f;
 		}
 		
+		// Side shots use the current hand position, not next frame's vehicle position.
 		shooter->pDriver->TransformToNode(source, PED_HANDR);
-		source += CTimer::GetTimeStep() * shooter->m_vecMoveSpeed;
-		
+
 		if ( left )
 			target = source - info->m_fRange * shooter->GetRight();
 		else
