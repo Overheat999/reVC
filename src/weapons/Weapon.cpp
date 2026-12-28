@@ -3715,6 +3715,13 @@ CWeapon::DoTankDoomAiming(CEntity *shooter, CEntity *driver, CVector *source, CV
 }
 
 
+static float
+DriveByFade(float value, float start, float end)
+{
+	float t = Clamp((value - start) / (end - start), 0.0f, 1.0f);
+	return 1.0f - t * t * (3.0f - 2.0f * t);
+}
+
 void
 CWeapon::DoDriveByAutoAiming(CEntity *driver, CVehicle *vehicle, CVector *source, CVector *target)
 {
@@ -3726,14 +3733,27 @@ CWeapon::DoDriveByAutoAiming(CEntity *driver, CVehicle *vehicle, CVector *source
 	CEntity entity; // unused
 #endif
 
-	CPed *shooterPed = (CPed*)driver;
+	const uint32 model = vehicle->GetModelIndex();
+	const bool heli = model == MI_HUNTER || model == MI_SEASPAR || model == MI_SPARROW;
+	const bool gradual = !heli && driver && driver == FindPlayerPed() && vehicle->pDriver == driver &&
+		vehicle->pDriver->GetWeapon()->GetInfo()->m_nWeaponSlot == WEAPONSLOT_SUBMACHINEGUN;
+	const float scoreLimit = 3.35f;
+	const float distanceFactor = 0.15f;
+	float bestWeight = 1.0f;
+	const bool forwardShot = gradual && vehicle->IsBike() &&
+		DotProduct(*target - *source, vehicle->GetForward()) > 0.5f * (*target - *source).Magnitude();
+	const CVector &crossAxis = forwardShot ? vehicle->GetRight() : vehicle->GetForward();
 
+	// Sector traversal is unordered. Keep every ped inside the possible assist
+	// radius instead of letting the first 15 bystanders hide the intended target.
 	int16 lastEntity;
-	CEntity *peds[16];
-	CWorld::FindObjectsInRange(*source, (*target-*source).Magnitude(), true, &lastEntity, 15, peds, false, false, true, false, false);
+	CEntity *peds[NUMPEDS];
+	CWorld::FindObjectsInRange(gradual ? driver->GetPosition() : *source,
+		gradual ? scoreLimit / distanceFactor : (*target - *source).Magnitude(),
+		!gradual, &lastEntity, gradual ? NUMPEDS : 15, peds, false, false, true, false, false);
 
 	float closestEntityDist = 10000.0f;
-	int16 closestEntity;
+	int16 closestEntity = -1;
 
 	for ( int32 i = 0; i < lastEntity; i++ )
 	{
@@ -3744,9 +3764,9 @@ CWeapon::DoDriveByAutoAiming(CEntity *driver, CVehicle *vehicle, CVector *source
 		{
 			float lineDist = CCollision::DistToLine(source, target, &victim->GetPosition());
 
-			uint32 model = vehicle->GetModelIndex();
+			float weight = 1.0f;
 			float pedDist;
-			if (model == MI_HUNTER || model == MI_SEASPAR || model == MI_SPARROW)
+			if (heli)
 			{
 				float distToVictim = (victim->GetPosition() - vehicle->GetPosition()).Magnitude();
 				pedDist = lineDist / Max(5.f, distToVictim);
@@ -3754,17 +3774,43 @@ CWeapon::DoDriveByAutoAiming(CEntity *driver, CVehicle *vehicle, CVector *source
 			else
 			{
 				float distToVictim = (victim->GetPosition() - driver->GetPosition()).Magnitude();
-				pedDist = 0.15f * distToVictim + lineDist;
+				pedDist = distanceFactor * distToVictim + lineDist;
+				if (gradual) {
+					weight = DriveByFade(pedDist, 1.55f, scoreLimit) * DriveByFade(lineDist, 0.80f, 1.50f);
+					if (weight <= 0.0f)
+						continue;
+					// Rank fringe candidates behind centered ones; the D weight stays unchanged.
+					float lateral = Abs(DotProduct(victim->GetPosition() - *source, crossAxis));
+					if (lateral > 0.80f)
+						pedDist += scoreLimit;
+				}
 			}
 
 			if ( DotProduct((*target-*source), victim->GetPosition()-*source) > 0.0f && pedDist < closestEntityDist)
 			{
+				bestWeight = weight;
 				closestEntity = i;
 				closestEntityDist = pedDist;
 			}
 		}
 	}
-	uint32 model = vehicle->GetModelIndex();
+	if (closestEntity < 0)
+		return;
+
+	if (gradual) {
+		// Blend directions, not endpoints: a nearby ped must not shorten the shot.
+		CVector ray = *target - *source;
+		CVector toPed = peds[closestEntity]->GetPosition() - *source;
+		float length = ray.Magnitude();
+		float distance = toPed.Magnitude();
+		if (distance < 0.001f || length < 0.001f)
+			return;
+		CVector aim = (1.0f - bestWeight) * ray + (bestWeight * length / distance) * toPed;
+		aim.Normalise();
+		*target = *source + length * aim;
+		return;
+	}
+
 	float maxAimDistance = CAR_DRIVEBYAUTOAIMING_MAXDIST;
 	if (model == MI_HUNTER)
 	{
