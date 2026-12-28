@@ -2418,6 +2418,18 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 }
 
 
+struct ShotgunPattern {
+	int count, center;
+	float fadeStart, fadeEnd, pedFloor, vehicleFloor;
+	float angles[6]; // Horizontal degrees, mirrored as one fan per shot.
+
+	float Damage(float base, float distance, bool vehicle) const
+	{
+		const float t = Clamp((distance - fadeStart) / (fadeEnd - fadeStart), 0.0f, 1.0f);
+		return base * (1.0f - (1.0f - (vehicle ? vehicleFloor : pedFloor)) * t*t*(3.0f - 2.0f*t));
+	}
+};
+
 bool
 CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 {
@@ -2501,28 +2513,18 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 	else
 		shooterAngle = RADTODEG(shooter->GetForward().Heading());
 
-	int shootsAtOnce;
-	int checkObstacleOnShootNo;
-	float angleRange;
-	switch (m_eWeaponType) {
-		case WEAPONTYPE_SHOTGUN:
-			angleRange = DEGTORAD(9.0f);
-			checkObstacleOnShootNo = 1;
-			shootsAtOnce = 3;
-			break;
-		case WEAPONTYPE_SPAS12_SHOTGUN:
-			angleRange = DEGTORAD(6.0f);
-			checkObstacleOnShootNo = 1;
-			shootsAtOnce = 3;
-			break;
-		case WEAPONTYPE_STUBBY_SHOTGUN:
-			angleRange = DEGTORAD(18.0f);
-			checkObstacleOnShootNo = 2;
-			shootsAtOnce = 5;
-			break;
-		default:
-			break;
-	}
+	static const ShotgunPattern pump = {5, 2, 8, 30, 0.50f, 0.75f, {4.5f, 4.1f, 0, -2.25f, -4.5f}};
+	static const ShotgunPattern spas = {4, 1, 6, 24, 0.45f, 0.70f, {3, 0, -1.5f, -3}};
+	static const ShotgunPattern stubby = {6, 2, 4, 15, 0.35f, 0.65f, {9, 4.5f, 0, -2.25f, -4.5f, -9}};
+	const ShotgunPattern &pattern = m_eWeaponType == WEAPONTYPE_SHOTGUN ? pump :
+		m_eWeaponType == WEAPONTYPE_SPAS12_SHOTGUN ? spas : stubby;
+	const int shootsAtOnce = pattern.count;
+	const int checkObstacleOnShootNo = pattern.center;
+	const float mirror = (CGeneral::GetRandomNumber() & 1) ? 1.0f : -1.0f;
+	CPed *reacted[ARRAY_SIZE(pattern.angles)];
+	int numReacted = 0;
+	// Keep impact particles within the old 3/3/5 pellet budgets.
+	const int sparks = 16 * (m_eWeaponType == WEAPONTYPE_STUBBY_SHOTGUN ? 5 : 3) / shootsAtOnce;
 #ifdef MODERN_TPS_COMBAT
 	CVector bridge, direction;
 	const bool tpsRay = tps && TpsAimRay(*fireSource, bridge, direction);
@@ -2534,12 +2536,11 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 	const bool allowProximity = shooter == FindPlayerPed() && !shortBlocked;
 	int32 heliHits = 0;
 	bool statUpdated = false;
-	float halfAngleRange = angleRange / 2.f;
-	float angleBetweenTwoShot = angleRange / (shootsAtOnce - 1.f);
 
 	for ( int32 i = 0; i < shootsAtOnce; i++ )
 	{
-		float shootAngle = DEGTORAD(RADTODEG(halfAngleRange - angleBetweenTwoShot * i) + shooterAngle);
+		const float offset = mirror * pattern.angles[i];
+		const float shootAngle = DEGTORAD(shooterAngle + offset);
 		CVector2D shootRot(-Sin(shootAngle), Cos(shootAngle));
 		shootRot.Normalise();
 
@@ -2550,7 +2551,7 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 #ifdef MODERN_TPS_COMBAT
 		if(tpsRay) {
 			source = shortBlocked ? *fireSource : bridge;
-			target = shortBlocked ? bridge : source + TpsConeDirection(direction, spread) * info->m_fRange;
+			target = shortBlocked ? bridge : source + TpsConeDirection(direction, i == pattern.center ? spread * 0.5f : spread) * info->m_fRange;
 			TraceTpsShot(shooter, source, target, point, victim);
 		} else
 #endif
@@ -2574,7 +2575,7 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 				Left = CrossProduct(TheCamera.Cams[TheCamera.ActiveCam].Front, TheCamera.Cams[TheCamera.ActiveCam].Up);
 			}
 
-			float f = (i - (shootsAtOnce / 2)) * angleBetweenTwoShot;
+			float f = -DEGTORAD(offset);
 			target  = f * Left + target - source;
 			target *= info->m_fRange;
 			target += source;
@@ -2733,22 +2734,30 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 					CVector2D posOffset((*fireSource).x-pos.x, (*fireSource).y-pos.y);
 					int32 localDir = victimPed->GetLocalDirection(posOffset);
 
-					victimPed->ReactToAttack(shooter);   // damage below already uses shooter
+					// Damage stacks per pellet, but a shell only knocks each victim down once.
+					int hit = 0;
+					while (hit < numReacted && reacted[hit] != victimPed)
+						++hit;
+					if (hit == numReacted) {
+						reacted[numReacted++] = victimPed;
+						victimPed->ReactToAttack(shooter);   // damage below already uses shooter
 
-					if (!victimPed->bInVehicle && !victimPed->m_attachedTo) {
-						posOffset.Normalise();
-						const bool knockDown = victimPed->bCanBeShotInVehicle &&
-							victimPed->m_getUpTimer <= CTimer::GetTimeInMilliseconds() - 3000;
-						if (victimPed->bIsStanding && knockDown) {
-							victimPed->bIsStanding = false;
-							victimPed->ApplyMoveForce(posOffset.x*-6.0f, posOffset.y*-6.0f, 5.0f);
-						} else
-							victimPed->ApplyMoveForce(posOffset.x*-2.0f, posOffset.y*-2.0f, 0.0f);
-						if (knockDown)
-							victimPed->SetFall(1500, AnimationId(ANIM_STD_HIGHIMPACT_FRONT + localDir), false);
+						if (!victimPed->bInVehicle && !victimPed->m_attachedTo) {
+							posOffset.Normalise();
+							const bool knockDown = victimPed->bCanBeShotInVehicle &&
+								victimPed->m_getUpTimer <= CTimer::GetTimeInMilliseconds() - 3000;
+							if (victimPed->bIsStanding && knockDown) {
+								victimPed->bIsStanding = false;
+								victimPed->ApplyMoveForce(posOffset.x*-6.0f, posOffset.y*-6.0f, 5.0f);
+							} else
+								victimPed->ApplyMoveForce(posOffset.x*-2.0f, posOffset.y*-2.0f, 0.0f);
+							if (knockDown)
+								victimPed->SetFall(1500, AnimationId(ANIM_STD_HIGHIMPACT_FRONT + localDir), false);
+						}
 					}
 
-					victimPed->InflictDamage(shooter, m_eWeaponType, info->m_nDamage, (ePedPieceTypes)point.pieceB, localDir);
+					victimPed->InflictDamage(shooter, m_eWeaponType,
+						pattern.Damage(info->m_nDamage, (point.point - source).Magnitude(), false), (ePedPieceTypes)point.pieceB, localDir);
 
 					if ( victimPed->m_nPedType == PEDTYPE_COP )
 						CEventList::RegisterEvent(EVENT_SHOOT_COP, EVENT_ENTITY_PED, victim, (CPed*)shooter, 10000);
@@ -2759,7 +2768,7 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 					{
 						uint8 bloodAmount = 8;
 						if ( IsShotgun(m_eWeaponType) )
-							bloodAmount = 32;
+							bloodAmount = 2 * sparks;
 
 						CVector dir = (point.point - victim->GetPosition()) * 0.01f;
 						dir.z = 0.01f;
@@ -2816,9 +2825,10 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 						}
 						else
 						{
-							((CVehicle*)victim)->InflictDamage(shooter, m_eWeaponType, info->m_nDamage, point.point);
+							((CVehicle*)victim)->InflictDamage(shooter, m_eWeaponType,
+								pattern.Damage(info->m_nDamage, (point.point - source).Magnitude(), true), point.point);
 
-							for (int32 i = 0; i < 16; i++)
+							for (int32 i = 0; i < sparks; i++)
 								CParticle::AddParticle(PARTICLE_SPARK, point.point, point.normal * 0.05f);
 
 #ifndef FIX_BUGS
@@ -2837,7 +2847,7 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 					case ENTITY_TYPE_BUILDING:
 					case ENTITY_TYPE_OBJECT:
 					{
-						for ( int32 i = 0; i < 16; i++ )
+						for ( int32 i = 0; i < sparks; i++ )
 							CParticle::AddParticle(PARTICLE_SPARK, point.point, point.normal*0.05f);
 
 #ifndef FIX_BUGS
