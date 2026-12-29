@@ -21,6 +21,7 @@
 #include "ModelIndices.h"
 #include "NodeName.h"
 #include "Ped.h"
+#include "PedConfig.h"
 #include "Particle.h"
 #include "PedType.h"
 #include "Plane.h"
@@ -435,6 +436,7 @@ CAirUnitMgr::ResetSlotRuntime(CAirUnitSlot &slot)
 	slot.m_fBurnPitchOffset = 0.0f;
 	slot.m_nWreckTimeMs = 0;
 	slot.m_nRespawnReadyMs = 0;
+	slot.m_nPilotRequestMs = 0;
 	slot.m_bPilotLost = false;
 	slot.m_eTactic = AI_TAC_INTERCEPT;
 	slot.m_nTacticEndMs = 0;
@@ -1169,6 +1171,7 @@ UpdateWantedF18Director(CAirUnitSlot *aSlots, uint32 nowMs, float dtSec)
 
 		if(s_bScrambleEngaged){
 			if(slot.m_eState == AIRSLOT_EMPTY){
+				slot.m_nPilotRequestMs = 0;
 				slot.m_eState = AIRSLOT_REQUESTING;
 			}else if(slot.m_eState == AIRSLOT_ACTIVE && slot.m_eTactic == AI_TAC_DISENGAGE){
 				slot.m_eTactic = AI_TAC_INTERCEPT;
@@ -1304,7 +1307,30 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 		CStreaming::RequestModel(vehModel, 0);
 
 	bool bPilotLoaded = false;
-	if(pilotModel == MI_SPECIAL21){
+	bool useJetPilot = slot.m_profile.m_eRole == AIRUNIT_ROLE_WANTED_FIGHTER;
+#ifdef AIR_VIGILANTE_MISSION
+	useJetPilot = useJetPilot || IsVigilanteRole(slot.m_profile.m_eRole);
+#endif
+	if(useJetPilot){
+		const auto *pilot = PedConfig::FindProfileByName("jet_pilot");
+		if(pilot && IsAirUnitPilotModel(pilot->modelId)){
+			if(CStreaming::IsPedReady(pilot->modelId)){
+				pilotModel = pilot->modelId;
+				bPilotLoaded = true;
+			}else{
+				// Bound this spawn's wait; never block the rest of the mission on a bad skin.
+				const uint32 now = CTimer::GetTimeInMilliseconds();
+				if(!slot.m_nPilotRequestMs)
+					slot.m_nPilotRequestMs = now;
+				if(now - slot.m_nPilotRequestMs < 3000){
+					CStreaming::RequestModel(pilot->modelId, STREAMFLAGS_PRIORITY);
+					return false;
+				}
+			}
+		}
+	}
+	const bool jetPilotReady = bPilotLoaded;
+	if(!bPilotLoaded && pilotModel == MI_SPECIAL21){
 		static int8 s_nFsfaInDir = -1;
 		if(s_nFsfaInDir < 0 && CStreaming::ms_pExtraObjectsDir){
 			uint32 fsfaOff = 0, fsfaSz = 0;
@@ -1329,7 +1355,7 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 			if(!bPilotLoaded)
 				CStreaming::RequestModel(pilotModel, 0);
 		}
-	}else{
+	}else if(!bPilotLoaded){
 		bPilotLoaded = CStreaming::HasModelLoaded(pilotModel);
 		if(!bPilotLoaded)
 			CStreaming::RequestModel(pilotModel, 0);
@@ -1533,7 +1559,8 @@ CAirUnitMgr::SpawnSlotUnit(CAirUnitSlot &slot)
 			pedTypeToSpawn = PEDTYPE_CIVMALE;
 	}
 
-	CPed *pPilot = CPopulation::AddPed(pedTypeToSpawn, addPedArg, spawnPos, 0);
+	// The uniform is cosmetic: do not grant the mercenary profile's armour, stats or M4.
+	CPed *pPilot = CPopulation::AddPed(pedTypeToSpawn, addPedArg, spawnPos, 0, false, !jetPilotReady);
 	if(!pPilot){
 		CWorld::Remove(pVeh);
 		delete pVeh;
@@ -2329,6 +2356,7 @@ CAirUnitMgr::Update(void)
 			}else if(now >= slot.m_nRespawnReadyMs ||
 			   (slot.m_nRespawnReadyMs > slot.m_profile.m_nRespawnMs &&
 			    now < slot.m_nRespawnReadyMs - slot.m_profile.m_nRespawnMs)){
+				slot.m_nPilotRequestMs = 0;
 				slot.m_eState = AIRSLOT_REQUESTING;
 			}
 			break;

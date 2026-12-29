@@ -119,6 +119,11 @@ public:
 	static bool IsPickUpPickedUp(int32 pickupId);
 	static int32 ModelForWeapon(eWeaponType weaponType);
 	static enum eWeaponType WeaponForModel(int32 model);
+	// What a weapon costs at a weapon shop, how much ammunition a purchase brings there, and
+	// the sound of buying the weapon whose model this is: for whoever else sells weapons.
+	static int32 WeaponShopCost(eWeaponType weaponType);
+	static int32 WeaponShopAmmo(eWeaponType weaponType);
+	static void PlayWeaponBought(int32 model);
 	static int32 GetActualPickupIndex(int32 index);
 	static int32 GetNewUniquePickupIndex(int32 slot);
 	static void PassTime(uint32 time);

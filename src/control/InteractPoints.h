@@ -42,6 +42,7 @@ enum eInteractOwner
 {
 	INTERACT_NOBODY,    // every help message that does not come from here
 	INTERACT_CARRIER,
+	INTERACT_SELLER,    // the arms dealer's truck: the prompt at its back and the shop's line
 	NUM_INTERACT_OWNERS
 };
 

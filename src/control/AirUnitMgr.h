@@ -112,6 +112,7 @@ struct CAirUnitSlot
 	float m_fBurnPitchOffset;
 	uint32 m_nWreckTimeMs;
 	uint32 m_nRespawnReadyMs;
+	uint32 m_nPilotRequestMs;
 	bool m_bPilotLost;
 	int32 m_nWingIndex;
 	eFighterAiTactic m_eTactic;

@@ -68,7 +68,8 @@ struct PoolEntry {
 };
 
 struct EventSlot {
-	int32 ref, modelId;
+	int32 ref = -1, modelId = -1;
+	BodyguardState guard;
 };
 
 enum class GrantState : uint8 { Idle, Waiting, Equipped };
@@ -1589,17 +1590,101 @@ CPed *EventOwner(EventSlot &slot)
 	if (slot.ref < 0) return nil;
 	CPed *ped = CPools::GetPed(slot.ref);
 	if (!ped || ped->GetModelIndex() != slot.modelId || ped->CharCreatedBy != RANDOM_CHAR) {
-		slot.ref = -1;
+		slot = EventSlot{};
 		return nil;
 	}
 	return ped;
 }
 
+bool LiveFollower(CPed *ped)
+{
+	return ped && ped->m_leader && ped->CharCreatedBy == RANDOM_CHAR &&
+		ped->m_nPedType != PEDTYPE_PROSTITUTE && !ped->bRemoveFromWorld &&
+		!ped->DyingOrDead() && ped->m_fHealth > 0.f && ped->m_leader == FindPlayerPed();
+}
+
+void InitGuard(BodyguardState &g, CPed *ped)
+{
+	uint32 used = 0;
+	static_assert(ARRAY_SIZE(s_events) <= 32, "guard rank mask");
+	for (EventSlot &slot : s_events)
+		if (slot.guard.rank >= 0 && LiveFollower(EventOwner(slot)))
+			used |= 1u << slot.guard.rank;
+	g.rank = 0;
+	while (used & (1u << g.rank)) ++g.rank;
+	g.healthCap = g.lastHealth = ped->m_fHealth;
+	g.lastArmour = ped->m_fArmour;
+	g.sampledAt = CTimer::GetTimeInMilliseconds();
+	g.scannedAt = g.sampledAt - 250u;
+}
+
+void TickGuardHealth(BodyguardState &g, CPed *ped)
+{
+	const uint32 now = CTimer::GetTimeInMilliseconds(), dt = CTimer::GetGameFrameMs();
+	if (!dt || g.sampledAt == now) return;
+	g.sampledAt = now;
+	const bool fighting = ped->m_nPedState == PED_ATTACK || ped->m_nPedState == PED_FIGHT ||
+		ped->bIsShooting || ped->bDuckAndCover || ped->m_nPedState == PED_ON_FIRE ||
+		((ped->m_objective == OBJECTIVE_KILL_CHAR_ON_FOOT || ped->m_objective == OBJECTIVE_KILL_CHAR_ANY_MEANS) &&
+		 ped->m_pedInObjective && !ped->m_pedInObjective->DyingOrDead());
+	if (fighting || g.wasFighting || ped->m_fHealth < g.lastHealth || ped->m_fArmour < g.lastArmour) {
+		g.quietMs = 0;
+	} else {
+		const uint32 elapsed = g.quietMs + dt;
+		g.quietMs = Min(elapsed, 9000u);
+		if (elapsed > 9000u && ped->m_fHealth < g.healthCap)
+			ped->m_fHealth = Min(g.healthCap, ped->m_fHealth + 0.006f * (elapsed - 9000u));
+	}
+	g.wasFighting = fighting;
+	g.lastHealth = ped->m_fHealth;
+	g.lastArmour = ped->m_fArmour;
+}
+
 } // namespace
+
+BodyguardState *GetBodyguard(CPed *ped)
+{
+	if (!s_finished || CReplay::IsPlayingBack() || !LiveFollower(ped)) return nil;
+	const int32 ref = CPools::GetPedRef(ped);
+	for (EventSlot &slot : s_events)
+		if (slot.ref == ref && slot.guard.rank >= 0 && EventOwner(slot) == ped)
+			return &slot.guard;
+	return nil;
+}
+
+void AlertBodyguards(CPed *victim, CPed *attacker)
+{
+	if (!s_finished || !victim || !attacker || CReplay::IsPlayingBack() ||
+	    (victim != FindPlayerPed() && !GetBodyguard(victim))) return;
+	if (attacker->IsPlayer() || attacker->m_leader == FindPlayerPed() ||
+	    attacker->CharCreatedBy == MISSION_CHAR || attacker->DyingOrDead()) return;
+	for (EventSlot &slot : s_events) {
+		if (slot.guard.rank < 0) continue;
+		CPed *ped = EventOwner(slot);
+		if (!LiveFollower(ped) || (victim->GetPosition() - ped->GetPosition()).MagnitudeSqr() > sq(30.f)) continue;
+		slot.guard.attacker = CPools::GetPedRef(attacker);
+		slot.guard.attackedAt = CTimer::GetTimeInMilliseconds();
+	}
+}
+
+bool GuardDoorReserved(CPed *self, CVehicle *vehicle, uint16 door)
+{
+	const int32 ref = CPools::GetVehicleRef(vehicle);
+	for (EventSlot &slot : s_events) {
+		const BodyguardState &g = slot.guard;
+		if (g.rank < 0 || g.vehicle != ref || g.door != door) continue;
+		CPed *other = EventOwner(slot);
+		if (other != self && LiveFollower(other) && other->IsPedInControl() && !other->bInVehicle &&
+		    other->m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER && other->m_carInObjective == vehicle &&
+		    CTimer::GetTimeInMilliseconds() - g.seatSince < GuardSeatMs)
+			return true;
+	}
+	return false;
+}
 
 void ResetEventPeds(void)
 {
-	for (EventSlot &slot : s_events) slot.ref = -1;
+	for (EventSlot &slot : s_events) slot = EventSlot{};
 	for (WeaponGrant &grant : s_grants) grant = {};
 	s_hasPendingWeapons = false;
 }
@@ -1611,8 +1696,10 @@ void ForgetEventPed(CPed *ped)
 	if (ref < 0) return;
 	if ((ref >> 8) < NUMPEDS && s_grants[ref >> 8].ref == ref)
 		s_grants[ref >> 8] = {};
-	for (EventSlot &slot : s_events)
-		if (slot.ref == ref) slot.ref = -1;
+	for (EventSlot &slot : s_events) {
+		if (slot.ref == ref) slot = EventSlot{};
+		else if (slot.guard.attacker == ref) slot.guard.attacker = -1;
+	}
 }
 
 bool IsEventMercenary(CPed *ped)
@@ -1646,8 +1733,16 @@ void Process(void)
 		for (WeaponGrant &grant : s_grants)
 			if (grant.state == GrantState::Waiting) AdvanceWeapon(grant, false);
 	}
-	for (EventSlot &slot : s_events)
-		if (slot.ref >= 0) EventOwner(slot);
+	for (EventSlot &slot : s_events) {
+		CPed *ped = EventOwner(slot);
+		if (!ped || slot.guard.rank < 0) continue;
+		if (!LiveFollower(ped)) {
+			slot.guard = BodyguardState{};
+			continue;
+		}
+		if (!CCutsceneMgr::IsCutsceneProcessing() && !CCutsceneMgr::IsRunning() && !ped->m_leader->DyingOrDead())
+			TickGuardHealth(slot.guard, ped);
+	}
 #ifdef GTA_PC
 	if (!s_config.outfitKeys) return;
 	CPad *pad = CPad::GetPad(0);
@@ -1712,7 +1807,7 @@ CPed *SpawnPedModel(int32 modelId, const CVector &pos, bool hostile, bool bodygu
 	ped->SetPosition(pos);
 	ped->SetOrientation(0.0f, 0.0f, 0.0f);
 	CWorld::Add(ped);
-	*freeSlot = EventSlot{CPools::GetPedRef(ped), modelId};
+	*freeSlot = EventSlot{CPools::GetPedRef(ped), modelId, {}};
 	ApplyRuntimeProfile(ped);
 	if (hostile) {
 		ped->bDontFight = false;
@@ -1721,7 +1816,7 @@ CPed *SpawnPedModel(int32 modelId, const CVector &pos, bool hostile, bool bodygu
 		ped->bDontFight = false;
 		ped->bRespondsToThreats = true;
 		ped->SetLeader(player);
-		ped->SetFormation(FORMATION_REAR);
+		InitGuard(freeSlot->guard, ped);
 		ped->SetObjective(OBJECTIVE_FOLLOW_CHAR_IN_FORMATION, player);
 	} else {
 		ped->SetIdle();

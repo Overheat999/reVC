@@ -9,6 +9,7 @@ enum eUiFocus
 	UIFOCUS_NONE,         // nobody. As the asker: a hotkey of the game world, which every UI stops
 	UIFOCUS_PHONE,        // an overlay: takes its own keys, the player keeps moving
 	UIFOCUS_HANGAR,       // modal: takes the player's controls and the camera
+	UIFOCUS_SHOP,         // modal: the shop at the back of a truck, as the hangar's selector
 	UIFOCUS_DEBUG_MENU,   // developer tool: opens over anything
 	NUM_UIFOCUS
 };
@@ -33,10 +34,12 @@ enum
 };
 
 // The CPad::DisablePlayerControls bits of the UIs that take the player's controls, by value:
-// PLAYERCONTROL_HANGAR and PLAYERCONTROL_DEBUGMENU of Pad.h. UiFocus.cpp checks that they agree.
+// PLAYERCONTROL_HANGAR, PLAYERCONTROL_SHOP and PLAYERCONTROL_DEBUGMENU of Pad.h. UiFocus.cpp
+// checks that they agree.
 enum
 {
 	UICONTROLS_HANGAR     = 1024,
+	UICONTROLS_SHOP       = 2048,
 	UICONTROLS_DEBUG_MENU = 512
 };
 
@@ -64,6 +67,11 @@ RuleOf(eUiFocus who)
 		{ 0, UIBUSY_ALL, UIBUSY_ALL },
 		// Hangar selector: it stays up behind the pause menu.
 		{ UICONTROLS_HANGAR,
+		  UIBUSY_MENU | UIBUSY_PAUSED | UIBUSY_PREVIEW | UIBUSY_REPLAY | UIBUSY_CUTSCENE |
+		  UIBUSY_WIDESCREEN | UIBUSY_CONTROLS | UIBUSY_FOCUS,
+		  UIBUSY_CUTSCENE | UIBUSY_WIDESCREEN | UIBUSY_CONTROLS | UIBUSY_FOCUS },
+		// Truck shop: the hangar selector's rules.
+		{ UICONTROLS_SHOP,
 		  UIBUSY_MENU | UIBUSY_PAUSED | UIBUSY_PREVIEW | UIBUSY_REPLAY | UIBUSY_CUTSCENE |
 		  UIBUSY_WIDESCREEN | UIBUSY_CONTROLS | UIBUSY_FOCUS,
 		  UIBUSY_CUTSCENE | UIBUSY_WIDESCREEN | UIBUSY_CONTROLS | UIBUSY_FOCUS },
@@ -124,6 +132,13 @@ inline eUiFocus
 AfterRelease(eUiFocus owner, eUiFocus who)
 {
 	return owner == who ? UIFOCUS_NONE : owner;
+}
+
+// The player's body is not drawn while owner holds the input: its camera stands where he does.
+inline bool
+HidesPlayer(eUiFocus owner)
+{
+	return owner == UIFOCUS_SHOP;
 }
 
 } // namespace UiFocusRules

@@ -5,6 +5,7 @@
 #include "DriveRules.h"
 #include "GameHooks.h"
 
+class CPed;
 class CVehicle;
 
 // Ground units: vehicles the fork brings to the player, or to a point, at run time. A service
@@ -22,8 +23,8 @@ class CVehicle;
 //
 // A unit's vehicle is the manager's from the moment it is made until it is let go. Until then
 // it is a mission vehicle that no save holds (g_aRuntimeVehicleOwners) and its marker a blip
-// no save holds (g_aRuntimeRadarBlipOwners); the marker shows over the car only, not on the
-// radar. Let go, the car is an ordinary car of the world, and so is its driver: taken by the
+// no save holds (g_aRuntimeRadarBlipOwners); the marker shows over the car only, and on the
+// radar when the order asks for it. Let go, the car is an ordinary car of the world, and so is its driver: taken by the
 // player a placed car is kept like any car he has driven, otherwise the engine takes it away
 // in time. The manager never deletes a vehicle.
 
@@ -61,6 +62,8 @@ struct GroundUnitOrder
 	CVector point;           // about a metre above the ground, as a ped's centre is
 	int32 driverModel;       // a ped
 	Drive::Profile profile;
+	uint32 radarColour;      // 0: the arrow over the vehicle only. Otherwise a dot on the radar as well,
+	                         // dot and arrow in this colour: 0xRRGGBBAA, not one of the values 1 to 6
 };
 
 class CGroundUnitMgr
@@ -82,15 +85,17 @@ public:
 	static bool IsOnTheWay(uint32 unit);    // driven: the vehicle drives to its place
 	static bool IsWaiting(uint32 unit);     // the vehicle stands at its place
 	static CVehicle *GetVehicle(uint32 unit);   // nil while it is only ordered
+	static CPed *GetDriver(uint32 unit);        // of a driven unit that has its vehicle; nil when he is gone
 
 	// What a driven unit that has its vehicle can be told; each takes the place of what it
 	// was doing. DriveTo: to a place near point, GROUNDUNIT_DELIVERED when it stands there; a
 	// reason instead of REFUSE_NONE when there is no such place, and the unit goes on as it was.
-	// Hold: stand where it is for waitMs, then leave. Leave: drive off now, GROUNDUNIT_LEFT.
+	// Hold: stand where it is for waitMs, then leave. Leave: drive off now, GROUNDUNIT_LEFT;
+	// in a hurry it goes fast and round the traffic, as one that flees.
 	// Hold and Leave are false for a unit that cannot be told so.
 	static Dispatch::eRefusal DriveTo(uint32 unit, const CVector &point);
 	static bool Hold(uint32 unit, uint32 waitMs);
-	static bool Leave(uint32 unit);
+	static bool Leave(uint32 unit, bool hurry = false);
 
 	static bool IsManagedVehicle(const CVehicle *vehicle);   // g_aRuntimeVehicleOwners
 	static bool OwnsRadarBlip(int32 arrayIndex);             // g_aRuntimeRadarBlipOwners

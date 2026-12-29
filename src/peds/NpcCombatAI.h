@@ -15,6 +15,7 @@ public:
 	static void Forget(CPed *ped);
 	static void YieldToScript(CPed *ped);
 	static void Update(CPed *ped);
+	static bool CanGuardEngage(CPed *ped);
 	static bool UsesCover(CPed *ped);
 	static bool HasFireLine(CPed *ped);
 	static bool IgnoreCoverObstacleHit(CPed *ped, CEntity *victim, const CVector &source, const CVector &hitPos);

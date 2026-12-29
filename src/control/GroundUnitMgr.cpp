@@ -120,7 +120,7 @@ BlipIndexOf(const GroundUnit &unit)
 // driver becomes an ordinary character: in his seat he drives off, and the engine takes both
 // away when they are far enough.
 static void
-LetGo(GroundUnit &unit)
+LetGo(GroundUnit &unit, bool hurry = false)
 {
 	if (BlipIndexOf(unit) != -1)
 		CRadar::ClearBlip(unit.blip);
@@ -130,7 +130,7 @@ LetGo(GroundUnit &unit)
 		CPed *driver = DriverOf(unit);
 		if (driver == nil && unit.driverRef != -1)
 			CGroundDrive::DriverGone();
-		CGroundDrive::Release(vehicle, driver);
+		CGroundDrive::Release(vehicle, driver, hurry);
 		unit.driverRef = -1;
 	}
 	if (vehicle != nil && vehicle->VehicleCreatedBy == MISSION_VEHICLE) {
@@ -348,7 +348,14 @@ SendOut(GroundUnit &unit)
 	unit.centre = centre;
 	unit.vehicleRef = CPools::GetVehicleRef(vehicle);
 	unit.driverRef = CPools::GetPedRef(driver);
-	unit.blip = CRadar::SetEntityBlip(BLIP_CAR, unit.vehicleRef, 0, BLIP_DISPLAY_MARKER_ONLY);
+	// The arrow over mission cars, and a dot on the radar when the order names its colour.
+	// With every blip taken there is neither.
+	unit.blip = CRadar::SetEntityBlip(BLIP_CAR, unit.vehicleRef, 0,
+		unit.order.radarColour != 0 ? BLIP_DISPLAY_BOTH : BLIP_DISPLAY_MARKER_ONLY);
+	if (unit.order.radarColour != 0 && unit.blip != -1) {
+		CRadar::ChangeBlipColour(unit.blip, (int32)unit.order.radarColour);
+		CRadar::ChangeBlipScale(unit.blip, 3);   // the size of a mission's blips
+	}
 	Drive::StartWatch(unit.watch, vehicle->GetPosition().x, vehicle->GetPosition().y);
 	CGroundDrive::DriveTo(vehicle, place.pos, unit.order.profile);
 	debug("Drive %s: unit %u sets out, %.0f m by road, %s\n", unit.order.owner, HandleOf(unit), entry.route,
@@ -570,6 +577,13 @@ CGroundUnitMgr::GetVehicle(uint32 handle)
 	return unit != nil ? VehicleOf(*unit) : nil;
 }
 
+CPed *
+CGroundUnitMgr::GetDriver(uint32 handle)
+{
+	const GroundUnit *unit = Resolve(handle);
+	return unit != nil && unit->order.driven ? DriverOf(*unit) : nil;
+}
+
 Dispatch::eRefusal
 CGroundUnitMgr::DriveTo(uint32 handle, const CVector &point)
 {
@@ -615,12 +629,12 @@ CGroundUnitMgr::Hold(uint32 handle, uint32 waitMs)
 }
 
 bool
-CGroundUnitMgr::Leave(uint32 handle)
+CGroundUnitMgr::Leave(uint32 handle, bool hurry)
 {
 	GroundUnit *unit = Resolve(handle);
 	if (unit == nil || !unit->order.driven || !HasVehicle(*unit))
 		return false;
-	LetGo(*unit);
+	LetGo(*unit, hurry);
 	End(*unit, GROUNDUNIT_LEFT, Dispatch::REFUSE_NONE);
 	return true;
 }

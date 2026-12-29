@@ -2334,7 +2334,12 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 					}
 					else
 					{
-						((CVehicle*)victim)->InflictDamage(shooter, m_eWeaponType, impactDamage, point->point);
+						CVehicle *vehicle = static_cast<CVehicle *>(victim);
+						if (m_eWeaponType == WEAPONTYPE_MP5 && customDamage <= 0.0f &&
+						    shooter->IsPed() && !static_cast<CPed *>(shooter)->bInVehicle &&
+						    CGroundVehicleMgr::GetArmorClass(vehicle) == GROUND_ARMOR_NONE)
+							impactDamage *= 0.80f;
+						vehicle->InflictDamage(shooter, m_eWeaponType, impactDamage, point->point);
 
 						for (int32 i = 0; i < 16; i++)
 							CParticle::AddParticle(PARTICLE_SPARK, point->point, point->normal * 0.05f);

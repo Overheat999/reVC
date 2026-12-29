@@ -5905,7 +5905,19 @@ CPed::Seek(void)
 	}
 
 	float seekPosDist = (m_vecSeekPos - GetPosition()).Magnitude2D();
-	if (seekPosDist < 2.0f || m_objective == OBJECTIVE_GOTO_AREA_ON_FOOT) {
+	const PedConfig::BodyguardState *guard = m_objective == OBJECTIVE_FOLLOW_CHAR_IN_FORMATION &&
+		m_nPedState == PED_SEEK_POS && m_pedInObjective == m_leader ? PedConfig::GetBodyguard(this) : nil;
+	if (guard) {
+		if (guard->move != PedConfig::BodyguardState::Formation)
+			nextMove = PEDMOVE_RUN;
+		else if (seekPosDist > 10.f || (m_nMoveState == PEDMOVE_SPRINT && seekPosDist > 8.5f))
+			nextMove = PEDMOVE_SPRINT;
+		else if (seekPosDist > 4.f || (m_nMoveState == PEDMOVE_RUN && seekPosDist > 3.f))
+			nextMove = PEDMOVE_RUN;
+		else
+			nextMove = m_leader->m_nMoveState == PEDMOVE_RUN || m_leader->m_nMoveState == PEDMOVE_SPRINT ?
+				m_leader->m_nMoveState : PEDMOVE_WALK;
+	} else if (seekPosDist < 2.0f || m_objective == OBJECTIVE_GOTO_AREA_ON_FOOT) {
 
 		if (m_objective == OBJECTIVE_FOLLOW_CHAR_IN_FORMATION) {
 
@@ -5942,7 +5954,7 @@ CPed::Seek(void)
 	CVector *nextNode = SeekFollowingPath();
 
 	if (nextNode || seekPosDist >= distanceToCountItDone) {
-		if (bIsRunning && nextMove != PEDMOVE_SPRINT)
+		if (!guard && bIsRunning && nextMove != PEDMOVE_SPRINT)
 			nextMove = PEDMOVE_RUN;
 
 		if (CTimer::GetTimeInMilliseconds() <= m_nPedStateTimer) {

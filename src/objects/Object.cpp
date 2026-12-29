@@ -16,6 +16,7 @@
 #include "Timecycle.h"
 #include "Stats.h"
 #include "SpecialFX.h"
+#include "TruckShop.h"
 
 #define BEACHBALL_MAX_SCORE 250
 // the proportion of the ball speed compared to the player speed when it hits the player
@@ -339,7 +340,7 @@ CObject::SetupLighting(void)
 	if (bRenderScorched) {
 		WorldReplaceNormalLightsWithScorched(Scene.world, 0.1f);
 		return true;
-	} else if (bIsPickup) {
+	} else if (bIsPickup || CTruckShop::OwnsObject(this)) {
 		SetFullAmbient();
 		return true;
 	} else if (bIsWeapon) {

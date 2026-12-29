@@ -7,6 +7,7 @@
 #include "WeaponType.h"
 
 class CPed;
+class CVehicle;
 
 namespace PedConfig {
 
@@ -143,6 +144,26 @@ bool IsOutfitFireProof(const CPed *ped);
 int32 GetActivePlayerVoiceOverride(void);
 
 // Temporary event actors, never mission-owned
+struct BodyguardState {
+	int32 rank = -1;
+	float healthCap = 0, lastHealth = 0, lastArmour = 0;
+	uint32 quietMs = 0, sampledAt = 0;
+	bool wasFighting = false, regroup = false;
+	int32 attacker = -1;
+	uint32 attackedAt = 0, scannedAt = 0;
+	int32 vehicle = -1;
+	uint16 door = 0;
+	uint32 seatSince = 0;
+	enum Move { Formation, Aside, Detour } move = Formation;
+	CVector waypoint{0, 0, 0}, progressPos{0, 0, 0};
+	uint32 moveSince = 0, progressAt = 0, warpAt = 0, warpDelay = 0;
+	bool moving = false, tryLeft = false;
+};
+
+constexpr uint32 GuardSeatMs = 6000u;
+BodyguardState *GetBodyguard(CPed *ped);
+void AlertBodyguards(CPed *victim, CPed *attacker);
+bool GuardDoorReserved(CPed *self, CVehicle *vehicle, uint16 door);
 CPed *SpawnPedModel(int32 modelId, const CVector &pos, bool hostileToPlayer, bool bodyguard);
 CPed *SpawnPedModel(const char *sectionOrModel, const CVector &pos, bool hostileToPlayer, bool bodyguard);
 bool IsEventMercenary(CPed *ped);

@@ -23,6 +23,7 @@ enum
 };
 
 static const int32 kReleaseSpeed = 12;      // the cruise speed of a vehicle that has become traffic
+static const int32 kFleeSpeed = 28;         // and of one that leaves in a hurry
 static const float kWatchedDist = 40.0f;    // closer to the player than this he notices a vehicle jump, seen or not
 
 bool
@@ -270,7 +271,7 @@ CGroundDrive::IsWatched(CVehicle *vehicle)
 }
 
 void
-CGroundDrive::Release(CVehicle *vehicle, CPed *driver)
+CGroundDrive::Release(CVehicle *vehicle, CPed *driver, bool hurry)
 {
 	const bool seated = vehicle != nil && vehicle->GetStatus() != STATUS_WRECKED && HasDriver(vehicle, driver);
 	// The driver becomes a character of the world and is counted as one (the script's way of
@@ -287,8 +288,8 @@ CGroundDrive::Release(CVehicle *vehicle, CPed *driver)
 	}
 	vehicle->AutoPilot.m_nTempAction = TEMPACT_NONE;
 	if (seated) {
-		vehicle->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_STOP_FOR_CARS;
-		vehicle->AutoPilot.m_nCruiseSpeed = (uint8)kReleaseSpeed;
+		vehicle->AutoPilot.m_nDrivingStyle = hurry ? DRIVINGSTYLE_AVOID_CARS : DRIVINGSTYLE_STOP_FOR_CARS;
+		vehicle->AutoPilot.m_nCruiseSpeed = (uint8)(hurry ? kFleeSpeed : kReleaseSpeed);
 		vehicle->AutoPilot.m_nAntiReverseTimer = CTimer::GetTimeInMilliseconds();
 		vehicle->bEngineOn = true;
 		vehicle->SetStatus(STATUS_PHYSICS);

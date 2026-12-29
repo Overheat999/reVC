@@ -1183,6 +1183,10 @@ CPed::Attack(void)
 			const bool fired = GetWeapon()->Fire(this, &firePos);
 #endif
 
+			if (fired) {
+				if (PedConfig::BodyguardState *guard = PedConfig::GetBodyguard(this))
+					guard->quietMs = 0;
+			}
 			if (fired && (GetWeapon()->m_eWeaponType == WEAPONTYPE_MOLOTOV || GetWeapon()->m_eWeaponType == WEAPONTYPE_GRENADE ||
 				GetWeapon()->m_eWeaponType == WEAPONTYPE_DETONATOR_GRENADE || GetWeapon()->m_eWeaponType == WEAPONTYPE_TEARGAS)) {
 				RemoveWeaponModel(CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_nModelId);
@@ -3059,6 +3063,11 @@ PedProofBlocksDamage(const CPed &ped, eWeaponType method)
 bool
 CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPieceTypes pedPiece, uint8 direction)
 {
+	CPed *guardSource = damagedBy && damagedBy->IsPed() ? static_cast<CPed *>(damagedBy) : nil;
+	if (guardSource && guardSource != this && PedConfig::GetBodyguard(guardSource) &&
+	    (this == guardSource->m_leader || m_leader == guardSource->m_leader))
+		return false;
+
 	CPlayerPed *player = FindPlayerPed();
 	float dieDelta = 4.0f;
 	float dieSpeed = 0.0f;
@@ -3452,6 +3461,8 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 		}
 	}
 
+	if (healthImpact > 0.f && guardSource)
+		PedConfig::AlertBodyguards(this, guardSource);
 	if (m_fArmour != 0.0f && method != WEAPONTYPE_DROWNING) {
 		if (player == this)
 			CWorld::Players[CWorld::PlayerInFocus].m_nTimeLastArmourLoss = CTimer::GetTimeInMilliseconds();

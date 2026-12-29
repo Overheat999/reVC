@@ -1883,7 +1883,8 @@ void re3_debug(const char *format, ...)
 #endif
 	printf("%s", re3_buff);
 #if defined(_WIN32) && !defined(MASTER)
-	if (strncmp(re3_buff, "[DBG]: Drive", 12) == 0 || strncmp(re3_buff, "[DBG]: Dispatch", 15) == 0) {
+	if (strncmp(re3_buff, "[DBG]: Drive", 12) == 0 || strncmp(re3_buff, "[DBG]: Dispatch", 15) == 0 ||
+	    strncmp(re3_buff, "[DBG]: Seller", 13) == 0) {
 		static FILE *s_driveLog = nil;
 		static bool s_driveLogTried = false;
 		if (!s_driveLogTried) {

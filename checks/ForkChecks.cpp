@@ -58,6 +58,7 @@ static eTaskEnd PlayerOut() { return Standins::playerOut; }
 #include "../src/core/RadarRules.h"
 #include "../src/control/DeliveryRules.h"
 #include "../src/control/DriveRules.h"
+#include "../src/control/SellerRules.h"
 
 #include <cstdlib>
 #include <fstream>
@@ -187,7 +188,7 @@ static void CheckFocusOwnership()
 		CHECK(AfterRelease(owner, who) == (owner == who ? UIFOCUS_NONE : owner));
 		// Whoever may open can take the input, and nobody stays who does not hold it.
 		for (unsigned measured = 0; measured <= UIBUSY_MEASURED; measured++)
-		for (unsigned controls : {0u, 32u, 512u, 1024u, 1536u}) {
+		for (unsigned controls : {0u, 32u, 512u, 1024u, 1536u, 2048u, 2560u}) {
 			if (who != UIFOCUS_NONE && MayOpen(who, measured, controls, owner))
 				CHECK(taken == who);
 			if (MayStay(who, measured, controls, owner))
@@ -196,6 +197,27 @@ static void CheckFocusOwnership()
 	}
 	CHECK(RuleOf(UIFOCUS_NONE).controls == 0 && RuleOf(UIFOCUS_PHONE).controls == 0);
 	CHECK((RuleOf(UIFOCUS_HANGAR).controls & RuleOf(UIFOCUS_DEBUG_MENU).controls) == 0);
+
+	// The truck shop: a bit of its own, and the hangar selector's manners.
+	const unsigned shop = RuleOf(UIFOCUS_SHOP).controls;
+	CHECK(shop != 0 && (shop & (RuleOf(UIFOCUS_HANGAR).controls | RuleOf(UIFOCUS_DEBUG_MENU).controls)) == 0);
+	CHECK(RuleOf(UIFOCUS_SHOP).open == RuleOf(UIFOCUS_HANGAR).open && RuleOf(UIFOCUS_SHOP).keep == RuleOf(UIFOCUS_HANGAR).keep);
+	// It opens when the player plays, and over the phone; not over the hangar, in a cutscene,
+	// paused, or while something else holds the controls.
+	CHECK(MayOpen(UIFOCUS_SHOP, 0, 0, UIFOCUS_NONE) && MayOpen(UIFOCUS_SHOP, 0, 0, UIFOCUS_PHONE));
+	CHECK(!MayOpen(UIFOCUS_SHOP, 0, 1024, UIFOCUS_HANGAR) && !MayOpen(UIFOCUS_SHOP, UIBUSY_CUTSCENE, 0, UIFOCUS_NONE));
+	CHECK(!MayOpen(UIFOCUS_SHOP, UIBUSY_PAUSED, 0, UIFOCUS_NONE) && !MayOpen(UIFOCUS_SHOP, 0, 32, UIFOCUS_NONE));
+	CHECK(!MayOpen(UIFOCUS_SHOP, UIBUSY_REPLAY, 0, UIFOCUS_NONE) && !MayOpen(UIFOCUS_SHOP, 0, 512, UIFOCUS_DEBUG_MENU));
+	// Open, it stays behind the pause menu and goes when a cutscene starts, when the debug
+	// menu opens over it and when a script takes the controls as well.
+	CHECK(MayStay(UIFOCUS_SHOP, 0, shop, UIFOCUS_SHOP) && MayStay(UIFOCUS_SHOP, UIBUSY_MENU | UIBUSY_PAUSED, shop, UIFOCUS_SHOP));
+	CHECK(!MayStay(UIFOCUS_SHOP, UIBUSY_CUTSCENE, shop, UIFOCUS_SHOP) && !MayStay(UIFOCUS_SHOP, 0, shop | 512, UIFOCUS_DEBUG_MENU));
+	CHECK(!MayStay(UIFOCUS_SHOP, 0, shop | 32, UIFOCUS_SHOP) && !MayStay(UIFOCUS_SHOP, 0, 0, UIFOCUS_NONE));
+	// Its camera stands where the player does: he is not drawn. Nobody else hides him.
+	for (int who = 0; who < NUM_UIFOCUS; who++)
+		CHECK(HidesPlayer((eUiFocus)who) == (who == UIFOCUS_SHOP));
+	// While it is open no hotkey of the game world acts and the phone does not open.
+	CHECK(!MayOpen(UIFOCUS_NONE, 0, shop, UIFOCUS_SHOP) && !MayOpen(UIFOCUS_PHONE, 0, shop, UIFOCUS_SHOP));
 }
 
 // The three UIs as their modules use the arbiter, driven by random events.
@@ -1431,6 +1453,162 @@ static void CheckDriveRules()
 	CHECK(WhyOver(gone) == END_DESTROYED);
 }
 
+static bool Near(float a, float b)
+{
+	const float d = a - b;
+	return d < 0.0001f && d > -0.0001f;
+}
+
+static void CheckSellerRules()
+{
+	using namespace Seller;
+
+	// What ships.
+	const Numbers n = DefaultNumbers();
+	CHECK(n.callCost == 100 && n.waitMs == 120000.0f && n.afterPurchaseMs == 60000.0f);
+	CHECK(n.cooldownMs == 180000.0f && n.angryCooldownMs == 300000.0f && n.leaveDist == 80.0f);
+	CHECK(n.parkedDamage == 250.0f && n.roadHealth == 500.0f && n.maxWanted == 1);
+
+	// May he be called: the first reason that holds, in this order.
+	const Caller fine = { false, 0.0f, false, false, 1, 100 };
+	CHECK(MayCall(fine, n, false) == CALL_OK);
+	Caller c = fine;
+	c.money = 99;
+	CHECK(MayCall(c, n, false) == CALL_NO_MONEY);
+	c.wanted = 2;
+	CHECK(MayCall(c, n, false) == CALL_WANTED);
+	c.onMission = true;
+	CHECK(MayCall(c, n, false) == CALL_MISSION);
+	c.cooldownMs = 1.0f;
+	CHECK(MayCall(c, n, false) == CALL_COOLDOWN);
+	c.angry = true;
+	CHECK(MayCall(c, n, false) == CALL_ANGRY);
+	// The debug menu's call minds none of that, only a truck that is there already.
+	CHECK(MayCall(c, n, true) == CALL_OK);
+	c.active = true;
+	CHECK(MayCall(c, n, false) == CALL_ACTIVE && MayCall(c, n, true) == CALL_ACTIVE);
+	// Each reason alone; an angry dealer whose wait is over comes again.
+	c = fine; c.wanted = 2;
+	CHECK(MayCall(c, n, false) == CALL_WANTED);
+	c = fine; c.onMission = true;
+	CHECK(MayCall(c, n, false) == CALL_MISSION);
+	c = fine; c.angry = true;
+	CHECK(MayCall(c, n, false) == CALL_OK);
+	c = fine; c.active = true;
+	CHECK(MayCall(c, n, false) == CALL_ACTIVE);
+
+	// The fare is due when the player is there to meet the truck: 80 m is, a step more is not.
+	CHECK(MetOnArrival(0.0f, n) && MetOnArrival(80.0f, n) && !MetOnArrival(80.1f, n));
+	// Who was not met and did not arrive costs no wait; that is the same thing to CooldownAfter.
+
+	// The tiers: what the save holds, tier 1 with the phone as well, everything in free roam.
+	CHECK(OpenTiers(0, false, false) == 0 && OpenTiers(0, true, false) == 1 && OpenTiers(0, false, true) == 15);
+	CHECK(OpenTiers(6, false, false) == 6 && OpenTiers(6, true, false) == 7 && OpenTiers(0xF8, false, false) == 8);
+	CHECK(OpenTiers(8, true, true) == 15);
+	CHECK(NextTier(0) == 1 && NextTier(1) == 2 && NextTier(5) == 2 && NextTier(7) == 4 && NextTier(15) == 0);
+
+	// What is on offer: the installed weapons of the open tiers, in the order of the list.
+	const Item list[] = { { 1, true }, { 2, true }, { 1, false }, { 4, true }, { 3, true }, { 1, true }, { 0, true }, { 5, true } };
+	int32 offer[8];
+	CHECK(Offer(list, 8, 1, offer, 8) == 2 && offer[0] == 0 && offer[1] == 5);
+	CHECK(Offer(list, 8, 3, offer, 8) == 3 && offer[0] == 0 && offer[1] == 1 && offer[2] == 5);
+	CHECK(Offer(list, 8, 15, offer, 8) == 5 && offer[2] == 3 && offer[3] == 4 && offer[4] == 5);
+	CHECK(Offer(list, 8, 8, offer, 8) == 1 && offer[0] == 3);
+	CHECK(Offer(list, 8, 0, offer, 8) == 0 && Offer(list, 0, 15, offer, 8) == 0);
+	CHECK(Offer(list, 8, 15, offer, 2) == 2 && offer[1] == 1);   // no more than there is room for
+	CHECK(Offer(list, 8, 0xFF, offer, 8) == 5);                  // a tier the list cannot have opens nothing
+
+	// The cursor goes round.
+	CHECK(Move(0, 1, 3) == 1 && Move(2, 1, 3) == 0 && Move(0, -1, 3) == 2 && Move(1, -1, 3) == 0);
+	CHECK(Move(0, 1, 1) == 0 && Move(0, -1, 1) == 0 && Move(5, 1, 0) == 0 && Move(0, 0, 3) == 0);
+
+	// Buying.
+	CHECK(MayBuy(250, 250, 3) == BUY_OK && MayBuy(249, 250, 3) == BUY_NO_MONEY);
+	CHECK(MayBuy(1000, 250, 0) == BUY_NOTHING && MayBuy(1000, 0, 3) == BUY_NOTHING);
+
+	// When he drives off. A truck that stands and is left alone stays.
+	const Truck quiet = { true, false, false, 1000.0f, 1000.0f, 10.0f, false, 0, 1000.0f };
+	CHECK(WhyLeave(quiet, n) == STAY);
+	Truck t = quiet;
+	t.leftMs = 0.0f;
+	CHECK(WhyLeave(t, n) == LEAVE_TIMEOUT);
+	t.playerDist = 80.1f;
+	CHECK(WhyLeave(t, n) == LEAVE_FAR);
+	t.wanted = 2;
+	CHECK(WhyLeave(t, n) == LEAVE_WANTED);
+	t.onMission = true;
+	CHECK(WhyLeave(t, n) == LEAVE_MISSION);
+	t.health = 749.0f;
+	CHECK(WhyLeave(t, n) == LEAVE_DAMAGED);
+	t.hitByWeapon = true;
+	CHECK(WhyLeave(t, n) == LEAVE_ATTACKED);
+	// The edges: 80 m and one star are fine, a quarter of the health is the limit.
+	t = quiet; t.playerDist = 80.0f; t.wanted = 1; t.health = 750.0f;
+	CHECK(WhyLeave(t, n) == STAY);
+	t.health = 749.9f;
+	CHECK(WhyLeave(t, n) == LEAVE_DAMAGED);
+	// The damage counts from when he parked, not from a new truck's health.
+	t = quiet; t.healthParked = 600.0f; t.health = 400.0f;
+	CHECK(WhyLeave(t, n) == STAY);
+	t.health = 349.0f;
+	CHECK(WhyLeave(t, n) == LEAVE_DAMAGED);
+	// While the player looks at the goods neither the clock nor the distance sends him away.
+	t = quiet; t.shopOpen = true; t.leftMs = -5.0f; t.playerDist = 500.0f;
+	CHECK(WhyLeave(t, n) == STAY);
+	t.hitByWeapon = true;
+	CHECK(WhyLeave(t, n) == LEAVE_ATTACKED);
+	// On the way: no clock and no distance, half the health is the limit, and what parked damage is does not matter.
+	t = quiet; t.parked = false; t.leftMs = 0.0f; t.playerDist = 200.0f; t.health = 500.0f; t.healthParked = 0.0f;
+	CHECK(WhyLeave(t, n) == STAY);
+	t.health = 499.0f;
+	CHECK(WhyLeave(t, n) == LEAVE_DAMAGED);
+	t.health = 900.0f; t.wanted = 2;
+	CHECK(WhyLeave(t, n) == LEAVE_WANTED);
+	t.wanted = 0; t.onMission = true;
+	CHECK(WhyLeave(t, n) == LEAVE_MISSION);
+	CHECK(Hurries(LEAVE_ATTACKED) && !Hurries(LEAVE_DAMAGED) && !Hurries(LEAVE_TIMEOUT) && !Hurries(LEAVE_FAR) &&
+	      !Hurries(LEAVE_MISSION) && !Hurries(LEAVE_WANTED) && !Hurries(STAY));
+
+	// His time: it runs while the shop is shut, and a purchase leaves at least a minute.
+	CHECK(Tick(1000.0f, 20.0f, false) == 980.0f && Tick(1000.0f, 20.0f, true) == 1000.0f);
+	CHECK(AfterPurchase(5000.0f, n) == 60000.0f && AfterPurchase(90000.0f, n) == 90000.0f && AfterPurchase(-1.0f, n) == 60000.0f);
+
+	// How long he stays away.
+	bool angry = true;
+	CHECK(CooldownAfter(true, false, false, n, angry) == 180000.0f && !angry);
+	CHECK(CooldownAfter(false, false, false, n, angry) == 0.0f && !angry);
+	CHECK(CooldownAfter(true, true, false, n, angry) == 300000.0f && angry);
+	CHECK(CooldownAfter(false, true, false, n, angry) == 300000.0f && angry);
+	CHECK(CooldownAfter(true, false, true, n, angry) == 300000.0f && angry);
+	CHECK(CooldownAfter(false, false, true, n, angry) == 300000.0f && angry);
+
+	// The back of the truck. The Ford E-150 of this fork: hinges at (-0.77, -2.31, 0.20) and (0.77, -2.19, 0.20).
+	const LayoutNumbers ln = DefaultLayoutNumbers();
+	const Point hl = { -0.77f, -2.31f, 0.20f }, hr = { 0.77f, -2.19f, 0.20f };
+	Layout l = LayoutOf(true, hl, hr, -2.6f, 0.5f, ln, ln.cameraBack);
+	CHECK(Near(l.ring.x, 0.0f) && Near(l.ring.y, -2.31f - ln.ringBack) && Near(l.ring.z, 0.20f));
+	CHECK(Near(l.goods.x, 0.0f) && Near(l.goods.y, -2.31f + ln.goodsIn) && Near(l.goods.z, 0.20f - ln.goodsDown));
+	CHECK(Near(l.camera.x, 0.0f) && Near(l.camera.y, -2.31f - ln.cameraBack) && Near(l.camera.z, 0.20f + ln.cameraUp));
+	// The camera is behind the ring's near edge and looks forward and a little down at the goods.
+	CHECK(l.camera.y < l.goods.y && l.camera.z > l.goods.z && l.ring.y < l.goods.y);
+	// Nearer where something stands behind the truck.
+	l = LayoutOf(true, hl, hr, -2.6f, 0.5f, ln, 0.5f);
+	CHECK(Near(l.camera.y, -2.81f) && Near(l.goods.y, -2.31f + ln.goodsIn));
+	// Hinges that are not on the middle line: the sill is between them.
+	const Point ol = { -0.5f, -2.0f, 0.1f }, orr = { 0.9f, -2.2f, 0.3f };
+	l = LayoutOf(true, ol, orr, -2.4f, 0.5f, ln, ln.cameraBack);
+	CHECK(Near(l.goods.x, 0.2f) && Near(l.goods.y, -2.2f + ln.goodsIn) && Near(l.goods.z, 0.2f - ln.goodsDown));
+	// A car's rear doors hinge amidships, and a body may have none: the rear edge of the body then.
+	const Point cl = { -0.9f, -0.1f, 0.0f }, cr = { 0.9f, -0.1f, 0.0f };
+	l = LayoutOf(true, cl, cr, -2.4f, 0.5f, ln, ln.cameraBack);
+	CHECK(Near(l.goods.x, 0.0f) && Near(l.goods.y, -2.4f + ln.goodsIn) && Near(l.goods.z, 0.5f - ln.goodsDown));
+	l = LayoutOf(false, hl, hr, -2.6f, 0.5f, ln, ln.cameraBack);
+	CHECK(Near(l.ring.y, -2.6f - ln.ringBack) && Near(l.camera.z, 0.5f + ln.cameraUp));
+	// One hinge at the back is not two.
+	l = LayoutOf(true, hl, cr, -2.6f, 0.5f, ln, ln.cameraBack);
+	CHECK(Near(l.goods.y, -2.6f + ln.goodsIn));
+}
+
 // The file the game ships: every entry loads, and no line of it draws a remark.
 static void CheckShippedTable(const std::string &root)
 {
@@ -1479,6 +1657,7 @@ int main(int argc, char **argv)
 	CheckRadarRules();
 	CheckDeliveryRules();
 	CheckDriveRules();
+	CheckSellerRules();
 	CheckValues();
 	CheckUtf8();
 	CheckRead();

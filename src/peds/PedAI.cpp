@@ -3,6 +3,10 @@
 #include "VehicleConfig.h"
 #include "NpcCombatAI.h"
 #include "PedConfig.h"
+#include "CutsceneMgr.h"
+#include "Game.h"
+#include "PlayerPed.h"
+#include "TpsCombat.h"
 
 #include "main.h"
 #include "Particle.h"
@@ -326,6 +330,14 @@ CPed::SetObjective(eObjective newObj, void *entity)
 			m_pedInObjective = (CPed*)entity;
 			m_pedInObjective->RegisterReference((CEntity**)&m_pedInObjective);
 			m_pedFormation = FORMATION_REAR;
+			if (m_pedInObjective == m_leader) {
+				if (PedConfig::BodyguardState *g = PedConfig::GetBodyguard(this)) {
+					static const eFormation order[] = {
+						FORMATION_REAR_LEFT, FORMATION_REAR_RIGHT, FORMATION_LEFT, FORMATION_RIGHT
+					};
+					SetFormation(order[g->rank % ARRAY_SIZE(order)]);
+				}
+			}
 			break;
 		case OBJECTIVE_LEAVE_CAR:
 		case OBJECTIVE_LEAVE_CAR_AND_DIE:
@@ -661,7 +673,7 @@ CPed::UpdateFromLeader(void)
 		bWaitForLeaderToComeCloser = false;
 
 	if (IsPedInControl()) {
-		if (m_nWaitState == WAITSTATE_PLAYANIM_TAXI)
+		if (m_nWaitState == WAITSTATE_PLAYANIM_TAXI && !PedConfig::GetBodyguard(this))
 			WarpPedToNearLeaderOffScreen();
 
 		if (m_leader->m_nPedState == PED_DEAD) {
@@ -821,6 +833,475 @@ CPed::CanFightPlayerWithCops(void)
 		m_pedInObjective && m_pedInObjective->IsPlayer() && PedConfig::IsEventMercenary(this);
 }
 
+namespace {
+using Guard = PedConfig::BodyguardState;
+
+CVehicle *GuardRide(CPed *leader)
+{
+	if (leader->m_nPedState == PED_EXIT_CAR) return nil;
+	if (leader->InVehicle()) return leader->m_pMyVehicle;
+	if (leader->m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER ||
+	    leader->m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER)
+		return leader->m_carInObjective;
+	return nil;
+}
+
+bool GuardAir(CVehicle *v)
+{
+	if (!v->pHandling) return true;
+#ifdef MODERN_TPS_COMBAT
+	return IsTpsAirVehicle(v);
+#else
+	return v->IsHeli() || v->IsPlane() || v->IsRealHeli() || v->IsRealPlane() ||
+		CVehicle::GetAircraftSpec(v) || CVehicle::GetHeliSpec(v);
+#endif
+}
+
+bool GuardCar(CVehicle *v)
+{
+	return v->IsCar() && !v->bIsBus && v->GetModelIndex() != MI_COACH &&
+		!GuardAir(v) && !CGroundVehicleMgr::HasInstantEntry(v);
+}
+
+const uint16 guardDoors[] = { CAR_DOOR_RF, CAR_DOOR_LR, CAR_DOOR_RR };
+
+bool GuardSeatFree(CPed *p, CVehicle *v, uint16 door)
+{
+	if (v->m_nNumPassengers >= v->m_nNumMaxPassengers || v->m_fHealth <= 0.f ||
+	    v->GetStatus() == STATUS_WRECKED || v->bIsBeingCarJacked || v->IsUpsideDown() ||
+	    !v->CanPedOpenLocks(p) || !v->CanPedEnterCar() ||
+	    ((v->m_nGettingInFlags | v->m_nGettingOutFlags) & GetCarDoorFlag(door)))
+		return false;
+	CPed *leader = p->m_leader;
+	if (!leader->bInVehicle && (leader->m_vehDoor == door ||
+	    (leader->m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER && !leader->m_vehDoor))) return false;
+	for (int i = 0; i < ARRAY_SIZE(guardDoors) && i < v->m_nNumMaxPassengers; ++i) {
+		if (guardDoors[i] != door) continue;
+		return (!i || v->GetModelInfo()->m_numDoors == 4) && !v->pPassengers[i] &&
+			!PedConfig::GuardDoorReserved(p, v, door) && v->IsRoomForPedToLeaveCar(door, nil);
+	}
+	return false;
+}
+
+bool ClaimGuardSeat(CPed *p, Guard &g, CVehicle *v, uint32 now)
+{
+	const int32 ref = CPools::GetVehicleRef(v);
+	if (g.vehicle == ref) {
+		if (g.door && now - g.seatSince >= PedConfig::GuardSeatMs) {
+			g.door = 0;
+			g.seatSince = now;
+		}
+		if (!g.door && now - g.seatSince < 1000u) return false;
+		if (g.door && GuardSeatFree(p, v, g.door)) return true;
+	}
+	g.vehicle = -1;
+	g.door = 0;
+	float best = 0.f;
+	for (uint16 door : guardDoors) {
+		if (!GuardSeatFree(p, v, door)) continue;
+		const float d = (p->GetPosition() - CPed::GetPositionToOpenCarDoor(v, door)).MagnitudeSqr2D();
+		if (!g.door || d < best) {
+			best = d;
+			g.door = door;
+		}
+	}
+	if (!g.door) return false;
+	g.vehicle = ref;
+	g.seatSince = now;
+	return true;
+}
+
+bool GuardSpot(CPed *p, const CVector &from, CVector &spot, bool warp)
+{
+	if (!CPedPlacement::FindZCoorForPed(&spot) || Abs(spot.z - from.z) > (warp ? 1.35f : 0.8f))
+		return false;
+	float water;
+	if (!CGame::IsInInterior() && CWaterLevel::GetWaterLevelNoWaves(spot.x, spot.y, spot.z, &water) &&
+	    water > spot.z - FEET_OFFSET) return false;
+	if (warp && TheCamera.IsSphereVisible(spot, 1.1f)) return false;
+	const CVector up(0.f, 0.f, 0.45f);
+	if (CWorld::TestSphereAgainstWorld(spot, 0.5f, p, true, true, true, true, true, false) ||
+	    CWorld::TestSphereAgainstWorld(spot + up, 0.4f, p, true, true, true, true, true, false) ||
+	    CWorld::TestSphereAgainstWorld(spot - up, 0.35f, p, true, true, true, true, true, false))
+		return false;
+	if ((spot - from).MagnitudeSqr2D() < 0.01f) return true;
+	CEntity *previous = CWorld::pIgnoreEntity;
+	if (warp && p->m_leader->InVehicle()) CWorld::pIgnoreEntity = p->m_leader->m_pMyVehicle;
+	const bool clear = CWorld::GetIsLineOfSightClear(from + up, spot + up, true, true, false, true, true, false) &&
+		CWorld::GetIsLineOfSightClear(from - up, spot - up, true, true, false, true, true, false);
+	CWorld::pIgnoreEntity = previous;
+	return clear;
+}
+
+bool RecoverGuard(CPed *p, Guard &g, bool stuck, uint32 now)
+{
+	CPed *leader = p->m_leader;
+	CVehicle *ride = GuardRide(leader);
+	if (g.wasFighting || p->bInVehicle || p->EnteringCar() || p->bFadeOut || p->bIsInWater ||
+	    !p->bIsStanding || p->m_pCurrentPhysSurface || p->m_nWaitState != WAITSTATE_FALSE ||
+	    p->m_area != leader->m_area || leader->bIsInWater || leader->bIsInTheAir || leader->m_attachedTo ||
+	    (!ride && (leader->bInVehicle || !leader->bIsStanding || leader->m_pCurrentPhysSurface)) ||
+	    (ride && (!leader->InVehicle() || !GuardCar(ride) || ride->m_vecMoveSpeed.Magnitude() >= 0.35f)) ||
+	    now - g.warpAt < g.warpDelay) return false;
+	const CVector anchor = ride ? ride->GetPosition() : leader->GetPosition();
+	const CVector delta = anchor - p->GetPosition();
+	const float d2 = delta.MagnitudeSqr2D();
+	if (d2 > sq(80.f) || (stuck ? d2 <= sq(25.f) : d2 < sq(45.f)) ||
+	    Abs(delta.z) > 3.f || p->GetIsOnScreen() || TheCamera.IsSphereVisible(p->GetPosition(), 1.1f))
+		return false;
+
+	g.warpAt = now;
+	g.warpDelay = 500u;
+	static const float offsets[][2] = {
+		{-2.5f,-3.5f}, {2.5f,-3.5f}, {-4,0}, {4,0}, {-3,3}, {3,3}, {0,-5}, {0,5}
+	};
+	for (int i = 0; i < ARRAY_SIZE(offsets); ++i) {
+		const float *off = offsets[(i + g.rank) % ARRAY_SIZE(offsets)];
+		CVector spot = anchor + CVector(off[0], off[1], 0.f);
+		if (!GuardSpot(p, anchor, spot, true)) continue;
+		p->SetIdle();
+		p->ClearFollowPath();
+		p->m_pNextPathNode = nil;
+		p->m_vecMoveSpeed = CVector(0, 0, 0);
+		p->Teleport(spot);
+		g.move = Guard::Formation;
+		g.moving = false;
+		g.warpDelay = 3000u;
+		return true;
+	}
+	return false;
+}
+
+#ifdef MODERN_TPS_COMBAT
+// Clip the return path to the finite shot segment before testing lateral clearance.
+// A zero-length path tests just the guard or its waypoint.
+bool InGuardLane(const CVector &pos, const CVector &goal, const CVector &start, const CVector &end,
+                 float halfWidth, CVector &closest)
+{
+	const CVector axis = end - start;
+	const float len2 = axis.MagnitudeSqr();
+	if (len2 < 0.0001f) return false;
+	const CVector path = goal - pos;
+	const float t = DotProduct(pos - start, axis) / len2;
+	const float dt = DotProduct(path, axis) / len2;
+	float lo = 0.f, hi = 1.f;
+	auto clip = [&](float value, float delta, float low, float high) {
+		if (Abs(delta) < 0.00001f) return value >= low && value <= high;
+		const float a = (low - value) / delta, b = (high - value) / delta;
+		lo = Max(lo, Min(a, b));
+		hi = Min(hi, Max(a, b));
+		return lo <= hi;
+	};
+	if (!clip(t, dt, 0.f, 1.f)) return false;
+	const CVector offset = pos - start - axis * t;
+	const CVector change = path - axis * dt;
+	if (!clip(offset.z, change.z, -1.1f, 1.1f)) return false;
+	const float d2 = change.MagnitudeSqr2D();
+	const float u = d2 > 0.00001f ? Clamp(-(offset.x * change.x + offset.y * change.y) / d2, lo, hi) : lo;
+	if ((offset + change * u).MagnitudeSqr2D() >= sq(halfWidth)) return false;
+	closest = start + axis * (t + dt * u);
+	return true;
+}
+
+bool GuardAside(CPed *p, Guard &g, uint32 now)
+{
+	const bool aside = g.move == Guard::Aside;
+	auto release = [&]() {
+		if (aside) g.move = Guard::Formation;
+		return false;
+	};
+	CPlayerPed *player = FindPlayerPed();
+	if (!IsInTpsCombatStrafe(player) || !player->HasPedNode(PED_HANDR) ||
+	    (p->GetPosition() - player->GetPosition()).MagnitudeSqr() > sq(14.f)) return release();
+	CVector muzzle = player->GetWeapon()->GetInfo()->m_vecFireOffset;
+	if (!player->m_pedIK.GetCoupledGripMuzzle(muzzle))
+		player->TransformToNode(muzzle, PED_HANDR);
+	CVector bridge, dir;
+	if (!TpsAimRay(muzzle, bridge, dir) || dir.MagnitudeSqr2D() < 0.01f) return release();
+	CVector closest, right(dir.y, -dir.x, 0.f);
+	right.Normalise();
+	const CVector end = bridge + dir * 12.f;
+	const CVector pos = p->GetPosition();
+	constexpr float enterWidth = 1.1f, clearWidth = 1.65f;
+	const float width = aside ? clearWidth : enterWidth;
+	auto blocked = [&](const CVector &from, const CVector &to, float radius, CVector &hit) {
+		return InGuardLane(from, to, muzzle, bridge, radius, hit) ||
+		       InGuardLane(from, to, bridge, end, radius, hit);
+	};
+	const bool inside = blocked(pos, pos, width, closest);
+	const uint32 age = now - g.moveSince;
+	const bool hold = aside && age < 650u;
+	CVector unused;
+	// Replan if the aim sweeps over the destination or the guard fails to reach it.
+	if (aside && inside && age < 2000u && (pos - g.waypoint).MagnitudeSqr2D() > sq(0.4f) &&
+	    !blocked(g.waypoint, g.waypoint, clearWidth, unused) &&
+	    DotProduct(pos - bridge, right) * DotProduct(g.waypoint - bridge, right) >= 0.f)
+		return true;
+	if (!inside && hold) {
+		if (blocked(pos, g.waypoint, clearWidth, unused)) g.waypoint = pos;
+		return true;
+	}
+	if (!inside) {
+		if (p->m_objective != OBJECTIVE_FOLLOW_CHAR_IN_FORMATION || p->m_pedInObjective != player ||
+		    !blocked(pos, p->GetFormationPosition(), width, closest)) return release();
+	}
+	const bool nearMuzzle = DotProduct(closest - bridge, dir) <= 0.0001f;
+	if (!nearMuzzle && !CWorld::GetIsLineOfSightClear(bridge, closest, true, true, false, true, true, false))
+		return release();
+	const CVector &shortEnd = nearMuzzle ? closest : bridge;
+	if ((shortEnd - muzzle).MagnitudeSqr() > 0.0001f &&
+	    !CWorld::GetIsLineOfSightClear(muzzle, shortEnd, true, true, false, true, true, false)) return release();
+	if (!inside) {
+		// Only the return path is unsafe. Stay here, but allow a safe guard to engage.
+		if (!aside) g.moveSince = now;
+		g.waypoint = pos;
+		g.move = Guard::Aside;
+		return !aside;
+	}
+	if (DotProduct(pos - closest, right) < 0.f) right = -right;
+	for (int side = 1; side >= -1; side -= 2) {
+		CVector spot = closest + right * (side * 2.15f);
+		spot.z = pos.z;
+		if ((spot - pos).MagnitudeSqr2D() > sq(3.5f) ||
+		    !GuardSpot(p, pos, spot, false) || blocked(spot, spot, clearWidth, unused)) continue;
+		g.move = Guard::Aside;
+		g.moveSince = now;
+		g.waypoint = spot;
+		return true;
+	}
+	return release();
+}
+#endif
+
+bool GuardDetour(CPed *p, Guard &g, const CVector &goal, uint32 now)
+{
+	CVector dir = goal - p->GetPosition();
+	dir.z = 0.f;
+	if (dir.MagnitudeSqr2D() < 0.01f) return false;
+	dir.Normalise();
+	g.tryLeft = !g.tryLeft;
+	for (int i = 0; i < 2; ++i) {
+		const float sn = (g.tryLeft != (i != 0)) ? 0.8660254f : -0.8660254f;
+		CVector spot = p->GetPosition() + CVector(0.5f * dir.x - sn * dir.y, sn * dir.x + 0.5f * dir.y, 0) * 3.f;
+		if (!GuardSpot(p, p->GetPosition(), spot, false)) continue;
+		g.move = Guard::Detour;
+		g.moveSince = now;
+		g.waypoint = spot;
+		return true;
+	}
+	return false;
+}
+
+void MoveGuard(CPed *p, Guard &g)
+{
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	const CVector pos = p->GetPosition(), slot = p->GetFormationPosition();
+	if (g.move == Guard::Detour && (now - g.moveSince >= 900u || (pos - g.waypoint).MagnitudeSqr2D() < sq(0.5f)))
+		g.move = Guard::Formation;
+	CVehicle *ride = GuardRide(p->m_leader);
+	const bool atCar = ride && (ride->GetPosition() - pos).MagnitudeSqr() <= sq(20.f);
+	const bool tracking = !atCar && g.move == Guard::Formation && g.moving && p->bIsStanding &&
+		p->m_nWaitState == WAITSTATE_FALSE && !p->bDuckAndCover && !p->bIsInWater &&
+		(p->m_nPedState == PED_SEEK_POS || p->m_nPedState == PED_FOLLOW_PATH) &&
+		(slot - pos).MagnitudeSqr2D() > sq(3.5f);
+	const bool stalled = tracking && (pos - g.progressPos).MagnitudeSqr2D() < sq(0.35f);
+	const bool stuck = stalled && now - g.progressAt >= 2000u;
+	if (!stalled || stuck) {
+		g.progressAt = now;
+		g.progressPos = pos;
+	}
+	if (g.move == Guard::Formation && RecoverGuard(p, g, stuck, now)) return;
+	if (stuck) GuardDetour(p, g, slot, now);
+	if (p->m_nPedState == PED_FOLLOW_PATH) {
+		if (g.move == Guard::Formation) {
+			g.moving = true;
+			return;
+		}
+		p->SetIdle();
+	}
+	const bool normal = g.move == Guard::Formation;
+	const CVector goal = normal ? slot : g.waypoint;
+	const float stop = normal ? 0.7f : 0.4f;
+	const float radius = normal && !g.moving ? 1.15f : stop;
+	if ((goal - pos).MagnitudeSqr2D() <= sq(radius)) {
+		if (p->m_nPedState != PED_IDLE) p->SetIdle();
+		p->SetMoveState(PEDMOVE_STILL);
+		p->m_fRotationDest = p->m_leader->m_fRotationCur;
+		g.moving = false;
+		return;
+	}
+	if (!normal) {
+		p->m_nPedStateTimer = 0;
+		if (now == g.moveSince) {
+			p->ClearFollowPath();
+			p->m_pNextPathNode = nil;
+		}
+	}
+	p->SetSeek(goal, stop);
+	g.moving = p->m_nPedState == PED_SEEK_POS;
+	if (g.moving) p->m_distanceToCountSeekDone = stop;
+}
+
+#ifdef TACTICAL_NPC_COMBAT
+bool GuardTeam(CPed *p, CEntity *target)
+{
+	return target == p->m_leader || (target && target->IsPed() && PedConfig::GetBodyguard(static_cast<CPed *>(target)));
+}
+
+bool GuardThreat(CPed *p, CPed *other, CPed *attacker)
+{
+	if (!other || other == p || other->IsPlayer() || other->m_leader == p->m_leader ||
+	    other->CharCreatedBy == MISSION_CHAR || other->bInVehicle || other->DyingOrDead() ||
+	    other->m_fHealth <= 0.f || other->bRemoveFromWorld || !other->HasPedNode(PED_MID) || other->m_area != p->m_area ||
+	    (other->GetPosition() - p->GetPosition()).MagnitudeSqr() > sq(30.f)) return false;
+	const bool targeting = other->m_objective == OBJECTIVE_KILL_CHAR_ON_FOOT ||
+		other->m_objective == OBJECTIVE_KILL_CHAR_ANY_MEANS;
+	return other == attacker || (targeting && !other->bObjectiveCompleted && GuardTeam(p, other->m_pedInObjective)) ||
+		((other->bIsPointingGunAt || other->m_nPedState == PED_ATTACK) &&
+		 GuardTeam(p, other->m_pPointGunAt ? other->m_pPointGunAt : other->m_pSeekTarget));
+}
+
+CPed *GuardEnemy(CPed *p, Guard &g, uint32 now)
+{
+	if (!CNpcCombatAI::CanGuardEngage(p)) return nil;
+	if (now - g.attackedAt >= 6000u) g.attacker = -1;
+	CPed *attacker = g.attacker >= 0 ? CPools::GetPed(g.attacker) : nil;
+	if (p->m_objective == OBJECTIVE_KILL_CHAR_ON_FOOT && !p->bObjectiveCompleted &&
+	    GuardThreat(p, p->m_pedInObjective, attacker)) return p->m_pedInObjective;
+	if (GuardThreat(p, attacker, attacker)) return attacker;
+	if (now - g.scannedAt < 250u) return nil;
+	g.scannedAt = now;
+	CPed *best = nil;
+	float nearest = sq(30.f);
+	for (int i = 0; i < p->m_numNearPeds; ++i) {
+		CPed *candidate = p->m_nearPeds[i];
+		if (!GuardThreat(p, candidate, attacker)) continue;
+		const float d = (candidate->GetPosition() - p->GetPosition()).MagnitudeSqr();
+		if (d < nearest) {
+			nearest = d;
+			best = candidate;
+		}
+	}
+	return best;
+}
+#endif
+
+// Only used on foot, before an entry animation has taken ownership of the car.
+void SetGuardObjective(CPed *p, Guard &g, eObjective objective, CEntity *target)
+{
+	const bool boarding = objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER;
+	p->SetObjectiveTimer(0);
+	if (p->m_objective == objective && !p->bObjectiveCompleted &&
+	    (boarding ? p->m_carInObjective == target : p->m_pedInObjective == target))
+		return;
+#ifdef TACTICAL_NPC_COMBAT
+	CNpcCombatAI::YieldToScript(p);
+#else
+	p->LeaveTemporaryCover(0);
+#endif
+	p->bIsAttacking = false;
+	p->m_shootTimer = CTimer::GetTimeInMilliseconds();
+	p->SetWeaponLockOnTarget(nil);
+	DropPedTarget(p);
+	if (p->m_pSeekTarget) {
+		p->m_pSeekTarget->CleanUpOldReference(&p->m_pSeekTarget);
+		p->m_pSeekTarget = nil;
+	}
+	const bool seekingCar = p->m_nPedState == PED_SEEK_CAR || p->m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER ||
+		(p->m_carInObjective && p->m_pMyVehicle == p->m_carInObjective);
+	if (p->m_carInObjective) {
+		p->m_carInObjective->CleanUpOldReference((CEntity **)&p->m_carInObjective);
+		p->m_carInObjective = nil;
+	}
+	if (seekingCar) {
+		if (p->m_pMyVehicle) p->m_pMyVehicle->CleanUpOldReference((CEntity **)&p->m_pMyVehicle);
+		p->m_pMyVehicle = nil;
+		p->m_vehDoor = 0;
+		p->bVehEnterDoorIsBlocked = false;
+	}
+	p->SetObjective(OBJECTIVE_NONE);
+	p->m_nLastPedState = PED_NONE;
+	p->bIsRunning = boarding;
+	p->SetIdle();
+	p->SetObjective(objective, target);
+	g.moving = false;
+	if (objective != OBJECTIVE_FOLLOW_CHAR_IN_FORMATION) g.move = Guard::Formation;
+}
+
+void UpdateGuard(CPed *p, Guard &g)
+{
+	CPed *leader = p->m_leader;
+	CVehicle *ride = GuardRide(leader);
+	if (p->InVehicle()) {
+		g.vehicle = -1;
+		g.door = 0;
+		if (p->m_nPedState == PED_DRIVING && ride != p->m_pMyVehicle && p->m_objective != OBJECTIVE_LEAVE_CAR) {
+			p->m_leaveCarTimer = CTimer::GetTimeInMilliseconds() + 250;
+			p->SetObjective(OBJECTIVE_LEAVE_CAR, p->m_pMyVehicle);
+		}
+		return;
+	}
+	if (!p->IsPedInControl() || p->m_attachedTo || p->bInVehicle) {
+		g.vehicle = -1;
+		g.door = 0;
+		g.moving = false;
+		return;
+	}
+	if (p->m_nPedState == PED_FLEE_ENTITY || p->m_nPedState == PED_FLEE_POS) {
+		if (p->m_fleeFrom) p->m_fleeFrom->CleanUpOldReference(&p->m_fleeFrom);
+		p->m_fleeFrom = nil;
+		p->bMakeFleeScream = false;
+		p->SetPedState(PED_IDLE);
+		p->m_nLastPedState = PED_IDLE;
+		p->ClearFlee();
+	}
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	const bool ordinary = ride && GuardCar(ride);
+	if (ordinary && ride->CanPedEnterCar() &&
+	    (ride->GetPosition() - p->GetPosition()).MagnitudeSqr() <= sq(20.f)) {
+		if (ClaimGuardSeat(p, g, ride, now)) {
+			SetGuardObjective(p, g, OBJECTIVE_ENTER_CAR_AS_PASSENGER, ride);
+			return;
+		}
+	} else {
+		g.vehicle = -1;
+		g.door = 0;
+		if (ride && !ordinary && ride->pHandling) {
+			g.move = Guard::Formation;
+			g.moving = false;
+			if (p->m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER && p->m_carInObjective != ride)
+				SetGuardObjective(p, g, OBJECTIVE_FOLLOW_CHAR_IN_FORMATION, leader);
+			p->UpdateFromLeader();
+			return;
+		}
+	}
+	p->bWaitForLeaderToComeCloser = false;
+	const float d2 = (p->GetPosition() - leader->GetPosition()).MagnitudeSqr2D();
+	if (d2 > sq(18.f)) {
+		g.regroup = true;
+		if (p->bDuckAndCover) p->LeaveTemporaryCover(0);
+	} else if (d2 <= sq(15.f)) {
+		g.regroup = false;
+	}
+	if (ride && g.move == Guard::Aside) g.move = Guard::Formation;
+#ifdef MODERN_TPS_COMBAT
+	if (!ride && GuardAside(p, g, now)) {
+		SetGuardObjective(p, g, OBJECTIVE_FOLLOW_CHAR_IN_FORMATION, leader);
+		return;
+	}
+#endif
+#ifdef TACTICAL_NPC_COMBAT
+	if (!ride && !g.regroup) {
+		if (CPed *enemy = GuardEnemy(p, g, now)) {
+			SetGuardObjective(p, g, OBJECTIVE_KILL_CHAR_ON_FOOT, enemy);
+			return;
+		}
+	}
+#endif
+	SetGuardObjective(p, g, OBJECTIVE_FOLLOW_CHAR_IN_FORMATION, leader);
+}
+} // namespace
+
 void
 CPed::ProcessObjective(void)
 {
@@ -828,7 +1309,24 @@ CPed::ProcessObjective(void)
 		ClearObjective();
 		bClearObjective = false;
 	}
-	UpdateFromLeader();
+	PedConfig::BodyguardState *guard = PedConfig::GetBodyguard(this);
+	if (guard) {
+		if (CTimer::GetIsPaused() || CWorld::bProcessCutsceneOnly || m_nPedState == PED_ON_FIRE || m_attachedTo ||
+		    CCutsceneMgr::IsCutsceneProcessing() || CCutsceneMgr::IsRunning()) return;
+		if (m_leader->DyingOrDead()) {
+#ifdef TACTICAL_NPC_COMBAT
+			CNpcCombatAI::YieldToScript(this);
+#endif
+			SetWeaponLockOnTarget(nil);
+			DropPedTarget(this);
+			m_leader->CleanUpOldReference((CEntity **)&m_leader);
+			ClearLeader();
+			return;
+		}
+		UpdateGuard(this, *guard);
+	} else {
+		UpdateFromLeader();
+	}
 	// Combat can end outside KillCharOnFootArmed: pursuit reset, objective change, dead target.
 	if (bDuckAndCover &&
 	    ((m_objective != OBJECTIVE_KILL_CHAR_ON_FOOT && m_objective != OBJECTIVE_KILL_CHAR_ANY_MEANS) ||
@@ -1208,6 +1706,10 @@ CPed::ProcessObjective(void)
 			}
 			case OBJECTIVE_FOLLOW_CHAR_IN_FORMATION:
 			{
+				if (guard && m_pedInObjective && m_pedInObjective == m_leader) {
+					if (!bInVehicle && !m_attachedTo) MoveGuard(this, *guard);
+					break;
+				}
 				if (m_pedInObjective) {
 					CVector posToGo = GetFormationPosition();
 					distWithTarget = posToGo - carOrOurPos;
@@ -1344,7 +1846,7 @@ CPed::ProcessObjective(void)
 							distWithTarget = m_carInObjective->GetPosition() - GetPosition();
 							if (!bInVehicle) {
 								if (nEnterCarRangeMultiplier * ENTER_CAR_MAX_DIST < distWithTarget.Magnitude()) {
-									if (!m_carInObjective->pDriver && !m_carInObjective->GetIsOnScreen() && !GetIsOnScreen())
+									if (!guard && !m_carInObjective->pDriver && !m_carInObjective->GetIsOnScreen() && !GetIsOnScreen())
 										WarpPedToNearEntityOffScreen(m_carInObjective);
 
 									if (CharCreatedBy != MISSION_CHAR || m_prevObjective == OBJECTIVE_KILL_CHAR_ANY_MEANS
@@ -2113,6 +2615,10 @@ CPed::ProcessObjective(void)
 		}
 		if (bObjectiveCompleted
 			|| m_objectiveTimer > 0 && CTimer::GetTimeInMilliseconds() > m_objectiveTimer) {
+			if (guard && !bInVehicle && IsPedInControl() && m_objective == OBJECTIVE_KILL_CHAR_ON_FOOT) {
+				SetGuardObjective(this, *guard, OBJECTIVE_FOLLOW_CHAR_IN_FORMATION, m_leader);
+				return;
+			}
 			RestorePreviousObjective();
 			if (m_objectiveTimer > CTimer::GetTimeInMilliseconds() || !m_objectiveTimer)
 				m_objectiveTimer = CTimer::GetTimeInMilliseconds() - 1;
@@ -3262,6 +3768,17 @@ CPed::GetFormationPosition(void)
 		m_pedInObjective = m_pedInObjective->m_pedInObjective;
 	}
 
+	if (m_pedInObjective == m_leader) {
+		if (const PedConfig::BodyguardState *g = PedConfig::GetBodyguard(this)) {
+			const int lane = g->rank / 4;
+			const float x = (g->rank & 1 ? 1.f : -1.f) * (2.f + 1.7f * lane);
+			const float y = (g->rank & 2 ? 0.f : -2.f) - 1.5f * lane;
+			CVehicle *ride = GuardRide(m_leader);
+			if (ride && GuardCar(ride))
+				return ride->GetMatrix() * CVector(x, y + ride->GetColModel()->boundingBox.min.y - 2.f, 0.f);
+			return m_leader->GetMatrix() * CVector(x, y, 0.f);
+		}
+	}
 	CVector formationOffset;
 	float offset = CGeneral::GetRandomNumberInRange(1.f, 1.25f) * 1.75f;
 	switch (m_pedFormation) {
@@ -5046,6 +5563,16 @@ CPed::GetNearestDoor(CVehicle *veh, CVector &posToOpen)
 bool
 CPed::GetNearestPassengerDoor(CVehicle *veh, CVector &posToOpen)
 {
+	if (PedConfig::BodyguardState *g = PedConfig::GetBodyguard(this)) {
+		if (m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER && GuardCar(veh)) {
+			if (g->vehicle != CPools::GetVehicleRef(veh) || !g->door || GuardRide(m_leader) != veh ||
+			    CTimer::GetTimeInMilliseconds() - g->seatSince >= PedConfig::GuardSeatMs || !GuardSeatFree(this, veh, g->door))
+				return false;
+			m_vehDoor = g->door;
+			posToOpen = GetPositionToOpenCarDoor(veh, m_vehDoor);
+			return true;
+		}
+	}
 	CVector rfPos, lrPos, rrPos;
 	bool canEnter = false;
 
@@ -6333,7 +6860,8 @@ CPed::InformMyGangOfAttack(CEntity *attacker)
 		CPed *nearPed = m_nearPeds[i];
 		if (nearPed && nearPed != this) {
 			CPed *leader = nearPed->m_leader;
-			if (leader && leader == this && nearPed->m_pedStats->m_fear < nearPed->m_pedStats->m_temper) {
+			if (leader && leader == this && !PedConfig::GetBodyguard(nearPed) &&
+			    nearPed->m_pedStats->m_fear < nearPed->m_pedStats->m_temper) {
 				nearPed->SetObjective(OBJECTIVE_KILL_CHAR_ON_FOOT, attackerPed);
 				nearPed->SetObjectiveTimer(30000);
 			}
@@ -6758,7 +7286,8 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 		LeaveTemporaryCover(0);
 		bNotAllowedToDuck = false;
 #ifdef TACTICAL_NPC_COMBAT
-	} else if (bDuckAndCover || ((bNotAllowedToDuck || IsGangMember() || PedConfig::IsEventMercenary(this)) &&
+	} else if (bDuckAndCover || ((bNotAllowedToDuck || IsGangMember() || PedConfig::IsEventMercenary(this) ||
+	                             PedConfig::GetBodyguard(this)) &&
 	                             CNpcCombatAI::UsesCover(this))) {
 #else
 	} else if (bDuckAndCover || bNotAllowedToDuck) {

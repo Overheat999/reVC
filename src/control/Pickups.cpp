@@ -1785,6 +1785,25 @@ CPickups::ModelForWeapon(eWeaponType weaponType)
 	return CWeaponInfo::GetWeaponInfo(weaponType)->m_nModelId;
 }
 
+int32
+CPickups::WeaponShopCost(eWeaponType weaponType)
+{
+	return GetWeaponShopCost(weaponType);
+}
+
+int32
+CPickups::WeaponShopAmmo(eWeaponType weaponType)
+{
+	return GetWeaponShopAmmo(weaponType);
+}
+
+void
+CPickups::PlayWeaponBought(int32 model)
+{
+	// As a shop's pickup does when it is bought.
+	DMAudio.PlayFrontEndSound(SOUND_PICKUP_WEAPON_BOUGHT, IsExtendedWeaponModel(model) ? 0 : model - MI_GRENADE);
+}
+
 eWeaponType
 CPickups::WeaponForModel(int32 model)
 {

@@ -24,7 +24,7 @@ const Profile profiles[] = {
 
 int Tier(CPed *p)
 {
-	if (PedConfig::IsEventMercenary(p))
+	if (PedConfig::IsEventMercenary(p) || PedConfig::GetBodyguard(p))
 		return 1;
 	if (p->m_nPedType == PEDTYPE_COP)
 		return ((CCopPed*)p)->m_nCopType == COP_STREET ? 2 : 3;
@@ -376,10 +376,17 @@ void CNpcCombatAI::Update(CPed *p)
 	}
 }
 
+bool CNpcCombatAI::CanGuardEngage(CPed *p)
+{
+	return TacticalShooter(p) && !p->bDontFight && p->GetWeapon()->m_nAmmoTotal > 0;
+}
+
 bool CNpcCombatAI::UsesCover(CPed *p)
 {
 	if (!Eligible(p) || !Tier(p) || p->bIsDucking || p->bCrouchWhenShooting ||
 	    p->m_nPedState == PED_ATTACK || p->m_nPedState == PED_FIGHT)
+		return false;
+	if (PedConfig::GetBodyguard(p) && (p->GetPosition() - p->m_leader->GetPosition()).MagnitudeSqr2D() > sq(15.f))
 		return false;
 	State *s = Find(p);
 	// Establish fire first instead of scattering for cover on the very first frame after dismounting.
@@ -411,6 +418,10 @@ bool CNpcCombatAI::IgnoreCoverObstacleHit(CPed *ped, CEntity *victim, const CVec
 
 bool CNpcCombatAI::CanFire(CPed *p, const CVector &muzzle)
 {
+	if (!p->bInVehicle && PedConfig::GetBodyguard(p) && (!CanGuardEngage(p) || !HasCombatTarget(p) ||
+	    p->m_pedInObjective->IsPlayer() || p->m_pedInObjective->m_leader == p->m_leader ||
+	    p->m_pedInObjective->CharCreatedBy == MISSION_CHAR || p->m_pedInObjective->bInVehicle))
+		return false;
 	if (!TacticalShooter(p))
 		return true;
 	CEntity *aim = p->m_pPointGunAt;
@@ -656,6 +667,10 @@ bool CNpcCombatAI::IsProtectedHit(CPed *p, CEntity *hit)
 {
 	if (!hit)
 		return false;
+	if (hit != p && PedConfig::GetBodyguard(p) && (hit == p->m_leader ||
+	    (hit->IsPed() && static_cast<CPed *>(hit)->m_leader == p->m_leader) ||
+	    (p->m_leader->InVehicle() && hit == p->m_leader->m_pMyVehicle)))
+		return true;
 	if (hit->IsPed())
 		return hit != p->m_pPointGunAt && TacticalShooter(p) && Friendly(p, (CPed*)hit);
 	if (!p->bDuckAndCover || !hit->IsVehicle())

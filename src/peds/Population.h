@@ -62,7 +62,8 @@ public:
 	static int32 ChooseGangOccupation(int);
 	static void GeneratePedsAtStartOfGame();
 	static float PedCreationDistMultiplier();
-	static CPed *AddPed(ePedType pedType, uint32 mi, CVector const &coors, int32 modifier = 0, bool ambientCop = false);
+	static CPed *AddPed(ePedType pedType, uint32 mi, CVector const &coors, int32 modifier = 0, bool ambientCop = false,
+	                    bool applyCivilianProfile = true);
 	static void AddToPopulation(float, float, float, float);
 	static void ManagePopulation(void);
 	static void MoveCarsAndPedsOutOfAbandonedZones(void);

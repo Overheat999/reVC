@@ -38,6 +38,7 @@
 #include "Debug.h"
 #include "GenericGameStorage.h"
 #include "Camera.h"
+#include "UiFocus.h"
 
 enum
 {
@@ -1778,7 +1779,7 @@ CCamera::CamControl(void)
 	   Cams[ActiveCam].Mode == CCam::MODE_FLYBY)
 		FindPlayerPed()->bIsVisible = false;
 	else
-		FindPlayerPed()->bIsVisible = true;
+		FindPlayerPed()->bIsVisible = !CUiFocus::HidesPlayer();
 
 	bool switchedFromObbe = false;
 	if(!canUseObbeCam && WhoIsInControlOfTheCamera == CAMCONTROL_OBBE){

@@ -49,6 +49,10 @@ public:
 	static bool HotkeysAllowed(void);
 	// letter in upper case; either case counts.
 	static bool HotkeyJustDown(int32 letter);
+
+	// The UI that holds the input has its camera where the player stands: CCamera does not
+	// draw him.
+	static bool HidesPlayer(void);
 };
 
 #endif // __GTA_UIFOCUS_H__

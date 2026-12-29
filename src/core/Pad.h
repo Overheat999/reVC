@@ -16,6 +16,7 @@ enum {
 #ifdef AIRPORT_SAFEHOUSE
 	PLAYERCONTROL_HANGAR = 1024,
 #endif
+	PLAYERCONTROL_SHOP = 2048,   // the shop at the back of a truck (TruckShop.h)
 };
 
 class CControllerState

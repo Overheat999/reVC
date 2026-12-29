@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "CivilianPed.h"
+#include "PedConfig.h"
 #include "Phones.h"
 #include "General.h"
 #include "PlayerPed.h"
@@ -401,10 +402,11 @@ CCivilianPed::ProcessControl(void)
 		default:
 			break;
 	}
-	if (IsPedInControl())
+	const bool guard = PedConfig::GetBodyguard(this) != nil;
+	if (!guard && IsPedInControl())
 		CivilianAI();
 
-	if (CharCreatedBy == RANDOM_CHAR) {
+	if (!guard && CharCreatedBy == RANDOM_CHAR) {
 		EnterVacantNearbyCars();
 		UseNearbyAttractors();
 	}

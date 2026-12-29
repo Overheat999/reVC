@@ -1062,6 +1062,23 @@ struct PolMavNav {
 			}
 		}
 
+		// Catch corners between the motion rays without widening narrow passages.
+		// Only approaching side walls may steer us; keep lift and ceiling handling local.
+		if (wall.MagnitudeSqr() < 0.01f && velocity.MagnitudeSqr() > sq(0.05f)) {
+			const CVector predicted = pos + heli->m_vecMoveSpeed * (1.5f * dt);
+			if (CWorld::TestSphereAgainstWorld(predicted, PolMavRules::HalfWidth, heli, true, false, false, false, false, false)) {
+				const CColPoint &cp = gaTempSphereColPoints[0];
+				CVector n = cp.normal;
+				if (DotProduct(n, predicted - cp.point) < 0.0f)
+					n = -n;
+				const CVector2D side(n);
+				if (Abs(n.z) < 0.6f && side.MagnitudeSqr() > 0.04f && DotProduct2D(velocity, side) < 0.0f) {
+					wall = side;
+					wall.Normalise();
+				}
+			}
+		}
+
 		CEntity *entities[128];
 		int16 found = 0;
 		CWorld::FindObjectsInRange(pos, 26.0f, true, &found, 128, entities,

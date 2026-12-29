@@ -16,11 +16,13 @@
 #include "NpcCombatAI.h"
 #include "PedConfig.h"
 #include "PropertyMgr.h"
+#include "SellerTruck.h"
 #include "SkyFx.h"
 #include "SpecialFX.h"
 #include "TaskDemo.h"
 #include "TaskMgr.h"
 #include "TpsCombat.h"
+#include "TruckShop.h"
 #include "UiFocus.h"
 #include "Vehicle.h"
 #include "VehicleWeaponMgr.h"
@@ -45,6 +47,7 @@ const GameStageHook g_aGameStageHooks[] = {
 #ifdef PROPERTY_MGR
 	{ GAMESTAGE_LOAD_DATA, CPropertyMgr::Init },
 #endif
+	{ GAMESTAGE_LOAD_DATA, CSellerTruck::LoadData },
 
 	// ---- forget the previous session: own variables only
 #ifdef TACTICAL_NPC_COMBAT
@@ -67,6 +70,7 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_RESET, CActivitySlot::Reset },
 	{ GAMESTAGE_RESET, CTaskMgr::Reset },
 	{ GAMESTAGE_RESET, CGroundUnitMgr::Reset },
+	{ GAMESTAGE_RESET, CSellerTruck::Reset },
 
 	// ---- the session's world is set up
 #ifdef AIR_UNIT_MANAGER
@@ -108,6 +112,8 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_UPDATE, CPropertyMgr::Update },
 #endif
 	{ GAMESTAGE_UPDATE, CGroundUnitMgr::Update },
+	// After the units: the dealer looks at his truck as the manager has left it this frame.
+	{ GAMESTAGE_UPDATE, CSellerTruck::Update },
 	{ GAMESTAGE_UPDATE, CTaskMgr::Update },
 	{ GAMESTAGE_UPDATE, Comms::EndUpdate },
 
@@ -196,6 +202,7 @@ const GameStageHook g_aGameStageHooks[] = {
 #endif
 	{ GAMESTAGE_DEBUG_MENU, TaskDemo::RegisterDebugMenu },
 	{ GAMESTAGE_DEBUG_MENU, CGroundUnitMgr::RegisterDebugMenu },
+	{ GAMESTAGE_DEBUG_MENU, CSellerTruck::RegisterDebugMenu },
 #endif // DEBUGMENU
 
 	{ GAMESTAGE_NONE, nil }
@@ -212,6 +219,7 @@ const GameMissionPassedFn g_aMissionPassedHooks[] = {
 #ifdef PROPERTY_MGR
 	CPropertyMgr::OnMissionPassed,
 #endif
+	CSellerTruck::OnMissionPassed,
 	nil
 };
 
@@ -270,6 +278,7 @@ const GameOwnsObjectFn g_aRuntimeObjectOwners[] = {
 #ifdef PROPERTY_MGR
 	CPropertyMgr::OwnsObject,
 #endif
+	CTruckShop::OwnsObject,
 	nil
 };
 

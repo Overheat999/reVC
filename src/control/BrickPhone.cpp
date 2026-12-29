@@ -12,6 +12,7 @@
 #include "Frontend.h"
 #include "GameAudio.h"
 #include "GroundUnitMgr.h"
+#include "SellerTruck.h"
 #include "Hud.h"
 #include "ModelIndices.h"
 #include "Pad.h"
@@ -492,6 +493,7 @@ RegisterBuiltinServices(void)
 	};
 	CPhoneServiceMgr::RegisterService(mechanic);
 	CPhoneServiceMgr::RegisterService(bribe);
+	CSellerTruck::RegisterPhoneService();
 }
 
 // ============================================================================

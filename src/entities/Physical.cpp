@@ -1282,6 +1282,14 @@ CPhysical::ApplyFriction(float adhesiveLimit, CColPoint &colpoint)
 	return false;
 }
 
+// The transient colliding entity can clear while a ped is still attached.
+static bool
+IsAttachedPair(CEntity *a, CEntity *b)
+{
+	return (a->IsPed() && ((CPed*)a)->m_attachedTo == b) ||
+	       (b->IsPed() && ((CPed*)b)->m_attachedTo == a);
+}
+
 bool
 CPhysical::ProcessShiftSectorList(CPtrList *lists)
 {
@@ -1325,6 +1333,7 @@ CPhysical::ProcessShiftSectorList(CPtrList *lists)
 			   B->m_scanCode == CWorld::GetCurrentScanCode() ||
 			   !B->bUsesCollision ||
 			   (A->bHasHitWall && !canshift) ||
+			   IsAttachedPair(A, B) ||
 			   !B->GetIsTouching(center, radius))
 				continue;
 
@@ -1649,7 +1658,7 @@ CPhysical::ProcessCollisionSectorList(CPtrList *lists)
 			bool isTouching = true;
 			if(!B->bUsesCollision ||
 			   B->m_scanCode == CWorld::GetCurrentScanCode() ||
-			   B == A)
+			   B == A || IsAttachedPair(A, B))
 				continue;
 			if(!B->GetIsTouching(center, radius)){
 				if(A->IsObject() && Aobj->m_pCollidingEntity == B)

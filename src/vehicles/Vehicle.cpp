@@ -4409,6 +4409,10 @@ static float
 ComputeLightArmorDamage(eWeaponType type, float damage)
 {
 	switch (type) {
+	case WEAPONTYPE_M16A1:
+		return 0.20f * damage;
+	case WEAPONTYPE_M249:
+		return 0.25f * damage;
 	case WEAPONTYPE_M4:
 	case WEAPONTYPE_RUGER:
 	case WEAPONTYPE_M60:

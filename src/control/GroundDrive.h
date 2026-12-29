@@ -65,8 +65,9 @@ public:
 
 	// Vehicle and driver become traffic: he drives on, the engine takes them away when they
 	// are far enough. Without a driver in his seat the vehicle is left standing. Either may be
-	// nil. The vehicle stays a mission vehicle: that is its owner's to change.
-	static void Release(CVehicle *vehicle, CPed *driver);
+	// nil. The vehicle stays a mission vehicle: that is its owner's to change. In a hurry he
+	// drives fast and round the traffic instead of with it.
+	static void Release(CVehicle *vehicle, CPed *driver, bool hurry = false);
 	// The driver of a vehicle that is gone was deleted with it, as a mission character.
 	static void DriverGone(void);
 };

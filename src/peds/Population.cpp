@@ -518,7 +518,8 @@ CPopulation::PedCreationDistMultiplier()
 }
 
 CPed*
-CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, int32 modifier, bool ambientCop)
+CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, int32 modifier, bool ambientCop,
+                    bool applyCivilianProfile)
 {
 	if (CPools::GetPedPool()->GetNoOfFreeSpaces() == 0)
 		return nil;
@@ -561,7 +562,8 @@ CPopulation::AddPed(ePedType pedType, uint32 miOrCopType, CVector const &coors, 
 					ped->SetCurrentWeapon(CWeaponInfo::GetWeaponInfo(weapon)->m_nWeaponSlot);
 				}
 			}
-			PedConfig::ApplyRuntimeProfile(ped);
+			if (applyCivilianProfile)
+				PedConfig::ApplyRuntimeProfile(ped);
 			return ped;
 		}
 		case PEDTYPE_COP:

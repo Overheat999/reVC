@@ -7,6 +7,7 @@
 #include "BrickPhone.h"
 #include "PropertyMgr.h"
 #include "SaveExtRegistry.h"
+#include "SellerTruck.h"
 
 // The table at the end of this file is the only place that decides what this fork adds to a save.
 // A module either brings its own save/load/reset functions (the phone does) or gets a small
@@ -124,6 +125,9 @@ static const SaveChunkDesc s_aSaveChunks[] = {
 	{ CPropertyMgr::SAVE_TAG, CPropertyMgr::SAVE_VERSION, CPropertyMgr::SAVE_MAX_BYTES, "Property",
 	  CPropertyMgr::SaveChunk, CPropertyMgr::LoadChunk, CPropertyMgr::ResetSaveState, nil, nil },
 #endif
+	// A save without it has no tier opened by a mission; tier 1 comes with the phone.
+	{ CSellerTruck::SAVE_TAG, CSellerTruck::SAVE_VERSION, 16, "Seller",
+	  CSellerTruck::SaveChunk, CSellerTruck::LoadChunk, CSellerTruck::ResetSaveState, nil, nil },
 };
 
 static_assert(ARRAY_SIZE(s_aSaveChunks) <= SAVE_EXT_MAX_BLOCKS, "too many save chunks");
