@@ -1470,7 +1470,7 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			float bestT = 1.0f;
 			CVector bestPos = target;
 
-			const bool bWorldHit = CWorld::TraceAircraftGun(shooter, *fireSource, target, point, victim);
+			const bool bWorldHit = CWorld::TraceAircraftGun(shooter, *fireSource, target, point, victim, true);
 
 			if (bWorldHit && victim) {
 				bestKind = ACE_HIT_WORLD;
@@ -4025,7 +4025,8 @@ FireOneInstantHitRound(CVector *source, CVector *target, int32 damage, CEntity *
 			}
 		}
 		else if ( victim->IsVehicle() )
-			((CVehicle *)victim)->InflictDamage(nil, WEAPONTYPE_UZI, damage);
+			((CVehicle *)victim)->InflictDamage(nil, WEAPONTYPE_UZI,
+			    shooter && shooter->IsVehicle() && shooter->GetModelIndex() == MI_PREDATOR ? 24 : damage);
 		//BUG ? no CGlass::WasGlassHitByBullet
 
 		CountPlayerHit(shooter, victim);

@@ -94,7 +94,7 @@ public:
 	static bool CameraToIgnoreThisObject(CEntity *ent);
 
 	static bool TraceAircraftGun(CEntity *shooter, const CVector &start, const CVector &end,
-		CColPoint &point, CEntity *&hit);
+		CColPoint &point, CEntity *&hit, bool resolveArmoredTyres = false);
 	static bool ProcessLineOfSight(const CVector &point1, const CVector &point2,
 		CColPoint &point, CEntity *&entity, bool checkBuildings, bool checkVehicles,
 		bool checkPeds, bool checkObjects, bool checkDummies, bool ignoreSeeThrough,

@@ -215,6 +215,8 @@ struct VehicleFireSlot
 {
 	int32 vehRef = -1;
 	uint32 lastFireMs = 0;
+	uint32 lastTriggerFrame = 0;
+	bool triggerHeld = false;
 	uint32 lastUsedFrame = 0;
 	bool hasFireTime = false; // Zero is a valid timestamp after clock wrap.
 
@@ -1848,6 +1850,11 @@ CVehicleWeaponMgr::ProcessVehicleControl(CAutomobile *pCar)
 #endif
 
 	const uint32 now = CTimer::GetTimeInMilliseconds();
+	const bool autoCannon = spec->kind == VEHWEP_AUTOCANNON && spec->automaticFire;
+	const uint32 frame = CTimer::GetFrameCounter();
+	const bool continuous = slot->triggerHeld && frame - slot->lastTriggerFrame == 1u;
+	slot->triggerHeld = autoCannon && wantFire;
+	slot->lastTriggerFrame = frame;
 	if (wantFire && slot->IsReady(now, spec->fireIntervalMs)) {
 		if (spec->kind == VEHWEP_SAM) {
 			if (FireSamMissile(pCar, *spec)) {
@@ -1855,7 +1862,10 @@ CVehicleWeaponMgr::ProcessVehicleControl(CAutomobile *pCar)
 				slot->hasFireTime = true;
 			}
 		} else {
-			slot->lastFireMs = now;
+			// Carry only continuous fire's sub-interval remainder, never bank a burst.
+			const uint32 late = now - slot->lastFireMs - spec->fireIntervalMs;
+			slot->lastFireMs = continuous && slot->hasFireTime && late < spec->fireIntervalMs
+				? now - late : now;
 			slot->hasFireTime = true;
 			if (pCar->GetModelIndex() == MI_RHINO)
 				CWorld::Players[CWorld::PlayerInFocus].m_nTimeTankShotGun = now;

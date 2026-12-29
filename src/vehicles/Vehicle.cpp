@@ -4721,8 +4721,14 @@ CVehicle::DoFixedMachineGuns(void)
 void
 CVehicle::FireFixedMachineGuns(void)
 {
+	// A pursuing boat can lose its driver before its AI mission is cleared.
+	if (!pDriver)
+		return;
+
 	if (CTimer::GetTimeInMilliseconds() <= m_nGunFiringTime + 150)
 		return;
+	const bool policeBurst = GetModelIndex() == MI_PREDATOR &&
+		AutoPilot.m_nCarMission == MISSION_ATTACKPLAYER && !pDriver->IsPlayer();
 	CVector source, target;
 	float dx, dy, len;
 
@@ -4735,8 +4741,12 @@ CVehicle::FireFixedMachineGuns(void)
 
 	m_nGunFiringTime = CTimer::GetTimeInMilliseconds();
 
+	// Converge horizontally 45 m ahead of the boat, retaining vertical aim and spread.
+	const CVector convergence = GetModelIndex() == MI_PREDATOR
+		? CVector(dy, -dx, 0.0f) * (2.0f * 60.0f / (45.0f - 2.5f))
+		: CVector(0.0f, 0.0f, 0.0f);
 	source = GetMatrix() * CVector(2.0f, 2.5f, 1.0f);
-	target = source + CVector(dx, dy, 0.0f) * 60.0f;
+	target = source + CVector(dx, dy, 0.0f) * 60.0f - convergence;
 	target += CVector(
 		((CGeneral::GetRandomNumber() & 0xFF) - 128) * 0.015f,
 		((CGeneral::GetRandomNumber() & 0xFF) - 128) * 0.015f,
@@ -4744,14 +4754,17 @@ CVehicle::FireFixedMachineGuns(void)
 	CWeapon::DoTankDoomAiming(this, pDriver, &source, &target);
 	FireOneInstantHitRound(&source, &target, 15, this);
 
-	source = GetMatrix() * CVector(-2.0f, 2.5f, 1.0f);
-	target = source + CVector(dx, dy, 0.0f) * 60.0f;
-	target += CVector(
-		((CGeneral::GetRandomNumber() & 0xFF) - 128) * 0.015f,
-		((CGeneral::GetRandomNumber() & 0xFF) - 128) * 0.015f,
-		((CGeneral::GetRandomNumber() & 0xFF) - 128) * 0.02f);
-	CWeapon::DoTankDoomAiming(this, pDriver, &source, &target);
-	FireOneInstantHitRound(&source, &target, 15, this);
+	// The first impact can remove the driver before the second gun aims.
+	if (pDriver) {
+		source = GetMatrix() * CVector(-2.0f, 2.5f, 1.0f);
+		target = source + CVector(dx, dy, 0.0f) * 60.0f + convergence;
+		target += CVector(
+			((CGeneral::GetRandomNumber() & 0xFF) - 128) * 0.015f,
+			((CGeneral::GetRandomNumber() & 0xFF) - 128) * 0.015f,
+			((CGeneral::GetRandomNumber() & 0xFF) - 128) * 0.02f);
+		CWeapon::DoTankDoomAiming(this, pDriver, &source, &target);
+		FireOneInstantHitRound(&source, &target, 15, this);
+	}
 
 	DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
 
@@ -4759,6 +4772,9 @@ CVehicle::FireFixedMachineGuns(void)
 	if (m_nAmmoInClip == 0) {
 		m_nAmmoInClip = 20;
 		m_nGunFiringTime = CTimer::GetTimeInMilliseconds() + 1400;
+	} else if (policeBurst && m_nAmmoInClip % 4 == 0) {
+		// Give a pursued boat time to turn between four-volley police bursts.
+		m_nGunFiringTime += 1400;
 	}
 }
 

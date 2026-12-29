@@ -170,7 +170,7 @@ CWorld::CameraToIgnoreThisObject(CEntity *ent)
 
 bool
 CWorld::TraceAircraftGun(CEntity *shooter, const CVector &start, const CVector &end,
-	CColPoint &point, CEntity *&hit)
+	CColPoint &point, CEntity *&hit, bool resolveArmoredTyres)
 {
 	CEntity *savedIgnore = pIgnoreEntity;
 	const bool savedBikers = bIncludeBikers;
@@ -179,6 +179,20 @@ CWorld::TraceAircraftGun(CEntity *shooter, const CVector &start, const CVector &
 	bIncludeBikers = bIncludeCarTyres = true;
 	const bool found = ProcessLineOfSight(start, end, point, hit,
 		true, true, true, true, true, false, false, true);
+	// Only fired rounds may resolve an armored wheel to the hull. Keep a
+	// wheel-only graze or a different first obstruction as the original hit.
+	if (resolveArmoredTyres && found && hit && hit->IsVehicle() &&
+	    point.pieceB >= CAR_PIECE_WHEEL_LF && point.pieceB <= CAR_PIECE_WHEEL_RR) {
+		CVehicle *vehicle = static_cast<CVehicle *>(hit);
+		if (vehicle->bTyresDontBurst || CGroundVehicleMgr::HasBulletproofTyres(vehicle)) {
+			CColPoint hullPoint;
+			CEntity *hull = nil;
+			bIncludeCarTyres = false;
+			if (ProcessLineOfSight(start, end, hullPoint, hull,
+			        true, true, true, true, true, false, false, true) && hull == vehicle)
+				point = hullPoint;
+		}
+	}
 	pIgnoreEntity = savedIgnore;
 	bIncludeBikers = savedBikers;
 	bIncludeCarTyres = savedTyres;
