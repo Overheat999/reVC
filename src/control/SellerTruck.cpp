@@ -434,6 +434,11 @@ CSellerTruck::Update(void)
 	CPed *driver = CGroundUnitMgr::GetDriver(s_unit);
 	if (driver != nil && s_driverHealth < 0.0f)
 		s_driverHealth = driver->m_fHealth;
+	// Lightly loaded van feel on this unit only (no bIsHeavy bulldozer physics, no global handling edit).
+	if (truck->pHandling != nil && truck->m_fMass < truck->pHandling->fMass * 1.55f) {
+		truck->m_fMass = 1.6f * truck->pHandling->fMass;
+		truck->m_fTurnMass = 2.0f * truck->pHandling->fTurnMass;
+	}
 
 	const Seller::Numbers numbers = Seller::DefaultNumbers();
 	const CPlayerPed *player = FindPlayerPed();

@@ -175,6 +175,10 @@ RemoveGoods(void)
 static void
 ShowGoods(int32 model, const CVector &pos, float step)
 {
+	// Keep the cargo-bay dome light on continuously so switching or streaming weapons never flickers dark.
+	CPointLights::AddLight(CPointLights::LIGHT_POINT,
+		pos + CVector(0.0f, 0.0f, 0.35f), CVector(0.0f, 0.0f, 0.0f),
+		3.5f, 0.9f, 0.85f, 0.7f, CPointLights::FOG_NONE, false);
 	if (s_goodsModel != model)
 		RemoveGoods();
 	if (model < 0 || CModelInfo::GetModelInfo(model) == nil)
@@ -209,10 +213,6 @@ ShowGoods(int32 model, const CVector &pos, float step)
 	s_goods->SetHeading(s_goodsAngle);
 	s_goods->GetMatrix().UpdateRW();
 	s_goods->UpdateRwFrame();
-	// Soft warm light inside the cargo bay so the doorway and weapon read clearly without a pickup glow.
-	CPointLights::AddLight(CPointLights::LIGHT_POINT,
-		pos + CVector(0.0f, 0.0f, 0.35f), CVector(0.0f, 0.0f, 0.0f),
-		3.5f, 0.9f, 0.85f, 0.7f, CPointLights::FOG_NONE, false);
 }
 
 static void
