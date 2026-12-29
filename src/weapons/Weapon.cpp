@@ -2526,7 +2526,7 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 	else
 		shooterAngle = RADTODEG(shooter->GetForward().Heading());
 
-	static const ShotgunPattern pump = {5, 2, 8, 30, 0.50f, 0.75f, {4.5f, 4.1f, 0, -2.25f, -4.5f}};
+	static const ShotgunPattern pump = {5, 2, 8, 30, 0.50f, 0.75f, {4.5f, 2.25f, 0, -2.25f, -4.5f}};
 	static const ShotgunPattern spas = {4, 1, 6, 24, 0.45f, 0.70f, {3, 0, -1.5f, -3}};
 	static const ShotgunPattern stubby = {6, 2, 4, 15, 0.35f, 0.65f, {9, 4.5f, 0, -2.25f, -4.5f, -9}};
 	const ShotgunPattern &pattern = m_eWeaponType == WEAPONTYPE_SHOTGUN ? pump :

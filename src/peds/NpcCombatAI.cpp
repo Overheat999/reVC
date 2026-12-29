@@ -56,12 +56,13 @@ const Timing *Window(eWeaponType type)
 	}
 }
 
-enum Sight { CLEAR_LINE, RIM_LINE, SOLID, ALLY, COVER_CAR };
+enum Sight { CLEAR_LINE, RIM_LINE, SOLID, ALLY, COVER_CAR, PROTECTED_CAR };
 
 struct State {
 	bool used, ownsCrouch, cached, cachedDucking, cachedTargetDucking, focused, reloading, coverPeeked, seen;
 	int32 owner, target, vehicle;
 	int32 coverVehicle = -1;
+	uint32 blockedByCarSince = 0;
 	eWeaponType weapon;
 	uint32 touched, checked, firstShot, lastShot, lastSeen, suppressUntil, nextDuck, pauseEnd, pendingShotEnd, coverPeekUntil;
 	Sight sight;
@@ -218,7 +219,12 @@ Sight RayTrace(CPed *p, CEntity *target, CVehicle *vehicle, const CVector &start
 		return CLEAR_LINE;
 	if (!hit->IsPed()) {
 		hitDistSq = (point.point - start).MagnitudeSqr();
-		return CNpcCombatAI::IsProtectedHit(p, hit) ? COVER_CAR : SOLID;
+		if (!CNpcCombatAI::IsProtectedHit(p, hit))
+			return SOLID;
+		// A guard's leader can be in a different protected vehicle.
+		State *state = Find(p);
+		return state && state->coverVehicle >= 0 && CPools::GetVehicle(state->coverVehicle) == hit
+			? COVER_CAR : PROTECTED_CAR;
 	}
 	return Friendly(p, (CPed*)hit) ? ALLY : CLEAR_LINE;
 }
@@ -237,7 +243,7 @@ Sight Trace(CPed *p, CVector start, float &rimOffset, float &hitDistSq, CEntity 
 	Sight s = RayTrace(p, target, vehicle, start, end, cover, hitDistSq);
 	// If low cover hides PED_MID (and is not right against the shooter's muzzle),
 	// probe +0.35 m and +0.55 m so shots skim right over the cover lip and catch peeks instantly.
-	if ((s == SOLID || s == COVER_CAR) && !vehicle && hitDistSq > sq(1.2f)) {
+	if ((s == SOLID || s == COVER_CAR || s == PROTECTED_CAR) && !vehicle && hitDistSq > sq(1.2f)) {
 		static const float probeHeights[] = { 0.35f, 0.55f };
 		for (float dz : probeHeights) {
 			float rimHitSq = 0.f;
@@ -362,6 +368,25 @@ void CNpcCombatAI::Update(CPed *p)
 		Stand(p, *s);
 		s->used = false;
 		return;
+	}
+	// Check independently of the attack timer: an obstructed peek may never reach Fire.
+	if (p->bDuckAndCover && p->bKindaStayInSamePlace && s->coverVehicle >= 0 &&
+	    !p->bIsDucking && !s->coverPeeked && p->GetWeapon()->m_eWeaponState != WEAPONSTATE_RELOADING &&
+	    Evaluate(p, *s) == COVER_CAR) {
+		if (!s->blockedByCarSince)
+			s->blockedByCarSince = Now();
+		// Allow the stand-up transition, but don't spend a second peek on the same obstruction.
+		if (Now() - s->blockedByCarSince >= 750u) {
+			p->LeaveTemporaryCover(6500);
+			s->coverVehicle = -1;
+			s->blockedByCarSince = s->coverPeekUntil = 0;
+			s->cached = false;
+			p->bObstacleShowedUpDuringKillObjective = true;
+			p->m_attackTimer = s->pauseEnd = Now() + 450;
+			return;
+		}
+	} else {
+		s->blockedByCarSince = 0;
 	}
 	if (s->ownsCrouch) {
 		const float distance = (p->m_pedInObjective->GetPosition() - p->GetPosition()).Magnitude();
@@ -644,6 +669,7 @@ void CNpcCombatAI::RegisterCoverVehicle(CPed *p, CVehicle *veh)
 		return;
 	if (State *s = Acquire(p)) {
 		s->coverVehicle = veh ? CPools::GetVehicleRef(veh) : -1;
+		s->blockedByCarSince = 0;
 		s->cached = false;
 		s->coverPeeked = false;
 		s->coverPeekUntil = 0;

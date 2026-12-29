@@ -1145,7 +1145,9 @@ void MoveGuard(CPed *p, Guard &g)
 #ifdef TACTICAL_NPC_COMBAT
 bool GuardTeam(CPed *p, CEntity *target)
 {
-	return target == p->m_leader || (target && target->IsPed() && PedConfig::GetBodyguard(static_cast<CPed *>(target)));
+	return target == p->m_leader ||
+		(p->m_leader->InVehicle() && target == p->m_leader->m_pMyVehicle) ||
+		(target && target->IsPed() && PedConfig::GetBodyguard(static_cast<CPed *>(target)));
 }
 
 bool GuardThreat(CPed *p, CPed *other, CPed *attacker)
@@ -1271,8 +1273,13 @@ void UpdateGuard(CPed *p, Guard &g)
 			g.moving = false;
 			if (p->m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER && p->m_carInObjective != ride)
 				SetGuardObjective(p, g, OBJECTIVE_FOLLOW_CHAR_IN_FORMATION, leader);
-			p->UpdateFromLeader();
-			return;
+			const bool canBoard = leader->bInVehicle && leader->m_nPedState == PED_DRIVING &&
+				ride->CanPedEnterCar() && ride->m_nNumPassengers < ride->m_nNumMaxPassengers &&
+				(ride->GetPosition() - p->GetPosition()).MagnitudeSqr() <= sq(20.f);
+			if (canBoard) {
+				p->UpdateFromLeader();
+				return;
+			}
 		}
 	}
 	p->bWaitForLeaderToComeCloser = false;
@@ -1291,7 +1298,7 @@ void UpdateGuard(CPed *p, Guard &g)
 	}
 #endif
 #ifdef TACTICAL_NPC_COMBAT
-	if (!ride && !g.regroup) {
+	if (!g.regroup) {
 		if (CPed *enemy = GuardEnemy(p, g, now)) {
 			SetGuardObjective(p, g, OBJECTIVE_KILL_CHAR_ON_FOOT, enemy);
 			return;
@@ -1314,6 +1321,8 @@ CPed::ProcessObjective(void)
 		if (CTimer::GetIsPaused() || CWorld::bProcessCutsceneOnly || m_nPedState == PED_ON_FIRE || m_attachedTo ||
 		    CCutsceneMgr::IsCutsceneProcessing() || CCutsceneMgr::IsRunning()) return;
 		if (m_leader->DyingOrDead()) {
+			// Wait for an in-progress boarding animation to finish so the guard exits cleanly next frame.
+			if (EnteringCar()) return;
 #ifdef TACTICAL_NPC_COMBAT
 			CNpcCombatAI::YieldToScript(this);
 #endif
@@ -1321,6 +1330,12 @@ CPed::ProcessObjective(void)
 			DropPedTarget(this);
 			m_leader->CleanUpOldReference((CEntity **)&m_leader);
 			ClearLeader();
+			if (InVehicle() && m_nPedState == PED_DRIVING && m_objective != OBJECTIVE_LEAVE_CAR) {
+				// ClearLeader() sets bClearObjective when not IsPedInControl(); preserve the exit order.
+				bClearObjective = false;
+				m_leaveCarTimer = CTimer::GetTimeInMilliseconds() + 250;
+				SetObjective(OBJECTIVE_LEAVE_CAR, m_pMyVehicle);
+			}
 			return;
 		}
 		UpdateGuard(this, *guard);
@@ -6410,6 +6425,30 @@ UsableCoverCar(CVehicle *veh)
 		&& veh->m_fHealth > 350.0f && !veh->m_pCarFire && veh->GetStatus() != STATUS_WRECKED;
 }
 
+#ifdef TACTICAL_NPC_COMBAT
+// Check static firing geometry only. Live peds and the actual muzzle are checked at fire time.
+static bool
+UsableCarSlot(CVehicle *car, const CVector &spot, CPed *target)
+{
+	if (!target->HasPedNode(PED_MID))
+		return false;
+	CVector end;
+	target->m_pedIK.GetComponentPosition(end, PED_MID);
+	CVector forward = end - spot;
+	forward.z = 0.0f;
+	if (forward.MagnitudeSqr() < 0.01f)
+		return false;
+	forward.Normalise();
+	CColPoint cp;
+	CEntity *hit = nil;
+	if (!CWorld::ProcessLineOfSight(spot - CVector(0.f, 0.f, 0.22f), end, cp, hit,
+	                                true, true, false, true, true, false, false, true) || hit != car)
+		return false;
+	const CVector start = spot + forward * 0.35f + CVector(0.f, 0.f, 0.45f);
+	return !CWorld::ProcessLineOfSight(start, end, cp, hit, true, true, false, true, true, false, false, true);
+}
+#endif
+
 bool
 CPed::DuckAndCover(void)
 {
@@ -6514,10 +6553,16 @@ CPed::DuckAndCover(void)
 				m_duckAndCoverTimer = CTimer::GetTimeInMilliseconds() + 500;
 				return false;
 			}
-			const float offset[] = { 0.0f, 0.8f, -0.8f };
 			CPedPool *pool = CPools::GetPedPool();
 			for (int c = 0; c < numCandidates && !foundVeh; ++c) {
 				CVehicle *veh = candidates[c];
+#ifdef TACTICAL_NPC_COMBAT
+				const auto &box = veh->GetColModel()->boundingBox;
+				// The rear pillars can extend well beyond the cabin (e.g. Admiral).
+				const float offset[] = { box.max.y * 0.75f, box.min.y * 0.89f, 0.0f };
+#else
+				const float offset[] = { 0.0f, 0.8f, -0.8f };
+#endif
 				const CVector &centre = veh->GetPosition();
 				// Just outside the body: half width plus a ped radius, not a fixed 1.5 m.
 				const float lateral = veh->GetColModel()->boundingBox.max.x + 0.45f;
@@ -6546,6 +6591,10 @@ CPed::DuckAndCover(void)
 					const CVector up(0.0f, 0.0f, 0.45f);
 					if (!CWorld::GetIsLineOfSightClear(pos + up, spot + up, true, true, false, true, true, false))
 						continue;
+#ifdef TACTICAL_NPC_COMBAT
+					if (!UsableCarSlot(veh, spot, m_pedInObjective))
+						continue;
+#endif
 					duckPos = spot;
 					foundVeh = veh;
 					break;
@@ -6558,7 +6607,11 @@ CPed::DuckAndCover(void)
 		}
 
 		// Issue one seek per reservation. Reissuing every frame keeps extending the attack timer.
+#ifdef TACTICAL_NPC_COMBAT
+		SetSeek(duckPos, foundVeh ? 0.35f : 1.0f);
+#else
 		SetSeek(duckPos, 1.0f);
+#endif
 		if (m_nPedState != PED_SEEK_POS)
 			return false;
 		m_headingRate = 15.0f;
@@ -6586,6 +6639,15 @@ CPed::DuckAndCover(void)
 	if (!Seek())
 		return true;
 
+#ifdef TACTICAL_NPC_COMBAT
+	// The target or a neighbour may have moved while we were running to the slot.
+	if (m_pSeekTarget && m_pSeekTarget->IsVehicle() &&
+	    (CWorld::TestSphereAgainstWorld(GetPosition(), 0.4f, this, false, false, true, false, false, false) ||
+	     !UsableCarSlot((CVehicle*)m_pSeekTarget, GetPosition(), m_pedInObjective))) {
+		LeaveTemporaryCover(6500);
+		return false;
+	}
+#endif
 	bKindaStayInSamePlace = true;
 	m_vecSeekPos = CVector(0.0f, 0.0f, 0.0f);
 	

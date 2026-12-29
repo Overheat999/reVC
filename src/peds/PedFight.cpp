@@ -1101,6 +1101,26 @@ CPed::Attack(void)
 	float restartTime = animLoopStart;
 	bool crossedFireKey = weaponAnimTime > delayBetweenAnimAndFire &&
 		weaponAnimTime - weaponAnimAssoc->timeStep <= delayBetweenAnimAndFire;
+#ifdef TACTICAL_NPC_COMBAT
+	// On foot only. Replace the frame lost on each restart with a fixed recovery
+	// (midpoint of 30 and 60 Hz) without delaying the first fire key.
+	const eWeaponType gun = GetWeapon()->m_eWeaponType;
+	if (!IsPlayer() && !bInVehicle && !m_attachedTo &&
+	    (gun == WEAPONTYPE_M4 || gun == WEAPONTYPE_M16A1 || gun == WEAPONTYPE_RUGER ||
+	     gun == WEAPONTYPE_MP5 || gun == WEAPONTYPE_M60) &&
+	    !GetSecondFireAnim(ourWeapon) && animLoopStart < animLoopEnd &&
+	    animLoopStart <= delayBetweenAnimAndFire && delayBetweenAnimAndFire <= animLoopEnd) {
+		// Keep the fourth M16A1 restart clear of the 660 ms burst boundary at both rates.
+		animLoopEnd += gun == WEAPONTYPE_M16A1 ? 0.030f : 0.025f;
+		if (attackShouldContinue && weaponAnimTime > animLoopEnd &&
+		    weaponAnimTime - weaponAnimAssoc->timeStep <= animLoopEnd) {
+			const float overshoot = weaponAnimTime - animLoopEnd;
+			restartTime += fmodf(overshoot, animLoopEnd - animLoopStart);
+			// MP5 fires at loop start. A step crossing both markers still emits at most once.
+			crossedFireKey = crossedFireKey || overshoot > delayBetweenAnimAndFire - animLoopStart;
+		}
+	}
+#endif
 #ifdef MODERN_TPS_COMBAT
 	// Ingram fires on the seam itself. Preserve overshoot there too, but never wrap a zero-length loop.
 	if (tps && (attackShouldContinue || (tpsFlamethrower && keepFlameLoopFiring))
