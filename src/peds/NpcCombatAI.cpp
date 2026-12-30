@@ -418,21 +418,6 @@ bool CNpcCombatAI::UsesCover(CPed *p)
 	return s && Matches(p, *s) && s->focused;
 }
 
-// Bridge the 250 ms attack retry without refreshing sight or authorizing a shot.
-bool CNpcCombatAI::IsSolidBlocked(CPed *p)
-{
-	if (!Eligible(p) || p->GetWeapon()->m_eWeaponState == WEAPONSTATE_RELOADING)
-		return false;
-	State *s = Find(p);
-	if (!s || !Matches(p, *s) || !s->cached)
-		return false;
-	const uint32 now = Now();
-	// Do not keep running into a nearby wall between retries.
-	return s->sight == SOLID && s->hitDistSq > sq(2.2f) &&
-	    now - s->checked <= 500u && now >= s->suppressUntil &&
-	    s->cachedDucking == !!p->bIsDucking && s->cachedTargetDucking == !!p->m_pedInObjective->bIsDucking;
-}
-
 bool CNpcCombatAI::HasFireLine(CPed *p)
 {
 	if (!Eligible(p))

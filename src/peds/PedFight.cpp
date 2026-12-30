@@ -406,6 +406,33 @@ UsesTpsAimedFlameLoop(eWeaponType weapon)
 }
 #endif
 
+static bool
+GetRangedAttackLoopBounds(CPed *ped, CWeaponInfo *info, CAnimBlendAssociation *assoc, float &outStart, float &outEnd)
+{
+	outStart = 0.0f;
+	outEnd = -1.0f;
+	if (!assoc || !info || info->m_eWeaponFire == WEAPON_FIRE_MELEE || info->IsFlagSet(WEAPONFLAG_THROW))
+		return false;
+	if (CPed::GetCrouchFireAnim(info) && assoc->animId == CPed::GetCrouchFireAnim(info)) {
+		outStart = info->m_fAnim2LoopStart;
+		outEnd = info->m_fAnim2LoopEnd;
+		return outEnd > 0.0f;
+	}
+	if (ped->m_nPedType == PEDTYPE_COP && CPed::Get3rdFireAnim(info) && assoc->animId == CPed::Get3rdFireAnim(info)) {
+		outStart = 11.f / 30.f;
+		outEnd = 19.f / 30.f;
+		return true;
+	}
+	if (CPed::GetSecondFireAnim(info) && assoc->animId == CPed::GetSecondFireAnim(info)) {
+		outStart = info->m_fAnim2LoopStart;
+		outEnd = info->m_fAnim2LoopEnd;
+		return outEnd > 0.0f;
+	}
+	outStart = info->m_fAnimLoopStart;
+	outEnd = info->m_fAnimLoopEnd;
+	return outEnd > 0.0f;
+}
+
 bool
 CPed::SetAttack(CEntity *victim)
 {
@@ -530,6 +557,36 @@ CPed::SetAttack(CEntity *victim)
 	}
 #endif
 	if (m_nPedState == PED_ATTACK) {
+		if (!IsPlayer() && curWeapon->m_eWeaponFire != WEAPON_FIRE_MELEE && !curWeapon->IsFlagSet(WEAPONFLAG_THROW)) {
+			CAnimBlendAssociation *existingAssoc = nil;
+			if (bIsDucking && bCrouchWhenShooting && GetCrouchFireAnim(curWeapon))
+				existingAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetCrouchFireAnim(curWeapon));
+			else if (m_nPedType == PEDTYPE_COP && Get3rdFireAnim(curWeapon))
+				existingAssoc = RpAnimBlendClumpGetAssociation(GetClump(), Get3rdFireAnim(curWeapon));
+			else
+				existingAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetPrimaryFireAnim(curWeapon));
+			if (!existingAssoc && GetSecondFireAnim(curWeapon))
+				existingAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetSecondFireAnim(curWeapon));
+			if (!existingAssoc && GetFireAnimGround(curWeapon, false))
+				existingAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetFireAnimGround(curWeapon, false));
+			if (existingAssoc) {
+				float loopStart = 0.0f, loopEnd = -1.0f;
+				const bool hasBounds = GetRangedAttackLoopBounds(this, curWeapon, existingAssoc, loopStart, loopEnd);
+				if (existingAssoc->currentTime >= existingAssoc->hierarchy->totalLength ||
+					!existingAssoc->IsRunning() ||
+					(hasBounds && existingAssoc->currentTime - 2.0f * existingAssoc->timeStep > loopEnd)) {
+					// Keep already-raised NPCs at loop start instead of replaying the full draw intro.
+					const float restartAt = (hasBounds && existingAssoc->currentTime < existingAssoc->hierarchy->totalLength &&
+						loopStart >= 0.0f && loopStart < loopEnd) ? loopStart : 0.0f;
+					existingAssoc->SetCurrentTime(restartAt);
+					existingAssoc->SetRun();
+					existingAssoc->flags &= ~ASSOC_DELETEFADEDOUT;
+					if (existingAssoc->blendDelta < 0.0f)
+						existingAssoc->blendDelta = 8.0f;
+					existingAssoc->SetFinishCallback(FinishedAttackCB, this);
+				}
+			}
+		}
 		bIsAttacking = true;
 		return true;
 	}
@@ -620,8 +677,14 @@ CPed::SetAttack(CEntity *victim)
 				bIsAttacking = true;
 			} else
 #endif
-			if (animAssoc->currentTime == animAssoc->hierarchy->totalLength)
-				animAssoc->SetCurrentTime(0.0f);
+			{
+				float loopStart = 0.0f, loopEnd = -1.0f;
+				const bool hasBounds = GetRangedAttackLoopBounds(this, curWeapon, animAssoc, loopStart, loopEnd);
+				if (animAssoc->currentTime >= animAssoc->hierarchy->totalLength)
+					animAssoc->SetCurrentTime(0.0f);
+				else if (!IsPlayer() && hasBounds && animAssoc->currentTime > loopEnd)
+					animAssoc->SetCurrentTime((loopStart >= 0.0f && loopStart < loopEnd) ? loopStart : 0.0f);
+			}
 
 			animAssoc->SetFinishCallback(FinishedAttackCB, this);
 		}
@@ -1062,8 +1125,14 @@ CPed::Attack(void)
 						}
 					}
 #endif
-					if (weaponAnimAssoc->currentTime == weaponAnimAssoc->hierarchy->totalLength)
-						weaponAnimAssoc->SetCurrentTime(0.0f);
+					{
+						float freshLoopStart = 0.0f, freshLoopEnd = -1.0f;
+						const bool hasFreshBounds = GetRangedAttackLoopBounds(this, ourWeapon, weaponAnimAssoc, freshLoopStart, freshLoopEnd);
+						if (weaponAnimAssoc->currentTime >= weaponAnimAssoc->hierarchy->totalLength)
+							weaponAnimAssoc->SetCurrentTime(0.0f);
+						else if (!IsPlayer() && hasFreshBounds && weaponAnimAssoc->currentTime > freshLoopEnd)
+							weaponAnimAssoc->SetCurrentTime((freshLoopStart >= 0.0f && freshLoopStart < freshLoopEnd) ? freshLoopStart : 0.0f);
+					}
 
 					if (IsPlayer()) {
 						((CPlayerPed*)this)->m_fAttackButtonCounter = 0.0f;

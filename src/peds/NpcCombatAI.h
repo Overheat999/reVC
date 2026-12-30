@@ -18,7 +18,6 @@ public:
 	static bool CanGuardEngage(CPed *ped);
 	static bool UsesCover(CPed *ped);
 	static bool HasFireLine(CPed *ped);
-	static bool IsSolidBlocked(CPed *ped);
 	static bool IgnoreCoverObstacleHit(CPed *ped, CEntity *victim, const CVector &source, const CVector &hitPos);
 	static bool CanFire(CPed *ped, const CVector &muzzle);
 	static void ShotResult(CPed *ped, bool fired);

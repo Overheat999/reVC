@@ -7333,46 +7333,6 @@ CPed::WarpPedToNearEntityOffScreen(CEntity *warpTo)
 	return teleported;
 }
 
-static void
-StopSealedVehicleSeek(CPed *cop, CVehicle *vehicle)
-{
-	// Door seeks use a position, not an entity reference. Leave unrelated routes alone.
-	if (cop->m_nPedState == PED_SEEK_POS &&
-	    (cop->m_vecSeekPos - vehicle->GetPosition()).MagnitudeSqr() <= sq(vehicle->GetColModel()->boundingSphere.radius + 1.0f))
-		cop->ClearSeek();
-	else if ((cop->m_nPedState == PED_SEEK_ENTITY || cop->m_nPedState == PED_SEEK_CAR) &&
-	         cop->m_pSeekTarget == vehicle)
-		cop->ClearSeek();
-}
-
-static void
-UpdateSealedVehicleSeek(CPed *cop, CVehicle *vehicle, float distance, float range)
-{
-	if (cop->m_nPedState == PED_ATTACK)
-		return;
-
-	const float standOff = Max(4.0f, vehicle->GetColModel()->boundingSphere.radius + 1.0f);
-	bool advance = distance >= range;
-#ifdef TACTICAL_NPC_COMBAT
-	if (!advance)
-		advance = CNpcCombatAI::IsSolidBlocked(cop);
-#endif
-	if (!advance || distance <= standOff || cop->GetWeapon()->m_eWeaponState == WEAPONSTATE_RELOADING) {
-		StopSealedVehicleSeek(cop, vehicle);
-		cop->SetMoveState(PEDMOVE_STILL);
-		return;
-	}
-
-	// SetSeek ignores a repeated entity, even when the stopping distance changes.
-	const float stopAt = distance >= range ? Max(standOff, range * 0.75f) : standOff;
-	if (cop->m_nPedState == PED_SEEK_ENTITY && cop->m_pSeekTarget == vehicle)
-		cop->m_distanceToCountSeekDone = stopAt;
-	else
-		cop->SetSeek(vehicle, stopAt);
-	if (cop->m_nPedState == PED_SEEK_ENTITY && cop->m_pSeekTarget == vehicle)
-		cop->SetMoveState(PEDMOVE_RUN);
-}
-
 int32
 CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWithTarget)
 {
@@ -7445,36 +7405,16 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 
 		if (m_nPedState != PED_CARJACK) {
 			if (m_pedInObjective->m_nPedState != PED_ARRESTED) {
-				const bool sealedPoliceTarget = m_nPedType == PEDTYPE_COP && m_pedInObjective->IsPlayer() &&
-				    CGroundVehicleMgr::HasSealedCabin(vehOfTarget);
-				const bool canShootClose = sealedPoliceTarget && !killPlayerInNoPoliceZone &&
-				    wepInfo->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT && GetWeapon()->m_nAmmoTotal > 0;
-				const bool canPursueSealed = sealedPoliceTarget && !fixed && !killPlayerInNoPoliceZone;
-				if (m_attackTimer < CTimer::GetTimeInMilliseconds() && distWithTargetSc < wepRange &&
-				    (distWithTargetSc > 3.0f || canShootClose)) {
+				if (m_attackTimer < CTimer::GetTimeInMilliseconds() && distWithTargetSc < wepRange && distWithTargetSc > 3.0f) {
 
 #ifdef TACTICAL_NPC_COMBAT
-					if (!CNpcCombatAI::PrepareAttack(this, wepInfo, distWithTargetSc, true)) {
-						if (canPursueSealed) {
-							UpdateSealedVehicleSeek(this, vehOfTarget, distWithTargetSc, wepRange);
-							return ATTACK_IN_PROGRESS;
-						}
+					if (!CNpcCombatAI::PrepareAttack(this, wepInfo, distWithTargetSc, true))
 						return CANT_ATTACK;
-					}
 #endif
-					if (sealedPoliceTarget && !fixed)
-						StopSealedVehicleSeek(this, vehOfTarget);
 					if (!SetAttack(vehOfTarget))
 						return CANT_ATTACK;
 					SetWeaponLockOnTarget(vehOfTarget);
 					SetShootTimer(CGeneral::GetRandomNumberInRange(500, 2000));
-					if (sealedPoliceTarget) {
-						// Seek completion distance varies with the last pursuit; use actual range.
-						SetAttackTimer(distWithTargetSc <= 3.0f ? CGeneral::GetRandomNumberInRange(200, 500)
-						                                       : CGeneral::GetRandomNumberInRange(500, 1000));
-						SetMoveState(PEDMOVE_STILL);
-						return ATTACK_IN_PROGRESS;
-					}
 					
 					CVector2D dirVehGoing = vehOfTarget->m_vecMoveSpeed;
 					if (dirVehGoing.Magnitude() > 0.2f) {
@@ -7499,11 +7439,6 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 				    && !bStopAndShoot && !m_attachedTo
 #endif
 				    ) {
-					if (sealedPoliceTarget) {
-						if (canPursueSealed)
-							UpdateSealedVehicleSeek(this, vehOfTarget, distWithTargetSc, wepRange);
-						return ATTACK_IN_PROGRESS;
-					}
 					if (vehOfTarget) {
 						if (m_nPedType == PEDTYPE_COP || vehOfTarget->bIsBus) {
 							GoToNearestDoor(vehOfTarget);
@@ -7824,21 +7759,6 @@ CPed::KillCharOnFootMelee(CVector &ourPos, CVector &targetPos, CVector &distWith
 				if (m_pedInObjective->m_nPedState != PED_ARRESTED) {
 					if (m_nPedState != PED_ATTACK && !bKindaStayInSamePlace && !killPlayerInNoPoliceZone) {
 
-						if (m_nPedType == PEDTYPE_COP && m_pedInObjective->IsPlayer() &&
-						    CGroundVehicleMgr::HasSealedCabin(vehOfTarget)) {
-							if (CharCreatedBy != MISSION_CHAR && !bStopAndShoot && !m_attachedTo) {
-								const float standOff = Max(4.0f, vehOfTarget->GetColModel()->boundingSphere.radius + 1.0f);
-								if ((GetPosition() - vehOfTarget->GetPosition()).MagnitudeSqr() > sq(standOff)) {
-									SetSeek(vehOfTarget, standOff);
-									if (m_nPedState == PED_SEEK_ENTITY && m_pSeekTarget == vehOfTarget)
-										SetMoveState(PEDMOVE_RUN);
-								} else {
-									StopSealedVehicleSeek(this, vehOfTarget);
-									SetMoveState(PEDMOVE_STILL);
-								}
-							}
-							return ATTACK_IN_PROGRESS;
-						}
 						if (m_nPedType == PEDTYPE_COP || vehOfTarget->bIsBus) {
 							GoToNearestDoor(vehOfTarget);
 						} else {
