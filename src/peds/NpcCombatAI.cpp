@@ -69,7 +69,7 @@ struct State {
 	float rimOffset;
 	float hitDistSq;
 };
-State slots[32];
+State slots[NUMPEDS];   // one for every ped there can be: nobody goes without
 State replaySlots[ARRAY_SIZE(slots)];
 
 uint32 Now() { return CTimer::GetTimeInMilliseconds(); }
@@ -610,7 +610,7 @@ bool CNpcCombatAI::ScheduleBurst(CPed *p, bool close)
 	s->pendingShotEnd = p->m_shootTimer != oldShoot && p->m_attackTimer != oldAttack ? p->m_shootTimer : 0;
 	s->pauseEnd = p->m_attackTimer;
 	if (s->sight == RIM_LINE || solidSuppress)
-		s->suppressUntil = Now() + shootMs + 150u;
+		s->suppressUntil = Max(s->suppressUntil, Now() + shootMs + 150u);
 	return true;
 }
 

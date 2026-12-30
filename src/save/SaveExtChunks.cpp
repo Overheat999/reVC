@@ -5,6 +5,7 @@
 #include "SpecialFX.h"
 #include "AirVigilanteMgr.h"
 #include "BrickPhone.h"
+#include "OwnedCars.h"
 #include "PropertyMgr.h"
 #include "SaveExtRegistry.h"
 #include "SellerTruck.h"
@@ -128,6 +129,9 @@ static const SaveChunkDesc s_aSaveChunks[] = {
 	// A save without it has no tier opened by a mission; tier 1 comes with the phone.
 	{ CSellerTruck::SAVE_TAG, CSellerTruck::SAVE_VERSION, 16, "Seller",
 	  CSellerTruck::SaveChunk, CSellerTruck::LoadChunk, CSellerTruck::ResetSaveState, nil, nil },
+	// A save without it owns no car.
+	{ COwnedCars::SAVE_TAG, COwnedCars::SAVE_VERSION, COwnedCars::SAVE_MAX_BYTES, "OwnedCars",
+	  COwnedCars::SaveChunk, COwnedCars::LoadChunk, COwnedCars::ResetSaveState, nil, nil },
 };
 
 static_assert(ARRAY_SIZE(s_aSaveChunks) <= SAVE_EXT_MAX_BLOCKS, "too many save chunks");

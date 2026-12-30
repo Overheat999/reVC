@@ -33,7 +33,13 @@ KNOWN = {
     "AVIG": ("空中义警", {1: 12}),
     "PHON": ("大哥大", {1: 4}),
     "PROP": ("房产", {}),
+    "SELL": ("军火贩子", {1: 4}),
+    "OCAR": ("名下车辆", {}),
 }
+OCAR_HEAD_BYTES = 5         # 头字节数、辆数、每辆字节数、耐久档、改装位
+OCAR_CAR_BYTES = 28         # 车型名 24 + 颜色 1 + 标志 1 + 备用 2
+OCAR_MAX_CARS = 32
+OCAR_DURABILITY = {0: "100%", 1: "150%", 2: "300%"}
 
 
 def align4(n):
@@ -144,6 +150,37 @@ def check(path):
                     problems.append("扩展块 PROP v1 有 %d 条记录，超过上限 64" % entries)
                 else:
                     note = "  （%d 条房产记录）" % entries
+            if tag == "OCAR":
+                at = 4 + CHUNK_HEADER
+                head, cars, car_bytes = struct.unpack_from("<BBB", body, at) if payload >= 3 else (0, 0, 0)
+                if payload < OCAR_HEAD_BYTES or head < OCAR_HEAD_BYTES:
+                    problems.append("扩展块 OCAR 载荷 %d 字节、头 %d 字节，头至少 %d 字节" % (payload, head, OCAR_HEAD_BYTES))
+                elif cars > 0 and car_bytes < OCAR_CAR_BYTES:
+                    problems.append("扩展块 OCAR 每辆 %d 字节，少于 %d" % (car_bytes, OCAR_CAR_BYTES))
+                elif payload < head + cars * car_bytes:
+                    problems.append("扩展块 OCAR 载荷 %d 字节，放不下 %d 字节的头和 %d 辆（每辆 %d 字节）" % (payload, head, cars, car_bytes))
+                else:
+                    durability, fittings = struct.unpack_from("<BB", body, at + 3)
+                    names = []
+                    kept = set()
+                    for k in range(cars):
+                        car = body[at + head + k * car_bytes:][:car_bytes]
+                        raw_name = car[:24].split(b"\0")[0]
+                        model = "".join(chr(c) if 32 <= c < 127 else "\\x%02x" % c for c in raw_name) or "?"
+                        # 游戏读档时的取舍：名字只能是 1 到 23 个字母、数字、_ 或 -；同车型只留第一辆；最多 32 辆
+                        if not (0 < len(raw_name) < 24 and all(c < 128 and (chr(c).isalnum() or c in b"_-") for c in raw_name)):
+                            state = "游戏不读：名字不合法"
+                        elif raw_name.lower() in kept:
+                            state = "游戏不读：车型重复"
+                        elif len(kept) >= OCAR_MAX_CARS:
+                            state = "游戏不读：超过 %d 辆" % OCAR_MAX_CARS
+                        else:
+                            kept.add(raw_name.lower())
+                            state = "颜色 %d" % car[24] if car[25] & 1 else "车型自带颜色"
+                        names.append("%s（%s）" % (model, state))
+                    note = "  （耐久 %s，%s轮胎，%d 辆%s）" % (
+                        OCAR_DURABILITY.get(durability, "第 %d 档，本脚本不认识" % durability),
+                        "防弹" if fittings & 1 else "普通", cars, "：" + "、".join(names) if names else "")
             if tag not in KNOWN:
                 note = "  （本脚本不认识，游戏会跳过或由新模块读取）"
             print("    %-4s %-8s v%d  载荷 %d 字节%s" % (tag, name, version, payload, note))

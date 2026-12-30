@@ -10,12 +10,13 @@
 #include "General.h"
 #include "RwHelper.h"
 #include "Timer.h"
+#include "AnimBlendAssociation.h"
+#include "RpAnimBlend.h"
 
 #ifdef MODERN_TPS_COMBAT
 #include <array>
 #include <cerrno>
 
-#include "AnimBlendAssociation.h"
 #include "CutsceneMgr.h"
 #include "ModelInfo.h"
 #include "Pad.h"
@@ -23,7 +24,6 @@
 #include "Streaming.h"
 #include "ModelIndices.h"
 #include "Replay.h"
-#include "RpAnimBlend.h"
 #include "TpsCombat.h"
 #include "World.h"
 #include "debugmenu.h"
@@ -178,12 +178,21 @@ CPedIK::PointGunInDirection(float targetYaw, float targetPitch)
 	targetYaw = CGeneral::LimitRadianAngle(targetYaw - m_ped->GetForward().Heading());
 	m_flags &= ~GUN_POINTED_SUCCESSFULLY;
 	m_flags |= LOOKAROUND_HEAD_ONLY;
-	if (m_flags & AIMS_WITH_ARM) {
+	// The cop's two-handed clip already positions both wrists. Aim with the torso
+	// without clearing AIMS_WITH_ARM: Attack also uses it to detect a lowered gun.
+	bool useArm = (m_flags & AIMS_WITH_ARM) != 0;
+	if (useArm && m_ped->m_nPedType == PEDTYPE_COP && !m_ped->bIsDucking) {
+		const CWeaponInfo *weapon = m_ped->GetWeapon()->GetInfo();
+		CAnimBlendAssociation *fire = RpAnimBlendClumpGetAssociation(m_ped->GetClump(), ANIM_WEAPON_FIRE_3RD);
+		if (fire && fire->groupId == weapon->m_AnimToPlay && fire->blendDelta >= 0.0f && weapon->IsFlagSet(WEAPONFLAG_COP3_RD))
+			useArm = false;
+	}
+	if (useArm) {
 		armPointedToGun = PointGunInDirectionUsingArm(targetYaw, targetPitch);
 		targetYaw = CGeneral::LimitRadianAngle(targetYaw - (m_upperArmOrient.yaw + m_lowerArmOrient.yaw));
 	}
 	if (armPointedToGun) {
-		if (m_flags & AIMS_WITH_ARM && m_torsoOrient.yaw * m_upperArmOrient.yaw < 0.0f)
+		if (m_torsoOrient.yaw * m_upperArmOrient.yaw < 0.0f)
 			MoveLimb(m_torsoOrient, 0.0f, m_torsoOrient.pitch, ms_torsoInfo);
 	} else {
 		// Unused code
@@ -194,7 +203,7 @@ CPedIK::PointGunInDirection(float targetYaw, float targetPitch)
 		ExtractYawAndPitchWorld(matrix, &yaw, &pitch);
 		RwMatrixDestroy(matrix);
 
-		if(m_flags & AIMS_WITH_ARM){
+		if (useArm) {
 			if(targetPitch > 0.0f)
 				targetPitch = Max(targetPitch - Abs(targetYaw), 0.0f);
 			else

@@ -14,6 +14,7 @@
 #include "InteractPoints.h"
 #include "NimitzMgr.h"
 #include "NpcCombatAI.h"
+#include "OwnedCars.h"
 #include "PedConfig.h"
 #include "PropertyMgr.h"
 #include "SellerTruck.h"
@@ -203,6 +204,7 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_DEBUG_MENU, TaskDemo::RegisterDebugMenu },
 	{ GAMESTAGE_DEBUG_MENU, CGroundUnitMgr::RegisterDebugMenu },
 	{ GAMESTAGE_DEBUG_MENU, CSellerTruck::RegisterDebugMenu },
+	{ GAMESTAGE_DEBUG_MENU, COwnedCars::RegisterDebugMenu },
 #endif // DEBUGMENU
 
 	{ GAMESTAGE_NONE, nil }

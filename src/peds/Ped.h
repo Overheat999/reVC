@@ -492,6 +492,9 @@ public:
 	uint32 bBoughtIceCream : 1;
 	uint32 bDonePositionOutOfCollision : 1;
 	uint32 bCanAttackPlayerWithCops : 1;
+	// An NPC's attack with a gun has been approved and has not had its try at a shot yet:
+	// the attack does not end before it (AttackLoopRules.h).
+	uint32 bBurstOwesShot : 1;
 
 #ifdef KANGAROO_CHEAT
 	// our own flags

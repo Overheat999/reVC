@@ -30,6 +30,7 @@
 #include "Glass.h"
 #include "SpecialFX.h"
 #include "Heli.h"
+#include "AttackLoopRules.h"
 #ifdef AIR_VIGILANTE_MISSION
 #include "AirUnitMgr.h"
 #endif
@@ -406,31 +407,13 @@ UsesTpsAimedFlameLoop(eWeaponType weapon)
 }
 #endif
 
+// An NPC's attack with a gun has been approved and has not had its try at a shot yet
+// (AttackLoopRules.h). SetAttack says so; the try, a hit, a reload and the attack's end take
+// it back.
 static bool
-GetRangedAttackLoopBounds(CPed *ped, CWeaponInfo *info, CAnimBlendAssociation *assoc, float &outStart, float &outEnd)
+OwesShot(CPed *ped, CWeaponInfo *weapon)
 {
-	outStart = 0.0f;
-	outEnd = -1.0f;
-	if (!assoc || !info || info->m_eWeaponFire == WEAPON_FIRE_MELEE || info->IsFlagSet(WEAPONFLAG_THROW))
-		return false;
-	if (CPed::GetCrouchFireAnim(info) && assoc->animId == CPed::GetCrouchFireAnim(info)) {
-		outStart = info->m_fAnim2LoopStart;
-		outEnd = info->m_fAnim2LoopEnd;
-		return outEnd > 0.0f;
-	}
-	if (ped->m_nPedType == PEDTYPE_COP && CPed::Get3rdFireAnim(info) && assoc->animId == CPed::Get3rdFireAnim(info)) {
-		outStart = 11.f / 30.f;
-		outEnd = 19.f / 30.f;
-		return true;
-	}
-	if (CPed::GetSecondFireAnim(info) && assoc->animId == CPed::GetSecondFireAnim(info)) {
-		outStart = info->m_fAnim2LoopStart;
-		outEnd = info->m_fAnim2LoopEnd;
-		return outEnd > 0.0f;
-	}
-	outStart = info->m_fAnimLoopStart;
-	outEnd = info->m_fAnimLoopEnd;
-	return outEnd > 0.0f;
+	return ped->bBurstOwesShot && !ped->IsPlayer() && weapon->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT;
 }
 
 bool
@@ -557,37 +540,9 @@ CPed::SetAttack(CEntity *victim)
 	}
 #endif
 	if (m_nPedState == PED_ATTACK) {
-		if (!IsPlayer() && curWeapon->m_eWeaponFire != WEAPON_FIRE_MELEE && !curWeapon->IsFlagSet(WEAPONFLAG_THROW)) {
-			CAnimBlendAssociation *existingAssoc = nil;
-			if (bIsDucking && bCrouchWhenShooting && GetCrouchFireAnim(curWeapon))
-				existingAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetCrouchFireAnim(curWeapon));
-			else if (m_nPedType == PEDTYPE_COP && Get3rdFireAnim(curWeapon))
-				existingAssoc = RpAnimBlendClumpGetAssociation(GetClump(), Get3rdFireAnim(curWeapon));
-			else
-				existingAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetPrimaryFireAnim(curWeapon));
-			if (!existingAssoc && GetSecondFireAnim(curWeapon))
-				existingAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetSecondFireAnim(curWeapon));
-			if (!existingAssoc && GetFireAnimGround(curWeapon, false))
-				existingAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetFireAnimGround(curWeapon, false));
-			if (existingAssoc) {
-				float loopStart = 0.0f, loopEnd = -1.0f;
-				const bool hasBounds = GetRangedAttackLoopBounds(this, curWeapon, existingAssoc, loopStart, loopEnd);
-				if (existingAssoc->currentTime >= existingAssoc->hierarchy->totalLength ||
-					!existingAssoc->IsRunning() ||
-					(hasBounds && existingAssoc->currentTime - 2.0f * existingAssoc->timeStep > loopEnd)) {
-					// Keep already-raised NPCs at loop start instead of replaying the full draw intro.
-					const float restartAt = (hasBounds && existingAssoc->currentTime < existingAssoc->hierarchy->totalLength &&
-						loopStart >= 0.0f && loopStart < loopEnd) ? loopStart : 0.0f;
-					existingAssoc->SetCurrentTime(restartAt);
-					existingAssoc->SetRun();
-					existingAssoc->flags &= ~ASSOC_DELETEFADEDOUT;
-					if (existingAssoc->blendDelta < 0.0f)
-						existingAssoc->blendDelta = 8.0f;
-					existingAssoc->SetFinishCallback(FinishedAttackCB, this);
-				}
-			}
-		}
 		bIsAttacking = true;
+		// Attack moves the animation back if it has to: it knows which one it is and where its loop is.
+		bBurstOwesShot = !IsPlayer() && curWeapon->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT;
 		return true;
 	}
 
@@ -677,16 +632,11 @@ CPed::SetAttack(CEntity *victim)
 				bIsAttacking = true;
 			} else
 #endif
-			{
-				float loopStart = 0.0f, loopEnd = -1.0f;
-				const bool hasBounds = GetRangedAttackLoopBounds(this, curWeapon, animAssoc, loopStart, loopEnd);
-				if (animAssoc->currentTime >= animAssoc->hierarchy->totalLength)
-					animAssoc->SetCurrentTime(0.0f);
-				else if (!IsPlayer() && hasBounds && animAssoc->currentTime > loopEnd)
-					animAssoc->SetCurrentTime((loopStart >= 0.0f && loopStart < loopEnd) ? loopStart : 0.0f);
-			}
+			if (animAssoc->currentTime == animAssoc->hierarchy->totalLength)
+				animAssoc->SetCurrentTime(0.0f);
 
 			animAssoc->SetFinishCallback(FinishedAttackCB, this);
+			bBurstOwesShot = !IsPlayer() && curWeapon->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT;
 		}
 		return true;
 	}
@@ -702,6 +652,7 @@ CPed::SetAttack(CEntity *victim)
 void
 CPed::ClearAttack(void)
 {
+	bBurstOwesShot = false;   // the attack is over, shot or no shot
 	if (m_nPedState != PED_ATTACK || (bIsDucking && !IsPlayer()) || m_nWaitState == WAITSTATE_PLAYANIM_DUCK)
 		return;
 
@@ -722,6 +673,7 @@ CPed::ClearAttack(void)
 void
 CPed::ClearAttackByRemovingAnim(void)
 {
+	bBurstOwesShot = false;   // being hit ends the burst that was on; one approved after it has its own
 	if (m_nPedState != PED_ATTACK)
 		return;
 
@@ -796,7 +748,7 @@ CPed::FinishedAttackCB(CAnimBlendAssociation *attackAssoc, void *arg)
 			}
 		}
 
-		if (!ped->bIsAttacking)
+		if (!ped->bIsAttacking && !OwesShot(ped, currentWeapon))
 			ped->ClearAttack();
 
 	} else if (GetSecondFireAnim(currentWeapon) && ped->bIsAttacking && currentWeapon->m_AnimToPlay != ASSOCGRP_THROW) {
@@ -828,7 +780,7 @@ CPed::FinishedAttackCB(CAnimBlendAssociation *attackAssoc, void *arg)
 			}
 		}
 
-		if (!ped->bIsAttacking)
+		if (!ped->bIsAttacking && !OwesShot(ped, currentWeapon))
 			ped->ClearAttack();
 	}
 }
@@ -960,6 +912,9 @@ CPed::Attack(void)
 	ourWeapon = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
 	weaponAnimAssoc = nil;
 	attackShouldContinue = !!bIsAttacking;
+	// An approved attack that has not had its try at a shot goes on like one whose timer runs.
+	if (OwesShot(this, ourWeapon))
+		attackShouldContinue = true;
 	reloadAnimAssoc = nil;
 	throwAssoc = nil;
 	animLoopStart = ourWeapon->m_fAnimLoopStart;
@@ -1102,6 +1057,7 @@ CPed::Attack(void)
 					}
 
 					if (!EnsureWeaponAnimReady(ourWeapon->m_AnimToPlay, fireAnimId)) {
+						bBurstOwesShot = false;   // nothing to fire it with
 						FinishedAttackCB(nil, this);
 						return;
 					}
@@ -1125,14 +1081,8 @@ CPed::Attack(void)
 						}
 					}
 #endif
-					{
-						float freshLoopStart = 0.0f, freshLoopEnd = -1.0f;
-						const bool hasFreshBounds = GetRangedAttackLoopBounds(this, ourWeapon, weaponAnimAssoc, freshLoopStart, freshLoopEnd);
-						if (weaponAnimAssoc->currentTime >= weaponAnimAssoc->hierarchy->totalLength)
-							weaponAnimAssoc->SetCurrentTime(0.0f);
-						else if (!IsPlayer() && hasFreshBounds && weaponAnimAssoc->currentTime > freshLoopEnd)
-							weaponAnimAssoc->SetCurrentTime((freshLoopStart >= 0.0f && freshLoopStart < freshLoopEnd) ? freshLoopStart : 0.0f);
-					}
+					if (weaponAnimAssoc->currentTime == weaponAnimAssoc->hierarchy->totalLength)
+						weaponAnimAssoc->SetCurrentTime(0.0f);
 
 					if (IsPlayer()) {
 						((CPlayerPed*)this)->m_fAttackButtonCounter = 0.0f;
@@ -1252,6 +1202,7 @@ CPed::Attack(void)
 				firePos = GetMatrix() * firePos;
 			}
 			
+			bBurstOwesShot = false;   // this is the try, whatever comes of it
 #ifdef TACTICAL_NPC_COMBAT
 			const bool allowed = CNpcCombatAI::CanFire(this, firePos);
 			const bool fired = allowed && GetWeapon()->Fire(this, &firePos);
@@ -1442,18 +1393,27 @@ CPed::Attack(void)
 				ClearLookFlag();
 				ClearAimFlag();
 				bIsAttacking = false;
+				bBurstOwesShot = false;
 				bIsPointingGunAt = false;
 				m_shootTimer = CTimer::GetTimeInMilliseconds();
 				DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_AK47_BULLET_ECHO, GetWeapon()->m_eWeaponType);
 				return;
 			}
 		}
-		if (weaponAnimTime - 2.0f * weaponAnimAssoc->timeStep <= animLoopEnd
-			&& (bIsAttacking || CTimer::GetTimeInMilliseconds() < m_shootTimer
+		// The loop goes back to its start while a burst is on. An NPC's gun does so however long
+		// ago the loop's end went by, and until its approved attack has had its try at a shot.
+		// This is the one place that moves a fire animation back to its loop (AttackLoopRules.h).
+		// An animation that is fading away to be removed is left to go: the branch above that
+		// finds none starts the next one from the draw.
+		const bool npcWithGun = !IsPlayer() && ourWeapon->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT;
+		const bool fadingAway = (weaponAnimAssoc->flags & ASSOC_DELETEFADEDOUT) && weaponAnimAssoc->blendDelta < 0.0f;
+		const bool inWrapWindow = AttackLoop::InWrapWindow(weaponAnimTime, weaponAnimAssoc->timeStep, animLoopEnd);
+		const bool wrapsLate = AttackLoop::WrapsLate(inWrapWindow, npcWithGun, fadingAway);
+		bool burstTimerRuns = CTimer::GetTimeInMilliseconds() < m_shootTimer;
 #ifdef MODERN_TPS_COMBAT
-				|| keepFlameLoopFiring
+		burstTimerRuns = burstTimerRuns || keepFlameLoopFiring;
 #endif
-				)
+		if (AttackLoop::Wraps(inWrapWindow, wrapsLate, !!bIsAttacking, burstTimerRuns, OwesShot(this, ourWeapon) && !fadingAway)
 			&& (GetWeapon()->m_eWeaponState != WEAPONSTATE_RELOADING
 #ifdef MODERN_TPS_COMBAT
 				// Keep the firing pose across the short refill; CWeapon::Fire still gates emission.
@@ -1485,6 +1445,18 @@ CPed::Attack(void)
 				}
 				weaponAnimAssoc->SetFinishCallback(FinishedAttackCB, this);
 			} else {
+				// The cop can drop arm aim inside the two-step window between bursts.
+				// Draw again then, but keep the short loop for continuous fire.
+				const bool copDraw = npcWithGun && m_nPedType == PEDTYPE_COP && weaponAnimAssoc->animId == ANIM_WEAPON_FIRE_3RD;
+				if (wrapsLate || (copDraw && !fadingAway && bBurstOwesShot && !(m_pedIK.m_flags & CPedIK::AIMS_WITH_ARM))) {
+					restartTime = copDraw ? 0.0f : AttackLoop::LateRestart(weaponAnimTime, animLoopStart, animLoopEnd,
+						weaponAnimAssoc->hierarchy->totalLength);
+					// The tail has dropped the arm's aim, and an animation that ended has spent its callback.
+					if (restartTime > animLoopStart * 0.4f && !bIsDucking &&
+					    weaponAnimAssoc->animId == GetFireAnimNotDucking(ourWeapon) && ourWeapon->IsFlagSet(WEAPONFLAG_CANAIM_WITHARM))
+						m_pedIK.m_flags |= CPedIK::AIMS_WITH_ARM;
+					weaponAnimAssoc->SetFinishCallback(FinishedAttackCB, this);
+				}
 				weaponAnimAssoc->SetCurrentTime(restartTime);
 				weaponAnimAssoc->SetRun();
 			}
@@ -1510,7 +1482,7 @@ CPed::Attack(void)
 			SetPointGunAt(nil);
 			((CPlayerPed*)this)->m_fFPSMoveHeading = TheCamera.Find3rdPersonQuickAimPitch();
 #endif
-		} else {
+		} else if (!OwesShot(this, ourWeapon)) {
 			ClearAimFlag();
 
 			// Echoes of bullets, at the end of the attack. (Bug: doesn't play while reloading)

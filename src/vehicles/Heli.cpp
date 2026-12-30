@@ -817,6 +817,7 @@ struct PolMavGunship {
 	uint32 orbitFlipCooldownUntil = 0; // Cooldown before reversing a building-blocked orbit arc
 	PolMavTurn turn;               // Remember current building detour side across frames
 	PolMavRules::Ceiling ceiling;
+	PolMavRules::Clearance clearance;
 	PolMavRules::Recovery recovery;
 	uint32 farSince = 0;
 	uint32 interiorSince = 0;      // Timestamp when player entered a standalone interior
@@ -1025,11 +1026,16 @@ struct PolMavNav {
 	CVector2D velocity;
 	float playerZ, baseZ, dt, ground, cap, horizon;
 	bool leaving, covered, selected = false, slow = false;
-	bool lift = false;
+	bool lift = false, nearTree = false;
 	CVector2D wall = CVector2D(0.0f, 0.0f);
 	CVector2D repel = CVector2D(0.0f, 0.0f);
 	CVector2D preferred = CVector2D(0.0f, 0.0f);
-	CVector canopy[128];
+	struct Tree {
+		CVector2D centre;
+		float radius, top;
+	};
+	Tree canopy[512];
+	CVector ends[2];
 	int count = 0;
 	PolMavHit motion, blocked;
 
@@ -1044,6 +1050,31 @@ struct PolMavNav {
 		const float ceiling = SampleCeilingAboveZ(pos.x, pos.y, pos.z, PolMavRules::ProbeHeight);
 		cap = g_gunship.ceiling.Update(ceiling, CTimer::GetGameFrameMs());
 		covered = cap < PolMavRules::NoCeiling;
+		auto &clearance = g_gunship.clearance;
+		if (covered || leaving)
+			clearance = PolMavRules::Clearance{};
+		else
+			clearance.Advance(CTimer::GetGameFrameMs());
+		const auto &box = heli->GetColModel()->boundingBox;
+		ends[0] = heli->GetForward() * box.max.y;
+		// POLMAV's tail tip contacts about 1.3 m above the fuselage origin.
+		ends[1] = heli->GetForward() * box.min.y + heli->GetUp() * 1.3f;
+		// A hovering gunship can still swing its tail into a wall. Check the
+		// short turn separately from the much longer translation probes.
+		float yawStep = heli->m_vecTurnSpeed.z * dt;
+		if (Abs(yawStep) > 0.0001f) {
+			for (const CVector &tip : ends) {
+				const CVector swing = CVector(-tip.y, tip.x, 0.0f) * yawStep;
+				const CVector next = pos + tip + swing + heli->m_vecMoveSpeed * dt;
+				if (CWorld::TestSphereAgainstWorld(next, 0.8f, heli, true, false, false, false, false, false) &&
+				    DotProduct(swing, gaTempSphereColPoints[0].point - next) > 0.0f) {
+					heli->m_vecTurnSpeed.z = yawStep = 0.0f;
+					break;
+				}
+			}
+			for (CVector &tip : ends)
+				tip += CVector(-tip.y, tip.x, 0.0f) * yawStep;
+		}
 
 		if (CWorld::TestSphereAgainstWorld(pos, PolMavRules::HalfWidth, heli, true, false, false, false, false, false)) {
 			const CColPoint &cp = gaTempSphereColPoints[0];
@@ -1079,9 +1110,12 @@ struct PolMavNav {
 			}
 		}
 
-		CEntity *entities[128];
+		const float speed = velocity.Magnitude();
+		const float look = Max(24.0f + 30.0f * speed, 8.0f + speed * dt + speed * speed / PolMavRules::TwiceDecel);
+		horizon = Clamp(look, 24.0f, 128.0f);
+		CEntity *entities[ARRAY_SIZE(canopy)];
 		int16 found = 0;
-		CWorld::FindObjectsInRange(pos, 26.0f, true, &found, 128, entities,
+		CWorld::FindObjectsInRange(pos, horizon + 16.0f, true, &found, ARRAY_SIZE(entities), entities,
 		                           true, false, false, true, true);
 		for (int i = 0; i < found; ++i) {
 			CEntity *e = entities[i];
@@ -1090,15 +1124,19 @@ struct PolMavNav {
 			CColModel *col = e->GetColModel();
 			if (!col)
 				continue;
-			const CVector p = e->GetPosition();
-			const float bottom = p.z + col->boundingBox.min.z;
-			const float top = p.z + col->boundingBox.max.z + 3.5f;
+			const auto &bounds = col->boundingBox;
+			const CVector half = (bounds.max - bounds.min) * 0.5f;
+			const CVector p = e->GetMatrix() * (bounds.min + half);
+			const float height = Abs(e->GetRight().z) * half.x + Abs(e->GetForward().z) * half.y + Abs(e->GetUp().z) * half.z;
+			const float bottom = p.z - height;
+			const float top = p.z + height;
 			if (pos.z < bottom - 2.0f)
 				continue;
-			canopy[count++] = CVector(p.x, p.y, top);
+			const float radius = half.Magnitude2D() + e->GetUp().Magnitude2D() * half.z;
+			canopy[count++] = { CVector2D(p), radius, top };
 			CVector2D away(pos.x - p.x, pos.y - p.y);
-			if (away.MagnitudeSqr() < 5.5f * 5.5f && pos.z < top + 1.5f && pos.z > bottom - 1.0f) {
-				lift = true;
+			if (away.MagnitudeSqr() < sq(radius + PolMavRules::HalfWidth) && pos.z < top + 3.5f && pos.z > bottom - 1.0f) {
+				nearTree = true;
 				if (away.MagnitudeSqr() > 0.001f) {
 					away.Normalise();
 					repel += away;
@@ -1106,11 +1144,10 @@ struct PolMavNav {
 			}
 		}
 
-		const float speed = velocity.Magnitude();
-		const float look = Max(24.0f + 30.0f * speed, 8.0f + speed * dt + speed * speed / PolMavRules::TwiceDecel);
-		horizon = Clamp(look, 24.0f, 128.0f);
 		if (speed > 0.001f)
 			motion = Sweep(velocity / speed, horizon, pos.z);
+		// Include drift clearance before testing the actual sloped route.
+		GuardTrees(heli->m_vecMoveSpeed.z);
 	}
 
 	PolMavHit Sweep(const CVector2D &dir, float length, float endZ) const
@@ -1118,18 +1155,17 @@ struct PolMavNav {
 		const CVector end(pos.x + dir.x * length, pos.y + dir.y * length, endZ);
 		PolMavHit hit;
 		hit.dir = dir;
-		for (const PolMavRules::Lane &lane : PolMavRules::Lanes) {
-			const CVector offset(-dir.y * lane.side, dir.x * lane.side, lane.height);
+		auto trace = [&](const CVector &offset) {
 			const CVector from = pos + offset;
 			CColPoint cp;
 			CEntity *ent = nil;
 			if (!CWorld::ProcessLineOfSight(from, end + offset, cp, ent,
 			                               true, false, false, false, false, false))
-				continue;
+				return;
 			const float along = DotProduct2D(CVector2D(cp.point - from), dir);
 			const float d = Clamp(along, 0.0f, length);
 			if (hit.distance >= 0.0f && d >= hit.distance)
-				continue;
+				return;
 			hit.distance = d;
 			hit.point = cp.point;
 			hit.normal = CVector2D(cp.normal);
@@ -1143,7 +1179,11 @@ struct PolMavNav {
 				if (CColModel *col = ent->GetColModel())
 					hit.treeTop = ent->GetPosition().z + col->boundingBox.max.z + 3.5f;
 			}
-		}
+		};
+		for (const PolMavRules::Lane &lane : PolMavRules::Lanes)
+			trace(CVector(-dir.y * lane.side, dir.x * lane.side, lane.height));
+		for (const CVector &tip : ends)
+			trace(tip);
 		return hit;
 	}
 
@@ -1166,17 +1206,17 @@ struct PolMavNav {
 		const float floor = Max(ground, roof);
 		float need = Max(requiredZ, floor + (covered ? 3.5f : 10.0f));
 		for (int i = 0; i < count; ++i) {
-			const CVector2D rel = CVector2D(canopy[i]) - CVector2D(pos);
-			const float along = DotProduct2D(rel, dir);
-			if (along >= 0.0f && along <= Min(length + 2.0f, 24.0f) &&
-			    Abs(CrossProduct2D(rel, dir)) <= 5.5f)
-				need = Max(need, canopy[i].z + 2.5f);
+			const Tree &tree = canopy[i];
+			const CVector2D rel = tree.centre - CVector2D(pos);
+			const float along = Clamp(DotProduct2D(rel, dir), 0.0f, Min(length, horizon));
+			if ((rel - dir * along).MagnitudeSqr() <= sq(tree.radius + PolMavRules::HalfWidth))
+				need = Max(need, tree.top + 6.0f);
 		}
 		if (need > cap)
 			return false;
 		// Under cover, retreat level unless clearance requires a climb.
 		const float wanted = leaving && covered ? Min(pos.z, cap) : Max(baseZ, floor + 10.0f);
-		const float z = Clamp(wanted, need, cap);
+		const float z = Clamp(Max(wanted, g_gunship.clearance.floorZ), need, cap);
 
 		const bool sameRay = (length <= horizon || motion.distance >= 0.0f) &&
 		                     motion.dir.x == dir.x && motion.dir.y == dir.y;
@@ -1189,6 +1229,8 @@ struct PolMavNav {
 		if (z != pos.z && Sweep(dir, length, z).distance >= 0.0f)
 			return false;
 		goal = CVector(xy.x, xy.y, z);
+		if (!covered && !leaving && need > baseZ)
+			g_gunship.clearance.Require(need);
 		selected = true;
 		return true;
 	}
@@ -1271,6 +1313,49 @@ struct PolMavNav {
 		return true;
 	}
 
+	// The orbit goal and the actual drift can point in different directions.
+	// Limit only the inward component, leaving sideways escape available.
+	void GuardTrees(float vz)
+	{
+		const float speed = velocity.Magnitude();
+		if (speed < 0.001f)
+			return;
+		const CVector2D dir = velocity / speed;
+		for (int i = 0; i < count; ++i) {
+			const Tree &tree = canopy[i];
+			const CVector2D rel = tree.centre - CVector2D(pos);
+			const float along = Clamp(DotProduct2D(rel, dir), 0.0f, horizon);
+			if ((rel - dir * along).MagnitudeSqr() > sq(tree.radius + 9.0f))
+				continue;
+			for (const CVector &tip : ends) {
+				const CVector2D arm(tip);
+				const float part = Clamp(DotProduct2D(rel, arm) / Max(0.001f, arm.MagnitudeSqr()), 0.0f, 1.0f);
+				const CVector2D toward = rel - arm * part;
+				const float d = toward.Magnitude();
+				if (d < 0.001f)
+					continue;
+				const float margin = tree.radius + 1.6f;
+				const float run = Clamp(DotProduct2D(toward, dir), 0.0f, horizon);
+				if ((toward - dir * run).MagnitudeSqr() > sq(margin + 0.5f))
+					continue;
+				if (!covered && !leaving)
+					g_gunship.clearance.Require(tree.top + 6.0f);
+				const float rise = tree.top + PolMavRules::Headroom - pos.z;
+				if (rise <= 0.0f)
+					continue;
+				const CVector2D normal = toward / d;
+				const float closing = DotProduct2D(velocity, normal);
+				if (closing <= 0.0f)
+					continue;
+				const float limit = PolMavRules::ApproachLimit(d - margin - closing * dt, rise, vz, dt);
+				if (closing > limit) {
+					velocity -= normal * (closing - limit);
+					slow = true;
+				}
+			}
+		}
+	}
+
 	bool Resolve(CAutomobile *heli, uint32 now)
 	{
 		const bool diverted = !selected;
@@ -1309,6 +1394,8 @@ struct PolMavNav {
 			velocity += wall * Max(0.0f, push - vn);
 			slow = true;
 		}
+		if (!covered && !leaving && !climbing)
+			goal.z = Max(goal.z, g_gunship.clearance.floorZ);
 		v.x = velocity.x;
 		v.y = velocity.y;
 		const bool retreatCovered = leaving && covered;
@@ -1317,6 +1404,13 @@ struct PolMavNav {
 			v.z = 0.0f;
 		else if (lift && v.z < 0.16f && (!retreatCovered || goal.z > pos.z))
 			v.z += 0.01f * dt;
+		else if (nearTree && !covered && goal.z > pos.z) {
+			// CarCtrl can shed only 0.001 vertical speed per step. Leave enough
+			// height to brake instead of boosting all the way to the crown.
+			const float limit = Min(0.125f, Sqrt(0.002f * (goal.z - pos.z)));
+			if (v.z < limit)
+				v.z = Min(v.z + 0.01f * dt, limit);
+		}
 		if (covered && v.z > 0.0f && pos.z + v.z * dt >= ceilLimit)
 			v.z = 0.0f;
 		return diverted || slow || climbing;
@@ -1847,6 +1941,7 @@ void UpdatePolMavGunship(int numHelisRequired)
 		g_gunship.farSince = 0;
 		g_gunship.recovery = PolMavRules::Recovery{};
 		g_gunship.ceiling = PolMavRules::Ceiling{};
+		g_gunship.clearance = PolMavRules::Clearance{};
 		if (gunner && gunner->m_objective != OBJECTIVE_NONE) {
 			gunner->ClearObjective();
 			gunner->SetIdle();
@@ -2635,6 +2730,7 @@ CHeli::RestoreGunshipsAfterReplay(void)
 	g_gunship.turn = PolMavTurn{};
 	g_gunship.recovery = PolMavRules::Recovery{};
 	g_gunship.ceiling = PolMavRules::Ceiling{};
+	g_gunship.clearance = PolMavRules::Clearance{};
 	g_gunshipReplay = PolMavGunship{};
 	if (g_gunship.state == GUNSHIP_INACTIVE)
 		return;

@@ -39,6 +39,42 @@ struct Ceiling {
 	}
 };
 
+// Only advance once per frame, never while testing candidate orbit points.
+struct Clearance {
+	float floorZ = -1000.0f;
+	uint32_t holdMs = 0;
+
+	void Advance(uint32_t ms)
+	{
+		const uint32_t held = ms < holdMs ? ms : holdMs;
+		holdMs -= held;
+		floorZ -= 0.0025f * (ms - held);
+	}
+
+	void Require(float z)
+	{
+		if (z >= floorZ) {
+			floorZ = z;
+			holdMs = 3000;
+		}
+	}
+};
+
+// CarCtrl accelerates upward at 0.0015 per simulation step. Even at full
+// acceleration, do not close the remaining gap before clearing the obstacle.
+inline float
+ApproachLimit(float gap, float rise, float vz, float dt)
+{
+	if (gap <= 0.0f)
+		return 0.0f;
+	const float braking = sqrtf(TwiceDecel * gap);
+	if (rise <= 0.0f)
+		return braking;
+	const float climb = (sqrtf(vz * vz + 0.003f * rise) - vz) / 0.0015f;
+	const float limit = gap / (climb + dt);
+	return limit < braking ? limit : braking;
+}
+
 // The steering step already brakes towards a zero-speed command. Only remove
 // the wall-normal excess that cannot be stopped after this step and a 6 m margin.
 inline float

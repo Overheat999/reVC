@@ -56,9 +56,11 @@ static eTaskEnd PlayerOut() { return Standins::playerOut; }
 
 #include "../src/control/TaskMgr.cpp"
 #include "../src/core/RadarRules.h"
+#include "../src/peds/AttackLoopRules.h"
 #include "../src/control/DeliveryRules.h"
 #include "../src/control/DriveRules.h"
 #include "../src/control/SellerRules.h"
+#include "../src/control/OwnedCarRules.h"
 
 #include <cstdlib>
 #include <fstream>
@@ -360,6 +362,27 @@ static void CheckPolMavNavigation()
 	CHECK(safe > 0.230f && safe < 0.232f);
 	CHECK(ExcessClosing(6.0f, 0.65f, 1.0f) == 0.65f);
 	CHECK(ExcessClosing(2.0f, -0.1f, 1.0f) == 0.0f);
+
+	for (int fps : {30, 60}) {
+		Clearance clearance;
+		clearance.Require(52.0f);
+		for (int frame = 1; frame <= fps * 4; frame++) {
+			clearance.Advance(frame * 1000 / fps - (frame - 1) * 1000 / fps);
+			clearance.Require(43.0f); // a lower tree cannot keep refreshing the high one
+			if (frame <= fps * 3)
+				CHECK(clearance.floorZ == 52.0f);
+		}
+		CHECK(fabsf(clearance.floorZ - 49.5f) < 0.001f);
+		clearance.Require(55.0f);
+		CHECK(clearance.floorZ == 55.0f && clearance.holdMs == 3000);
+		const float dt = 50.0f / fps;
+		CHECK(ApproachLimit(-1.0f, 12.0f, 0.0f, dt) == 0.0f);
+		const float level = ApproachLimit(8.0f, 12.0f, 0.0f, dt);
+		CHECK(level > 0.0f && level < 0.07f);
+		CHECK(ApproachLimit(8.0f, 12.0f, -0.1f, dt) < level);
+		CHECK(ApproachLimit(8.0f, 12.0f, 0.1f, dt) > level);
+		CHECK(ApproachLimit(8.0f, 0.0f, 0.0f, dt) <= sqrtf(TwiceDecel * 8.0f));
+	}
 }
 
 static void CheckPolMavRecovery()
@@ -1224,6 +1247,131 @@ static void CheckRadarRules()
 	CHECK(IconIndex(0, 3) == -1 && IconIndex(-2, 3) == -1 && IconIndex(RADAR_ICON_FIRST, 0) == -1);
 }
 
+// One attack of an NPC with a gun, frame by frame, as CPed::Attack goes about it. SetAttack has
+// just approved it while the fire animation stands at time; the shoot timer runs for burst
+// seconds; owes is whether the attack owes its try at a shot. fade is for how many frames the
+// animation that is there is still fading away to be removed (a ped that was hit, an animation
+// that has ended): it is left alone, and a new one starts at the draw when it has gone.
+// How many frames until the fire frame is passed; -1 when the attack ends without that.
+// Left out: reloads, a shot that is refused, the rifles' longer loop, steps of changing length.
+static int FramesToShot(float time, float step, float loopStart, float loopEnd, float fire, float length, float burst, bool owes, int fade = 0)
+{
+	using namespace AttackLoop;
+	bool attacking = true;   // bIsAttacking, as SetAttack leaves it
+	float elapsed = 0.0f;
+	for (int frame = 0; frame < 2000; frame++) {
+		const bool fading = frame < fade;
+		if (frame == fade && fade > 0) {
+			if (!(attacking || elapsed < burst || owes))
+				return -1;   // FinishedAttackCB has ended the attack
+			time = 0.0f;     // the branch of Attack that finds no animation
+		}
+		if (frame > 0 && !fading && time > fire && time - step <= fire)
+			return frame;
+		if (time > loopEnd) {
+			const bool inWindow = InWrapWindow(time, step, loopEnd);
+			const bool late = WrapsLate(inWindow, true, fading);
+			if (Wraps(inWindow, late, attacking, elapsed < burst, owes && !fading))
+				time = late ? LateRestart(time, loopStart, loopEnd, length) : loopStart;
+			else if (time >= length && !fading)
+				return -1;
+		}
+		if (time > fire)
+			attacking = false;
+		if (!fading)
+			time += step;
+		elapsed += step;
+	}
+	return -1;
+}
+
+static bool AboutEqual(float a, float b)
+{
+	const float d = a - b;
+	return d < 0.0001f && d > -0.0001f;
+}
+
+static void CheckAttackLoop()
+{
+	using namespace AttackLoop;
+
+	// The window the game has always had: two steps behind the loop's end.
+	CHECK(InWrapWindow(0.5f, 0.125f, 0.5f) && InWrapWindow(0.75f, 0.125f, 0.5f) && !InWrapWindow(0.8125f, 0.125f, 0.5f));
+	CHECK(InWrapWindow(0.25f, 0.125f, 0.5f) && InWrapWindow(1.0f, 0.25f, 0.5f) && !InWrapWindow(1.0f, 0.125f, 0.5f));
+
+	// Behind it only an NPC's gun goes back, and not with an animation that is on its way out.
+	CHECK(WrapsLate(false, true, false) && !WrapsLate(true, true, false) && !WrapsLate(false, false, false) && !WrapsLate(false, true, true));
+	CHECK(!WrapsLate(true, false, true) && !WrapsLate(true, true, true) && !WrapsLate(false, false, true) && !WrapsLate(true, false, false));
+
+	// It goes back, in the window or late, while the burst is on: any of the three says so.
+	CHECK(Wraps(true, false, true, false, false) && Wraps(true, false, false, true, false) && Wraps(true, false, false, false, true));
+	CHECK(Wraps(false, true, true, false, false) && Wraps(false, true, false, true, false) && Wraps(false, true, false, false, true));
+	CHECK(!Wraps(true, false, false, false, false) && !Wraps(false, true, false, false, false) && !Wraps(true, true, false, false, false));
+	CHECK(!Wraps(false, false, true, true, true) && !Wraps(false, false, true, false, false));
+
+	// Where a late wrap goes back to: the loop's start while the gun is up, the draw's beginning
+	// at the animation's end, and in between as far into the draw as the tail has to go.
+	const float start = 0.4f, end = 0.6f, length = 1.0f;
+	CHECK(LateRestart(0.6f, start, end, length) == start && LateRestart(0.5f, start, end, length) == start);
+	CHECK(LateRestart(1.0f, start, end, length) == 0.0f && LateRestart(1.5f, start, end, length) == 0.0f);
+	CHECK(AboutEqual(LateRestart(0.8f, start, end, length), 0.2f) && AboutEqual(LateRestart(0.7f, start, end, length), 0.3f) &&
+	      AboutEqual(LateRestart(0.9f, start, end, length), 0.1f));
+	float last = start;
+	for (float t = 0.6f; t <= 1.0f; t += 0.01f) {
+		const float at = LateRestart(t, start, end, length);
+		CHECK(at <= last && at >= 0.0f && at <= start);   // never forward, never behind the loop's start
+		last = at;
+	}
+	// An animation that ends with its loop has no tail; a loop that starts with the animation has no draw.
+	CHECK(LateRestart(0.7f, start, end, 0.6f) == start && LateRestart(0.7f, start, end, 0.5f) == start);
+	CHECK(LateRestart(0.8f, 0.0f, end, length) == 0.0f && LateRestart(0.8f, -0.1f, end, length) == 0.0f);
+
+	// What went wrong before, one case of each. A pistol (loop 11 to 18, fire 14, in thirtieths
+	// of a second) at 30 frames a second, its animation a second long.
+	const float f30 = 1.0f / 30.0f;
+	const float ps = 11 * f30, pe = 18 * f30, pf = 14 * f30;
+	// Approved in the tail, no timer set yet and nothing owed: it goes back at once and fires.
+	CHECK(FramesToShot(25 * f30, f30, ps, pe, pf, 1.0f, 0.0f, false) > 0);
+	// In the loop behind the fire frame, the timer outlasts the loop: the next round fires.
+	CHECK(FramesToShot(15 * f30, f30, ps, pe, pf, 1.0f, 0.5f, false) > 0);
+	// A sawn-off shotgun (14 to 50, fire 15): the loop outlasts the timer. Nothing without the
+	// owed shot, as it used to be; with it the loop is finished and the next round fires.
+	CHECK(FramesToShot(20 * f30, f30, 14 * f30, 50 * f30, 15 * f30, 2.0f, 0.3f, false) == -1);
+	CHECK(FramesToShot(20 * f30, f30, 14 * f30, 50 * f30, 15 * f30, 2.0f, 0.3f, true) > 30);
+	// Approved while the old animation fades away (4 frames for a ped that was hit, 8 for an
+	// animation that has ended): the new one draws and fires, because the shot is owed. A
+	// timer shorter than the fade does not do that by itself.
+	const int afterHit = FramesToShot(16 * f30, f30, ps, pe, pf, 1.0f, 0.0f, true, 4);
+	CHECK(afterHit >= 4 + 14 && afterHit <= 4 + 16);
+	CHECK(FramesToShot(1.0f, f30, ps, pe, pf, 1.0f, 0.0f, true, 8) >= 8 + 14);
+	CHECK(FramesToShot(1.0f, f30, ps, pe, pf, 1.0f, 0.1f, false, 8) == -1 && FramesToShot(1.0f, f30, ps, pe, pf, 1.0f, 0.5f, false, 8) > 0);
+
+	// Every gun of weapon.dat (loop start, loop end, fire frame; standing and crouching) and the
+	// cops' pistol, at 30, 60 and 144 frames a second, with a tail of 6, 15 and 40 frames and
+	// no timer at all: wherever the animation stands when the attack is approved, fading or
+	// not, the shot comes, and no later than a fade, a loop and a draw away.
+	static const int guns[][3] = {
+		{11, 18, 14}, {11, 18, 12}, {10, 31, 14}, {14, 37, 16}, {12, 34, 15}, {9, 26, 13}, {14, 20, 15}, {14, 20, 14}, {14, 50, 15},
+		{14, 56, 15}, {11, 15, 14}, {11, 15, 12}, {12, 14, 12}, {11, 13, 12}, {11, 13, 13}, {11, 13, 11}, {11, 14, 11}, {11, 14, 12},
+		{14, 17, 15}, {12, 17, 14}, {11, 16, 13}, {11, 17, 14}, {12, 16, 13}, {10, 12, 10}, {11, 12, 11}, {10, 14, 12}, {11, 19, 14},
+	};
+	static const float rates[] = { 30.0f, 60.0f, 144.0f };
+	static const int tails[] = { 6, 15, 40 };
+	int attacks = 0;
+	for (const int *gun : guns)
+		for (float rate : rates)
+			for (int tail : tails)
+				for (int fade = 0; fade <= 8; fade += 4) {
+					const float step = 1.0f / rate, s = gun[0] / 30.0f, e = gun[1] / 30.0f, f = gun[2] / 30.0f, len = (gun[1] + tail) / 30.0f;
+					for (float t = 0.0f; t <= len + step; t += step * 0.37f) {
+						const int frames = FramesToShot(t > len ? len : t, step, s, e, f, len, 0.0f, true, fade);
+						CHECK(frames > 0 && frames <= fade + int((e + f) * rate) + 4);
+						attacks++;
+					}
+				}
+	CHECK(attacks > 50000);
+}
+
 static void CheckDeliveryRules()
 {
 	using namespace Dispatch;
@@ -1617,6 +1765,213 @@ static void CheckSellerRules()
 	CHECK(Near(l.goods.y, -2.6f + ln.goodsIn));
 }
 
+// A save of the owned cars, handed out piece by piece as the game's reader hands it out.
+struct OwnedBytes
+{
+	const uint8 *data;
+	uint32 size, at;
+};
+
+static bool FetchOwned(void *from, uint8 *to, uint32 count)
+{
+	OwnedBytes *bytes = static_cast<OwnedBytes *>(from);
+	if (bytes->size - bytes->at < count)
+		return false;
+	memcpy(to, bytes->data + bytes->at, count);
+	bytes->at += count;
+	return true;
+}
+
+static bool ReadOwned(const uint8 *data, uint32 size, Owned::Fleet &fleet)
+{
+	OwnedBytes bytes = { data, size, 0 };
+	return Owned::Read(FetchOwned, &bytes, fleet);
+}
+
+static bool IsCar(const Owned::Car &car, const char *model, int colour, int flags)
+{
+	return std::string(car.model) == model && car.colour == colour && car.flags == flags;
+}
+
+static void CheckOwnedCars()
+{
+	using namespace Owned;
+
+	// A name: lower case, letters, digits, _ and -, 1 to 23 of them, zeros behind.
+	char name[NAME_BYTES];
+	memset(name, 'x', sizeof(name));
+	CHECK(SetName(name, "Admiral") && std::string(name, NAME_BYTES) == std::string("admiral") + std::string(NAME_BYTES - 7, '\0'));
+	CHECK(SetName(name, "rx7_fd") && std::string(name) == "rx7_fd" && SetName(name, "F-150") && std::string(name) == "f-150");
+	CHECK(SetName(name, "AZaz09_") && std::string(name) == "azaz09_");
+	CHECK(SetName(name, "a") && SetName(name, "abcdefghijklmnopqrstuvw"));
+	// Anything else is no name, and out is as it was.
+	CHECK(!SetName(name, "abcdefghijklmnopqrstuvwx") && !SetName(name, "") && !SetName(name, nil) && !SetName(name, "two words") && !SetName(name, "caf\xC3\xA9"));
+	// The characters next to the ranges.
+	CHECK(!SetName(name, "a`") && !SetName(name, "a{") && !SetName(name, "a/") && !SetName(name, "a:") && !SetName(name, "a@") && !SetName(name, "a[") &&
+	      !SetName(name, "a,") && !SetName(name, "a."));
+	CHECK(std::string(name, NAME_BYTES) == std::string("abcdefghijklmnopqrstuvw") + '\0');
+
+	// The cars: one of a model, in the order they came.
+	Fleet fleet;
+	Clear(fleet);
+	CHECK(fleet.count == 0 && fleet.durability == DURABILITY_BUILT && fleet.fittings == 0);
+	CHECK(Find(fleet, "admiral") == -1 && !Remove(fleet, 0) && !SetColour(fleet, 0, 3));
+	CHECK(Add(fleet, "admiral") == 0 && Add(fleet, "Sabre", 250) == 1 && Add(fleet, "pony", 0) == 2 && fleet.count == 3);
+	CHECK(IsCar(fleet.cars[0], "admiral", 0, 0) && IsCar(fleet.cars[1], "sabre", 250, CAR_COLOURED));
+	CHECK(IsCar(fleet.cars[2], "pony", 0, CAR_COLOURED));   // colour 0 is a colour
+	CHECK(Find(fleet, "Admiral") == 0 && Find(fleet, "sabre") == 1 && Find(fleet, "PONY") == 2);
+	CHECK(Find(fleet, "sab") == -1 && Find(fleet, "sabres") == -1 && Find(fleet, "no such") == -1 && Find(fleet, nil) == -1);
+	// A second one of a model is not taken, whatever its colour.
+	CHECK(Add(fleet, "admiral") == -1 && Add(fleet, "ADMIRAL", 7) == -1 && Add(fleet, "sabre", 250) == -1);
+	CHECK(fleet.count == 3 && IsCar(fleet.cars[0], "admiral", 0, 0));
+	CHECK(Add(fleet, "bad name") == -1 && Add(fleet, "") == -1 && Add(fleet, nil) == -1 && fleet.count == 3);
+	// A colour is 0 to 255.
+	CHECK(Add(fleet, "comet", 256) == 3 && IsCar(fleet.cars[3], "comet", 0, 0));
+	CHECK(Add(fleet, "banshee", 255) == 4 && IsCar(fleet.cars[4], "banshee", 255, CAR_COLOURED));
+	// A car's colour is changed, and given back to its model.
+	CHECK(SetColour(fleet, 0, 12) && IsCar(fleet.cars[0], "admiral", 12, CAR_COLOURED));
+	CHECK(SetColour(fleet, 0, 13) && IsCar(fleet.cars[0], "admiral", 13, CAR_COLOURED));
+	CHECK(SetColour(fleet, 1, -1) && IsCar(fleet.cars[1], "sabre", 0, 0) && SetColour(fleet, 1, 255) && IsCar(fleet.cars[1], "sabre", 255, CAR_COLOURED));
+	CHECK(SetColour(fleet, 1, 256) && IsCar(fleet.cars[1], "sabre", 0, 0) && SetColour(fleet, 1, 0) && IsCar(fleet.cars[1], "sabre", 0, CAR_COLOURED));
+	CHECK(!SetColour(fleet, 5, 1) && !SetColour(fleet, -1, 1));
+	// The flags this build does not know stay through a change of colour.
+	fleet.cars[2].flags = 0x82 | CAR_COLOURED;
+	CHECK(SetColour(fleet, 2, -1) && fleet.cars[2].flags == 0x82 && SetColour(fleet, 2, 9) && fleet.cars[2].flags == 0x83);
+	fleet.cars[2].flags = CAR_COLOURED;
+	// A car taken out: the others keep their order, and the model can be had again.
+	CHECK(Remove(fleet, 1) && fleet.count == 4 && IsCar(fleet.cars[0], "admiral", 13, CAR_COLOURED) &&
+	      IsCar(fleet.cars[1], "pony", 9, CAR_COLOURED) && IsCar(fleet.cars[2], "comet", 0, 0) && IsCar(fleet.cars[3], "banshee", 255, CAR_COLOURED));
+	CHECK(Find(fleet, "sabre") == -1 && Add(fleet, "sabre") == 4 && !Remove(fleet, 5) && !Remove(fleet, -1));
+	CHECK(Remove(fleet, 4) && Remove(fleet, 0) && fleet.count == 3 && IsCar(fleet.cars[0], "pony", 9, CAR_COLOURED) && IsCar(fleet.cars[2], "banshee", 255, CAR_COLOURED));
+	// As many cars as there is room for, and no more.
+	Clear(fleet);
+	char model[NAME_BYTES] = "car_00";
+	for (int i = 0; i < MAX_CARS; i++) {
+		model[4] = char('0' + i / 10);
+		model[5] = char('0' + i % 10);
+		CHECK(Add(fleet, model, i) == i);
+	}
+	CHECK(Add(fleet, "one_more") == -1 && fleet.count == MAX_CARS && Find(fleet, "car_00") == 0 && Find(fleet, "car_31") == 31);
+
+	// What is fitted to all of them: three steps of durability, and the tyres.
+	CHECK(DURABILITY_STEPS == 3 && DurabilityPercent(DURABILITY_BUILT) == 100 && DurabilityPercent(DURABILITY_150) == 150 && DurabilityPercent(DURABILITY_300) == 300);
+	CHECK(DurabilityPercent(-1) == 100 && DurabilityPercent(DURABILITY_STEPS) == 300 && DurabilityPercent(255) == 300);
+	CHECK(SetDurability(fleet, DURABILITY_300) && fleet.durability == DURABILITY_300);
+	CHECK(!SetDurability(fleet, DURABILITY_STEPS) && !SetDurability(fleet, -1) && fleet.durability == DURABILITY_300);
+	CHECK(SetDurability(fleet, DURABILITY_BUILT) && fleet.durability == DURABILITY_BUILT && SetDurability(fleet, DURABILITY_150) && fleet.durability == DURABILITY_150);
+	fleet.fittings = 0x80;
+	SetFitting(fleet, FIT_TYRES, true);
+	CHECK(fleet.fittings == 0x81);
+	SetFitting(fleet, FIT_TYRES, true);
+	CHECK(fleet.fittings == 0x81);
+	SetFitting(fleet, FIT_TYRES, false);
+	CHECK(fleet.fittings == 0x80);
+	SetFitting(fleet, FIT_TYRES, false);
+	CHECK(fleet.fittings == 0x80);
+	SetFitting(fleet, FIT_TYRES, true);
+	CHECK(fleet.count == MAX_CARS && IsCar(fleet.cars[31], "car_31", 31, CAR_COLOURED));   // they are not a car's
+
+	// The save: every car there is room for fills it to the byte.
+	CHECK(MAX_CARS == 32 && NAME_BYTES == 24 && HEAD_BYTES == 5 && CAR_BYTES == 28 && SAVE_BYTES == 901);
+	uint8 raw[SAVE_BYTES + 64];
+	memset(raw, 0xEE, sizeof(raw));
+	CHECK(Write(fleet, raw, SAVE_BYTES - 1) == 0 && raw[0] == 0xEE && raw[SAVE_BYTES - 2] == 0xEE);   // nothing is written when there is no room
+	CHECK(Write(fleet, raw, SAVE_BYTES) == SAVE_BYTES);
+	CHECK(raw[0] == HEAD_BYTES && raw[1] == MAX_CARS && raw[2] == CAR_BYTES && raw[3] == DURABILITY_150 && raw[4] == 0x81);
+	CHECK(raw[SAVE_BYTES - 4] == 31 && raw[SAVE_BYTES - 3] == CAR_COLOURED && raw[SAVE_BYTES - 2] == 0 && raw[SAVE_BYTES - 1] == 0 && raw[SAVE_BYTES] == 0xEE);
+	Fleet back;
+	Clear(back);
+	CHECK(ReadOwned(raw, SAVE_BYTES, back) && back.count == MAX_CARS && back.durability == DURABILITY_150 && back.fittings == 0x81);
+	CHECK(IsCar(back.cars[0], "car_00", 0, CAR_COLOURED) && IsCar(back.cars[31], "car_31", 31, CAR_COLOURED));
+	// No car: the head alone, and what is fitted is in it.
+	Clear(fleet);
+	CHECK(fleet.count == 0 && fleet.durability == DURABILITY_BUILT && fleet.fittings == 0);
+	SetDurability(fleet, DURABILITY_300);
+	memset(raw, 0xEE, sizeof(raw));
+	CHECK(Write(fleet, raw, 4) == 0 && Write(fleet, raw, 5) == 5);
+	CHECK(raw[0] == 5 && raw[1] == 0 && raw[2] == CAR_BYTES && raw[3] == DURABILITY_300 && raw[4] == 0 && raw[5] == 0xEE);
+	CHECK(ReadOwned(raw, 5, back) && back.count == 0 && back.durability == DURABILITY_300 && back.fittings == 0);
+	// Byte for byte.
+	Add(fleet, "admiral");
+	Add(fleet, "sabre", 250);
+	SetFitting(fleet, FIT_TYRES, true);
+	const char admiral[NAME_BYTES] = "admiral", sabre[NAME_BYTES] = "sabre";
+	memset(raw, 0xEE, sizeof(raw));
+	CHECK(Write(fleet, raw, sizeof(raw)) == 61 && raw[0] == 5 && raw[1] == 2 && raw[2] == 28 && raw[3] == 2 && raw[4] == 1);
+	CHECK(memcmp(raw + 5, admiral, NAME_BYTES) == 0 && raw[29] == 0 && raw[30] == 0 && raw[31] == 0 && raw[32] == 0);
+	CHECK(memcmp(raw + 33, sabre, NAME_BYTES) == 0 && raw[57] == 250 && raw[58] == CAR_COLOURED && raw[59] == 0 && raw[60] == 0 && raw[61] == 0xEE);
+	// A count that is none is not written.
+	fleet.count = MAX_CARS + 1;
+	CHECK(Write(fleet, raw, sizeof(raw)) == 0 && raw[1] == 2);
+	fleet.count = -1;
+	CHECK(Write(fleet, raw, sizeof(raw)) == 0 && raw[1] == 2);
+	fleet.count = 2;
+
+	// Read back; what is behind the last car is not looked at.
+	Add(back, "stale");
+	CHECK(ReadOwned(raw, 61, back) && back.count == 2 && back.durability == DURABILITY_300 && back.fittings == FIT_TYRES);
+	CHECK(IsCar(back.cars[0], "admiral", 0, 0) && IsCar(back.cars[1], "sabre", 250, CAR_COLOURED));
+	CHECK(ReadOwned(raw, sizeof(raw), back) && back.count == 2);
+	// A save that ends early gives nothing, and what the player had stays.
+	Clear(back);
+	Add(back, "kept", 1);
+	SetDurability(back, DURABILITY_150);
+	CHECK(!ReadOwned(raw, 60, back) && !ReadOwned(raw, 33, back) && !ReadOwned(raw, 5, back) && !ReadOwned(raw, 4, back));
+	CHECK(!ReadOwned(raw, 3, back) && !ReadOwned(raw, 2, back) && !ReadOwned(raw, 0, back));
+	CHECK(back.count == 1 && IsCar(back.cars[0], "kept", 1, CAR_COLOURED) && back.durability == DURABILITY_150 && back.fittings == 0);
+	// A head or cars shorter than this build's: not this save. With no car their length says nothing.
+	const uint8 shortHead[4] = { 4, 0, CAR_BYTES, 2 };
+	CHECK(!ReadOwned(shortHead, sizeof(shortHead), back) && back.durability == DURABILITY_150);
+	const uint8 shortCar[5 + 27] = { 5, 1, 27, 2, 1, 'a' };
+	CHECK(!ReadOwned(shortCar, sizeof(shortCar), back) && back.count == 1 && back.durability == DURABILITY_150);
+	const uint8 none[5] = { 5, 0, 0, 2, 1 };
+	CHECK(ReadOwned(none, sizeof(none), back) && back.count == 0 && back.durability == DURABILITY_300 && back.fittings == FIT_TYRES);
+
+	// A later version: a longer head, longer cars, a step and bits this build does not know.
+	// They are kept and written back; the step counts as the highest.
+	uint8 later[9 + 2 * 40];
+	memset(later, 0x77, sizeof(later));
+	later[0] = 9; later[1] = 2; later[2] = 40; later[3] = 5; later[4] = 0x91;
+	memset(later + 9, 0, NAME_BYTES);
+	memcpy(later + 9, "Comet", 5);
+	later[33] = 7; later[34] = 0x83;
+	memset(later + 49, 0, NAME_BYTES);
+	memcpy(later + 49, "pony", 4);
+	later[73] = 1; later[74] = 0;
+	CHECK(ReadOwned(later, sizeof(later), back) && back.count == 2 && back.durability == 5 && back.fittings == 0x91);
+	CHECK(IsCar(back.cars[0], "comet", 7, 0x83) && IsCar(back.cars[1], "pony", 1, 0) && DurabilityPercent(back.durability) == 300);
+	CHECK(!ReadOwned(later, sizeof(later) - 1, back));
+	CHECK(Write(back, raw, sizeof(raw)) == 61 && raw[3] == 5 && raw[4] == 0x91 && raw[29] == 7 && raw[30] == 0x83 && raw[31] == 0 && raw[32] == 0);
+	// The longest head and the longest car a save can have.
+	uint8 longest[255 + 255];
+	memset(longest, 0, sizeof(longest));
+	longest[0] = 255; longest[1] = 1; longest[2] = 255; longest[3] = 1; longest[4] = 1;
+	longest[254] = 0x55;
+	longest[255] = 'z'; longest[255 + NAME_BYTES] = 4; longest[255 + NAME_BYTES + 1] = CAR_COLOURED; longest[255 + 254] = 0x55;
+	CHECK(ReadOwned(longest, sizeof(longest), back) && back.count == 1 && IsCar(back.cars[0], "z", 4, CAR_COLOURED) && back.durability == 1 && back.fittings == 1);
+
+	// A car whose name is none is left out, and so is a second one of a model; the others are kept.
+	uint8 mixed[5 + 5 * CAR_BYTES] = { 5, 5, CAR_BYTES };
+	memset(mixed + 5, 'a', NAME_BYTES + 1);                           // no closing zero, in the name or behind it
+	memcpy(mixed + 5 + CAR_BYTES, "ok_1", 4);
+	mixed[5 + CAR_BYTES + NAME_BYTES] = 9;
+	mixed[5 + CAR_BYTES + NAME_BYTES + 1] = CAR_COLOURED;
+	memcpy(mixed + 5 + 2 * CAR_BYTES, "bad name", 8);
+	memcpy(mixed + 5 + 3 * CAR_BYTES, "OK_1", 4);
+	mixed[5 + 3 * CAR_BYTES + NAME_BYTES] = 3;
+	mixed[5 + 3 * CAR_BYTES + NAME_BYTES + 1] = CAR_COLOURED;
+	CHECK(ReadOwned(mixed, sizeof(mixed), back) && back.count == 1 && IsCar(back.cars[0], "ok_1", 9, CAR_COLOURED));
+	// More cars than there is room for: the first of them.
+	uint8 many[5 + 40 * CAR_BYTES] = { 5, 40, CAR_BYTES };
+	for (int i = 0; i < 40; i++) {
+		many[5 + i * CAR_BYTES] = 'c';
+		many[5 + i * CAR_BYTES + 1] = uint8('a' + i % 26);
+		many[5 + i * CAR_BYTES + 2] = uint8('0' + i / 26);
+	}
+	CHECK(ReadOwned(many, sizeof(many), back) && back.count == MAX_CARS && IsCar(back.cars[0], "ca0", 0, 0) && IsCar(back.cars[MAX_CARS - 1], "cf1", 0, 0));
+	CHECK(!ReadOwned(many, sizeof(many) - 1, back));
+}
+
 // The file the game ships: every entry loads, and no line of it draws a remark.
 static void CheckShippedTable(const std::string &root)
 {
@@ -1663,9 +2018,11 @@ int main(int argc, char **argv)
 	CheckActivitySlot();
 	CheckTasks();
 	CheckRadarRules();
+	CheckAttackLoop();
 	CheckDeliveryRules();
 	CheckDriveRules();
 	CheckSellerRules();
+	CheckOwnedCars();
 	CheckValues();
 	CheckUtf8();
 	CheckRead();
