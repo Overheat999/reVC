@@ -40,7 +40,7 @@ def collect_gta3_addons(addons_dir):
 
 
 def collect_gamefiles_runtime_copies(gamefiles_dir):
-    """Collect runtime files under gamefiles/ excluding gta3_models/, docs (*.md), and vanilla data/paths/ backups."""
+    """Collect runtime files under gamefiles/ excluding gta3_models/, docs (*.md), data/main.scm, and vanilla data/paths/ backups."""
     copies = []
     ref_norm = os.path.normpath(REFERENCE_INDEX_REL).lower()
     paths_rel = os.path.join('data', 'paths')
@@ -57,6 +57,8 @@ def collect_gamefiles_runtime_copies(gamefiles_dir):
             if lower_name.endswith('.md'):
                 continue
             if rel_dir_norm == 'data':
+                if lower_name == 'main.scm':
+                    continue
                 stem, ext = os.path.splitext(lower_name)
                 if stem == 'ground_handling' or (ext != '.ini' and stem in (
                         'handling', 'vehicle_handling', 'boats', 'aircraft', 'heli', 'ground_vehicles')):
