@@ -360,7 +360,9 @@ struct CFighterMissile
 	float m_fMinDistToTarget;
 	float m_fSeekerFovDeg;
 	float m_fMaxTurnRateDegS;
-	uint32 m_nBreakLockMs;
+	float m_fHighGMs;
+	float m_fLosOverMs;
+	float m_fPrevSeekerRange;
 	bool m_bDecoyed;
 	int32 m_nDecoySlot;
 	uint32 m_nDecoyGeneration;

@@ -2082,7 +2082,7 @@ DestroyFighterMissileSlot(CFighterMissile &m)
 	m.m_bHasPrevSeeker = false;
 	m.m_fSmoothLatG = 0.0f;
 	m.m_fMinDistToTarget = 100000.0f;
-	m.m_nBreakLockMs = 0;
+	m.m_fHighGMs = m.m_fLosOverMs = m.m_fPrevSeekerRange = 0.0f;
 	m.m_bDecoyed = false;
 	m.m_nDecoySlot = -1;
 	m.m_nDecoyGeneration = 0u;
@@ -2122,7 +2122,7 @@ CFighterMissiles::Init(void)
 		aMissiles[i].m_fMinDistToTarget = 100000.0f;
 		aMissiles[i].m_fSeekerFovDeg = 52.0f;
 		aMissiles[i].m_fMaxTurnRateDegS = 58.0f;
-		aMissiles[i].m_nBreakLockMs = 0;
+		aMissiles[i].m_fHighGMs = aMissiles[i].m_fLosOverMs = aMissiles[i].m_fPrevSeekerRange = 0.0f;
 		aMissiles[i].m_bDecoyed = false;
 		aMissiles[i].m_nDecoySlot = -1;
 		aMissiles[i].m_nDecoyGeneration = 0u;
@@ -2473,7 +2473,7 @@ FireControlVelocityMps(CVehicle *v)
 
 static float
 UpdateTargetLateralG(const CVector &targetVelMps, const CVector &refDir, float dtSec,
-	bool bHasPrevVel, CVector &prevVel, float &smoothLatG)
+	bool bHasPrevVel, CVector &prevVel, float &smoothLatG, bool seeker = false)
 {
 	if(!bHasPrevVel || dtSec <= 0.0f){
 		prevVel = targetVelMps;
@@ -2484,7 +2484,8 @@ UpdateTargetLateralG(const CVector &targetVelMps, const CVector &refDir, float d
 	CVector aPerp = accel - refDir * DotProduct(accel, refDir);
 	float rawLatG = aPerp.Magnitude() / 9.81f;
 	// Smooth single-frame velocity/polyline spikes over ~100ms before evaluating break-lock G load
-	float alpha = Clamp(dtSec / 0.10f, 0.0f, 1.0f);
+	// Match the original 30 Hz response across seeker frame lengths. Leave pre-launch FCS alone.
+	float alpha = seeker ? 1.0f - powf(2.0f / 3.0f, dtSec * 30.0f) : Clamp(dtSec / 0.10f, 0.0f, 1.0f);
 	smoothLatG += (rawLatG - smoothLatG) * alpha;
 	prevVel = targetVelMps;
 	return smoothLatG;
@@ -2664,11 +2665,11 @@ CFighterMissiles::UpdateFCS(CVehicle *pFighter, bool bWeaponsLoaded, bool switch
 		s_fcs.m_bHasPrevTargetVel, s_fcs.m_vecPrevTargetVel, s_fcs.m_fSmoothLatG);
 	s_fcs.m_bHasPrevTargetVel = true;
 
-	if(bestDist < ACE_MISSILE_HIGH_G_RANGE && targetLatG > ACE_FCS_HIGH_G_THRESH)
+	if(bestDist < ACE_FCS_HIGH_G_RANGE && targetLatG > ACE_FCS_HIGH_G_THRESH)
 		s_fcs.m_nHighGMs += CTimer::GetGameFrameMs();
 	else
 		s_fcs.m_nHighGMs = 0;
-	bool bTargetHighG = (s_fcs.m_nHighGMs >= ACE_MISSILE_BREAK_GRACE_MS);
+	bool bTargetHighG = (s_fcs.m_nHighGMs >= ACE_FCS_HIGH_G_GRACE_MS);
 
 	float dot = DotProduct(fighterFwd, bestDir);
 	float cosLock = Cos(DEGTORAD(fLockConeDeg));
@@ -3141,7 +3142,7 @@ CFighterMissiles::Spawn(RpAtomic *pSrcAtomic, const CMatrix &worldMat, const CVe
 	m.m_vecPrevLosDir = m.m_fwd;
 	m.m_vecPrevTargetVel = CVector(0.0f, 0.0f, 0.0f);
 	m.m_fSmoothLatG = 0.0f;
-	m.m_nBreakLockMs = 0;
+	m.m_fHighGMs = m.m_fLosOverMs = m.m_fPrevSeekerRange = 0.0f;
 	m.m_bDecoyed = false;
 	m.m_nDecoySlot = -1;
 	m.m_nDecoyGeneration = 0u;
@@ -3311,6 +3312,42 @@ CFighterMissiles::IsLaunchBlocked(CVehicle *owner, const CVector &pos, const CVe
 	return TraceAirStep(pos, pos + dir * reach, owner, false, false, hit, entity, water);
 }
 
+#ifdef ACE_COMBAT_MISSILE_FCS
+// Count only the continuous part of this sample inside both the range and G gates.
+// A falling edge can still complete the hold before the counter is cleared.
+static bool
+UpdateMissileHighG(CFighterMissile &m, float prevG, float latG, float dist, float frameMs)
+{
+	const float prevDist = m.m_fPrevSeekerRange;
+	float begin = 0.0f, end = 1.0f;
+	if(prevDist >= ACE_MISSILE_HIGH_G_RANGE && dist >= ACE_MISSILE_HIGH_G_RANGE){
+		m.m_fHighGMs = 0.0f;
+		return false;
+	}
+	if(prevDist >= ACE_MISSILE_HIGH_G_RANGE)
+		begin = (prevDist - ACE_MISSILE_HIGH_G_RANGE) / (prevDist - dist);
+	else if(dist >= ACE_MISSILE_HIGH_G_RANGE)
+		end = (ACE_MISSILE_HIGH_G_RANGE - prevDist) / (dist - prevDist);
+
+	if(prevG < ACE_MISSILE_HIGH_G_THRESH && latG < ACE_MISSILE_HIGH_G_THRESH){
+		m.m_fHighGMs = 0.0f;
+		return false;
+	}
+	if(prevG < ACE_MISSILE_HIGH_G_THRESH)
+		begin = Max(begin, (ACE_MISSILE_HIGH_G_THRESH - prevG) / (latG - prevG));
+	else if(latG < ACE_MISSILE_HIGH_G_THRESH)
+		end = Min(end, (prevG - ACE_MISSILE_HIGH_G_THRESH) / (prevG - latG));
+
+	if(begin > 0.0f)
+		m.m_fHighGMs = 0.0f;
+	m.m_fHighGMs += Max(0.0f, end - begin) * frameMs;
+	const bool broken = m.m_fHighGMs >= ACE_MISSILE_HIGH_G_GRACE_MS;
+	if(dist >= ACE_MISSILE_HIGH_G_RANGE || latG < ACE_MISSILE_HIGH_G_THRESH)
+		m.m_fHighGMs = 0.0f;
+	return broken;
+}
+#endif
+
 void
 CFighterMissiles::Update(void)
 {
@@ -3403,27 +3440,25 @@ CFighterMissiles::Update(void)
 						const CVector targetVelMps = m.m_bHoming
 							? FireControlVelocityMps(m.m_pTarget) : CVector(0.0f, 0.0f, 0.0f);
 						if(m.m_bHoming && dtSec > 0.0f){
+							const float prevG = m.m_fSmoothLatG;
 							float latG = UpdateTargetLateralG(targetVelMps, losDir, dtSec,
-								m.m_bHasPrevSeeker, m.m_vecPrevTargetVel, m.m_fSmoothLatG);
+								m.m_bHasPrevSeeker, m.m_vecPrevTargetVel, m.m_fSmoothLatG, true);
 							if(m.m_bHasPrevSeeker){
 								float losDot = Clamp(DotProduct(m.m_vecPrevLosDir, losDir), -1.0f, 1.0f);
 								const float losSin = CrossProduct(m.m_vecPrevLosDir, losDir).Magnitude();
 								const float losRateDeg = RADTODEG(Atan2(losSin, losDot)) / dtSec;
 
 								// Exempt terminal endgame from 1/R LOS-rate singularity near impact
-								bool bLosOver = (dist > ACE_MISSILE_LOS_MIN_RANGE && losRateDeg > ACE_MISSILE_MAX_LOS_RATE_DEG);
-								bool bHighG = (dist < ACE_MISSILE_HIGH_G_RANGE && latG > ACE_MISSILE_HIGH_G_THRESH);
-								if(bLosOver || bHighG){
-									m.m_nBreakLockMs += CTimer::GetGameFrameMs();
-									if(m.m_nBreakLockMs >= ACE_MISSILE_BREAK_GRACE_MS){
-										m.m_bHoming = false;
-										SetFighterEntityRef(m.m_pTarget, (CVehicle*)nil);
-									}
-								}else{
-									m.m_nBreakLockMs = 0;
+								const bool losOver = dist > ACE_MISSILE_LOS_MIN_RANGE && losRateDeg > ACE_MISSILE_MAX_LOS_RATE_DEG;
+								m.m_fLosOverMs = losOver ? m.m_fLosOverMs + dtSec * 1000.0f : 0.0f;
+								const bool highGBreak = UpdateMissileHighG(m, prevG, latG, dist, dtSec * 1000.0f);
+								if(highGBreak || m.m_fLosOverMs >= ACE_MISSILE_LOS_GRACE_MS){
+									m.m_bHoming = false;
+									SetFighterEntityRef(m.m_pTarget, (CVehicle*)nil);
 								}
 							}
 							if(m.m_bHoming){
+								m.m_fPrevSeekerRange = dist;
 								m.m_vecPrevLosDir = losDir;
 								m.m_bHasPrevSeeker = true;
 							}
