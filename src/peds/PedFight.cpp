@@ -1197,6 +1197,10 @@ CPed::Attack(void)
 				FinishedAttackCB(weaponAnimAssoc, this);
 				if (m_nPedState == PED_ATTACK)
 					SetIdle();
+				// Debounce rejected shots after animation cleanup, not normal firing failures.
+				if (!IsPlayer() && !bInVehicle && !DyingOrDead() &&
+				    GetWeapon()->m_eWeaponState != WEAPONSTATE_RELOADING)
+					m_attackTimer = Max(m_attackTimer, CTimer::GetTimeInMilliseconds() + 250u);
 				return;
 			}
 #else
