@@ -20,19 +20,20 @@ struct Numbers
 {
 	int32 callCost;          // taken when the truck stands at its place
 	float waitMs;            // how long he waits for a first purchase
-	float afterPurchaseMs;   // after every purchase he stays at least this long
+	float afterPurchaseMs;   // after a purchase or closing the shop he waits this long before leaving
 	float cooldownMs;        // from the end of one visit to the next call
 	float angryCooldownMs;   // the same after the player has shot at him, or after he was lost
 	float leaveDist;         // the player farther than this from the parked truck: he leaves
 	float parkedDamage;      // health the parked truck loses to bumps before he leaves
 	float roadHealth;        // on the way: below this he turns back
 	int32 maxWanted;         // with more stars than this he does not come, and does not stay
+	int32 armourCost;        // body armour, unless the list names a price: no weapon shop's table has one
 };
 
 inline Numbers
 DefaultNumbers(void)
 {
-	Numbers n = { 100, 120000.0f, 60000.0f, 180000.0f, 300000.0f, 80.0f, 250.0f, 500.0f, 1 };
+	Numbers n = { 100, 120000.0f, 15000.0f, 180000.0f, 300000.0f, 80.0f, 250.0f, 500.0f, 1, 200 };
 	return n;
 }
 
@@ -145,6 +146,7 @@ enum eBuy
 	BUY_OK,
 	BUY_NO_MONEY,
 	BUY_NOTHING,    // nothing is on offer, or the line has no price
+	BUY_FULL,       // body armour: the player wears all he can
 };
 
 inline eBuy
@@ -152,6 +154,18 @@ MayBuy(int32 money, int32 cost, int32 count)
 {
 	if (count <= 0 || cost <= 0)
 		return BUY_NOTHING;
+	return money >= cost ? BUY_OK : BUY_NO_MONEY;
+}
+
+// Body armour is sold whole: a purchase fills it up to what the player can wear. Who wears
+// that much already is told so, whatever money he has.
+inline eBuy
+MayBuyArmour(int32 money, int32 cost, int32 count, float armour, float maxArmour)
+{
+	if (count <= 0 || cost <= 0)
+		return BUY_NOTHING;
+	if (armour >= maxArmour)
+		return BUY_FULL;
 	return money >= cost ? BUY_OK : BUY_NO_MONEY;
 }
 
@@ -218,9 +232,9 @@ Tick(float leftMs, float stepMs, bool shopOpen)
 }
 
 inline float
-AfterPurchase(float leftMs, const Numbers &n)
+AfterPurchase(float, const Numbers &n)
 {
-	return leftMs > n.afterPurchaseMs ? leftMs : n.afterPurchaseMs;
+	return n.afterPurchaseMs;
 }
 
 // How long he stays away after a visit that is over.

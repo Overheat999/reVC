@@ -1465,9 +1465,9 @@ static void CheckSellerRules()
 
 	// What ships.
 	const Numbers n = DefaultNumbers();
-	CHECK(n.callCost == 100 && n.waitMs == 120000.0f && n.afterPurchaseMs == 60000.0f);
+	CHECK(n.callCost == 100 && n.waitMs == 120000.0f && n.afterPurchaseMs == 15000.0f);
 	CHECK(n.cooldownMs == 180000.0f && n.angryCooldownMs == 300000.0f && n.leaveDist == 80.0f);
-	CHECK(n.parkedDamage == 250.0f && n.roadHealth == 500.0f && n.maxWanted == 1);
+	CHECK(n.parkedDamage == 250.0f && n.roadHealth == 500.0f && n.maxWanted == 1 && n.armourCost == 200);
 
 	// May he be called: the first reason that holds, in this order.
 	const Caller fine = { false, 0.0f, false, false, 1, 100 };
@@ -1525,6 +1525,14 @@ static void CheckSellerRules()
 	// Buying.
 	CHECK(MayBuy(250, 250, 3) == BUY_OK && MayBuy(249, 250, 3) == BUY_NO_MONEY);
 	CHECK(MayBuy(1000, 250, 0) == BUY_NOTHING && MayBuy(1000, 0, 3) == BUY_NOTHING);
+	// Body armour: sold while the player can wear more, for the same money rules. Full armour
+	// is said before short money, and an empty list before either.
+	CHECK(MayBuyArmour(200, 200, 3, 0.0f, 100.0f) == BUY_OK && MayBuyArmour(199, 200, 3, 0.0f, 100.0f) == BUY_NO_MONEY);
+	CHECK(MayBuyArmour(200, 200, 3, 99.5f, 100.0f) == BUY_OK && MayBuyArmour(200, 200, 3, 100.0f, 100.0f) == BUY_FULL);
+	CHECK(MayBuyArmour(0, 200, 3, 100.0f, 100.0f) == BUY_FULL && MayBuyArmour(0, 200, 3, 150.0f, 100.0f) == BUY_FULL);
+	CHECK(MayBuyArmour(200, 200, 3, 100.0f, 200.0f) == BUY_OK);   // a player who can wear 200
+	CHECK(MayBuyArmour(1000, 200, 0, 0.0f, 100.0f) == BUY_NOTHING && MayBuyArmour(1000, 0, 3, 0.0f, 100.0f) == BUY_NOTHING);
+	CHECK(MayBuyArmour(1000, 200, 0, 100.0f, 100.0f) == BUY_NOTHING && MayBuyArmour(1000, 0, 3, 100.0f, 100.0f) == BUY_NOTHING);
 
 	// When he drives off. A truck that stands and is left alone stays.
 	const Truck quiet = { true, false, false, 1000.0f, 1000.0f, 10.0f, false, 0, 1000.0f };
@@ -1569,9 +1577,9 @@ static void CheckSellerRules()
 	CHECK(Hurries(LEAVE_ATTACKED) && !Hurries(LEAVE_DAMAGED) && !Hurries(LEAVE_TIMEOUT) && !Hurries(LEAVE_FAR) &&
 	      !Hurries(LEAVE_MISSION) && !Hurries(LEAVE_WANTED) && !Hurries(STAY));
 
-	// His time: it runs while the shop is shut, and a purchase leaves at least a minute.
+	// His time: it runs while the shop is shut, and after a purchase or browse he waits 15 s.
 	CHECK(Tick(1000.0f, 20.0f, false) == 980.0f && Tick(1000.0f, 20.0f, true) == 1000.0f);
-	CHECK(AfterPurchase(5000.0f, n) == 60000.0f && AfterPurchase(90000.0f, n) == 90000.0f && AfterPurchase(-1.0f, n) == 60000.0f);
+	CHECK(AfterPurchase(5000.0f, n) == 15000.0f && AfterPurchase(90000.0f, n) == 15000.0f && AfterPurchase(-1.0f, n) == 15000.0f);
 
 	// How long he stays away.
 	bool angry = true;

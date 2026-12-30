@@ -38,6 +38,7 @@ static const uint32 kBlipColour = 0xFC8AF2FFu;   // the dot on the radar and the
 static const uint32 kHoldMs = 60 * 60 * 1000;
 
 // What the dealer can sell at all: the names data/seller.ini may use. No heavy weapons.
+// WEAPONTYPE_ARMOUR is body armour, which is no weapon: see Installed and BuildOffer.
 static const struct
 {
 	const char *name;
@@ -60,6 +61,7 @@ static const struct
 	{ "laser",   WEAPONTYPE_LASERSCOPE,      "dealer.weapon.laser" },
 	{ "grenade", WEAPONTYPE_GRENADE,         "dealer.weapon.grenade" },
 	{ "molotov", WEAPONTYPE_MOLOTOV,         "dealer.weapon.molotov" },
+	{ "armour",  WEAPONTYPE_ARMOUR,          "dealer.item.armour" },
 };
 
 // A line of the list as the file has it. cost and ammo -1: the weapon shops'.
@@ -84,6 +86,7 @@ static bool s_debugCall;        // called from the debug menu: no charge, no wai
 static bool s_attackedByPlayer;
 static bool s_fetched;          // the models of what is on offer have been asked for
 static bool s_openAsked;        // the debug menu has asked for the shop: it opens once the menu is shut
+static bool s_wasShopOpen;      // last frame's CTruckShop::IsOpen(), to detect closing after browsing
 static float s_leftMs;          // of the dealer's time at the place
 static float s_healthParked;    // the truck's health when it stopped there
 static float s_driverHealth;    // the dealer's when he was first seen; below 0: not seen yet
@@ -132,7 +135,7 @@ CSellerTruck::LoadData(void)
 				if (DataFile::Same(name, kSold[i].name))
 					cur.sold = i;
 			if (cur.sold < 0) {
-				DataFile::Warn(kFile, row, "not a weapon the dealer sells; the section is one of tier1 to tier4 or a weapon's name");
+				DataFile::Warn(kFile, row, "not something the dealer sells; the section is one of tier1 to tier4, a weapon's name or armour");
 				return false;
 			}
 			for (int32 i = 0; i < s_numStock; i++)
@@ -218,6 +221,8 @@ PhoneUnlocked(void)
 static bool
 Installed(eWeaponType weapon)
 {
+	if (weapon == WEAPONTYPE_ARMOUR)
+		return MI_PICKUP_BODYARMOUR >= 0 && CModelInfo::GetModelInfo(MI_PICKUP_BODYARMOUR) != nil;
 	const CWeaponInfo *info = CWeaponInfo::GetWeaponInfo(weapon);
 	if (info == nil || info->m_nWeaponSlot == WEAPONSLOT_HEAVY)
 		return false;
@@ -242,10 +247,18 @@ BuildOffer(TruckShopItem *items)
 		const Stock &stock = s_stock[order[i]];
 		const eWeaponType weapon = kSold[stock.sold].weapon;
 		items[i].weapon = weapon;
-		items[i].model = CWeaponInfo::GetWeaponInfo(weapon)->m_nModelId;
 		items[i].nameKey = kSold[stock.sold].textKey;
-		items[i].cost = stock.cost > 0 ? stock.cost : CPickups::WeaponShopCost(weapon);
-		items[i].ammo = stock.ammo > 0 ? stock.ammo : CPickups::WeaponShopAmmo(weapon);
+		items[i].armour = weapon == WEAPONTYPE_ARMOUR;
+		if (items[i].armour) {
+			// The armour pickup's model in the doorway; an Ammo line of the list says nothing.
+			items[i].model = MI_PICKUP_BODYARMOUR;
+			items[i].cost = stock.cost > 0 ? stock.cost : Seller::DefaultNumbers().armourCost;
+			items[i].ammo = 0;
+		} else {
+			items[i].model = CWeaponInfo::GetWeaponInfo(weapon)->m_nModelId;
+			items[i].cost = stock.cost > 0 ? stock.cost : CPickups::WeaponShopCost(weapon);
+			items[i].ammo = stock.ammo > 0 ? stock.ammo : CPickups::WeaponShopAmmo(weapon);
+		}
 	}
 	return count;
 }
@@ -343,6 +356,7 @@ OnUnitEvent(uint32 unit, eGroundUnitEvent event, Dispatch::eRefusal)
 	s_unit = 0;
 	s_parked = false;
 	s_met = false;
+	s_wasShopOpen = false;
 }
 
 // Places the order. False and why when he does not come.
@@ -385,6 +399,7 @@ Call(bool debugCall, const wchar **why)
 	s_attackedByPlayer = false;
 	s_fetched = false;
 	s_openAsked = false;
+	s_wasShopOpen = false;
 	s_driverHealth = -1.0f;
 	return true;
 }
@@ -404,6 +419,7 @@ CSellerTruck::Reset(void)
 	s_unit = 0;
 	s_parked = false;
 	s_met = false;
+	s_wasShopOpen = false;
 	s_debugCall = false;
 	s_attackedByPlayer = false;
 	s_cooldownMs = 0.0f;
@@ -428,6 +444,7 @@ CSellerTruck::Update(void)
 			s_unit = 0;
 			s_parked = false;
 			s_met = false;
+			s_wasShopOpen = false;
 		}
 		return;
 	}
@@ -471,9 +488,12 @@ CSellerTruck::Update(void)
 	}
 	if (s_openAsked && !CTruckShop::IsOpen() && CTruckShop::Open(truck, driver))
 		s_openAsked = false;
-	if (CTruckShop::Update(truck, driver, items, count))
+	const bool bought = CTruckShop::Update(truck, driver, items, count);
+	const bool shopOpenAfter = CTruckShop::IsOpen();
+	if (bought || (s_wasShopOpen && !shopOpenAfter))
 		s_leftMs = Seller::AfterPurchase(s_leftMs, numbers);
-	s_leftMs = Seller::Tick(s_leftMs, step, CTruckShop::IsOpen());
+	s_wasShopOpen = shopOpenAfter;
+	s_leftMs = Seller::Tick(s_leftMs, step, shopOpenAfter);
 }
 
 // ---------------------------------------------------------------------------

@@ -15,14 +15,15 @@ class CVehicle;
 // input (UIFOCUS_SHOP), is not drawn (the camera stands where he does: CUiFocus::HidesPlayer)
 // and nothing can hurt him, the truck or its driver; the world goes on.
 
-// One line on offer.
+// One line on offer: a weapon, or body armour.
 struct TruckShopItem
 {
 	int32 weapon;          // eWeaponType
-	int32 model;           // of the weapon, for the doorway
+	int32 model;           // of the weapon or the armour, for the doorway
 	const char *nameKey;   // its name: an entry of data/text.ini
 	int32 cost;
 	int32 ammo;            // what one purchase brings
+	bool armour;           // body armour: a purchase fills the player's up; weapon and ammo say nothing
 };
 
 class CTruckShop

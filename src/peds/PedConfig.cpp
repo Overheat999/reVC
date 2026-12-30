@@ -1217,6 +1217,21 @@ void AdvanceWeapon(WeaponGrant &grant, bool initial)
 	grant.patrolDeferred = false;
 }
 
+// Arms ped with weapon as soon as the weapon's meshes are in memory. modelId is the ped's
+// model, by which the grant knows its ped again; label names him in the log.
+void StartWeaponGrant(CPed *ped, int32 modelId, eWeaponType weapon, const char *label)
+{
+	const int32 ref = CPools::GetPedRef(ped);
+	if (ref < 0 || (ref >> 8) >= NUMPEDS || CPools::GetPed(ref) != ped) {
+		Error("PedConfig: invalid ped handle for %s; keeping native equipment\n", label);
+		return;
+	}
+	WeaponGrant &grant = s_grants[ref >> 8];
+	if (grant.state != GrantState::Idle && grant.ref == ref && grant.modelId == modelId) return;
+	grant = {ref, modelId, weapon, CTimer::GetTimeInMilliseconds(), GrantState::Waiting, false};
+	AdvanceWeapon(grant, true);
+}
+
 } // namespace
 
 void ApplyRuntimeProfile(CPed *ped)
@@ -1230,15 +1245,7 @@ void ApplyRuntimeProfile(CPed *ped)
 	if (ped->CharCreatedBy != RANDOM_CHAR || p->weapon == WEAPONTYPE_UNARMED ||
 	    ped->m_randomSeed % 100 >= p->weaponChance)
 		return;
-	const int32 ref = CPools::GetPedRef(ped);
-	if (ref < 0 || (ref >> 8) >= NUMPEDS || CPools::GetPed(ref) != ped) {
-		Error("PedConfig: invalid ped handle for %s; keeping native equipment\n", p->modelName);
-		return;
-	}
-	WeaponGrant &grant = s_grants[ref >> 8];
-	if (grant.state != GrantState::Idle && grant.ref == ref && grant.modelId == p->modelId) return;
-	grant = {ref, p->modelId, p->weapon, CTimer::GetTimeInMilliseconds(), GrantState::Waiting, false};
-	AdvanceWeapon(grant, true);
+	StartWeaponGrant(ped, p->modelId, p->weapon, p->modelName);
 }
 
 bool HoldPatrolWeapon(CCopPed *cop)
@@ -1762,15 +1769,38 @@ void Process(void)
 #endif
 }
 
-CPed *SpawnPedModel(int32 modelId, const CVector &pos, bool hostile, bool bodyguard)
+// The game's own ped models that can come as a bodyguard: civilians, criminals and gang
+// members. Cops, medics and firemen are made in ways of their own, and a special character's
+// slot holds whatever the script loaded into it last.
+static bool IsStockGuardModel(int32 modelId)
+{
+	if (modelId < 0 || modelId >= MODELINFOSIZE || IsCandidateId(modelId) ||
+	    (modelId >= MI_SPECIAL01 && modelId <= MI_SPECIAL21) || !CStreaming::HasPedResources(modelId))
+		return false;
+	const ePedType type = static_cast<CPedModelInfo *>(CModelInfo::GetModelInfo(modelId))->m_pedType;
+	return type == PEDTYPE_CIVMALE || type == PEDTYPE_CIVFEMALE || type == PEDTYPE_CRIMINAL ||
+		(type >= PEDTYPE_GANG1 && type <= PEDTYPE_GANG9);
+}
+
+CPed *SpawnPedModel(int32 modelId, const CVector &pos, bool hostile, bool bodyguard, eWeaponType stockWeapon)
 {
 	const PedProfile *p = FindProfile(modelId);
+	// A model of the game itself has no profile. It comes as a bodyguard and as nothing else;
+	// what a profile would say of it is what holds for a civilian.
+	const bool stock = !p && bodyguard && IsStockGuardModel(modelId);
+	// He is a PEDTYPE_SPECIAL ped like the bodyguards of data/ped_models.ini, whatever the type
+	// of his model. As a criminal or a gang member the cop on the beat would go for him
+	// (CCopPed::CopAI), he could not hurt those of his own gang (SameGunTeam in Weapon.cpp), and
+	// a member of the Vercetti gang lies down when the player hits him (CPed::ReactToAttack).
+	const ePedType pedType = p ? p->pedType : PEDTYPE_SPECIAL;
+	const ePedRole role = p ? p->role : PED_ROLE_CIVILIAN;
+	const int32 copType = p ? p->copType : -1;
 	CPlayerPed *player = FindPlayerPed();
-	if (!p || !player || player->DyingOrDead() || CReplay::IsPlayingBack() || CTimer::GetIsPaused() ||
+	if ((!p && !stock) || !player || player->DyingOrDead() || CReplay::IsPlayingBack() || CTimer::GetIsPaused() ||
 	    CWorld::bProcessCutsceneOnly || CCutsceneMgr::IsCutsceneProcessing() || CCutsceneMgr::IsRunning() ||
-	    (hostile && bodyguard) || (bodyguard && p->pedType == PEDTYPE_PROSTITUTE) ||
-	    ((hostile || bodyguard) && (p->role == PED_ROLE_COP || p->role == PED_ROLE_EMERGENCY)) ||
-	    (p->role == PED_ROLE_COP && p->copType < 0) || CPools::GetPedPool()->GetNoOfFreeSpaces() <= 4) {
+	    (hostile && bodyguard) || (bodyguard && pedType == PEDTYPE_PROSTITUTE) ||
+	    ((hostile || bodyguard) && (role == PED_ROLE_COP || role == PED_ROLE_EMERGENCY)) ||
+	    (role == PED_ROLE_COP && copType < 0) || CPools::GetPedPool()->GetNoOfFreeSpaces() <= 4) {
 		Error("PedConfig: unsafe or unsupported event spawn %d\n", modelId);
 		return nil;
 	}
@@ -1791,12 +1821,12 @@ CPed *SpawnPedModel(int32 modelId, const CVector &pos, bool hostile, bool bodygu
 		return nil;
 	}
 	CPed *ped;
-	if (p->role == PED_ROLE_COP)
-		ped = new CCopPed((eCopType)p->copType, 0, modelId);
-	else if (p->role == PED_ROLE_EMERGENCY)
-		ped = new CEmergencyPed(p->pedType, modelId);
+	if (role == PED_ROLE_COP)
+		ped = new CCopPed((eCopType)copType, 0, modelId);
+	else if (role == PED_ROLE_EMERGENCY)
+		ped = new CEmergencyPed(pedType, modelId);
 	else
-		ped = new CCivilianPed(p->pedType, modelId);
+		ped = new CCivilianPed(pedType, modelId);
 	if (cold && CStreaming::CanRemoveModel(modelId))
 		CStreaming::SetModelIsDeletable(modelId);
 	if (!ped) {
@@ -1809,6 +1839,9 @@ CPed *SpawnPedModel(int32 modelId, const CVector &pos, bool hostile, bool bodygu
 	CWorld::Add(ped);
 	*freeSlot = EventSlot{CPools::GetPedRef(ped), modelId, {}};
 	ApplyRuntimeProfile(ped);
+	// No profile arms a model of the game itself. Without a firearm a bodyguard does not fight.
+	if (stock && stockWeapon != WEAPONTYPE_UNARMED)
+		StartWeaponGrant(ped, modelId, stockWeapon, "a bodyguard of the game's own models");
 	if (hostile) {
 		ped->bDontFight = false;
 		ped->SetObjective(OBJECTIVE_KILL_CHAR_ON_FOOT, player);
@@ -1878,6 +1911,25 @@ void SpawnSelectedExtendedPed(bool hostile, bool bodyguard)
 	}
 }
 
+// A member of the Vercetti gang as a bodyguard: the game's own two models, in turn.
+void SpawnVercettiGuard(eWeaponType weapon)
+{
+	static int turn;
+	CPlayerPed *player = FindPlayerPed();
+	if (!player || CReplay::IsPlayingBack()) {
+		NotifyHud("Bodyguard spawn unavailable");
+		return;
+	}
+	CVector pos = player->GetPosition() + player->GetForward() * 3.5f;
+	if (!CPedPlacement::FindZCoorForPed(&pos)) {
+		NotifyHud("No ground for event ped");
+		return;
+	}
+	const int32 model = (turn++ & 1) ? MI_PGB : MI_PGA;
+	NotifyHud(SpawnPedModel(model, pos, false, true, weapon) ?
+		"Spawned Vercetti gang member [ALLY]" : "Failed to spawn Vercetti gang member");
+}
+
 void ReloadPedIniCmd(void)
 {
 	if (ReloadRuntimeProfiles())
@@ -1900,6 +1952,8 @@ void RegisterDebugMenu(void)
 	DebugMenuAddCmd("Peds & Outfits", "Extended Ped: Spawn Neutral", []() { SpawnSelectedExtendedPed(false, false); });
 	DebugMenuAddCmd("Peds & Outfits", "Extended Ped: Spawn Hostile", []() { SpawnSelectedExtendedPed(true, false); });
 	DebugMenuAddCmd("Peds & Outfits", "Extended Ped: Spawn Bodyguard", []() { SpawnSelectedExtendedPed(false, true); });
+	DebugMenuAddCmd("Peds & Outfits", "Vercetti Gang: Spawn Bodyguard (Uzi)", []() { SpawnVercettiGuard(WEAPONTYPE_UZI); });
+	DebugMenuAddCmd("Peds & Outfits", "Vercetti Gang: Spawn Bodyguard (Shotgun)", []() { SpawnVercettiGuard(WEAPONTYPE_SHOTGUN); });
 	DebugMenuAddCmd("Peds & Outfits", "Extended Ped: Clear Events", ClearEventPeds);
 	DebugMenuAddCmd("Peds & Outfits", "Reload ped_models.ini (Runtime)", ReloadPedIniCmd);
 }

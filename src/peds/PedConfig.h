@@ -164,7 +164,15 @@ constexpr uint32 GuardSeatMs = 6000u;
 BodyguardState *GetBodyguard(CPed *ped);
 void AlertBodyguards(CPed *victim, CPed *attacker);
 bool GuardDoorReserved(CPed *self, CVehicle *vehicle, uint16 door);
-CPed *SpawnPedModel(int32 modelId, const CVector &pos, bool hostileToPlayer, bool bodyguard);
+// modelId: a ped of data/ped_models.ini. A bodyguard may also be one of the game's own ped
+// models, a civilian, a criminal or a gang member (MI_PGA, MI_PGB: the Vercetti gang). Such a
+// model has no profile: stockWeapon is what he carries, WEAPONTYPE_UNARMED for nothing, and
+// his health is the game's. He is a PEDTYPE_SPECIAL ped whatever his model's type, so that
+// to cops and gangs he is what the bodyguards of data/ped_models.ini are. The special
+// characters' models (MI_SPECIAL01 and on) are refused. For a ped of data/ped_models.ini
+// stockWeapon says nothing.
+CPed *SpawnPedModel(int32 modelId, const CVector &pos, bool hostileToPlayer, bool bodyguard,
+                    eWeaponType stockWeapon = WEAPONTYPE_UNARMED);
 CPed *SpawnPedModel(const char *sectionOrModel, const CVector &pos, bool hostileToPlayer, bool bodyguard);
 bool IsEventMercenary(CPed *ped);
 void ForgetEventPed(CPed *ped);
