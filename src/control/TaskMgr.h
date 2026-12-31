@@ -15,9 +15,9 @@
 //
 // The air vigilante is older than this and is not a row: it holds the slot by itself.
 //
-// Not here yet: tasks that offer themselves (random events). When the first one comes, a row
-// gets a function that says whether it wants to start now (place, time, how long since the
-// last), and Update asks the rows in turn while no task runs. Start and End stay as they are.
+// Tasks that offer themselves are random events (RandomEventMgr.h): an event puts its offer
+// into the world without a task, and has its row here started when the player takes it up.
+// What a task shows on the screen while it runs is TaskHud.h's.
 
 // How a task ended.
 enum eTaskEnd

@@ -47,8 +47,23 @@ public:
 		CPed **driver);
 
 	static void DriveTo(CVehicle *vehicle, const CVector &place, const Drive::Profile &profile);
-	// Every frame of a vehicle on its way: its speed over the last stretch.
+	// Every frame of a vehicle on its way: its speed over the last stretch. Of one that
+	// cruises as well, where the place is not asked.
 	static void Tend(CVehicle *vehicle, const CVector &place, const Drive::Profile &profile);
+	// Joins the roads where the vehicle is and drives on along them as traffic does, at the
+	// profile's speed and in its style, for as long as nothing else is asked of it.
+	static void Cruise(CVehicle *vehicle, const Drive::Profile &profile);
+	// A vehicle that cruises and goes round the traffic though its profile has it wait behind
+	// it. The engine has a cruising car do so that has stood for 30 s (CCarAI::UpdateCarAI, one
+	// car in eight) or nose to nose with another for 15 s (CCarCtrl::SlowCarDownForOtherCar),
+	// and leaves it at that; GoRound does the same. EndRound gives it its profile's style
+	// back; false, and nothing done, while the engine has it reverse or swerve.
+	static bool GoesRound(const CVehicle *vehicle, const Drive::Profile &profile);
+	static void GoRound(CVehicle *vehicle);
+	// Backs up for ms, as the engine has a car do that stands against something, and then
+	// goes on with what it was doing.
+	static void BackUp(CVehicle *vehicle, uint32 ms);
+	static bool EndRound(CVehicle *vehicle, const Drive::Profile &profile);
 	// The autopilot has ended the drive.
 	static bool HasStopped(const CVehicle *vehicle);
 	// Stands where it is until told otherwise.

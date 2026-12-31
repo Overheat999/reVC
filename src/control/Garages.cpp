@@ -2,6 +2,7 @@
 #include "GroundVehicleMgr.h"
 
 #include "Garages.h"
+#include "HotCar.h"
 #include "main.h"
 
 #include "Bike.h"
@@ -1424,7 +1425,7 @@ bool CGarages::IsCarSprayable(CVehicle * pVehicle)
 {
 	if (!pVehicle)
 		return false;
-	if (CGroundVehicleMgr::BlocksPayNSpray(pVehicle))
+	if (CGroundVehicleMgr::BlocksPayNSpray(pVehicle) || CHotCar::BlocksPayNSpray(pVehicle))
 		return false;
 	if (pVehicle->m_vehType == VEHICLE_TYPE_PLANE || pVehicle->m_vehType == VEHICLE_TYPE_HELI ||
 		(pVehicle->pHandling != nil && (pVehicle->IsRealPlane() || pVehicle->IsRealHeli())) ||

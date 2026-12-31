@@ -1,5 +1,6 @@
 #include "common.h"
 #include "GameHooks.h"
+#include "HotCar.h"
 #include "GroundVehicleMgr.h"
 #include "TpsCombat.h"
 #include "main.h"
@@ -589,7 +590,8 @@ CAutomobile::ProcessControl(void)
 				if(pPassengers[i] && pPassengers[i]->m_objective == OBJECTIVE_LEAVE_CAR)
 					occupantExiting = true;
 		}
-		if(occupantExiting && m_vecMoveSpeed.MagnitudeSqr() < SQR(0.06f)){
+		if((occupantExiting && m_vecMoveSpeed.MagnitudeSqr() < SQR(0.06f)) ||
+		   (!pDriver && CHotCar::HoldingForBuyer(this))){
 			m_fBrakePedal = 1.0f;
 			bIsHandbrakeOn = true;
 		}else{

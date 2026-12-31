@@ -6,21 +6,25 @@
 #include "AirVigilanteMgr.h"
 #include "BrickPhone.h"
 #include "CarAI.h"
+#include "CarValues.h"
 #include "CommsQueue.h"
 #include "ForkText.h"
 #include "GroundUnitMgr.h"
 #include "GroundVehicleMgr.h"
 #include "Heli.h"
+#include "HotCar.h"
 #include "InteractPoints.h"
 #include "NimitzMgr.h"
 #include "NpcCombatAI.h"
 #include "OwnedCars.h"
 #include "PedConfig.h"
 #include "PropertyMgr.h"
+#include "RandomEventMgr.h"
 #include "SellerTruck.h"
 #include "SkyFx.h"
 #include "SpecialFX.h"
 #include "TaskDemo.h"
+#include "TaskHud.h"
 #include "TaskMgr.h"
 #include "TpsCombat.h"
 #include "TruckShop.h"
@@ -49,6 +53,7 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_LOAD_DATA, CPropertyMgr::Init },
 #endif
 	{ GAMESTAGE_LOAD_DATA, CSellerTruck::LoadData },
+	{ GAMESTAGE_LOAD_DATA, CCarValues::Load },
 
 	// ---- forget the previous session: own variables only
 #ifdef TACTICAL_NPC_COMBAT
@@ -72,6 +77,9 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_RESET, CTaskMgr::Reset },
 	{ GAMESTAGE_RESET, CGroundUnitMgr::Reset },
 	{ GAMESTAGE_RESET, CSellerTruck::Reset },
+	{ GAMESTAGE_RESET, CRandomEventMgr::Reset },
+	{ GAMESTAGE_RESET, CHotCar::Reset },
+	{ GAMESTAGE_RESET, CTaskHud::Reset },
 
 	// ---- the session's world is set up
 #ifdef AIR_UNIT_MANAGER
@@ -115,7 +123,12 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_UPDATE, CGroundUnitMgr::Update },
 	// After the units: the dealer looks at his truck as the manager has left it this frame.
 	{ GAMESTAGE_UPDATE, CSellerTruck::Update },
+	// After the units: an event looks at its vehicle as the manager has left it this frame.
+	// Before the tasks: the task an offer turns into has its first update in the same frame.
+	{ GAMESTAGE_UPDATE, CRandomEventMgr::Update },
 	{ GAMESTAGE_UPDATE, CTaskMgr::Update },
+	// After the tasks: what a task that has just passed leaves to be done.
+	{ GAMESTAGE_UPDATE, CHotCar::Update },
 	{ GAMESTAGE_UPDATE, Comms::EndUpdate },
 
 	// ---- the session's world is about to go
@@ -205,6 +218,8 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_DEBUG_MENU, CGroundUnitMgr::RegisterDebugMenu },
 	{ GAMESTAGE_DEBUG_MENU, CSellerTruck::RegisterDebugMenu },
 	{ GAMESTAGE_DEBUG_MENU, COwnedCars::RegisterDebugMenu },
+	{ GAMESTAGE_DEBUG_MENU, CRandomEventMgr::RegisterDebugMenu },
+	{ GAMESTAGE_DEBUG_MENU, CHotCar::RegisterDebugMenu },
 #endif // DEBUGMENU
 
 	{ GAMESTAGE_NONE, nil }
@@ -226,6 +241,7 @@ const GameMissionPassedFn g_aMissionPassedHooks[] = {
 };
 
 const GamePedKilledFn g_aPedKilledHooks[] = {
+	CHotCar::OnPedKilled,
 	nil
 };
 
@@ -247,6 +263,7 @@ const GameAreaChangedFn g_aAreaChangedHooks[] = {
 };
 
 const GameTaskEndedFn g_aTaskEndedHooks[] = {
+	CRandomEventMgr::OnTaskEnded,
 	nil
 };
 
@@ -258,7 +275,18 @@ const GameTask g_aGameTasks[] = {
 #ifdef DEBUGMENU
 	{ "demo", nil, TaskDemo::Start, TaskDemo::Update, TaskDemo::End },
 #endif
+	{ "hotcar", nil, CHotCar::TaskStart, CHotCar::TaskUpdate, CHotCar::TaskEnd },
 	{ nil, nil, nil, nil, nil }
+};
+
+// ---------------------------------------------------------------------------
+// Random events (RandomEventMgr.h): name, weight, wants, offer, ask, withdraw, the name of
+// its task above. Offered by weight among those that want to be.
+// ---------------------------------------------------------------------------
+
+const RandomEvent g_aRandomEvents[] = {
+	{ "hotcar", 100, CHotCar::Wants, CHotCar::Offer, CHotCar::Ask, CHotCar::Withdraw, "hotcar" },
+	{ nil, 0, nil, nil, nil, nil, nil }
 };
 
 // ---------------------------------------------------------------------------
@@ -302,5 +330,6 @@ const GameOwnsRadarBlipFn g_aRuntimeRadarBlipOwners[] = {
 	CNimitzMgr::OwnsRadarBlip,
 #endif
 	CGroundUnitMgr::OwnsRadarBlip,
+	CHotCar::OwnsRadarBlip,
 	nil
 };

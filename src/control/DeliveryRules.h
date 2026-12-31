@@ -49,6 +49,19 @@ DefaultLimits(void)
 	return l;
 }
 
+// For a vehicle that is sent back towards a point, to drive on from there (Drive::LeashStep):
+// any road within reach will do, on whatever level, seen or not. Nobody has to find the
+// vehicle where it gets to.
+inline Limits
+ReturnLimits(float reach)
+{
+	Limits l = DefaultLimits();
+	l.nearDist = l.maxDist = reach;
+	l.levelBase = 1.0e6f;
+	l.preferUnseen = false;
+	return l;
+}
+
 enum eTier
 {
 	TIER_NONE,       // too far from any road

@@ -248,6 +248,142 @@ IfWatched(eStep step, bool watched)
 	return step == STEP_RELOCATE && watched ? STEP_REJOIN : step;
 }
 
+// ---- cruising ------------------------------------------------------------------------
+
+// A unit that cruises drives round the roads as traffic does, wherever they take it. A leash
+// keeps it near a centre: farther from it than the radius, the unit is sent back to a place
+// near the centre, and cruises on once it is well inside again.
+
+const float kLeashMinRadius = 80.0f;    // less, and it would be turned round at every corner
+const float kLeashInner = 0.6f;         // of the radius: this near the centre a unit on its way back cruises on,
+                                        // and no farther from the centre is the place it is sent back to
+const float kLeashStale = 0.5f;         // of the radius: the centre has gone this far since the unit was sent back
+const float kLeashOfRange = 0.75f;      // of Profile::range: a leash round the player is no longer than that
+const float kLeashRetryMs = 3000.0f;    // sent back, or with no place to be sent to: not again before this is over
+const float kRoundDist = 25.0f;         // going round what was in its way has taken it this far: its own style again
+
+// The radius a unit is held to. aroundPlayer: the centre is the player, and Profile::range
+// ends the unit that far from him; the leash turns it round well before that.
+inline float
+LeashRadius(float radius, float range, bool aroundPlayer)
+{
+	if (aroundPlayer && range > 0.0f && radius > range * kLeashOfRange)
+		radius = range * kLeashOfRange;
+	return radius < kLeashMinRadius ? kLeashMinRadius : radius;
+}
+
+// How far from the centre the place may be that a unit is sent back to.
+inline float
+LeashReach(float radius)
+{
+	return radius * kLeashInner;
+}
+
+enum eLeash
+{
+	LEASH_KEEP,        // goes on as it does
+	LEASH_SEND_BACK,   // to a place near the centre
+	LEASH_CRUISE_ON,   // on its way back: cruises again
+};
+
+// Every frame of a unit that cruises. returning: it is on its way back. dist: from the
+// centre, on the map. arrived: the drive back has ended. moved: how far the centre has gone
+// since the unit was sent back. waitMs: what is left of kLeashRetryMs.
+inline eLeash
+LeashStep(bool returning, float dist, float radius, bool arrived, float moved, float waitMs)
+{
+	if (!returning)
+		return dist > radius && waitMs <= 0.0f ? LEASH_SEND_BACK : LEASH_KEEP;
+	if (dist <= LeashReach(radius))
+		return LEASH_CRUISE_ON;
+	// The drive back is over and the centre has gone on meanwhile: inside the leash that will do.
+	if (arrived)
+		return dist > radius ? LEASH_SEND_BACK : LEASH_CRUISE_ON;
+	return moved > radius * kLeashStale && waitMs <= 0.0f ? LEASH_SEND_BACK : LEASH_KEEP;
+}
+
+// It should be sent back and there is no place near the centre. Cruising it cruises on; on
+// its way back it keeps going where it was sent before, or cruises once that drive is over.
+inline eLeash
+LeashRefused(bool returning, bool arrived)
+{
+	return returning && arrived ? LEASH_CRUISE_ON : LEASH_KEEP;
+}
+
+// On its way back the watchdog has something to say (Step). Inside its leash the unit need
+// not get to the place: it cruises on instead.
+inline bool
+ReturnWillDo(float dist, float radius)
+{
+	return dist <= radius;
+}
+
+const int32 kCruiseStrikes = 4;         // windows in a row without getting on: the last one ends a unit that cruises
+const float kBackUpMs = 1500.0f;        // how long it backs up before it goes round
+
+// Cruising has no end of its own: standing still counts against the unit, the time on the
+// way does not. It is given one window more than a unit on its way to a place (CruiseStep).
+inline WatchLimits
+CruiseWatch(WatchLimits l)
+{
+	l.totalMs = 3.0e38f;
+	l.strikes = kCruiseStrikes;
+	return l;
+}
+
+// A unit that cruises gets somewhere. A car that goes to and fro on the spot gets on as
+// CruiseWatch sees it; this watch asks for 30 m within a minute, and gives up the second time.
+inline WatchLimits
+RoamWatch(WatchLimits l)
+{
+	l.windowMs = 60000.0f;
+	l.gain = 30.0f;
+	l.totalMs = 3.0e38f;
+	l.strikes = 2;
+	return l;
+}
+
+// What is done about a unit that cruises and does not get on.
+enum eCruiseStep
+{
+	CRUISE_NONE,
+	CRUISE_GO_ROUND,   // joins the roads again and goes round the traffic, whatever its profile says
+	CRUISE_BACK_UP,    // backs up first, then the same
+	CRUISE_MOVE,       // is put on a road near its centre, out of sight, and drives in from there
+	CRUISE_GIVE_UP,
+};
+
+// spot: what the watch for standing still says (CruiseWatch), and strikes how many windows in
+// a row that makes; roam: what the watch for getting somewhere says (RoamWatch). Standing
+// still it goes round what is in its way, then backs up and goes round, then is put
+// elsewhere, and the fourth window ends it. Going to and fro it goes round.
+inline eCruiseStep
+CruiseStep(eStep spot, int32 strikes, eStep roam)
+{
+	if (spot == STEP_GIVE_UP || roam == STEP_GIVE_UP)
+		return CRUISE_GIVE_UP;
+	if (spot != STEP_NONE)
+		return strikes <= 1 ? CRUISE_GO_ROUND : strikes == 2 ? CRUISE_BACK_UP : CRUISE_MOVE;
+	return roam != STEP_NONE ? CRUISE_GO_ROUND : CRUISE_NONE;
+}
+
+// A unit that cannot be put elsewhere, because the player would see it jump or because there
+// is no road out of sight to put it on, backs up once more instead.
+inline eCruiseStep
+CruiseIfWatched(eCruiseStep step, bool watched)
+{
+	return step == CRUISE_MOVE && watched ? CRUISE_BACK_UP : step;
+}
+
+// A unit that goes round the traffic though its profile says otherwise: by CruiseStep, or
+// because the engine has a cruising car that stands too long do so. moved: how far that has
+// taken it. Far enough, and it drives in its profile's style again.
+inline bool
+RoundIsOver(float moved)
+{
+	return moved >= kRoundDist;
+}
+
 // ---- what ends a unit that has a vehicle ---------------------------------------------
 
 struct Health

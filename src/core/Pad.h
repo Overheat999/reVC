@@ -17,6 +17,7 @@ enum {
 	PLAYERCONTROL_HANGAR = 1024,
 #endif
 	PLAYERCONTROL_SHOP = 2048,   // the shop at the back of a truck (TruckShop.h)
+	PLAYERCONTROL_TASK = 4096,   // a task has the player do something by himself for a moment (HotCar.h)
 };
 
 class CControllerState

@@ -198,6 +198,26 @@ CGroundDrive::DriveTo(CVehicle *vehicle, const CVector &place, const Drive::Prof
 		MISSION_GOTOCOORDS_STRAIGHT : MISSION_GOTOCOORDS;
 }
 
+static uint8
+StyleOf(bool lawful)
+{
+	return lawful ? DRIVINGSTYLE_STOP_FOR_CARS : DRIVINGSTYLE_AVOID_CARS;
+}
+
+// The vehicle joins the roads where it is and drives on along them as traffic does: what
+// CAR_WANDER_RANDOMLY has a script's car do.
+static void
+JoinTraffic(CVehicle *vehicle, bool lawful, int32 speed)
+{
+	vehicle->AutoPilot.m_nDrivingStyle = StyleOf(lawful);
+	vehicle->AutoPilot.m_nCruiseSpeed = (uint8)speed;
+	vehicle->AutoPilot.m_nAntiReverseTimer = CTimer::GetTimeInMilliseconds();
+	vehicle->bEngineOn = true;
+	vehicle->SetStatus(STATUS_PHYSICS);
+	CCarCtrl::JoinCarWithRoadSystem(vehicle);
+	vehicle->AutoPilot.m_nCarMission = MISSION_CRUISE;
+}
+
 void
 CGroundDrive::Tend(CVehicle *vehicle, const CVector &place, const Drive::Profile &profile)
 {
@@ -215,6 +235,43 @@ CGroundDrive::Tend(CVehicle *vehicle, const CVector &place, const Drive::Profile
 		vehicle->AutoPilot.m_nCruiseSpeed = (uint8)profile.speed;
 	else if (mission == MISSION_GOTOCOORDS_STRAIGHT)
 		vehicle->AutoPilot.m_nCruiseSpeed = (uint8)Drive::ApproachSpeed(profile.speed, (place - vehicle->GetPosition()).Magnitude2D());
+}
+
+void
+CGroundDrive::Cruise(CVehicle *vehicle, const Drive::Profile &profile)
+{
+	vehicle->AutoPilot.m_nTempAction = TEMPACT_NONE;
+	JoinTraffic(vehicle, profile.lawful, profile.speed);
+}
+
+bool
+CGroundDrive::GoesRound(const CVehicle *vehicle, const Drive::Profile &profile)
+{
+	return vehicle->AutoPilot.m_nDrivingStyle != StyleOf(profile.lawful);
+}
+
+void
+CGroundDrive::GoRound(CVehicle *vehicle)
+{
+	vehicle->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
+}
+
+void
+CGroundDrive::BackUp(CVehicle *vehicle, uint32 ms)
+{
+	// As CCarAI::UpdateCarAI does for a car that has stood against something for two seconds.
+	vehicle->AutoPilot.m_nTempAction = TEMPACT_REVERSE;
+	vehicle->AutoPilot.m_nTimeTempAction = CTimer::GetTimeInMilliseconds() + ms;
+	vehicle->AutoPilot.m_nAntiReverseTimer = CTimer::GetTimeInMilliseconds();
+}
+
+bool
+CGroundDrive::EndRound(CVehicle *vehicle, const Drive::Profile &profile)
+{
+	if (vehicle->AutoPilot.m_nTempAction != TEMPACT_NONE)
+		return false;
+	vehicle->AutoPilot.m_nDrivingStyle = StyleOf(profile.lawful);
+	return true;
 }
 
 bool
@@ -288,13 +345,7 @@ CGroundDrive::Release(CVehicle *vehicle, CPed *driver, bool hurry)
 	}
 	vehicle->AutoPilot.m_nTempAction = TEMPACT_NONE;
 	if (seated) {
-		vehicle->AutoPilot.m_nDrivingStyle = hurry ? DRIVINGSTYLE_AVOID_CARS : DRIVINGSTYLE_STOP_FOR_CARS;
-		vehicle->AutoPilot.m_nCruiseSpeed = (uint8)(hurry ? kFleeSpeed : kReleaseSpeed);
-		vehicle->AutoPilot.m_nAntiReverseTimer = CTimer::GetTimeInMilliseconds();
-		vehicle->bEngineOn = true;
-		vehicle->SetStatus(STATUS_PHYSICS);
-		CCarCtrl::JoinCarWithRoadSystem(vehicle);
-		vehicle->AutoPilot.m_nCarMission = MISSION_CRUISE;
+		JoinTraffic(vehicle, !hurry, hurry ? kFleeSpeed : kReleaseSpeed);
 	} else if (vehicle->GetStatus() != STATUS_WRECKED) {
 		vehicle->AutoPilot.m_nCarMission = MISSION_NONE;
 		vehicle->AutoPilot.m_nCruiseSpeed = 0;

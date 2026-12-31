@@ -61,6 +61,8 @@ static eTaskEnd PlayerOut() { return Standins::playerOut; }
 #include "../src/control/DriveRules.h"
 #include "../src/control/SellerRules.h"
 #include "../src/control/OwnedCarRules.h"
+#include "../src/control/RandomEventRules.h"
+#include "../src/control/HotCarRules.h"
 
 #include <cstdlib>
 #include <fstream>
@@ -1588,6 +1590,177 @@ static void CheckDriveRules()
 		CHECK(Step(w, (i & 1) ? 6.0f : 0.0f, 0.0f, 100.0f, false, wl) == STEP_NONE);
 	CHECK(Step(w, 6.0f, 0.0f, 100.0f, false, wl) == STEP_GIVE_UP);
 
+	// Cruising. What ships.
+	CHECK(kLeashMinRadius == 80.0f && kLeashInner == 0.6f && kLeashStale == 0.5f && kLeashOfRange == 0.75f);
+	CHECK(kLeashRetryMs == 3000.0f && kRoundDist == 25.0f);
+	// The radius: as asked, 80 m at least; round the player three quarters of the range at
+	// most, where there is a range. A point's leash has nothing to do with the range.
+	CHECK(LeashRadius(150.0f, 300.0f, true) == 150.0f && LeashRadius(225.0f, 300.0f, true) == 225.0f);
+	CHECK(LeashRadius(226.0f, 300.0f, true) == 225.0f && LeashRadius(1000.0f, 300.0f, true) == 225.0f);
+	CHECK(LeashRadius(1000.0f, 0.0f, true) == 1000.0f && LeashRadius(1000.0f, 300.0f, false) == 1000.0f);
+	CHECK(LeashRadius(79.0f, 300.0f, true) == 80.0f && LeashRadius(0.0f, 0.0f, false) == 80.0f && LeashRadius(80.0f, 300.0f, false) == 80.0f);
+	CHECK(LeashRadius(200.0f, 100.0f, true) == 80.0f);   // three quarters of that range are less than the least
+	// A unit is sent back to a place from where it cruises on: no farther from the centre than
+	// that, on any level, the nearest whether it is seen or not. Otherwise as any place.
+	CHECK(LeashReach(100.0f) == 100.0f * kLeashInner && LeashReach(200.0f) > 119.99f && LeashReach(200.0f) < 120.01f && LeashReach(0.0f) == 0.0f);
+	{
+		const Dispatch::Limits usual = Dispatch::DefaultLimits(), back = Dispatch::ReturnLimits(LeashReach(200.0f));
+		CHECK(back.nearDist == LeashReach(200.0f) && back.maxDist == back.nearDist && back.levelBase > 1.0e5f && !back.preferUnseen && back.minDist == usual.minDist);
+		CHECK(back.levelFrom == usual.levelFrom && back.levelSlope == usual.levelSlope && usual.preferUnseen && usual.levelBase == 10.0f);
+		const Dispatch::Candidate spots[] = {
+			{ 121.0f, 0.0f, true, false },    // out of reach
+			{ 119.0f, 60.0f, true, true },    // a bridge overhead, in view
+			{ 90.0f, -40.0f, false, false },  // no room
+			{ 100.0f, 0.0f, true, false },    // nearer, out of view
+			{ 5.0f, 0.0f, true, false },      // on top of the centre
+		};
+		Dispatch::Report returnReport;
+		CHECK(Dispatch::Pick(spots, 5, back, &returnReport) == 3 && returnReport.tooFar == 1 && returnReport.otherLevel == 0 && returnReport.blocked == 1 && returnReport.tooClose == 1 && returnReport.usable == 2);
+		CHECK(Dispatch::Pick(spots, 2, back, &returnReport) == 1 && returnReport.usable == 1);
+		CHECK(Dispatch::Pick(spots, 5, usual, &returnReport) == -1 && returnReport.tooFar == 4);
+	}
+	// Cruising it is sent back beyond the radius, unless it was a moment ago.
+	CHECK(LeashStep(false, 100.0f, 100.0f, false, 0.0f, 0.0f) == LEASH_KEEP && LeashStep(false, 100.5f, 100.0f, false, 0.0f, 0.0f) == LEASH_SEND_BACK);
+	CHECK(LeashStep(false, 500.0f, 100.0f, false, 0.0f, 1.0f) == LEASH_KEEP && LeashStep(false, 500.0f, 100.0f, false, 0.0f, -1.0f) == LEASH_SEND_BACK);
+	CHECK(LeashStep(false, 0.0f, 100.0f, false, 0.0f, 0.0f) == LEASH_KEEP && LeashStep(false, 0.0f, 100.0f, true, 900.0f, 0.0f) == LEASH_KEEP);
+	CHECK(LeashStep(false, 500.0f, 100.0f, true, 900.0f, 0.0f) == LEASH_SEND_BACK);   // cruising, nothing has arrived and no centre has moved
+	// On its way back it cruises on well inside, whatever else holds.
+	CHECK(LeashStep(true, 61.0f, 100.0f, false, 0.0f, 0.0f) == LEASH_KEEP && LeashStep(true, 59.0f, 100.0f, false, 0.0f, 0.0f) == LEASH_CRUISE_ON);
+	CHECK(LeashStep(true, 59.0f, 100.0f, true, 900.0f, 5000.0f) == LEASH_CRUISE_ON && LeashStep(true, 99.0f, 100.0f, false, 0.0f, 5000.0f) == LEASH_KEEP);
+CHECK(LeashStep(true, LeashReach(100.0f), 100.0f, false, 0.0f, 0.0f) == LEASH_CRUISE_ON);   // at the reach itself
+	// Where the drive back ended: inside the leash it cruises on, outside it is sent again at once.
+	CHECK(LeashStep(true, 100.0f, 100.0f, true, 0.0f, 0.0f) == LEASH_CRUISE_ON && LeashStep(true, 100.5f, 100.0f, true, 0.0f, 0.0f) == LEASH_SEND_BACK);
+	CHECK(LeashStep(true, 500.0f, 100.0f, true, 0.0f, 2000.0f) == LEASH_SEND_BACK && LeashStep(true, 500.0f, 100.0f, false, 0.0f, 0.0f) == LEASH_KEEP);
+	// The centre has gone on by more than half the radius: sent anew, not more often than every 3 s.
+	CHECK(LeashStep(true, 150.0f, 100.0f, false, 50.0f, 0.0f) == LEASH_KEEP && LeashStep(true, 150.0f, 100.0f, false, 50.5f, 0.0f) == LEASH_SEND_BACK);
+	CHECK(LeashStep(true, 150.0f, 100.0f, false, 500.0f, 1.0f) == LEASH_KEEP && LeashStep(true, 70.0f, 80.0f, false, 40.5f, 0.0f) == LEASH_SEND_BACK);
+	// No place to be sent to: it keeps doing what it does, and cruises once a drive back is over.
+	CHECK(LeashRefused(false, false) == LEASH_KEEP && LeashRefused(false, true) == LEASH_KEEP);
+	CHECK(LeashRefused(true, false) == LEASH_KEEP && LeashRefused(true, true) == LEASH_CRUISE_ON);
+	// Straight out and straight back at 12 m/s for ten minutes round a centre that stands
+	// still, with a place 40 m from it; in the second half there is no place to be had. Sent
+	// back only beyond the radius, cruising on only well inside, never farther out than a
+	// frame's way beyond the radius while there is a place, and asked every 3 s while there is none.
+	{
+		float d = 0.0f, wait = 0.0f, farthest = 0.0f;
+		bool returning = false;
+		int32 sent = 0, ons = 0, refused = 0;
+		for (int32 i = 0; i < 6000; i++) {
+			const bool place = i < 3000;
+			d += returning ? -1.2f : 1.2f;
+			if (wait > 0.0f)
+				wait -= 100.0f;
+			const bool arrived = returning && d <= 40.0f;
+			eLeash leash = LeashStep(returning, d, 100.0f, arrived, 0.0f, wait);
+			if (leash == LEASH_SEND_BACK) {
+				CHECK(!returning && d > 100.0f && wait <= 0.0f);
+				wait = kLeashRetryMs;
+				if (place) {
+					returning = true;
+					sent++;
+				} else {
+					refused++;
+					leash = LeashRefused(returning, arrived);
+					CHECK(leash == LEASH_KEEP);
+				}
+			}
+			if (leash == LEASH_CRUISE_ON) {
+				CHECK(returning && d <= 60.01f && d > 58.0f);
+				returning = false;
+				ons++;
+			}
+			if (place && d > farthest)
+				farthest = d;
+		}
+		CHECK(sent >= 40 && (sent == ons || sent == ons + 1) && farthest > 100.0f && farthest < 101.3f);
+		CHECK(refused >= 95 && refused <= 100 && !returning && d > 3000.0f);
+	}
+	// On its way back and not getting on: inside its leash that will do.
+	CHECK(ReturnWillDo(0.0f, 100.0f) && ReturnWillDo(100.0f, 100.0f) && !ReturnWillDo(100.5f, 100.0f));
+	// Cruising in circles goes on for as long as it likes; standing still ends it as it ends a drive.
+	const WatchLimits cruise = CruiseWatch(wl);
+	CHECK(cruise.windowMs == wl.windowMs && cruise.gain == wl.gain && cruise.totalMs > 1.0e30f);
+	CHECK(cruise.strikes == 4 && kCruiseStrikes == 4 && wl.strikes == 3 && kBackUpMs == 1500.0f);
+	StartWatch(w, 0.0f, 0.0f);
+	for (int32 i = 1; i <= 36000; i++)
+		CHECK(Step(w, (i & 1) ? 6.0f : 0.0f, 0.0f, 100.0f, false, cruise) == STEP_NONE);
+	CHECK(StandStill(w, false, cruise, ms) == STEP_REJOIN && ms == 8000 && w.strikes == 1);
+	CHECK(StandStill(w, false, cruise, ms) == STEP_RELOCATE && w.strikes == 2 && StandStill(w, false, cruise, ms) == STEP_REJOIN && w.strikes == 3);
+	CHECK(StandStill(w, false, cruise, ms) == STEP_GIVE_UP && ms == 8000);
+	StartWatch(w, 0.0f, 0.0f);
+	CHECK(StandStill(w, true, cruise, ms) == STEP_NONE && StandStill(w, true, cruise, ms) == STEP_NONE && w.strikes == 0);
+	// To and fro on the spot is getting on for that watch and not for the other: 30 m within
+	// a minute, a first strike and then the end. Round a block it goes on for ever.
+	const WatchLimits roam = RoamWatch(wl);
+	CHECK(roam.windowMs == 60000.0f && roam.gain == 30.0f && roam.strikes == 2 && roam.totalMs > 1.0e30f);
+	StartWatch(w, 0.0f, 0.0f);
+	{
+		int32 first = 0, last = 0;
+		for (int32 i = 1; i <= 1200 && last == 0; i++) {
+			const eStep step = Step(w, (i & 1) ? 6.0f : 0.0f, 0.0f, 100.0f, false, roam);
+			if (step == STEP_REJOIN && first == 0)
+				first = i;
+			else if (step == STEP_GIVE_UP)
+				last = i;
+			else
+				CHECK(step == STEP_NONE);
+		}
+		CHECK(first == 600 && last == 1200);
+	}
+	StartWatch(w, 0.0f, 0.0f);
+	for (int32 i = 1; i <= 36000; i++) {
+		const int32 leg = (i / 40) & 3;   // a block of 48 m a side, 4 s a side
+		const float along = (float)(i % 40) * 1.2f;
+		const float x = leg == 0 ? along : leg == 1 ? 48.0f : leg == 2 ? 48.0f - along : 0.0f;
+		const float y = leg == 0 ? 0.0f : leg == 1 ? along : leg == 2 ? 48.0f : 48.0f - along;
+		CHECK(Step(w, x, y, 100.0f, false, roam) == STEP_NONE);
+	}
+	StartWatch(w, 0.0f, 0.0f);
+	CHECK(Step(w, 29.9f, 0.0f, 59900.0f, false, roam) == STEP_NONE && Step(w, 30.0f, 0.0f, 100.0f, false, roam) == STEP_NONE && w.x == 30.0f && w.stillMs == 0.0f);
+	CHECK(Step(w, 30.0f, 0.0f, 600000.0f, true, roam) == STEP_NONE && w.strikes == 0);   // at a light
+	// What the two watches come to. The end if either says so. Standing still: round the
+	// traffic at the first window, backing up at the second, put elsewhere from the third.
+	// Going to and fro: round the traffic.
+	CHECK(CruiseStep(STEP_NONE, 0, STEP_NONE) == CRUISE_NONE && CruiseStep(STEP_NONE, 3, STEP_NONE) == CRUISE_NONE);
+	CHECK(CruiseStep(STEP_REJOIN, 1, STEP_NONE) == CRUISE_GO_ROUND && CruiseStep(STEP_RELOCATE, 2, STEP_NONE) == CRUISE_BACK_UP);
+	CHECK(CruiseStep(STEP_REJOIN, 3, STEP_NONE) == CRUISE_MOVE && CruiseStep(STEP_REJOIN, 5, STEP_NONE) == CRUISE_MOVE);
+	CHECK(CruiseStep(STEP_REJOIN, 0, STEP_NONE) == CRUISE_GO_ROUND && CruiseStep(STEP_REJOIN, 2, STEP_NONE) == CRUISE_BACK_UP);
+	CHECK(CruiseStep(STEP_REJOIN, 1, STEP_REJOIN) == CRUISE_GO_ROUND && CruiseStep(STEP_REJOIN, 3, STEP_REJOIN) == CRUISE_MOVE);
+	CHECK(CruiseStep(STEP_NONE, 0, STEP_REJOIN) == CRUISE_GO_ROUND && CruiseStep(STEP_NONE, 3, STEP_REJOIN) == CRUISE_GO_ROUND);
+	CHECK(CruiseStep(STEP_GIVE_UP, 4, STEP_NONE) == CRUISE_GIVE_UP && CruiseStep(STEP_NONE, 0, STEP_GIVE_UP) == CRUISE_GIVE_UP);
+	CHECK(CruiseStep(STEP_REJOIN, 1, STEP_GIVE_UP) == CRUISE_GIVE_UP && CruiseStep(STEP_GIVE_UP, 4, STEP_REJOIN) == CRUISE_GIVE_UP);
+	// Where it would be seen to jump, or there is nowhere to put it, it backs up again.
+	CHECK(CruiseIfWatched(CRUISE_MOVE, true) == CRUISE_BACK_UP && CruiseIfWatched(CRUISE_MOVE, false) == CRUISE_MOVE);
+	for (int32 i = CRUISE_NONE; i <= CRUISE_GIVE_UP; i++)
+		if (i != CRUISE_MOVE)
+			CHECK(CruiseIfWatched((eCruiseStep)i, true) == i && CruiseIfWatched((eCruiseStep)i, false) == i);
+	// Standing behind something that does not move, in a hurry and lawful: round it after one
+	// window, backing up after two, put elsewhere after three, the end after four. The watch
+	// for getting somewhere says its first after a minute, when the other speaks anyway.
+	for (int32 lawfulRun = 0; lawfulRun < 2; lawfulRun++) {
+		const WatchLimits limits = lawfulRun ? lawful.watch : fast.watch;
+		const int32 window = lawfulRun ? 200 : 80;
+		Watch spot, wide;
+		StartWatch(spot, 0.0f, 0.0f);
+		StartWatch(wide, 0.0f, 0.0f);
+		int32 around = 0, back = 0, moved = 0, over = 0, said = 0;
+		for (int32 i = 1; i <= 1000 && over == 0; i++) {
+			const eStep stood = Step(spot, 0.5f, 0.0f, 100.0f, false, CruiseWatch(limits));
+			const eCruiseStep step = CruiseStep(stood, spot.strikes, Step(wide, 0.5f, 0.0f, 100.0f, false, RoamWatch(limits)));
+			said += step != CRUISE_NONE;
+			if (step == CRUISE_GO_ROUND)
+				around = i;
+			else if (step == CRUISE_BACK_UP)
+				back = i;
+			else if (step == CRUISE_MOVE)
+				moved = i;
+			else if (step == CRUISE_GIVE_UP)
+				over = i;
+		}
+		CHECK(around == window && back == 2 * window && moved == 3 * window && over == 4 * window && said == 4);
+	}
+	CHECK(!RoundIsOver(0.0f) && !RoundIsOver(24.9f) && RoundIsOver(25.0f) && RoundIsOver(400.0f));
+
 	// What ends a unit: the first that holds.
 	Health h = { false, false, false, false };
 	CHECK(WhyOver(h) == END_NONE);
@@ -1973,6 +2146,224 @@ static void CheckOwnedCars()
 }
 
 // The file the game ships: every entry loads, and no line of it draws a remark.
+static void CheckRandomEvents()
+{
+	using namespace RandEvent;
+
+	// What ships.
+	const Numbers n = DefaultNumbers();
+	CHECK(n.minGapMs == 480000.0f && n.maxGapMs == 900000.0f && n.retryMs == 10000.0f && n.maxWanted == 1);
+
+	// Free roam: the clock runs and an offer may be made. A star is no hindrance, two are;
+	// indoors and off the road no offer is made, but the clock runs and a standing offer stays.
+	const World roam = { true, true, 0, false, false };
+	World w = roam;
+	CHECK(ClockRuns(w) && MayOffer(w, n) && !MustWithdraw(w));
+	w.wanted = 1;
+	CHECK(MayOffer(w, n));
+	w.wanted = 2;
+	CHECK(!MayOffer(w, n) && ClockRuns(w) && !MustWithdraw(w));
+	w = roam;
+	w.indoors = true;
+	CHECK(!MayOffer(w, n) && ClockRuns(w) && !MustWithdraw(w));
+	w = roam;
+	w.offRoad = true;
+	CHECK(!MayOffer(w, n) && ClockRuns(w) && !MustWithdraw(w));
+	// Something else has the player, or he is not playing: the clock stands and an offer goes.
+	World busy = roam;
+	busy.slotFree = false;
+	CHECK(!ClockRuns(busy) && !MayOffer(busy, n) && MustWithdraw(busy));
+	World down = roam;
+	down.playing = false;
+	CHECK(!ClockRuns(down) && !MayOffer(down, n) && MustWithdraw(down));
+
+	// The gap: 8 to 15 minutes, whatever the roll.
+	CHECK(Gap(n, 0.0f) == 480000.0f && Gap(n, 1.0f) == 900000.0f && Gap(n, 0.5f) == 690000.0f);
+	CHECK(Gap(n, -3.0f) == 480000.0f && Gap(n, 7.0f) == 900000.0f);
+
+	// Which event: by weight, among those that want to be offered.
+	const int32 weights[] = { 10, 30, 60 };
+	const bool all[] = { true, true, true };
+	CHECK(Pick(weights, all, 3, 0.0f) == 0 && Pick(weights, all, 3, 0.05f) == 0 && Pick(weights, all, 3, 0.15f) == 1);
+	CHECK(Pick(weights, all, 3, 0.35f) == 1 && Pick(weights, all, 3, 0.45f) == 2 && Pick(weights, all, 3, 0.99f) == 2);
+	CHECK(Pick(weights, all, 3, 1.0f) == 2 && Pick(weights, all, 3, 5.0f) == 2);
+	const bool ends[] = { true, false, true };   // 10 and 60: seventy in all
+	CHECK(Pick(weights, ends, 3, 0.1f) == 0 && Pick(weights, ends, 3, 0.2f) == 2 && Pick(weights, ends, 3, 1.0f) == 2);
+	const bool middle[] = { false, true, false };
+	CHECK(Pick(weights, middle, 3, 0.0f) == 1 && Pick(weights, middle, 3, 0.5f) == 1 && Pick(weights, middle, 3, 1.0f) == 1);
+	const bool none[] = { false, false, false };
+	CHECK(Pick(weights, none, 3, 0.5f) == -1 && Pick(weights, all, 0, 0.5f) == -1);
+	const int32 unweighted[] = { 0, 0, 5 };
+	CHECK(Pick(unweighted, all, 3, 0.0f) == 2 && Pick(unweighted, ends, 2, 0.5f) == -1);
+	const int32 tail[] = { 5, 0 };   // an event without weight is never the one, whatever the roll
+	CHECK(Pick(tail, all, 2, 0.0f) == 0 && Pick(tail, all, 2, 1.0f) == 0 && Pick(tail, all, 2, 3.0f) == 0);
+	int32 hits[3] = {};
+	for (int32 i = 0; i < 1000; i++)
+		hits[Pick(weights, all, 3, (float)i / 1000.0f)]++;
+	CHECK(hits[0] == 100 && hits[1] == 300 && hits[2] == 600);
+
+	// The clock runs in free roam only, and an offer is due when it has run out.
+	State s;
+	Start(s, n, 0.0f);
+	CHECK(s.waitMs == 480000.0f && s.offered == -1 && s.running == -1);
+	for (int32 i = 0; i < 1000; i++)
+		CHECK(Step(s, busy, 1000.0f, n, true) == DO_NOTHING && Step(s, down, 1000.0f, n, true) == DO_NOTHING);
+	CHECK(s.waitMs == 480000.0f);
+	for (int32 i = 0; i < 1000; i++)
+		CHECK(Step(s, roam, 1000.0f, n, false) == DO_NOTHING);   // switched off
+	CHECK(s.waitMs == 480000.0f);
+	int32 steps = 0;
+	while (Step(s, roam, 1000.0f, n, true) == DO_NOTHING)
+		steps++;
+	CHECK(steps == 479 && s.waitMs <= 0.0f);
+	CHECK(Step(s, roam, 1000.0f, n, true) == DO_OFFER);   // and stays due until something comes of it
+	// No event could make its offer: again in 10 s.
+	NotOffered(s, n);
+	CHECK(s.waitMs == 10000.0f && s.offered == -1);
+	steps = 0;
+	while (Step(s, roam, 1000.0f, n, true) == DO_NOTHING)
+		steps++;
+	CHECK(steps == 9);
+	// Due with two stars, indoors or off the road: no offer, again in 10 s.
+	w = roam;
+	w.wanted = 2;
+	CHECK(Step(s, w, 1000.0f, n, true) == DO_NOTHING && s.waitMs == 10000.0f);
+	s.waitMs = 500.0f;
+	w = roam;
+	w.indoors = true;
+	CHECK(Step(s, w, 1000.0f, n, true) == DO_NOTHING && s.waitMs == 10000.0f);
+	s.waitMs = 500.0f;
+	w = roam;
+	w.offRoad = true;
+	CHECK(Step(s, w, 1000.0f, n, true) == DO_NOTHING && s.waitMs == 10000.0f);
+	s.waitMs = 500.0f;
+	CHECK(Step(s, roam, 1000.0f, n, true) == DO_OFFER);
+
+	// An offer stands: the event is asked every frame. Stars, a house or a boat do not take
+	// it back; a mission, the player going down and the switch do. No time runs meanwhile.
+	Offered(s, 2);
+	CHECK(s.offered == 2);
+	const float before = s.waitMs;
+	CHECK(Step(s, roam, 1000.0f, n, true) == DO_ASK);
+	w = roam;
+	w.wanted = 4;
+	w.indoors = true;
+	w.offRoad = true;
+	CHECK(Step(s, w, 1000.0f, n, true) == DO_ASK);
+	CHECK(Step(s, busy, 1000.0f, n, true) == DO_WITHDRAW && Step(s, down, 1000.0f, n, true) == DO_WITHDRAW);
+	CHECK(Step(s, roam, 1000.0f, n, false) == DO_WITHDRAW && s.waitMs == before && s.offered == 2);
+	// Gone: the next after a whole gap.
+	OfferOver(s, n, 1.0f);
+	CHECK(s.offered == -1 && s.running == -1 && s.waitMs == 900000.0f);
+
+	// Taken up and its task runs: no offer is made and no time runs until that task has ended.
+	Offered(s, 1);
+	TakenUp(s, true, n, 0.5f);
+	CHECK(s.offered == -1 && s.running == 1 && s.waitMs == 900000.0f);
+	CHECK(Step(s, roam, 1.0e9f, n, true) == DO_NOTHING && s.waitMs == 900000.0f);
+	TaskEnded(s, false, n, 0.0f);   // some other task
+	CHECK(s.running == 1 && s.waitMs == 900000.0f);
+	TaskEnded(s, true, n, 0.0f);
+	CHECK(s.running == -1 && s.waitMs == 480000.0f);
+	TaskEnded(s, true, n, 1.0f);    // none of an event runs: nothing changes
+	CHECK(s.running == -1 && s.waitMs == 480000.0f);
+	// Taken up and its task did not start: as an offer that is gone.
+	Offered(s, 0);
+	TakenUp(s, false, n, 1.0f);
+	CHECK(s.offered == -1 && s.running == -1 && s.waitMs == 900000.0f);
+	// An offer that never got into the world: as one that was not made, again in 10 s.
+	Offered(s, 0);
+	OfferFailed(s, n);
+	CHECK(s.offered == -1 && s.running == -1 && s.waitMs == 10000.0f);
+	steps = 0;
+	while (Step(s, roam, 1000.0f, n, true) == DO_NOTHING)
+		steps++;
+	CHECK(steps == 9);
+}
+
+static void CheckHotCar()
+{
+	using namespace HotCar;
+
+	// What ships.
+	const Numbers n = DefaultNumbers();
+	CHECK(n.tierWeight[0] == 50 && n.tierWeight[1] == 35 && n.tierWeight[2] == 15);
+	CHECK(n.offerMs == 120000.0f && n.offerRange == 400.0f && n.leash == 100.0f && n.wanted == 2);
+	CHECK(n.dropMin == 800.0f && n.dropMax == 1500.0f && n.dropWiderMin == 500.0f && n.dropWiderMax == 2000.0f && n.maxDetour == 3.0f);
+	CHECK(n.baseMs == 60000.0f && n.metresPerSec == 8.0f);
+	CHECK(n.fullHealth == 1000.0f && n.lowHealth == 250.0f && n.leastShare == 0.2f && n.roundTo == 10);
+	CHECK(n.awayMs == 30000.0f && n.awayDist == 50.0f && n.stopSpeed == 2.0f && n.exitMs == 5000.0f);
+	CHECK(n.buyerNear == 100.0f && n.handoverMs == 15000.0f);
+	// The car cruises where the map is loaded round the player, well inside the range that ends the offer.
+	CHECK(n.leash >= Drive::kLeashMinRadius && n.leash <= 110.0f && n.leash < n.offerRange * Drive::kLeashOfRange);
+
+	// The tier: by weight among the tiers that have a car; the car: any of its tier.
+	const int32 full[NUM_TIERS] = { 3, 2, 1 };
+	CHECK(PickTier(full, 0.0f, n) == 0 && PickTier(full, 0.25f, n) == 0 && PickTier(full, 0.6f, n) == 1);
+	CHECK(PickTier(full, 0.9f, n) == 2 && PickTier(full, 1.0f, n) == 2);
+	const int32 noLow[NUM_TIERS] = { 0, 2, 1 };   // 35 and 15: fifty in all
+	CHECK(PickTier(noLow, 0.0f, n) == 1 && PickTier(noLow, 0.5f, n) == 1 && PickTier(noLow, 0.8f, n) == 2 && PickTier(noLow, 1.0f, n) == 2);
+	const int32 onlyHigh[NUM_TIERS] = { 0, 0, 4 };
+	CHECK(PickTier(onlyHigh, 0.0f, n) == 2 && PickTier(onlyHigh, 0.99f, n) == 2);
+	const int32 empty[NUM_TIERS] = { 0, 0, 0 };
+	CHECK(PickTier(empty, 0.5f, n) == -1);
+	int32 tiers[NUM_TIERS] = {};
+	for (int32 i = 0; i < 1000; i++)
+		tiers[PickTier(full, (float)i / 1000.0f, n)]++;
+	CHECK(tiers[0] == 500 && tiers[1] == 350 && tiers[2] == 150);
+	CHECK(PickOf(5, 0.0f) == 0 && PickOf(5, 0.19f) == 0 && PickOf(5, 0.21f) == 1 && PickOf(5, 0.99f) == 4 && PickOf(5, 1.0f) == 4);
+	CHECK(PickOf(5, -0.5f) == 0 && PickOf(5, 9.0f) == 4 && PickOf(1, 0.7f) == 0 && PickOf(0, 0.5f) == -1);
+
+	// The offer: two minutes, and as far as 400 m; not taken back under the player's hands.
+	CHECK(!OfferOver(1.0f, 100.0f, false, n) && OfferOver(0.0f, 100.0f, false, n) && OfferOver(-5.0f, 0.0f, false, n));
+	CHECK(!OfferOver(60000.0f, 400.0f, false, n) && OfferOver(60000.0f, 400.5f, false, n));
+	CHECK(!OfferOver(-5.0f, 100.0f, true, n) && !OfferOver(60000.0f, 900.0f, true, n));
+
+	// Where to: the ring, the wider ring, and a way by road of no more than three times the line.
+	CHECK(!InDropRing(799.0f, false, n) && InDropRing(800.0f, false, n) && InDropRing(1500.0f, false, n) && !InDropRing(1501.0f, false, n));
+	CHECK(!InDropRing(499.0f, true, n) && InDropRing(500.0f, true, n) && InDropRing(2000.0f, true, n) && !InDropRing(2001.0f, true, n));
+	CHECK(!RouteOk(0.0f, 1000.0f, n) && !RouteOk(-1.0f, 1000.0f, n) && RouteOk(1000.0f, 1000.0f, n));
+	CHECK(RouteOk(3000.0f, 1000.0f, n) && !RouteOk(3001.0f, 1000.0f, n));
+	// The time: a minute and the way at 8 m/s.
+	CHECK(TimeLimitMs(0.0f, n) == 60000.0f && TimeLimitMs(800.0f, n) == 160000.0f && TimeLimitMs(1200.0f, n) == 210000.0f);
+
+	// The pay: all of it at full health, a fifth at 250 and below, by the worst the car has
+	// been; whole tens, never more than the value, never falling as the health rises.
+	CHECK(Payout(20000, 1000.0f, n) == 20000 && Payout(20000, 1200.0f, n) == 20000);
+	CHECK(Payout(20000, 250.0f, n) == 4000 && Payout(20000, 100.0f, n) == 4000 && Payout(20000, -50.0f, n) == 4000);
+	CHECK(Payout(20000, 625.0f, n) == 12000 && Payout(20000, 812.5f, n) == 16000 && Payout(6000, 625.0f, n) == 3600);
+	CHECK(Payout(12345, 250.0f, n) == 2470 && Payout(6005, 1000.0f, n) == 6005 && Payout(0, 1000.0f, n) == 0);
+	CHECK(Payout(12310, 250.0f, n) == 2460 && Payout(12360, 250.0f, n) == 2470);   // to the nearest ten
+	for (int32 value = 6000; value <= 25000; value += 950) {
+		int32 last = 0;
+		for (int32 h = 0; h <= 1000; h += 5) {
+			const int32 pay = Payout(value, (float)h, n);
+			CHECK(pay >= last && pay <= value && pay >= value / 5 - 5 && (pay % 10 == 0 || pay == value));
+			last = pay;
+		}
+		CHECK(last == value);
+	}
+
+	// Out of the car for more than 30 s, or more than 50 m from it, the player has given it up.
+	CHECK(!GivenUp(30000.0f, 10.0f, n) && GivenUp(30001.0f, 10.0f, n) && !GivenUp(0.0f, 50.0f, n) && GivenUp(0.0f, 50.5f, n));
+	// In the ring, at the wheel and standing: delivered.
+	CHECK(Delivered(true, true, 2.0f, n) && Delivered(true, true, 0.0f, n) && !Delivered(true, true, 2.1f, n));
+	CHECK(!Delivered(false, true, 0.0f, n) && !Delivered(true, false, 0.0f, n));
+	// Told to get out: 5 s, then he has his controls back.
+	CHECK(ExitStep(true, 0.0f, n) == EXIT_DONE && ExitStep(true, 9000.0f, n) == EXIT_DONE);
+	CHECK(ExitStep(false, 5000.0f, n) == EXIT_WAIT && ExitStep(false, 5001.0f, n) == EXIT_GIVE_BACK);
+	// A missing pool entry alone is not a death. A kill survives removal of the body.
+	CHECK(BuyerState(false, false, false, 0.0f) == BUYER_MISSING);
+	CHECK(BuyerState(false, true, false, 100.0f) == BUYER_READY);
+	CHECK(BuyerState(true, false, false, 0.0f) == BUYER_DEAD && BuyerState(true, true, false, 100.0f) == BUYER_DEAD);
+	CHECK(BuyerState(false, true, true, 10.0f) == BUYER_DEAD && BuyerState(false, true, false, 0.0f) == BUYER_DEAD);
+	// After payment a missing buyer can be replaced within the original deadline.
+	CHECK(HandoverStep(BUYER_READY, true, 0.0f, n) == HANDOVER_DRIVE_OFF && HandoverStep(BUYER_READY, true, 99999.0f, n) == HANDOVER_DRIVE_OFF);
+	CHECK(HandoverStep(BUYER_READY, false, 15000.0f, n) == HANDOVER_WAIT && HandoverStep(BUYER_READY, false, 15001.0f, n) == HANDOVER_LEAVE_LOCKED);
+	CHECK(HandoverStep(BUYER_MISSING, false, 15000.0f, n) == HANDOVER_WAIT && HandoverStep(BUYER_MISSING, false, 15001.0f, n) == HANDOVER_LEAVE_LOCKED);
+	CHECK(HandoverStep(BUYER_DEAD, false, 0.0f, n) == HANDOVER_LEAVE_LOCKED && HandoverStep(BUYER_DEAD, true, 0.0f, n) == HANDOVER_LEAVE_LOCKED);
+}
+
 static void CheckShippedTable(const std::string &root)
 {
 	ReadControls(root + "/src/core/ControllerConfig.cpp");
@@ -2023,6 +2414,8 @@ int main(int argc, char **argv)
 	CheckDriveRules();
 	CheckSellerRules();
 	CheckOwnedCars();
+	CheckRandomEvents();
+	CheckHotCar();
 	CheckValues();
 	CheckUtf8();
 	CheckRead();

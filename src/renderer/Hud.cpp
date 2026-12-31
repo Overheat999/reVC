@@ -22,6 +22,7 @@
 #include "Sprite.h"
 #include "Sprite2d.h"
 #include "Text.h"
+#include "TaskHud.h"
 #include "Timer.h"
 #include "Script.h"
 #include "TxdStore.h"
@@ -1332,6 +1333,42 @@ void CHud::Draw()
 			CFont::PrintString(right, SCREEN_SCALE_Y(136.0f), status);
 		}
 #endif
+
+		// A task's clock and its line (TaskHud.h), where a mission of the script has its
+		// timer and its counter. No task runs while the script or the air vigilante has the player.
+		if (FrontEndMenuManager.m_PrefsShowHud) {
+			int32 taskSeconds;
+			wchar *taskLine = CTaskHud::GetLine();
+			const bool taskClock = CTaskHud::GetClock(taskSeconds);
+			if (taskClock || taskLine != nil) {
+				CFont::SetCentreOff();
+				CFont::SetBackgroundOff();
+				CFont::SetRightJustifyOn();
+				CFont::SetRightJustifyWrap(0.0f);
+				CFont::SetDropColor(CRGBA(0, 0, 0, 255));
+			}
+			if (taskClock) {
+				char value[16];
+				wchar clock[16];
+				snprintf(value, sizeof(value), "%02d:%02d", (taskSeconds / 60) % 100, taskSeconds % 60);
+				AsciiToUnicode(value, clock);
+				CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
+				CFont::SetPropOff();
+				CFont::SetScale(SCREEN_SCALE_X(HUD_TEXT_SCALE_X), SCREEN_SCALE_Y(HUD_TEXT_SCALE_Y));
+				CFont::SetDropShadowPosition(2);
+				CFont::SetColor(TIMER_COLOR);
+				CFont::PrintString(SCREEN_SCALE_FROM_RIGHT(37.0f), SCREEN_SCALE_Y(110.0f), clock);
+				CFont::SetPropOn();
+			}
+			if (taskLine != nil) {
+				CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
+				CFont::SetPropOn();
+				CFont::SetScale(SCREEN_SCALE_X(0.54f), SCREEN_SCALE_Y(0.8f));
+				CFont::SetDropShadowPosition(1);
+				CFont::SetColor(COUNTER_COLOR);
+				CFont::PrintString(SCREEN_SCALE_FROM_RIGHT(37.0f), SCREEN_SCALE_Y(136.0f), taskLine);
+			}
+		}
 
 		/*
 			DrawRadar

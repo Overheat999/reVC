@@ -29,6 +29,7 @@ enum
 	UNIT_ORDERED,   // the order is in, the vehicle is not made yet
 	UNIT_ENROUTE,   // driven: the vehicle drives to its place
 	UNIT_WAITING,   // the vehicle stands at its place
+	UNIT_CRUISING,  // driven: the vehicle drives round the roads near a centre
 };
 
 struct GroundUnit
@@ -40,11 +41,20 @@ struct GroundUnit
 	DeliveryPoint placed;   // ordered: the place found when the order came in.
 	                        // Driven, with its vehicle: the place it drives to or stands at
 	CVector centre;         // driven, with its vehicle: what that place is near
-	int32 vehicleRef;       // en route, waiting: the vehicle, as the pool knows it
-	int32 blip;             // en route, waiting: its marker; -1 for none
+	int32 vehicleRef;       // with its vehicle: the vehicle, as the pool knows it
+	int32 blip;             // with its vehicle: its marker; -1 for none
 	int32 driverRef;        // driven: its driver, as the pool knows him; -1 for none
-	Drive::Watch watch;     // en route
+	Drive::Watch watch;     // en route, cruising
 	float logMs;            // Profile::remote: since the last line in the log
+	// Cruising.
+	float leash;            // how far from its centre it goes before it is sent back
+	bool leashPlayer;       // the centre is the player, wherever he goes; otherwise leashCentre
+	CVector leashCentre;
+	bool returning;         // it is on its way back to placed, which was found near centre
+	float leashWaitMs;      // what is left of Drive::kLeashRetryMs
+	Drive::Watch roam;      // not returning: does it get somewhere (Drive::RoamWatch)
+	bool goingRound;        // not returning: it goes round the traffic though its profile says otherwise,
+	CVector2D roundFrom;    // since it was here
 };
 
 static GroundUnit s_units[CGroundUnitMgr::MAX_UNITS];
@@ -87,7 +97,7 @@ Free(GroundUnit &unit)
 static bool
 HasVehicle(const GroundUnit &unit)
 {
-	return unit.state == UNIT_ENROUTE || unit.state == UNIT_WAITING;
+	return unit.state == UNIT_ENROUTE || unit.state == UNIT_WAITING || unit.state == UNIT_CRUISING;
 }
 
 static CVehicle *
@@ -157,7 +167,7 @@ Stop(GroundUnit &unit, eGroundUnitEvent waitingEvent)
 {
 	if (unit.state == UNIT_ORDERED) {
 		End(unit, GROUNDUNIT_CANCELLED, Dispatch::REFUSE_NONE);
-	} else if (unit.state == UNIT_ENROUTE) {
+	} else if (unit.state == UNIT_ENROUTE || unit.state == UNIT_CRUISING) {
 		LetGo(unit);
 		End(unit, GROUNDUNIT_CANCELLED, Dispatch::REFUSE_NONE);
 	} else if (unit.state == UNIT_WAITING) {
@@ -233,6 +243,29 @@ EntryLimitsOf(const GroundUnitOrder &order)
 	Drive::EntryLimits limits = order.profile.remote ? Drive::RemoteEntryLimits() : Drive::DefaultEntryLimits();
 	limits.maxFromPlayer = order.profile.range;
 	return limits;
+}
+
+// A driven unit with its vehicle is sent to a place near point: the place and what it is
+// near are the unit's, and the autopilot has the drive. Otherwise the reason, and the unit
+// goes on as it was. The watchdog is the caller's to start.
+static Dispatch::eRefusal
+SendTo(GroundUnit &unit, CVehicle *vehicle, const CVector &point, const Dispatch::Limits &limits)
+{
+	DeliveryPoint place;
+	Dispatch::Report report = {};
+	const Dispatch::eRefusal why = CDeliveryPoint::FindAround(point, limits, place, &report);
+	LogSearch(unit.order.owner, why, place, report);
+	if (why != Dispatch::REFUSE_NONE)
+		return why;
+	float route = 0.0f;
+	int32 second = -1, arriveFrom = -1;
+	if (CGroundDrive::Route(CGroundDrive::NodeNear(vehicle), place, route, second, arriveFrom))
+		CGroundDrive::FaceArrival(place, arriveFrom, point);
+	unit.placed = place;
+	unit.centre = point;
+	CGroundDrive::DriveTo(vehicle, place.pos, unit.order.profile);
+	debug("Drive %s: unit %u sent on, %.0f m by road\n", unit.order.owner, HandleOf(unit), route);
+	return Dispatch::REFUSE_NONE;
 }
 
 // The place for a unit whose vehicle is due: looked for again, and failing that the place of
@@ -475,6 +508,139 @@ UpdateEnRoute(GroundUnit &unit, float step)
 	}
 }
 
+// The unit cruises from where it is.
+static void
+CruiseOn(GroundUnit &unit, CVehicle *vehicle)
+{
+	const CVector pos = vehicle->GetPosition();
+	unit.returning = false;
+	unit.goingRound = false;
+	Drive::StartWatch(unit.watch, pos.x, pos.y);
+	Drive::StartWatch(unit.roam, pos.x, pos.y);
+	CGroundDrive::Cruise(vehicle, unit.order.profile);
+}
+
+static void
+GiveUpCruise(GroundUnit &unit, float dist)
+{
+	debug("Drive %s: unit %u gives up %.0f m from its centre after %.1f s of cruising\n", unit.order.owner, HandleOf(unit), dist,
+		unit.ageMs / 1000.0f);
+	LetGo(unit);
+	End(unit, GROUNDUNIT_BLOCKED, Dispatch::REFUSE_BLOCKED);
+}
+
+// A unit that cruises and does not get on is put at an entry out of sight, as one on its way
+// to a place is, and drives to its centre from there. False, and nothing done, when there is
+// no place near the centre or no entry the camera does not see.
+static bool
+MoveCruiser(GroundUnit &unit, CVehicle *vehicle, const CVector &centre)
+{
+	DeliveryPoint place;
+	if (CDeliveryPoint::FindAround(centre, Dispatch::ReturnLimits(Drive::LeashReach(unit.leash)), place) != Dispatch::REFUSE_NONE)
+		return false;
+	DriveEntry entry;
+	if (!CGroundDrive::FindEntry(place, EntryLimitsOf(unit.order), entry) || entry.point.visible)
+		return false;
+	CGroundDrive::Relocate(vehicle, entry);
+	CGroundDrive::FaceArrival(place, entry.arriveFrom, centre);
+	unit.placed = place;
+	unit.centre = centre;
+	unit.returning = true;
+	unit.goingRound = false;
+	unit.leashWaitMs = Drive::kLeashRetryMs;
+	Drive::StartWatch(unit.watch, vehicle->GetPosition().x, vehicle->GetPosition().y);
+	CGroundDrive::DriveTo(vehicle, place.pos, unit.order.profile);
+	return true;
+}
+
+static void
+UpdateCruise(GroundUnit &unit, float step)
+{
+	unit.ageMs += step;
+	CVehicle *vehicle = VehicleOf(unit);
+	if (EndIfOver(unit, vehicle))
+		return;
+	const Drive::Profile &profile = unit.order.profile;
+	CGroundDrive::Tend(vehicle, unit.placed.pos, profile);
+	const CVector pos = vehicle->GetPosition();
+	const CVector centre = unit.leashPlayer ? FindPlayerCoors() : unit.leashCentre;
+	const float dist = (pos - centre).Magnitude2D();
+	if (unit.leashWaitMs > 0.0f)
+		unit.leashWaitMs -= step;
+
+	const bool arrived = unit.returning && CGroundDrive::HasStopped(vehicle);
+	const float moved = unit.returning ? (centre - unit.centre).Magnitude2D() : 0.0f;
+	Drive::eLeash leash = Drive::LeashStep(unit.returning, dist, unit.leash, arrived, moved, unit.leashWaitMs);
+	if (leash == Drive::LEASH_SEND_BACK) {
+		unit.leashWaitMs = Drive::kLeashRetryMs;
+		if (SendTo(unit, vehicle, centre, Dispatch::ReturnLimits(Drive::LeashReach(unit.leash))) == Dispatch::REFUSE_NONE) {
+			debug("Drive %s: unit %u is %.0f m from its centre: sent back\n", unit.order.owner, HandleOf(unit), dist);
+			// Sent anew because its centre has gone on, it is watched on as it was.
+			if (!unit.returning)
+				Drive::StartWatch(unit.watch, pos.x, pos.y);
+			unit.returning = true;
+			return;
+		}
+		leash = Drive::LeashRefused(unit.returning, arrived);
+	}
+	if (leash == Drive::LEASH_CRUISE_ON) {
+		debug("Drive %s: unit %u is %.0f m from its centre: cruises on\n", unit.order.owner, HandleOf(unit), dist);
+		CruiseOn(unit, vehicle);
+		return;
+	}
+
+	const bool held = CGroundDrive::IsHeldUp(vehicle);
+	if (unit.returning) {
+		// The way back is watched as the way to a place is.
+		const Drive::eStep todo = Drive::Step(unit.watch, pos.x, pos.y, step, held, profile.watch);
+		if (todo == Drive::STEP_NONE)
+			return;
+		if (Drive::ReturnWillDo(dist, unit.leash)) {
+			debug("Drive %s: unit %u does not get back, %.0f m from its centre: cruises on\n", unit.order.owner, HandleOf(unit), dist);
+			CruiseOn(unit, vehicle);
+		} else if (todo == Drive::STEP_GIVE_UP) {
+			GiveUpCruise(unit, dist);
+		} else {
+			debug("Drive %s: unit %u does not get back, %.0f m from its centre: the order again\n", unit.order.owner, HandleOf(unit), dist);
+			CGroundDrive::DriveTo(vehicle, unit.placed.pos, profile);
+		}
+		return;
+	}
+
+	// Going round the traffic, by the engine's doing or by a strike below, it has its
+	// profile's style back when that has taken it far enough.
+	if (!CGroundDrive::GoesRound(vehicle, profile)) {
+		unit.goingRound = false;
+	} else if (!unit.goingRound) {
+		unit.goingRound = true;
+		unit.roundFrom = CVector2D(pos);
+	} else if (Drive::RoundIsOver((CVector2D(pos) - unit.roundFrom).Magnitude()) && CGroundDrive::EndRound(vehicle, profile)) {
+		unit.goingRound = false;
+		debug("Drive %s: unit %u has got round, %.0f m from its centre\n", unit.order.owner, HandleOf(unit), dist);
+	}
+
+	const Drive::eStep spot = Drive::Step(unit.watch, pos.x, pos.y, step, held, Drive::CruiseWatch(profile.watch));
+	Drive::eCruiseStep todo = Drive::CruiseStep(spot, unit.watch.strikes,
+		Drive::Step(unit.roam, pos.x, pos.y, step, held, Drive::RoamWatch(profile.watch)));
+	if (todo == Drive::CRUISE_MOVE) {
+		if (!CGroundDrive::IsWatched(vehicle) && MoveCruiser(unit, vehicle, centre)) {
+			debug("Drive %s: unit %u does not get on, %.0f m from its centre: put at a new entry\n", unit.order.owner, HandleOf(unit), dist);
+			return;
+		}
+		todo = Drive::CruiseIfWatched(todo, true);
+	}
+	if (todo == Drive::CRUISE_GIVE_UP) {
+		GiveUpCruise(unit, dist);
+	} else if (todo != Drive::CRUISE_NONE) {
+		debug("Drive %s: unit %u does not get on, %.0f m from its centre: %s\n", unit.order.owner, HandleOf(unit), dist,
+			todo == Drive::CRUISE_BACK_UP ? "backs up and goes round the traffic" : "round the traffic");
+		CGroundDrive::Cruise(vehicle, profile);
+		CGroundDrive::GoRound(vehicle);
+		if (todo == Drive::CRUISE_BACK_UP)
+			CGroundDrive::BackUp(vehicle, (uint32)Drive::kBackUpMs);
+	}
+}
+
 void
 CGroundUnitMgr::Reset(void)
 {
@@ -592,25 +758,14 @@ CGroundUnitMgr::DriveTo(uint32 handle, const CVector &point)
 	// A wreck or a vehicle without its driver is over; the next Update says so.
 	if (vehicle == nil || vehicle->GetStatus() == STATUS_WRECKED || !CGroundDrive::HasDriver(vehicle, DriverOf(*unit)))
 		return Dispatch::REFUSE_NOT_READY;
-	DeliveryPoint place;
-	Dispatch::Report report = {};
 	Dispatch::Limits limits = Dispatch::DefaultLimits();
 	limits.preferUnseen = false;
-	const Dispatch::eRefusal why = CDeliveryPoint::FindAround(point, limits, place, &report);
-	LogSearch(unit->order.owner, why, place, report);
+	const Dispatch::eRefusal why = SendTo(*unit, vehicle, point, limits);
 	if (why != Dispatch::REFUSE_NONE)
 		return why;
-	float route = 0.0f;
-	int32 second = -1, arriveFrom = -1;
-	if (CGroundDrive::Route(CGroundDrive::NodeNear(vehicle), place, route, second, arriveFrom))
-		CGroundDrive::FaceArrival(place, arriveFrom, point);
 	unit->state = UNIT_ENROUTE;
 	unit->ageMs = 0.0f;
-	unit->placed = place;
-	unit->centre = point;
 	Drive::StartWatch(unit->watch, vehicle->GetPosition().x, vehicle->GetPosition().y);
-	CGroundDrive::DriveTo(vehicle, place.pos, unit->order.profile);
-	debug("Drive %s: unit %u sent on, %.0f m by road\n", unit->order.owner, handle, route);
 	return Dispatch::REFUSE_NONE;
 }
 
@@ -637,6 +792,47 @@ CGroundUnitMgr::Leave(uint32 handle, bool hurry)
 	LetGo(*unit, hurry);
 	End(*unit, GROUNDUNIT_LEFT, Dispatch::REFUSE_NONE);
 	return true;
+}
+
+Dispatch::eRefusal
+CGroundUnitMgr::Cruise(uint32 handle, float radius, const CVector *centre)
+{
+	GroundUnit *unit = Resolve(handle);
+	CVehicle *vehicle = unit != nil && unit->order.driven ? VehicleOf(*unit) : nil;
+	// A wreck or a vehicle without its driver is over; the next Update says so.
+	if (vehicle == nil || vehicle->GetStatus() == STATUS_WRECKED || !CGroundDrive::HasDriver(vehicle, DriverOf(*unit)))
+		return Dispatch::REFUSE_NOT_READY;
+	const float leash = Drive::LeashRadius(radius, unit->order.profile.range, centre == nil);
+	if (centre != nil) {
+		// A point that has no road near enough would never get its unit back.
+		DeliveryPoint place;
+		Dispatch::Report report = {};
+		const Dispatch::eRefusal why = CDeliveryPoint::FindAround(*centre, Dispatch::ReturnLimits(Drive::LeashReach(leash)), place, &report);
+		if (why != Dispatch::REFUSE_NONE) {
+			LogSearch(unit->order.owner, why, place, report);
+			return why;
+		}
+	}
+	unit->leash = leash;
+	unit->leashPlayer = centre == nil;
+	unit->leashCentre = centre != nil ? *centre : CVector(0.0f, 0.0f, 0.0f);
+	unit->leashWaitMs = 0.0f;   // far from its centre, it is sent there at once
+	// Cruising already, it goes on as it does, on its new leash.
+	if (unit->state != UNIT_CRUISING) {
+		unit->state = UNIT_CRUISING;
+		unit->ageMs = 0.0f;
+		CruiseOn(*unit, vehicle);
+	}
+	debug("Drive %s: unit %u cruises within %.0f m of %s\n", unit->order.owner, handle, unit->leash,
+		unit->leashPlayer ? "the player" : "a point");
+	return Dispatch::REFUSE_NONE;
+}
+
+bool
+CGroundUnitMgr::IsCruising(uint32 handle)
+{
+	const GroundUnit *unit = Resolve(handle);
+	return unit != nil && unit->state == UNIT_CRUISING;
 }
 
 bool
@@ -696,6 +892,9 @@ CGroundUnitMgr::Update(void)
 		} else if (unit.state == UNIT_ENROUTE) {
 			if (!worldStands)
 				UpdateEnRoute(unit, step);
+		} else if (unit.state == UNIT_CRUISING) {
+			if (!worldStands)
+				UpdateCruise(unit, step);
 		} else if (unit.state == UNIT_WAITING && unit.order.driven) {
 			if (worldStands)
 				continue;
@@ -885,6 +1084,27 @@ DebugDriveHold(void)
 	DebugSay(line);
 }
 
+// Every debug unit cruises within 100 m of the player, or of the spot he stands on now.
+static void
+DebugDriveCruise(bool here)
+{
+	char line[80];
+	const CVector spot = FindPlayerCoors();
+	int32 told = 0, refused = 0;
+	for (GroundUnit &unit : s_units)
+		if (IsDebugDriven(unit)) {
+			if (CGroundUnitMgr::Cruise(HandleOf(unit), 100.0f, here ? &spot : nil) == Dispatch::REFUSE_NONE)
+				told++;
+			else
+				refused++;
+		}
+	sprintf(line, "Drive: %d cruise round %s, %d refused", told, here ? "this spot" : "you", refused);
+	DebugSay(line);
+}
+
+static void DebugDriveCruiseMe(void) { DebugDriveCruise(false); }
+static void DebugDriveCruiseHere(void) { DebugDriveCruise(true); }
+
 static void
 DebugDriveLeave(void)
 {
@@ -943,6 +1163,8 @@ CGroundUnitMgr::RegisterDebugMenu(void)
 	DebugMenuAddCmd("Debug", "Drive: car to point ahead", DebugDriveAhead);
 	DebugMenuAddCmd("Debug", "Drive: send to me", DebugDriveSend);
 	DebugMenuAddCmd("Debug", "Drive: hold 30 s", DebugDriveHold);
+	DebugMenuAddCmd("Debug", "Drive: cruise round me", DebugDriveCruiseMe);
+	DebugMenuAddCmd("Debug", "Drive: cruise round this spot", DebugDriveCruiseHere);
 	DebugMenuAddCmd("Debug", "Drive: leave now", DebugDriveLeave);
 	DebugMenuAddCmd("Debug", "Drive: style", DebugDriveStyle);
 	DebugMenuAddCmd("Debug", "Drive: explain", DebugDriveExplain);

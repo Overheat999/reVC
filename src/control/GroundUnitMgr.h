@@ -18,8 +18,8 @@ class CVehicle;
 // Driven: a car with a driver enters the world out of sight on the road network, drives to
 // its place (GroundDrive.h), stands there as long as the order says and drives off. On the
 // way a watchdog sees to it that it gets on (DriveRules.h). While it is the manager's it does
-// one of three things: drive to a point, stand, leave. Crews that get out, units that follow,
-// chase or patrol, and boats come with the services that need them.
+// one of four things: drive to a point, stand, cruise, leave. Crews that get out, units that
+// follow, chase or patrol a route, and boats come with the services that need them.
 //
 // A unit's vehicle is the manager's from the moment it is made until it is let go. Until then
 // it is a mission vehicle that no save holds (g_aRuntimeVehicleOwners) and its marker a blip
@@ -37,7 +37,7 @@ enum eGroundUnitEvent
 	GROUNDUNIT_EXPIRED,     // nobody came for it, or the same owner got another one
 	GROUNDUNIT_DESTROYED,   // it was wrecked
 	// Of driven units only.
-	GROUNDUNIT_BLOCKED,     // it did not get to its place and has driven off
+	GROUNDUNIT_BLOCKED,     // it did not get to its place, or cruising did not get on, and has driven off
 	GROUNDUNIT_CREW_LOST,   // its driver is dead or out of his seat; the vehicle is left where it is
 	GROUNDUNIT_LEFT,        // it has driven off: its time at the place was over, or Leave
 };
@@ -96,6 +96,20 @@ public:
 	static Dispatch::eRefusal DriveTo(uint32 unit, const CVector &point);
 	static bool Hold(uint32 unit, uint32 waitMs);
 	static bool Leave(uint32 unit, bool hurry = false);
+	// Cruise: drive round the roads as traffic does, in the order's profile, and stay near a
+	// centre: the player wherever he goes (centre nil), or a point, about a metre above the
+	// ground as the order's is. Farther from it than radius (Drive::LeashRadius: 80 m at
+	// least, and round the player three quarters of the profile's range at most) the unit is
+	// sent back to a place near the centre, on any road of the network within 0.6 of the
+	// radius, and cruises on from there. Told to cruise round a point far away, it drives
+	// there first. It cruises until it is told something else or is over, and while it does
+	// no event comes; a unit that is cruising already is only given its new leash. It is over
+	// for the reasons any unit is, and GROUNDUNIT_BLOCKED when it does not get on. Round the
+	// player a radius of about 100 m keeps it where the map is loaded.
+	// A reason instead of REFUSE_NONE, and the unit goes on as it was: REFUSE_NOT_READY for a
+	// unit that cannot be told so, and for a point one of the reasons that are about the roads.
+	static Dispatch::eRefusal Cruise(uint32 unit, float radius, const CVector *centre = nil);
+	static bool IsCruising(uint32 unit);
 
 	static bool IsManagedVehicle(const CVehicle *vehicle);   // g_aRuntimeVehicleOwners
 	static bool OwnsRadarBlip(int32 arrayIndex);             // g_aRuntimeRadarBlipOwners
