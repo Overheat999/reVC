@@ -1637,7 +1637,7 @@ enum {
 	MAXNUMSPHERES = 128,
 	MAXNUMBOXES = 32,
 	MAXNUMLINES = 16,
-	MAXNUMTRIS = 600
+	MAXNUMTRIS = 4096
 };
 
 #ifdef VU_COLLISION
@@ -1979,8 +1979,8 @@ CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA,
 	CColSphere s;
 	int i, j;
 
-	assert(modelA.numSpheres <= MAXNUMSPHERES);
-	assert(modelA.numLines <= MAXNUMLINES);
+	const int maxSpheresA = Min(modelA.numSpheres, MAXNUMSPHERES);
+	const int maxLinesA = Min(modelA.numLines, MAXNUMLINES);
 
 	// From model A space to model B space
 	matAB = Invert(matrixB, matAB);
@@ -1996,21 +1996,21 @@ CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA,
 	matBA *= matrixB;
 
 	// transform modelA's spheres and lines to B space
-	for(i = 0; i < modelA.numSpheres; i++){
+	for(i = 0; i < maxSpheresA; i++){
 		CColSphere &s = modelA.spheres[i];
 		aSpheresA[i].Set(s.radius, matAB * s.center, s.surface, s.piece);
 	}
-	for(i = 0; i < modelA.numLines; i++)
+	for(i = 0; i < maxLinesA; i++)
 		aLinesA[i].Set(matAB * modelA.lines[i].p0, matAB * modelA.lines[i].p1);
 
 	// Test them against model B's bounding volumes
 	int numSpheresA = 0;
 	int numLinesA = 0;
-	for(i = 0; i < modelA.numSpheres; i++)
+	for(i = 0; i < maxSpheresA; i++)
 		if(TestSphereBox(aSpheresA[i], modelB.boundingBox))
 			aSphereIndicesA[numSpheresA++] = i;
 	// no actual check???
-	for(i = 0; i < modelA.numLines; i++)
+	for(i = 0; i < maxLinesA; i++)
 		aLineIndicesA[numLinesA++] = i;
 	// No collision
 	if(numSpheresA == 0 && numLinesA == 0)
@@ -2020,17 +2020,17 @@ CCollision::ProcessColModels(const CMatrix &matrixA, CColModel &modelA,
 	int numSpheresB = 0;
 	int numBoxesB = 0;
 	int numTrianglesB = 0;
-	for(i = 0; i < modelB.numSpheres; i++){
+	for(i = 0; i < modelB.numSpheres && numSpheresB < MAXNUMSPHERES; i++){
 		s.radius = modelB.spheres[i].radius;
 		s.center = matBA * modelB.spheres[i].center;
 		if(TestSphereBox(s, modelA.boundingBox))
 			aSphereIndicesB[numSpheresB++] = i;
 	}
-	for(i = 0; i < modelB.numBoxes; i++)
+	for(i = 0; i < modelB.numBoxes && numBoxesB < MAXNUMBOXES; i++)
 		if(TestSphereBox(bsphereAB, modelB.boxes[i]))
 			aBoxIndicesB[numBoxesB++] = i;
 	CalculateTrianglePlanes(&modelB);
-	for(i = 0; i < modelB.numTriangles; i++)
+	for(i = 0; i < modelB.numTriangles && numTrianglesB < MAXNUMTRIS; i++)
 		if(TestSphereTriangle(bsphereAB, modelB.vertices, modelB.triangles[i], modelB.trianglePlanes[i]))
 			aTriangleIndicesB[numTrianglesB++] = i;
 	assert(numSpheresB <= MAXNUMSPHERES);

@@ -602,12 +602,22 @@ LoadSplash(const char *name)
 			splash.Delete();
 		if(txd)
 			CTxdStore::RemoveTxd(splashTxdId);
-		CTxdStore::LoadTxd(splashTxdId, filename);
-		CTxdStore::AddRef(splashTxdId);
-		CTxdStore::PushCurrentTxd();
-		CTxdStore::SetCurrentTxd(splashTxdId);
-		splash.SetTexture(name);
-		CTxdStore::PopCurrentTxd();
+		// Splash textures are optional. The filename overload retries missing files forever.
+#ifdef GTA_PC
+		_rwD3D8TexDictionaryEnableRasterFormatConversion(true);
+#endif
+		RwStream *stream = RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, filename);
+		if(stream){
+			bool loaded = CTxdStore::LoadTxd(splashTxdId, stream);
+			RwStreamClose(stream, nil);
+			if(loaded){
+				CTxdStore::AddRef(splashTxdId);
+				CTxdStore::PushCurrentTxd();
+				CTxdStore::SetCurrentTxd(splashTxdId);
+				splash.SetTexture(name);
+				CTxdStore::PopCurrentTxd();
+			}
+		}
 		CFileMgr::SetDir("");
 	}
 
