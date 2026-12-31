@@ -1204,6 +1204,79 @@ PopulateBuiltinAircraftSpecs(void)
 		s.fCamFovMaxAdd      = 19.0f;
 		s.fCamSpeedPullback  = 2.65f;
 	}
+	// 11. A6E (MI_A6E) - Grumman A-6E Intruder Heavy Carrier-Based Attack Jet (Pure Flight + RWR/Flares)
+	{
+		CAircraftSpec &s = s_aAircraftSpecs[s_nNumAircraftSpecs++];
+		s = s_aAircraftSpecs[0];
+		memset(s.szName, 0, sizeof(s.szName));
+		strncpy(s.szName, "A6E", sizeof(s.szName) - 1);
+		s.nModelId = MI_A6E;
+		s.bInstantEntry      = true;
+		s.fExplosionDamageScale = 0.15f;
+		s.fGroundSpoolRate   = 0.0100f;
+		s.fGroundThrust      = 0.0050f;
+		s.fRotateSpeed       = 0.48f;
+		s.fTakeoffSpeed      = 0.76f;
+		s.fRotatePitchMult   = 0.80f;
+		s.fLowSpeedSteerDeg  = 36.0f;
+		s.fGearGroundZ       = -1.740f;
+		s.fMaxAirSpeed       = 2.14f;
+		s.fThrustAccel       = 0.0082f;
+		s.fCruiseSpeed       = 0.78f;
+		s.fStallSpeed        = 0.46f;
+		s.fRollRate          = 0.0215f;
+		s.fPitchRate         = 0.0142f;
+		s.fYawRate           = 0.0038f;
+		s.fRollDamping       = 0.87f;
+		s.fPitchDamping      = 0.85f;
+		s.fYawDamping        = 0.88f;
+		s.fVelAlignRate      = 0.060f;
+		s.fInducedDrag       = 0.0062f;
+		s.fClimbPenalty      = 0.0031f;
+		s.fAirbrakeQuad      = 0.0060f;
+		s.fAirbrakeBase      = 0.0016f;
+		s.fIdleThrottle      = 0.13f;
+		s.fIdleDecay         = 0.0068f;
+		s.fMaxAltitude       = 3600.0f;
+
+		s.bHasMissiles       = false;
+		s.nPylonCount        = 0;
+		s.fMissileSpeed      = 0.0f;
+		s.fMissileAccel      = 0.0f;
+		s.fSeekerFovDeg      = 0.0f;
+		s.fMissileMaxTurnRate = 0.0f;
+		s.fLockRange         = 0.0f;
+		s.fDetectRange       = 0.0f;
+		s.fLockConeDeg       = 0.0f;
+		s.bHasGun            = false;
+		s.nGunMaxAmmo        = 0;
+		s.bHasRockets        = false;
+		s.nRocketStations    = 0;
+
+		s.bHasRwr            = true;
+		s.bHasFlares         = true;
+		s.nFlareSalvos       = 6;
+		s.nFlareReloadMs     = 30000;
+		s.nFlareCooldownMs   = 1800;
+
+		s.bHasJetExhaust     = true;
+		s.nExhaustNozzles    = 2;
+		s.fExhaustSpacingX   = 1.035f;
+		s.vecExhaustOffset   = CVector(0.000f, -3.96f, -0.007f);
+		s.fExhaustRadius     = 0.23f;
+		s.fCruiseFlameLen    = 0.42f;
+		s.fAbFlameLen        = 0.58f;
+		s.fAbThreshold       = 0.75f;
+		s.bHasJetAudio       = true;
+		memset(s.szCruiseAudioWav, 0, sizeof(s.szCruiseAudioWav));
+		strncpy(s.szCruiseAudioWav, "audio/su25_engine_cruise.wav", sizeof(s.szCruiseAudioWav) - 1);
+		memset(s.szAfterburnerAudioWav, 0, sizeof(s.szAfterburnerAudioWav));
+		strncpy(s.szAfterburnerAudioWav, "audio/su25_engine_mil.wav", sizeof(s.szAfterburnerAudioWav) - 1);
+		s.fVfxMaxSpeed       = 2.14f;
+		s.fCamRollCoupling   = 0.12f;
+		s.fCamFovMaxAdd      = 12.0f;
+		s.fCamSpeedPullback  = 2.25f;
+	}
 }
 
 static int16
@@ -1227,6 +1300,8 @@ ResolveAircraftModelIdByName(const char *name)
 		return MI_F5F;
 	if(CGeneral::faststricmp(name, "F15E") == 0)
 		return MI_F15E;
+	if(CGeneral::faststricmp(name, "A6E") == 0)
+		return MI_A6E;
 	if(CGeneral::faststricmp(name, "SKIMMER") == 0)
 		return MI_SKIMMER;
 	if(CGeneral::faststricmp(name, "DODO") == 0)
@@ -3233,7 +3308,7 @@ CVehicle::IsJetAircraft(const CVehicle *pVeh)
 	if(pSpec)
 		return pSpec->bIsJet;
 	int16 mi = pVeh->GetModelIndex();
-	return (mi == MI_FIGHTER || mi == MI_F18 || mi == MI_SU27 || mi == MI_MIG29 || mi == MI_SHAMAL || mi == MI_SU25 || mi == MI_F5F || mi == MI_F15E);
+	return (mi == MI_FIGHTER || mi == MI_F18 || mi == MI_SU27 || mi == MI_MIG29 || mi == MI_SHAMAL || mi == MI_SU25 || mi == MI_F5F || mi == MI_F15E || mi == MI_A6E);
 }
 
 bool

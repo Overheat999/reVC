@@ -1009,7 +1009,7 @@ ShouldHideAiLandingGear(CAutomobile *pAuto)
 		return false;
 	switch(pAuto->GetModelIndex()){
 	case MI_FIGHTER: case MI_F18:  case MI_SU27: case MI_MIG29:
-	case MI_SHAMAL:  case MI_SU25: case MI_F5F:  case MI_F15E:
+	case MI_SHAMAL:  case MI_SU25: case MI_F5F:  case MI_F15E:  case MI_A6E:
 		return true;
 	default:
 		return false; // Keep fixed gear on MI_DODO, MI_SKIMMER, and all helis

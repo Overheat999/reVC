@@ -347,6 +347,7 @@ cars
 4856, mwapc, mwapc, car, MWAPC, MWAPC, null, ignore, 10, 7, 0, -1, 1.320
 4857, mwjeep, mwjeep, car, MWJEEP, MWJEEP, null, ignore, 10, 7, 0, -1, 0.800
 4858, brdm2sam, brdm2sam, car, BRDM2SAM, X4858, null, ignore, 10, 7, 0, -1, 1.280
+4859, a6e, a6e, car, A6E, A6E, null, ignore, 10, 7, 0, -1, 1.0
 end
 
 # leave ID 240 - 249 to use in temp car components

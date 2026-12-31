@@ -147,6 +147,7 @@ static const HangarAircraftEntry s_aHangarAircraft[] = {
 	{ MI_SU25,     6, true,  "hangar.tag.su25"       },
 	{ MI_F5F,      7, true,  "hangar.tag.f5f"        },
 	{ MI_F15E,     8, true,  "hangar.tag.f15e"       },
+	{ MI_A6E,     17, true,  "hangar.tag.a6e"        },
 	{ MI_HUNTER,   9, true,  "hangar.tag.ah64d"      },
 	{ MI_SEASPAR, 10, true,  "hangar.tag.armed_heli" },
 	{ MI_SPARROW, 11, true,  "hangar.tag.scout_heli" },

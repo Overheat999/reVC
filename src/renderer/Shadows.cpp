@@ -48,6 +48,7 @@ RwTexture *gpShadowSu27Tex;
 RwTexture *gpShadowSu25Tex;
 RwTexture *gpShadowF5FTex;
 RwTexture *gpShadowF15ETex;
+RwTexture *gpShadowA6ETex;
 RwTexture *gpShadowExplosionTex;
 RwTexture *gpShadowHeadLightsTex;
 RwTexture *gpOutline1Tex;
@@ -98,6 +99,9 @@ CShadows::Init(void)
 	gpShadowF15ETex       = RwTextureRead("shad_f15e", nil);
 	if (gpShadowF15ETex == nil)
 		gpShadowF15ETex = gpShadowFighterTex;
+	gpShadowA6ETex        = RwTextureRead("shad_a6e", nil);
+	if (gpShadowA6ETex == nil)
+		gpShadowA6ETex = gpShadowFighterTex;
 	gpShadowF18Tex        = RwTextureRead("shad_f18", nil);
 	if (gpShadowF18Tex == nil)
 		gpShadowF18Tex = gpShadowFighterTex;
@@ -234,6 +238,9 @@ CShadows::Shutdown(void)
 	if (gpShadowF15ETex != nil && gpShadowF15ETex != gpShadowFighterTex && gpShadowF15ETex != gpShadowBaronTex)
 		RwTextureDestroy(gpShadowF15ETex);
 	gpShadowF15ETex = nil;
+	if (gpShadowA6ETex != nil && gpShadowA6ETex != gpShadowFighterTex && gpShadowA6ETex != gpShadowBaronTex)
+		RwTextureDestroy(gpShadowA6ETex);
+	gpShadowA6ETex = nil;
 	if (gpShadowMig29Tex != nil && gpShadowMig29Tex != gpShadowFighterTex && gpShadowMig29Tex != gpShadowBaronTex)
 		RwTextureDestroy(gpShadowMig29Tex);
 	gpShadowMig29Tex = nil;
@@ -567,6 +574,7 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 			case VEH_SHD_TYPE_SU25:
 			case VEH_SHD_TYPE_F5F:
 			case VEH_SHD_TYPE_F15E:
+			case VEH_SHD_TYPE_A6E:
 				fDrawDistance = 144.0f;
 				break;
 				
@@ -716,6 +724,12 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 					fVehicleWidth  *= 1.13f;
 					break;
 
+				case VEH_SHD_TYPE_A6E:
+					tex = gpShadowA6ETex;
+					fVehicleHeight *= 1.13f;
+					fVehicleWidth  *= 1.13f;
+					break;
+
 				case VEH_SHD_TYPE_F18:
 					tex = gpShadowF18Tex;
 					fVehicleHeight *= 1.13f;
@@ -776,6 +790,7 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 				case VEH_SHD_TYPE_SU25:
 				case VEH_SHD_TYPE_F5F:
 				case VEH_SHD_TYPE_F15E:
+				case VEH_SHD_TYPE_A6E:
 					if ( Abs(pCar->GetRight().z) > 0.82f )
 					{
 						sidex = pCar->GetUp().x;
@@ -789,7 +804,7 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 					break;
 			}
 
-			float fZDistance = (type == VEH_SHD_TYPE_FIGHTER || type == VEH_SHD_TYPE_F18 || type == VEH_SHD_TYPE_DODO || type == VEH_SHD_TYPE_SHAMAL || type == VEH_SHD_TYPE_MIG29 || type == VEH_SHD_TYPE_SU27 || type == VEH_SHD_TYPE_SU25 || type == VEH_SHD_TYPE_F5F || type == VEH_SHD_TYPE_F15E) ? 25.0f : 4.5f;
+			float fZDistance = (type == VEH_SHD_TYPE_FIGHTER || type == VEH_SHD_TYPE_F18 || type == VEH_SHD_TYPE_DODO || type == VEH_SHD_TYPE_SHAMAL || type == VEH_SHD_TYPE_MIG29 || type == VEH_SHD_TYPE_SU27 || type == VEH_SHD_TYPE_SU25 || type == VEH_SHD_TYPE_F5F || type == VEH_SHD_TYPE_F15E || type == VEH_SHD_TYPE_A6E) ? 25.0f : 4.5f;
 
 			bool bDrawOnBuildings = false;
 			if (   pCar->GetModelIndex() == MI_RCBANDIT

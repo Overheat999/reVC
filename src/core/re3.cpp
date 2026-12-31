@@ -1574,6 +1574,7 @@ DebugMenuPopulate(void)
 		DebugMenuAddCmd("Spawn", "Spawn Su-25 Frogfoot", [](){ SpawnCar(MI_SU25); });
 		DebugMenuAddCmd("Spawn", "Spawn F-5F Tiger II", [](){ SpawnCar(MI_F5F); });
 		DebugMenuAddCmd("Spawn", "Spawn F-15E Strike Eagle", [](){ SpawnCar(MI_F15E); });
+		DebugMenuAddCmd("Spawn", "Spawn A-6E Intruder", [](){ SpawnCar(MI_A6E); });
 
 		DebugMenuAddVarBool8("Render", "Draw hud", &CHud::m_Wants_To_Draw_Hud, nil);
 #ifdef PROPER_SCALING	

@@ -2913,6 +2913,8 @@ CAutomobile::PreRender(void)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_F5F);
 	else if (GetModelIndex() == MI_F15E)
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_F15E);
+	else if (GetModelIndex() == MI_A6E)
+		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_A6E);
 	else if (IsJetAircraft())
 		CShadows::StoreShadowForVehicle(this, VEH_SHD_TYPE_FIGHTER);
 	else if ( GetModelIndex() == MI_RCBARON)
