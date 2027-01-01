@@ -325,6 +325,7 @@ enum
 #ifdef AIRPORT_SAFEHOUSE
 	CAMCONTROL_HANGAR,
 #endif
+	CAMCONTROL_CARSHOP,
 };
 
 class CCamera : public CPlaceable
@@ -413,6 +414,8 @@ public:
 		if (WhoIsInControlOfTheCamera == CAMCONTROL_HANGAR)
 			return true;
 #endif
+		if (WhoIsInControlOfTheCamera == CAMCONTROL_CARSHOP)
+			return true;
 		return WhoIsInControlOfTheCamera == CAMCONTROL_SCRIPT;
 	}
 

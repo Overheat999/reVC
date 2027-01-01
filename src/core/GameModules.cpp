@@ -7,6 +7,7 @@
 #include "AirVigilanteMgr.h"
 #include "BrickPhone.h"
 #include "CarAI.h"
+#include "CarShowroom.h"
 #include "CarValues.h"
 #include "CommsQueue.h"
 #include "ForkText.h"
@@ -225,6 +226,7 @@ const GameStageHook g_aGameStageHooks[] = {
 #endif
 	{ GAMESTAGE_LOAD_DATA, CSellerTruck::LoadData },
 	{ GAMESTAGE_LOAD_DATA, CCarValues::Load },
+	{ GAMESTAGE_LOAD_DATA, CCarShowroom::LoadData },
 
 	// ---- forget the previous session: own variables only
 #ifdef TACTICAL_NPC_COMBAT
@@ -248,6 +250,7 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_RESET, CTaskMgr::Reset },
 	{ GAMESTAGE_RESET, CGroundUnitMgr::Reset },
 	{ GAMESTAGE_RESET, CSellerTruck::Reset },
+	{ GAMESTAGE_RESET, CCarShowroom::Reset },
 	{ GAMESTAGE_RESET, CRandomEventMgr::Reset },
 	{ GAMESTAGE_RESET, CHotCar::Reset },
 	{ GAMESTAGE_RESET, CTaskHud::Reset },
@@ -294,6 +297,7 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_UPDATE, CGroundUnitMgr::Update },
 	// After the units: the dealer looks at his truck as the manager has left it this frame.
 	{ GAMESTAGE_UPDATE, CSellerTruck::Update },
+	{ GAMESTAGE_UPDATE, CCarShowroom::Update },
 	// After the units: an event looks at its vehicle as the manager has left it this frame.
 	// Before the tasks: the task an offer turns into has its first update in the same frame.
 	{ GAMESTAGE_UPDATE, CRandomEventMgr::Update },
@@ -335,6 +339,7 @@ const GameStageHook g_aGameStageHooks[] = {
 #ifdef USS_NIMITZ_CARRIER
 	{ GAMESTAGE_REPLAY_STORE, NimitzSaveForReplay },
 #endif
+	{ GAMESTAGE_REPLAY_STORE, CCarShowroom::SaveForReplay },
 	{ GAMESTAGE_REPLAY_STORE, CVehicleWeaponMgr::SaveForReplay },
 #ifdef TACTICAL_NPC_COMBAT
 	{ GAMESTAGE_REPLAY_STORE, CNpcCombatAI::SaveForReplay },
@@ -360,6 +365,7 @@ const GameStageHook g_aGameStageHooks[] = {
 #ifdef USS_NIMITZ_CARRIER
 	{ GAMESTAGE_REPLAY_RESTORE, NimitzRestoreAfterReplay },
 #endif
+	{ GAMESTAGE_REPLAY_RESTORE, CCarShowroom::RestoreAfterReplay },
 	{ GAMESTAGE_REPLAY_RESTORE, CVehicleWeaponMgr::RestoreAfterReplay },
 #ifdef AIR_VIGILANTE_MISSION
 	{ GAMESTAGE_REPLAY_RESTORE, AirVigilanteRestoreAfterReplay },
@@ -473,6 +479,7 @@ const GameOwnsVehicleFn g_aRuntimeVehicleOwners[] = {
 	NimitzIsManagedVehicle,
 #endif
 	CGroundUnitMgr::IsManagedVehicle,
+	CCarShowroom::IsManagedVehicle,
 	nil
 };
 
@@ -503,5 +510,6 @@ const GameOwnsRadarBlipFn g_aRuntimeRadarBlipOwners[] = {
 #endif
 	CGroundUnitMgr::OwnsRadarBlip,
 	CHotCar::OwnsRadarBlip,
+	CCarShowroom::OwnsRadarBlip,
 	nil
 };

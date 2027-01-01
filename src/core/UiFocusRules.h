@@ -10,6 +10,7 @@ enum eUiFocus
 	UIFOCUS_PHONE,        // an overlay: takes its own keys, the player keeps moving
 	UIFOCUS_HANGAR,       // modal: takes the player's controls and the camera
 	UIFOCUS_SHOP,         // modal: the shop at the back of a truck, as the hangar's selector
+	UIFOCUS_CARSHOP,      // modal: the vehicle showroom selector, as the hangar's selector
 	UIFOCUS_DEBUG_MENU,   // developer tool: opens over anything
 	NUM_UIFOCUS
 };
@@ -40,6 +41,7 @@ enum
 {
 	UICONTROLS_HANGAR     = 1024,
 	UICONTROLS_SHOP       = 2048,
+	UICONTROLS_CARSHOP    = 8192,
 	UICONTROLS_DEBUG_MENU = 512
 };
 
@@ -72,6 +74,11 @@ RuleOf(eUiFocus who)
 		  UIBUSY_CUTSCENE | UIBUSY_WIDESCREEN | UIBUSY_CONTROLS | UIBUSY_FOCUS },
 		// Truck shop: the hangar selector's rules.
 		{ UICONTROLS_SHOP,
+		  UIBUSY_MENU | UIBUSY_PAUSED | UIBUSY_PREVIEW | UIBUSY_REPLAY | UIBUSY_CUTSCENE |
+		  UIBUSY_WIDESCREEN | UIBUSY_CONTROLS | UIBUSY_FOCUS,
+		  UIBUSY_CUTSCENE | UIBUSY_WIDESCREEN | UIBUSY_CONTROLS | UIBUSY_FOCUS },
+		// Car showroom: the hangar selector's rules.
+		{ UICONTROLS_CARSHOP,
 		  UIBUSY_MENU | UIBUSY_PAUSED | UIBUSY_PREVIEW | UIBUSY_REPLAY | UIBUSY_CUTSCENE |
 		  UIBUSY_WIDESCREEN | UIBUSY_CONTROLS | UIBUSY_FOCUS,
 		  UIBUSY_CUTSCENE | UIBUSY_WIDESCREEN | UIBUSY_CONTROLS | UIBUSY_FOCUS },
@@ -138,7 +145,7 @@ AfterRelease(eUiFocus owner, eUiFocus who)
 inline bool
 HidesPlayer(eUiFocus owner)
 {
-	return owner == UIFOCUS_SHOP;
+	return owner == UIFOCUS_SHOP || owner == UIFOCUS_CARSHOP;
 }
 
 } // namespace UiFocusRules

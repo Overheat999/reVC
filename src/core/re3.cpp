@@ -59,6 +59,7 @@
 #include "MBlur.h"
 #include "ControllerConfig.h"
 #include "CarCtrl.h"
+#include "CarShowroom.h"
 #include "Population.h"
 #include "IniFile.h"
 #include "Zones.h"
@@ -1153,6 +1154,8 @@ SpawnRemoteVehicle(int id)
 	if (CPickups::IsAirportHangarMenuActive())
 		return;
 #endif
+	if (CCarShowroom::IsMenuActive())
+		return;
 	CPlayerPed *ped = FindPlayerPed();
 	if (!ped || ped->DyingOrDead() || ped->GetPedState() == PED_ARRESTED)
 		return;

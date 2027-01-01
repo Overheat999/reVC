@@ -220,7 +220,7 @@ static void CheckFocusOwnership()
 	CHECK(!MayStay(UIFOCUS_SHOP, 0, shop | 32, UIFOCUS_SHOP) && !MayStay(UIFOCUS_SHOP, 0, 0, UIFOCUS_NONE));
 	// Its camera stands where the player does: he is not drawn. Nobody else hides him.
 	for (int who = 0; who < NUM_UIFOCUS; who++)
-		CHECK(HidesPlayer((eUiFocus)who) == (who == UIFOCUS_SHOP));
+		CHECK(HidesPlayer((eUiFocus)who) == (who == UIFOCUS_SHOP || who == UIFOCUS_CARSHOP));
 	// While it is open no hotkey of the game world acts and the phone does not open.
 	CHECK(!MayOpen(UIFOCUS_NONE, 0, shop, UIFOCUS_SHOP) && !MayOpen(UIFOCUS_PHONE, 0, shop, UIFOCUS_SHOP));
 }

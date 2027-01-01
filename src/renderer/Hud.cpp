@@ -3,6 +3,7 @@
 #include "TpsCombat.h"
 
 #include "Camera.h"
+#include "CarShowroom.h"
 #include "DMAudio.h"
 #include "Clock.h"
 #include "CommsQueue.h"
@@ -2994,6 +2995,7 @@ void CHud::DrawAfterFade()
 #ifdef AIRPORT_SAFEHOUSE
 	CPickups::DrawAirportHangarMenu();
 #endif
+	CCarShowroom::DrawMenu();
 }
 
 void CHud::GetRidOfAllHudMessages()

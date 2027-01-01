@@ -12,6 +12,7 @@
 #include "ShotInfo.h"
 #include "SpecialFX.h"
 #include "CarCtrl.h"
+#include "CarShowroom.h"
 #include "CivilianPed.h"
 #include "CopPed.h"
 #include "Wanted.h"
@@ -293,7 +294,9 @@ void CReplay::Update(void)
 #else
 	const bool hangarOnly = false;
 #endif
-	if (CCutsceneMgr::IsCutsceneProcessing() || (pad->ArePlayerControlsDisabled() && !menuOnly && !hangarOnly) ||
+	const bool carshopOnly = Mode == MODE_RECORD && pad->DisablePlayerControls == PLAYERCONTROL_CARSHOP &&
+		CCarShowroom::IsMenuActive();
+	if (CCutsceneMgr::IsCutsceneProcessing() || (pad->ArePlayerControlsDisabled() && !menuOnly && !hangarOnly && !carshopOnly) ||
 	    CScriptPaths::IsOneActive() || FrontEndMenuManager.GetIsMenuActive()) {
 		if (Mode == MODE_PLAYBACK)
 			FinishPlayback();
@@ -301,7 +304,7 @@ void CReplay::Update(void)
 		return;
 	}
 	// Pause recording as well as replay shortcuts; a long selection must not overwrite the ring.
-	if (hangarOnly)
+	if (hangarOnly || carshopOnly)
 		return;
 	switch (Mode){
 	case MODE_RECORD:

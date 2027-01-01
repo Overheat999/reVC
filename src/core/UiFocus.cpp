@@ -14,6 +14,7 @@
 static_assert((int)UICONTROLS_HANGAR == (int)PLAYERCONTROL_HANGAR, "UiFocusRules.h names the pad's control bits by value");
 #endif
 static_assert((int)UICONTROLS_SHOP == (int)PLAYERCONTROL_SHOP, "UiFocusRules.h names the pad's control bits by value");
+static_assert((int)UICONTROLS_CARSHOP == (int)PLAYERCONTROL_CARSHOP, "UiFocusRules.h names the pad's control bits by value");
 static_assert((int)UICONTROLS_DEBUG_MENU == (int)PLAYERCONTROL_DEBUGMENU, "UiFocusRules.h names the pad's control bits by value");
 
 static eUiFocus s_owner = UIFOCUS_NONE;

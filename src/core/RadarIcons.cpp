@@ -16,6 +16,7 @@ struct RadarIcon
 // be added anywhere.
 static const RadarIcon s_aRadarIcons[] = {
 	{ "carrier", "radar_carrier", "radar.carrier" },
+	{ "carshop", "radar_carshop", "radar.carshop" },
 };
 
 enum { NUM_RADAR_ICONS = ARRAY_SIZE(s_aRadarIcons) };
