@@ -22,34 +22,36 @@ class CVehicle;
 
 // Stages of a session. A row of g_aGameStageHooks runs every time its stage is reached;
 // rows of one stage run in table order. The enumerators are not in order of time:
-// a load goes RESET, RESET, AFTER_LOAD, SESSION_START, WORLD_READY.
+// a slot load goes RESET, RESET, AFTER_LOAD, SESSION_START, WORLD_READY.
+// A VC return rebuild also runs LOAD_DATA between the two resets.
 enum eGameStage
 {
 	GAMESTAGE_NONE,   // ends the table
 
 	// CGame::Initialise, once the map and the models are known: read data files.
 	// CGame::Initialise runs when the program starts a game and, on PC, again for every new game
-	// started from the menu (CGame::ShutDown + CGame::Initialise). It does not run for a load.
+	// started from the menu or when switching maps. Only a full VC return rebuild loads
+	// definitions before restoring a save; ordinary slot loads reuse the current game's data.
 	GAMESTAGE_LOAD_DATA,
 
 	// Forget what the previous session left behind. A row only assigns its module's own
 	// variables: the world is half built or half torn down, so entities, pools, the radar and
 	// the pickups are out of bounds. Runs in CGame::Initialise (after CStats::Init; the map, the
 	// pools and the script are loaded by then), at the start of CGame::ReInitGameObjectVariables
-	// and at the start of GenericLoad, so a load runs it twice.
+	// and at the start of CGameStorage::Load, so a load runs it twice.
 	// The resets of the save chunk table (SaveExtChunks.cpp) run right after these rows.
 	GAMESTAGE_RESET,
 
 	// The session's world is set up: CGame::Initialise, CGame::ReInitGameObjectVariables when
-	// no save is being loaded, and after a successful GenericLoad.
-	// In CGame::Initialise the script has not run its first tick yet, so there is no player.
+	// no save is being loaded, and after a successful load.
+	// A fresh game has no player yet. A VC return has restored the player and script threads.
 	GAMESTAGE_SESSION_START,
 
 	// The player exists: the script has run its first tick of a new game, or a save is in.
 	// Follows GAMESTAGE_SESSION_START, directly except in CGame::Initialise.
 	GAMESTAGE_WORLD_READY,
 
-	// End of GenericLoad: every block is in and the file is closed, the script has not run yet.
+	// End of CGameStorage::Load: every block is in, the script has not run yet.
 	// Comes before the GAMESTAGE_SESSION_START of the loaded session.
 	GAMESTAGE_AFTER_LOAD,
 
@@ -64,7 +66,7 @@ enum eGameStage
 	GAMESTAGE_SESSION_END,
 
 	// CGame::ShutDown only, after GAMESTAGE_SESSION_END: release what the module loaded.
-	// On PC that is leaving the game and also every new game started from the menu.
+	// On PC that includes leaving the game, starting a new game and switching maps.
 	GAMESTAGE_SHUTDOWN,
 
 	// A replay is about to play. Before the engine copies its pools: let go of entities,

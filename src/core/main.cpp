@@ -352,7 +352,7 @@ DoFade(void)
 		TheCamera.GetScreenRect(rect);
 		CSprite2d::DrawRect(rect, fadeColor);
 
-		if(CDraw::FadeValue != 0 && TheCamera.m_FadeTargetIsSplashScreen){
+		if(CDraw::FadeValue != 0 && TheCamera.m_FadeTargetIsSplashScreen && !MapMode::IsSwitching()){
 			RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
 			fadeColor.r = 255;
 			fadeColor.g = 255;
@@ -395,6 +395,7 @@ DoRWStuffEndOfFrame(void)
 	CDebug::DisplayScreenStrings();	// custom
 	CDebug::DebugDisplayTextBuffer();
 	FlushObrsPrintfs();
+	MapMode::DrawSwitchOverlay();
 	RwCameraEndUpdate(Scene.camera);
 	RsCameraShowRaster(Scene.camera);
 #ifndef MASTER
@@ -601,7 +602,7 @@ LoadSplash(const char *name)
 	char filename[140];
 	RwTexture *tex = nil;
 
-	if(name == nil)
+	if(name == nil || MapMode::IsSwitching())
 		return &splash;
 	if(splashTxdId == -1)
 		splashTxdId = CTxdStore::AddTxdSlot("splash");
@@ -695,6 +696,11 @@ void
 LoadingScreen(const char *str1, const char *str2, const char *splashscreen)
 {
 	CSprite2d *splash;
+	if(MapMode::IsSwitching()){
+		if(MapMode::IsReloading())
+			HandleExit();
+		return;
+	}
 
 #ifdef DISABLE_LOADING_SCREEN
 	if (str1 && str2)
@@ -780,6 +786,8 @@ LoadingScreen(const char *str1, const char *str2, const char *splashscreen)
 void
 LoadingIslandScreen(const char *levelName)
 {
+	if(MapMode::IsSwitching())
+		return;
 	CSprite2d *splash;
 
 	splash = LoadSplash(nil);
@@ -1616,9 +1624,14 @@ Render2dStuffAfterFade(void)
 void
 Idle(void *arg)
 {
+	if(MapMode::IsReloading())
+		return;
 #if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
 	psWaitForPreviousFrame();
 #endif
+	if(!MapMode::BeginSwitchFrame())
+		return;
+	bool renderedWorld = false;
 	CTimer::Update();
 
 	tbInit();
@@ -1630,7 +1643,8 @@ Idle(void *arg)
 	CPointLights::InitPerFrame();
 
 	tbStartTimer(0, "CGame::Process");
-	CGame::Process();
+	if(!MapMode::FreezeOldWorld())
+		CGame::Process();
 	tbEndTimer("CGame::Process");
 	POP_MEMID();
 
@@ -1709,6 +1723,7 @@ Idle(void *arg)
 
 		tbStartTimer(0, "RenderScene");
 		RenderScene();
+		renderedWorld = true;
 		tbEndTimer("RenderScene");
 
 #ifdef EXTENDED_PIPELINES
@@ -1773,10 +1788,11 @@ Idle(void *arg)
 		tbDisplay();
 
 	DoRWStuffEndOfFrame();
+	MapMode::EndSwitchFrame(renderedWorld);
 
 	POP_MEMID();	// MEMID_RENDER
 
-	if(g_SlowMode) 
+	if(g_SlowMode && !MapMode::IsSwitching())
 		ProcessSlowMode();
 	return;
 

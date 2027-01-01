@@ -549,6 +549,12 @@ CFileMgr::ReadLine(int fd, char *buf, int len)
 	return myfgets(buf, len, fd) != nil;
 }
 
+bool
+CFileMgr::ReadFailed(int fd)
+{
+	return fd <= 0 || fd >= NUMFILES || !myfiles[fd].file || ferror(myfiles[fd].file) != 0;
+}
+
 int
 CFileMgr::CloseFile(int fd)
 {

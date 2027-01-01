@@ -54,10 +54,18 @@ void RemoveFirstInQueue(Queue *queue);
 
 // not on PS2 at all
 uint64 GetGTA3ImgSize(void);
+uint64 CdStreamGetImageSize(int cd);
 bool CdStreamAddImage(char const *path);
 char *CdStreamGetImageName(int cd);
 void CdStreamRemoveImages(void);
 int32 CdStreamGetNumImages(void);
+#ifdef __cplusplus
+inline bool CdStreamInRange(uint32 pos, uint32 size)
+{
+	const uint64 end = uint64(_GET_OFFSET(pos)) + size;
+	return size && end <= 0x1000000u && end <= CdStreamGetImageSize(_GET_INDEX(pos)) / CDSTREAM_SECTOR_SIZE;
+}
+#endif
 #endif
 
 #ifdef FLUSHABLE_STREAMING

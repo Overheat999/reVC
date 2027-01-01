@@ -239,20 +239,14 @@ CdStreamInit(int32 numChannels)
 
     if((statvfs(imgPath, &fsInfo)) < 0)
 #elif !defined(ANDROID)
-    if((statvfs("models/gta3.img", &fsInfo)) < 0)
+    if((statvfs(".", &fsInfo)) < 0)
 #endif
 	{
 		CDTRACE("can't get filesystem info");
 		ASSERT(0);
 		return;
 	}
-#if defined ANDROID
 	_gdwCdStreamFlags = O_RDONLY;
-#elif defined __linux__
-	_gdwCdStreamFlags = O_RDONLY | O_NOATIME;
-#else
-	_gdwCdStreamFlags = O_RDONLY;
-#endif
 	// People say it's slower
 /*
 	if ( fsInfo.f_bsize <= CDSTREAM_SECTOR_SIZE )
@@ -283,27 +277,15 @@ CdStreamInit(int32 numChannels)
 uint64
 GetGTA3ImgSize(void)
 {
-	ASSERT( gImgFiles[0] > 0 );
+	return CdStreamGetImageSize(0);
+}
+
+uint64
+CdStreamGetImageSize(int cd)
+{
 	struct stat statbuf;
-
-	char path[PATH_MAX];
-	realpath(gImgNames[0], path);
-	if (stat(path, &statbuf) == -1) {
-		// Try case-insensitivity
-		char* real = casepath(gImgNames[0], false);
-		if (real)
-		{
-			realpath(real, path);
-			free(real);
-			if (stat(path, &statbuf) != -1)
-				goto ok;
-		}
-
-		CDTRACE("can't get size of gta3.img");
-		ASSERT(0);
+	if (cd < 0 || cd >= gNumImages || fstat(gImgFiles[cd] - 1, &statbuf) != 0 || statbuf.st_size <= 0)
 		return 0;
-	}
-	ok:
 	return (uint64)statbuf.st_size;
 }
 
@@ -335,6 +317,8 @@ CdStreamRead(int32 channel, void *buffer, uint32 offset, uint32 size)
 	ASSERT( channel < gNumChannels );
 	ASSERT( buffer != nil );
 
+	if (channel < 0 || channel >= gNumChannels || !buffer || !CdStreamInRange(offset, size))
+		return STREAM_NONE;
 	lastPosnRead = size + offset;
 
 	ASSERT( _GET_INDEX(offset) < MAX_CDIMAGES );
@@ -344,16 +328,9 @@ CdStreamRead(int32 channel, void *buffer, uint32 offset, uint32 size)
 	CdReadInfo *pChannel = &gpReadInfo[channel];
 	ASSERT( pChannel != nil );
 
-	if ( pChannel->nSectorsToRead != 0 || pChannel->bReading ) {
-		if (pChannel->hFile == hImage - 1 && pChannel->nSectorOffset == _GET_OFFSET(offset) && pChannel->nSectorsToRead >= size)
-			return STREAM_SUCCESS;
-#ifdef FLUSHABLE_STREAMING
-		flushStream[channel] = 1;
-		CdStreamSync(channel);
-#else
+	// A request for the same sectors may still target a different buffer.
+	if (pChannel->nSectorsToRead != 0 || pChannel->bReading)
 		return STREAM_NONE;
-#endif
-	}
 
 	pChannel->hFile = hImage - 1;
 	pChannel->nStatus = STREAM_NONE;
@@ -554,11 +531,10 @@ void *CdStreamThread(void *param)
 			ASSERT(pChannel->hFile >= 0);
 			ASSERT(pChannel->pBuffer != nil );
 
-			lseek(pChannel->hFile, (size_t)pChannel->nSectorOffset * (size_t)CDSTREAM_SECTOR_SIZE, SEEK_SET);
-			if (read(pChannel->hFile, pChannel->pBuffer, pChannel->nSectorsToRead * CDSTREAM_SECTOR_SIZE) == -1) {
-				// pChannel->nSectorsToRead == 0 at this point means we wanted to flush channel
-				// STREAM_WAITING is a little hack to make CStreaming not process this data
-				pChannel->nStatus = pChannel->nSectorsToRead == 0 ? STREAM_WAITING : STREAM_ERROR;
+			const off_t offset = (off_t)pChannel->nSectorOffset * CDSTREAM_SECTOR_SIZE;
+			const size_t expected = (size_t)pChannel->nSectorsToRead * CDSTREAM_SECTOR_SIZE;
+			if (pread(pChannel->hFile, pChannel->pBuffer, expected, offset) != (ssize_t)expected) {
+				pChannel->nStatus = STREAM_ERROR;
 			} else {
 				pChannel->nStatus = STREAM_NONE;
 			}
@@ -631,6 +607,12 @@ CdStreamAddImage(char const *path)
 		return false;
 	}
 
+	struct stat info;
+	if (fstat(gImgFiles[gNumImages], &info) != 0 || info.st_size <= 0 || info.st_size % CDSTREAM_SECTOR_SIZE) {
+		close(gImgFiles[gNumImages]);
+		gImgFiles[gNumImages] = 0;
+		return false;
+	}
 	gImgNames[gNumImages] = strdup(path);
 	gImgFiles[gNumImages]++; // because -1: error 0: not used
 

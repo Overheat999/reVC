@@ -547,6 +547,15 @@ SetTxdFindCallback(void)
 	rw::Texture::findCB = customFindCB;
 }
 
+void
+ResetTxdFindCallback(void)
+{
+	if(rw::Texture::findCB == customFindCB)
+		rw::Texture::findCB = defaultFindCB;
+	genericTxd = nil;
+	defaultFindCB = nil;
+}
+
 }
 
 #endif

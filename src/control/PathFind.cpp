@@ -741,9 +741,11 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
 			dx = m_pathNodes[tempnodes[nearestId].link1].GetX() - m_pathNodes[tempnodes[nearestId].link2].GetX();
 			dy = m_pathNodes[tempnodes[nearestId].link1].GetY() - m_pathNodes[tempnodes[nearestId].link2].GetY();
 			tempnodes[nearestId].pos = (tempnodes[nearestId].pos + TempExternalNodes[i].pos)*0.5f;
-			mag = Sqrt(dx*dx + dy*dy);
-			tempnodes[nearestId].dirX = dx/mag * 100;
-			tempnodes[nearestId].dirY = dy/mag * 100;
+			if(type == PATH_CAR){
+				mag = Sqrt(dx*dx + dy*dy);
+				tempnodes[nearestId].dirX = mag > 0.0f ? dx/mag * 100 : 0;
+				tempnodes[nearestId].dirY = mag > 0.0f ? dy/mag * 100 : 0;
+			}
 			tempnodes[nearestId].width = Max(tempnodes[nearestId].width, TempExternalNodes[i].width);
 			if(TempExternalNodes[i].isCross)
 				tempnodes[nearestId].isCross = true;	// TODO: is this guaranteed to be false otherwise?
@@ -779,9 +781,10 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
 				continue;
 
 			dist = (m_pathNodes[i].GetPosition() - m_pathNodes[ConnectedNode(m_numConnections)].GetPosition()).Magnitude();
-			m_distances[m_numConnections] = Min(dist, 255);
+			// Backtracking must strictly decrease the distance, even at a shared endpoint.
+			m_distances[m_numConnections] = Clamp(dist, 1, 255);
 			if(tempnodes[j].isCross)
-				m_connections[j] |= 0x8000;	// crosses road flag
+				m_connections[m_numConnections] |= 0x8000;
 
 			if(type == PATH_CAR){
 				// IMPROVE: use a goto here
@@ -848,7 +851,7 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
 				// NB this clears the flags in MIAMI
 				m_connections[m_numConnections] = j;
 				dist = (m_pathNodes[i].GetPosition() - m_pathNodes[j].GetPosition()).Magnitude();
-				m_distances[m_numConnections] = Min(dist, 255);
+				m_distances[m_numConnections] = Clamp(dist, 1, 255);
 
 				if(type == PATH_CAR){
 					posx = (m_pathNodes[i].GetX() + m_pathNodes[j].GetX())*0.5f;

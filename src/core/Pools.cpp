@@ -526,15 +526,14 @@ VALIDATESAVEBUF(*size);
 #undef CopyToBuf
 }
 
-bool CPools::LoadPedPool(uint8* buf, uint32 size)
+bool CPools::ValidatePedPool(const uint8* buf, uint32 size)
 {
-INITSAVEBUF
 	int nPeds;
 	if (size < sizeof(nPeds)) {
 		Error("LoadPedPool: missing player count\n");
 		return false;
 	}
-	CopyFromBuf(buf, nPeds);
+	memcpy(&nPeds, buf, sizeof(nPeds));
 	// The packed v58 block omits padding and serializes exactly ten weapons.
 	const uint32 weaponBytes = sizeof(CWeapon::m_eWeaponType) + sizeof(CWeapon::m_eWeaponState) +
 		sizeof(CWeapon::m_nAmmoInClip) + sizeof(CWeapon::m_nAmmoTotal) +
@@ -547,6 +546,25 @@ INITSAVEBUF
 		Error("LoadPedPool: unexpected player count or block length (%d, %u; expected 1, %u)\n", nPeds, size, expected);
 		return false;
 	}
+	// Map preflight also runs between teardown and CPools::Initialise.
+	uint32 pedtype;
+	int ref;
+	memcpy(&pedtype, buf + sizeof(nPeds), sizeof(pedtype));
+	memcpy(&ref, buf + sizeof(nPeds) + sizeof(pedtype) + sizeof(int16), sizeof(ref));
+	if (pedtype != PEDTYPE_PLAYER1 || ref < 0 || (ref & POOLFLAG_ISFREE) || (ref >> 8) >= NUMPEDS) {
+		Error("LoadPedPool: invalid type or player handle\n");
+		return false;
+	}
+	return true;
+}
+
+bool CPools::LoadPedPool(uint8* buf, uint32 size)
+{
+	if (!ValidatePedPool(buf, size))
+		return false;
+INITSAVEBUF
+	int nPeds;
+	CopyFromBuf(buf, nPeds);
 	for (int i = 0; i < nPeds; i++) {
 		uint32 pedtype;
 		int16 model;
@@ -555,10 +573,6 @@ INITSAVEBUF
 		CopyFromBuf(buf, pedtype);
 		CopyFromBuf(buf, model);
 		CopyFromBuf(buf, ref);
-		if (pedtype != PEDTYPE_PLAYER1 || ref < 0 || (ref & POOLFLAG_ISFREE) || (ref >> 8) >= GetPedPool()->GetSize()) {
-			Error("LoadPedPool: invalid type or player handle\n");
-			return false;
-		}
 		if (model != MI_PLAYER)
 			Error("LoadPedPool: ignoring unexpected player model id %d\n", (int)model);
 		CPed* pPed;

@@ -33,10 +33,10 @@ public:
 	static int LoadPathHeader(const char *line, int &type);
 	static void LoadPedPathNode(const char *line, int id, int node);
 	static void LoadCarPathNode(const char *line, int id, int node, bool waterPath);
-	static void Load2dEffect(const char *line);
+	static void Load2dEffect(const char *line, const char *filename, int lineNo);
 
 	static void LoadScene(const char *filename);
-	static void LoadObjectInstance(const char *line);
+	static void LoadObjectInstance(const char *line, const char *filename, int lineNo);
 	static void LoadZone(const char *line);
 	static void LoadCullZone(const char *line);
 	static void LoadPickup(const char *line);

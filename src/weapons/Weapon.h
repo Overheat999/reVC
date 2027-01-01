@@ -41,6 +41,7 @@ public:
 	static void UpdateWeapons    (void);
 	
 	void Initialise(eWeaponType type, int32 ammo);
+	void AddModelRefs(void) const;
 	void Shutdown();
 	
 	bool Fire          (CEntity *shooter, CVector *fireSource);

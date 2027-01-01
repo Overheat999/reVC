@@ -1,11 +1,11 @@
 objs
 700, LODeabed, seabed, 1, 3000, 1
-4211, streetpost, streetsigns, 2, 45, 84
-4213, cochon_stsgn, streetsigns, 2, 55, 84
-4214, easttank_stsgn, streetsigns, 2, 55, 84
-4215, park_stsgn, streetsigns, 2, 55, 84
-4216, spirit_stsgn, streetsigns, 2, 55, 84
-4217, stmunkfish_stsgn, streetsigns, 2, 55, 84
-4218, whitesand_stsgn, streetsigns, 2, 55, 84
-4212, capital_stsgn, streetsigns, 2, 55, 84
+4211, streetpost, streetsigns, 1, 45, 84
+4213, cochon_stsgn, streetsigns, 1, 55, 84
+4214, easttank_stsgn, streetsigns, 1, 55, 84
+4215, park_stsgn, streetsigns, 1, 55, 84
+4216, spirit_stsgn, streetsigns, 1, 55, 84
+4217, stmunkfish_stsgn, streetsigns, 1, 55, 84
+4218, whitesand_stsgn, streetsigns, 1, 55, 84
+4212, capital_stsgn, streetsigns, 1, 55, 84
 end

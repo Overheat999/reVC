@@ -93,6 +93,15 @@ Source: [`src/save/SaveExtRegistry.h`](../src/save/SaveExtRegistry.h), [`src/sav
   ```
 - **Replay preservation:** `F1`–`F3` instant replay preserves pool references for active missiles, launchers, FCS, guns, flares, flight slots, turret managers, and `ACTIVE`/`WRECKED` air units.
 
+### In-memory VC return
+
+On Windows with `DEBUGMENU`, use `Ctrl+M -> Debug -> Map: Switch VC / Myriad (resume VC)`. [MapMode](../src/core/MapMode.cpp) requires normal gameplay and checks for **both active and flashing wanted stars** at request time and again before unloading either world. A refusal leaves the map, wanted state and any existing VC snapshot alone. No code clears or reapplies stars. The normal save's wanted limits and career statistics are unchanged.
+
+- **VC to Myriad:** use the standard VC `main.scm`, with control of the player and camera. Stand on dry, stable ground on foot. Finish any mission, activity, rampage or retry first. After a black frame is presented, `VCReturn::Capture` writes a bounded 8 MiB memory buffer before VC shuts down. It wraps the ordinary v4 blocks with a script image ID and player heading. It does not use a temporary file, the eight save slots or the mission-retry slot. Myriad always starts fresh.
+- **Myriad to VC:** preflight checks the snapshot, including its checksum, player record, chunk order and script ID. The ID covers the initial script image read by the engine and the file length, not every mission byte. Do not replace assets mid-session. [Game initialisation](../src/core/Game.cpp) loads definitions, then restores the saved player, scripts and all registered chunks instead of starting a new `MAIN`. The first resumed script tick waits for spawn collision; the overlay stays black until a world frame is presented. A cold Myriad start without a snapshot starts a new VC game, never an arbitrary disk save.
+- **Save semantics:** one successful restore advances VC by six game hours and refills stamina. Pickup timers follow `CPickups::PassTime`; Myriad playtime is not added. Weapons are reissued from saved totals, not exact magazines or firing state. This is a game save, not a frozen copy of traffic, vehicles or active missions.
+- **Lifetime and errors:** a successful restore consumes the snapshot. Ordinary new games, load/restart and exit discard it. Failed preflight or capture keeps the current world and charges no rest; the normal serializers can still tidy garages, remove temporary objects or stop slow motion. A bad snapshot never falls back to a new game. Unrecoverable failures after teardown stop the game; there is no old world to roll back to.
+
 ## 8. Offline Check Programs
 
 Build and run from a Visual Studio Developer PowerShell after generating `build/`:

@@ -292,6 +292,14 @@ CPed::SetPointGunAt(CEntity *to)
 			aimAssoc->flags &= ~ASSOC_DELETEFADEDOUT;
 			aimAssoc->blendDelta = 8.0f;
 			aimAssoc->Start(Min(aimAssoc->currentTime, park));
+		} else if (GetWeapon()->m_eWeaponType == WEAPONTYPE_M4) {
+			// Input may start the next attack before PointGunAt runs again.
+			const bool standing = aimAnimId == ANIM_WEAPON_FIRE;
+			if (aimAssoc->currentTime >= (standing ? curWeapon->m_fAnimLoopEnd : curWeapon->m_fAnim2LoopEnd)) {
+				aimAssoc->callbackType = CAnimBlendAssociation::CB_NONE;
+				aimAssoc->SetCurrentTime(standing ? curWeapon->m_fAnimLoopStart : curWeapon->m_fAnim2LoopStart);
+				aimAssoc->flags &= ~ASSOC_RUNNING;
+			}
 		}
 	}
 #endif

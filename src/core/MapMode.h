@@ -37,6 +37,8 @@ struct WorldDescriptor
 
 namespace MapMode
 {
+	[[noreturn]] void FatalAssetError(const char *reason, const char *path);
+	char *SplitLevelLine(char *line, char *&path);
 	bool InitFromCommandLine(int argc, char **argv);
 	eActiveMap Active(void);
 	bool IsMyriad(void);
@@ -53,6 +55,12 @@ namespace MapMode
 	bool ValidateActiveAssets(bool showError);
 
 	void SwitchTo(eActiveMap target);
+	bool IsSwitching(void);
+	bool IsReloading(void);
+	bool BeginSwitchFrame(void);
+	bool FreezeOldWorld(void);
+	void DrawSwitchOverlay(void);
+	void EndSwitchFrame(bool renderedWorld);
 
 #ifdef DEBUGMENU
 	void RegisterDebugMenu(void);

@@ -113,8 +113,8 @@ public:
 	// Unknown tags are skipped; a chunk its module rejects is reset and counts as missing;
 	// a chunk newer than this build is read as the newest version this build knows.
 	static bool ReadChunk(const uint8 *buf, uint32 size);
-	// After the file is closed: missing(), then afterLoad().
-	static void EndLoad(void);
+	// Only same-build map returns require every module to have decoded successfully.
+	static bool EndLoad(bool requireAll = false);
 };
 
 #endif // __GTA_SAVEEXTREGISTRY_H__

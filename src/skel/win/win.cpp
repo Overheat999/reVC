@@ -1039,7 +1039,7 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 		case WM_SIZE:
 		{
 #if defined(LIBRW) && defined(RW_D3D9)
-			if(RwInitialised && !rw::d3d::canResizeWindow()){
+			if(RwInitialised && (MapMode::IsReloading() || !rw::d3d::canResizeWindow())){
 				sPendingCameraResize = (LOWORD(lParam) > 0 && HIWORD(lParam) > 0);
 				return 0L;
 			}
@@ -1098,7 +1098,7 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 
 			/* redraw window */
 
-			if (RwInitialised && gGameState == GS_PLAYING_GAME)
+			if (RwInitialised && gGameState == GS_PLAYING_GAME && !MapMode::IsSwitching())
 			{
 				RsEventHandler(rsIDLE, (void *)TRUE);
 			}

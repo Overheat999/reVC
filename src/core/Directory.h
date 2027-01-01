@@ -8,6 +8,7 @@ public:
 		uint32 offset;
 		uint32 size;
 		char name[24];
+		bool IsValid(uint64 imageSectors) const;
 	};
 	DirectoryInfo *entries;
 	int32 maxEntries;

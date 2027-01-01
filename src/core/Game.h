@@ -68,6 +68,7 @@ public:
 	static void Process(void);
 
 	static void SetWindowFocused(bool focused);
+	static bool IsWindowFocused(void);
 	static void InitAfterFocusLoss(void);
 
 	static bool IsInInterior(void) { return currArea != AREA_MAIN_MAP; }

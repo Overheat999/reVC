@@ -2199,9 +2199,10 @@ INITSAVEBUF
 VALIDATESAVEBUF(*size)
 }
 
-void CTheScripts::LoadAllScripts(uint8* buf, uint32 size)
+void CTheScripts::LoadAllScripts(uint8* buf, uint32 size, bool initialise)
 {
-	Init();
+	if (initialise)
+		Init();
 INITSAVEBUF
 	CheckSaveHeader(buf, 'S', 'C', 'R', '\0', size - SAVE_HEADER_SIZE);
 	uint32 varSpace, type, handle;

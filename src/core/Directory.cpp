@@ -3,6 +3,18 @@
 #include "General.h"
 #include "FileMgr.h"
 #include "Directory.h"
+#include "CdStream.h"
+
+bool
+CDirectory::DirectoryInfo::IsValid(uint64 imageSectors) const
+{
+	// Offsets have 24 bits; Init2 rounds the largest entry up to an even sector count.
+	if(!size || size >= INT32_MAX / CDSTREAM_SECTOR_SIZE || uint64(offset) + size > imageSectors ||
+	   uint64(offset) + size > 0x1000000u || !memchr(name, '\0', sizeof(name)))
+		return false;
+	const char *dot = strchr(name, '.');
+	return dot && dot != name && dot - name <= 19 && strlen(dot + 1) == 3;
+}
 
 CDirectory::CDirectory(int32 maxEntries)
  : numEntries(0), maxEntries(maxEntries)

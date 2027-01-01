@@ -36,6 +36,11 @@ C_PcSave::SetSaveDirectory(const char *path)
 bool
 C_PcSave::DeleteSlot(int32 slot)
 {
+	if (!MapMode::HasFeature(MAPFEAT_ALLOW_SAVE) || slot < 0 || slot >= SLOT_COUNT) {
+		nErrorCode = SAVESTATUS_ERR_SAVE_WRITE;
+		Error("Save deletion rejected for slot %d on map %d\n", slot, (int)MapMode::Active());
+		return false;
+	}
 #ifdef FIX_BUGS
 	char FileName[MAX_PATH];
 #else
@@ -171,6 +176,8 @@ C_PcSave::PopulateSlotInfo()
 		SlotFileName[i][0] = '\0';
 		SlotSaveDate[i][0] = '\0';
 	}
+	if (!MapMode::HasFeature(MAPFEAT_ALLOW_SAVE))
+		return;
 	for (int i = 0; i < SLOT_COUNT; i++) {
 #ifdef FIX_BUGS
 		char savename[MAX_PATH];

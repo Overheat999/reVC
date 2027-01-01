@@ -21,6 +21,7 @@ public:
 	static bool Seek(int fd, int offset, int whence);
 	static int32 GetFileSize(int fd);
 	static bool ReadLine(int fd, char *buf, int len);
+	static bool ReadFailed(int fd);
 	static int CloseFile(int fd);
 	static int GetErrorReadWrite(int fd);
 	static bool ResolveBundledGameFile(const char *file, char *path, size_t pathSize);

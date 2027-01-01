@@ -5,6 +5,7 @@
 #include "CutsceneMgr.h"
 #include "ModelIndices.h"
 #include "FileMgr.h"
+#include "MapMode.h"
 #include "Streaming.h"
 #include "Replay.h"
 #include "Camera.h"
@@ -216,6 +217,8 @@ CPlane::ProcessControl(void)
 		return;
 
 	if(GetModelIndex() == MI_AIRTRAIN){
+		if(!pPathNodes || m_nPlaneId < 0 || m_nPlaneId >= 3)
+			return;
 #ifdef AERIAL_TARGETS_EXPANDED
 		if(!bIsVisible){
 			uint32 now = CTimer::GetTimeInMilliseconds();
@@ -833,8 +836,11 @@ CPlane::InitPlanes(void)
 	ResetAirtrainRuntimeState();
 #endif
 
-	// Jumbo
-	if(pPathNodes == nil){
+	// Only VC has a runway on this hard-coded route.
+	memset(PlanePathPosition, 0, sizeof(PlanePathPosition));
+	memset(OldPlanePathPosition, 0, sizeof(OldPlanePathPosition));
+	memset(PlanePathSpeed, 0, sizeof(PlanePathSpeed));
+	if(MapMode::Active() == MAP_VC && pPathNodes == nil){
 		pPathNodes = LoadPath("data\\paths\\flight.dat", NumPathNodes, TotalLengthOfFlightPath, true);
 
 		// Figure out which nodes are on ground
@@ -924,6 +930,8 @@ CPlane::InitPlanes(void)
 		TotalDurationOfFlightPath3 = TotalLengthOfFlightPath3/CRUISE_SPEED;
 	}
 
+	if(MapMode::Active() != MAP_VC)
+		return;
 	CStreaming::LoadAllRequestedModels(false);
 	CStreaming::RequestModel(MI_AIRTRAIN, 0);
 	CStreaming::LoadAllRequestedModels(false);
@@ -940,9 +948,18 @@ CPlane::InitPlanes(void)
 	}
 }
 
+int32 LastTimeInPlane, LastTimeNotInPlane;
+bool bCesnasActivated;
+bool bHelisActivated;
+
 void
 CPlane::Shutdown(void)
 {
+	bCesnasActivated = bHelisActivated = false;
+	LastTimeInPlane = LastTimeNotInPlane = 0;
+	CesnaMissionStatus = DropOffCesnaMissionStatus = CESNA_STATUS_NONE;
+	CesnaMissionStartTime = DropOffCesnaMissionStartTime = 0;
+	pDrugRunCesna = pDropOffCesna = nil;
 	delete[] pPathNodes;
 	delete[] pPath2Nodes;
 	delete[] pPath3Nodes;
@@ -990,10 +1007,6 @@ CPlane::LoadPath(char const *filename, int32 &numNodes, float &totalLength, bool
 	return nodes;
 }
 
-int32 LastTimeInPlane, LastTimeNotInPlane;
-bool bCesnasActivated;
-bool bHelisActivated;
-
 void
 CPlane::UpdatePlanes(void)
 {
@@ -1006,7 +1019,7 @@ CPlane::UpdatePlanes(void)
 
 	// Jumbo jets
 	time = CTimer::GetTimeInMilliseconds();
-	for(i = 0; i < 3; i++){
+	for(i = 0; pPathNodes && i < 3; i++){
 		t = TotalDurationOfFlightPath * (float)(time & 0x7FFFF)/0x80000;
 		// find current frame
 		for(j = 0; t > aPlaneLineBits[j+1].time; j++);

@@ -472,6 +472,8 @@ public:
 	static uint8 RiotIntensity;
 	static bool bPlayerHasMetDebbieHarry;
 
+	static uint32 LoadedScriptId;
+	static bool ValidateMainScript(const char *path, uint32 *scriptId = nil);
 	static void Init();
 	static void Process();
 
@@ -486,7 +488,7 @@ public:
 	static void RenderTheScriptDebugLines();
 
 	static void SaveAllScripts(uint8*, uint32*);
-	static void LoadAllScripts(uint8*, uint32);
+	static void LoadAllScripts(uint8*, uint32, bool initialise = true);
 
 	static bool IsDebugOn() { return DbgFlag; };
 	static void InvertDebugFlag() { DbgFlag = !DbgFlag; }

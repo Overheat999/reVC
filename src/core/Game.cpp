@@ -142,6 +142,11 @@ uint8 gameProcessPirateCheck = 0;
 static bool s_windowFocused = true;
 static bool s_lostFocus = false;
 
+bool CGame::IsWindowFocused(void)
+{
+	return s_windowFocused;
+}
+
 void CGame::SetWindowFocused(bool focused)
 {
 	s_windowFocused = focused;
@@ -406,6 +411,9 @@ CGame::FinalShutdown(void)
 
 bool CGame::Initialise(const char* datFile)
 {
+	if (!MapMode::IsReloading())
+		VCReturn::Discard();
+	const bool resumeVC = MapMode::IsReloading() && MapMode::Active() == MAP_VC && VCReturn::HasSnapshot();
 	ResetLoadingScreenBar();
 	if (!datFile || strlen(datFile) >= sizeof(aDatFile)) {
 		Error("CGame::Initialise: invalid or overlong datFile path\n");
@@ -448,7 +456,11 @@ bool CGame::Initialise(const char* datFile)
 
 	LoadingScreen("Loading the Game", "Loading particles", nil);
 	int particleTxdSlot = CTxdStore::AddTxdSlot("particle");
-	CTxdStore::LoadTxd(particleTxdSlot, "MODELS/PARTICLE.TXD");
+#ifdef GTA_PC
+	_rwD3D8TexDictionaryEnableRasterFormatConversion(true);
+#endif
+	// The filename overload of LoadTxd retries a failed open indefinitely.
+	CTxdStore::GetSlot(particleTxdSlot)->texDict = CFileLoader::LoadTexDictionary("MODELS/PARTICLE.TXD");
 	CTxdStore::AddRef(particleTxdSlot);
 	CTxdStore::SetCurrentTxd(gameTxdSlot);
 	LoadingScreen("Loading the Game", "Setup game variables", nil);
@@ -597,7 +609,8 @@ bool CGame::Initialise(const char* datFile)
 	LoadingScreen("Loading the Game", "Setup game variables", nil);
 	CClock::Initialise(1000);
 	CHeli::InitHelis();
-	CCranes::InitCranes();
+	if (!resumeVC)
+		CCranes::InitCranes();
 	CMovingThings::Init();
 	CDarkel::Init();
 	CStats::Init();
@@ -614,9 +627,21 @@ bool CGame::Initialise(const char* datFile)
 	LoadingScreen("Loading the Game", "Position dynamic objects", nil);
 	LoadingScreen("Loading the Game", "Initialise vehicle paths", nil);
 
+	if (resumeVC) {
+		// Load definitions first, but leave the saved pool slots free for the loader.
+		CGameHooks::LoadData();
+		InitRadioStationPositionList();
+		if (!VCReturn::Restore()) {
+			Error("CGame: failed to restore the VC return snapshot\n");
+			return false;
+		}
+		CCollision::SortOutCollisionAfterLoad();
+		DMAudio.ResetTimers(CTimer::GetTimeInMilliseconds());
+	}
 	CTrain::InitTrains();
 	CPlane::InitPlanes();
-	CGameHooks::LoadData();
+	if (!resumeVC)
+		CGameHooks::LoadData();
 	CGameHooks::SessionStart();
 	CCredits::Init();
 	CRecordDataForChase::Init();
@@ -627,8 +652,18 @@ bool CGame::Initialise(const char* datFile)
 	if ( !TheMemoryCard.m_bWantToLoad )
 #endif
 	{
-		CTheScripts::StartTestScript();
-		CTheScripts::Process();
+		if (resumeVC) {
+			// MapMode gates the first resumed script tick on spawn collision.
+			TheCamera.RestoreWithJumpCut();
+			TheCamera.SetCameraDirectlyBehindForFollowPed_CamOnAString();
+		} else {
+			CTheScripts::StartTestScript();
+			CTheScripts::Process();
+			if(MapMode::IsReloading() && !FindPlayerPed()){
+				Error("CGame: target script did not create a player\n");
+				return false;
+			}
+		}
 		TheCamera.Process();
 		CGameHooks::WorldReady();
 	}
@@ -636,12 +671,13 @@ bool CGame::Initialise(const char* datFile)
 	LoadingScreen("Loading the Game", "Load scene", nil);
 	CCollision::ms_collisionInMemory = currLevel;
 	for (int i = 0; i < MAX_PADS; i++)
-		CPad::GetPad(i)->Clear(true);
+		CPad::GetPad(i)->Clear(!MapMode::IsReloading());
 #ifdef USE_TEXTURE_POOL
 	_TexturePoolsUnknown(true);
 #endif
 
 #ifndef MASTER
+	VarUpdatePlayerCoords = false;
 	PlayerCoords = FindPlayerCoors();
 	VarConsole.Add("X PLAYER COORD", &PlayerCoords.x, 10.0f, -10000.0f, 10000.0f, true);
 	VarConsole.Add("Y PLAYER COORD", &PlayerCoords.y, 10.0f, -10000.0f, 10000.0f, true);
@@ -650,19 +686,28 @@ bool CGame::Initialise(const char* datFile)
 #endif
 
 
-	DMAudio.SetStartingTrackPositions(TRUE);
+	if (!resumeVC)
+		DMAudio.SetStartingTrackPositions(TRUE);
 	DMAudio.ChangeMusicMode(MUSICMODE_GAME);
 	return true;
 }
 
 bool CGame::ShutDown(void)
 {
+	if (!MapMode::IsReloading())
+		VCReturn::Discard();
 	CPad::ResetSpecialCarCheat();
 #ifdef USE_TEXTURE_POOL
 	_TexturePoolsUnknown(false);
 #endif
 	CReplay::FinishPlayback();
 	CReplay::EmptyReplayBuffer();
+	if(MapMode::IsReloading()){
+		DestroySplashScreen();
+		CGameLogic::ClearShortCut();
+		CTheScripts::RemoveScriptTextureDictionary();
+		CParticleObject::RemoveAllExpireableParticleObjects();
+	}
 	CGameHooks::SessionEnd();
 	CGameHooks::Shutdown();
 	CPlane::Shutdown();
@@ -719,6 +764,11 @@ bool CGame::ShutDown(void)
 	CParticle::Shutdown();
 	CPools::ShutDown();
 	CHud::ReInitialise();
+#ifdef EXTENDED_PIPELINES
+	CustomPipes::ResetTxdFindCallback();
+#endif
+	if(MapMode::IsReloading())
+		RwTexDictionarySetCurrent(nil);
 	CTxdStore::RemoveTxdSlot(gameTxdSlot);
 	CMBlur::MotionBlurClose();
 	CdStreamRemoveImages();
@@ -822,6 +872,7 @@ void CGame::ReloadIPLs(void)
 
 void CGame::ShutDownForRestart(void)
 {
+	VCReturn::Discard();
 #ifdef USE_TEXTURE_POOL
 	_TexturePoolsUnknown(false);
 #endif
@@ -932,16 +983,21 @@ void CGame::Process(void)
 {
 	// The timer has already produced a paused step, even if input closes the preview now.
 	const bool previewAtFrameStart = CTimer::GetIsWeaponPosePreviewPaused();
-	CPad::UpdatePads();
+	if(MapMode::IsSwitching()){
+		for(int i = 0; i < MAX_PADS; ++i)
+			CPad::GetPad(i)->Clear(false);
+	}else
+		CPad::UpdatePads();
 #ifdef USE_CUSTOM_ALLOCATOR
 	ProcessTidyUpMemory();
 #endif
 #ifdef DEBUGMENU
-	DebugMenuProcess();
+	if(!MapMode::IsSwitching())
+		DebugMenuProcess();
 #endif
 	CCutsceneMgr::Update();
 
-	if (!CCutsceneMgr::IsCutsceneProcessing() && !CTimer::GetIsCodePaused())
+	if (!MapMode::IsSwitching() && !CCutsceneMgr::IsCutsceneProcessing() && !CTimer::GetIsCodePaused())
 		FrontEndMenuManager.Process();
 
 	CTheZones::Update();
@@ -1452,7 +1508,7 @@ CGame::InitAfterFocusLoss()
 	FrontEndMenuManager.m_nPrefsAudio3DProviderIndex = FrontEndMenuManager.m_lastWorking3DAudioProvider;
 	DMAudio.SetCurrent3DProvider(FrontEndMenuManager.m_lastWorking3DAudioProvider);
 
-	if (!FrontEndMenuManager.m_bGameNotLoaded && !FrontEndMenuManager.m_bMenuActive)
+	if (!MapMode::IsSwitching() && !FrontEndMenuManager.m_bGameNotLoaded && !FrontEndMenuManager.m_bMenuActive)
 		FrontEndMenuManager.m_bStartUpFrontEndRequested = true;
 }
 

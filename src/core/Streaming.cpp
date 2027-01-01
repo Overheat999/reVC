@@ -19,6 +19,7 @@
 #include "World.h"
 #include "Entity.h"
 #include "FileMgr.h"
+#include "MapMode.h"
 #include "FileLoader.h"
 #include "Zones.h"
 #include "Radar.h"
@@ -63,6 +64,7 @@ int8 *CStreaming::ms_pStreamingBuffer[4];
 size_t CStreaming::ms_memoryUsed;
 CStreamingChannel CStreaming::ms_channel[2];
 int32 CStreaming::ms_channelError;
+static int currentChannel;
 int32 CStreaming::ms_numVehiclesLoaded;
 int32 CStreaming::ms_numPedsLoaded;
 int32 CStreaming::ms_vehiclesLoaded[MAXVEHICLESLOADED];
@@ -153,6 +155,7 @@ CStreaming::Init2(void)
 
 	for(i = 0; i < NUMSTREAMINFO; i++){
 		ms_aInfoForModel[i].m_loadState = STREAMSTATE_NOTLOADED;
+		ms_aInfoForModel[i].m_flags = 0;
 		ms_aInfoForModel[i].m_next = nil;
 		ms_aInfoForModel[i].m_prev = nil;
 		ms_aInfoForModel[i].m_nextID = -1;
@@ -160,6 +163,11 @@ CStreaming::Init2(void)
 		ms_aInfoForModel[i].m_position = 0;
 	}
 
+	ms_numModelsRequested = 0;
+	ms_loadedGangCars = 0;
+	ms_lastVehicleDeleted = 0;
+	currentChannel = 0;
+	ms_channel[0] = ms_channel[1] = CStreamingChannel{};
 	ms_channelError = -1;
 
 	// init lists
@@ -232,10 +240,14 @@ CStreaming::Init2(void)
 	if(ms_streamingBufferSize & 1) ms_streamingBufferSize++;
 #ifndef ONE_THREAD_PER_CHANNEL
 	ms_pStreamingBuffer[0] = (int8*)RwMallocAlign(ms_streamingBufferSize*CDSTREAM_SECTOR_SIZE, CDSTREAM_SECTOR_SIZE);
+	if(!ms_pStreamingBuffer[0])
+		MapMode::FatalAssetError("Cannot allocate streaming buffer", MapMode::DatFile());
 	ms_streamingBufferSize /= 2;
 	ms_pStreamingBuffer[1] = ms_pStreamingBuffer[0] + ms_streamingBufferSize*CDSTREAM_SECTOR_SIZE;
 #else
-	ms_pStreamingBuffer[0] = (int8*)RwMallocAlign(ms_streamingBufferSize*2*CDSTREAM_SECTOR_SIZE, CDSTREAM_SECTOR_SIZE);
+	ms_pStreamingBuffer[0] = (int8*)RwMallocAlign(size_t(ms_streamingBufferSize)*2*CDSTREAM_SECTOR_SIZE, CDSTREAM_SECTOR_SIZE);
+	if(!ms_pStreamingBuffer[0])
+		MapMode::FatalAssetError("Cannot allocate streaming buffers", MapMode::DatFile());
 	ms_streamingBufferSize /= 2;
 	ms_pStreamingBuffer[1] = ms_pStreamingBuffer[0] + ms_streamingBufferSize*CDSTREAM_SECTOR_SIZE;
 	ms_pStreamingBuffer[2] = ms_pStreamingBuffer[1] + ms_streamingBufferSize*CDSTREAM_SECTOR_SIZE;
@@ -279,13 +291,15 @@ CStreaming::Init(void)
 		if (txdHandle)
 			CFileMgr::CloseFile(txdHandle);
 		if (!CheckVideoCardCaps() && txdHandle) {
-			CdStreamAddImage("MODELS\\TXD.IMG");
+			if(!CdStreamAddImage("MODELS\\TXD.IMG"))
+				MapMode::FatalAssetError("Cannot mount texture archive", "MODELS\\TXD.IMG");
 			CStreaming::Init2();
 		} else {
 			CStreaming::Init2();
 			if (CreateTxdImageForVideoCard()) {
 				CStreaming::Shutdown();
-				CdStreamAddImage("MODELS\\TXD.IMG");
+				if(!CdStreamAddImage("MODELS\\TXD.IMG"))
+					MapMode::FatalAssetError("Cannot mount texture archive", "MODELS\\TXD.IMG");
 				CStreaming::Init2();
 			}
 		}
@@ -312,12 +326,14 @@ CStreaming::ReInit(void)
 void
 CStreaming::Shutdown(void)
 {
-#ifdef _WIN32
+#ifndef GTA_PS2
 	// Both halves of the shared allocation may still be a CdStream write target.
 	for (int32 ch = 0; ch < MAX_CDCHANNELS; ch++)
 		CdStreamSync(ch);
 #endif
 	RwFreeAlign(ms_pStreamingBuffer[0]);
+	for(auto &buffer : ms_pStreamingBuffer)
+		buffer = nil;
 	ms_streamingBufferSize = 0;
 	if(ms_pExtraObjectsDir) {
 		delete ms_pExtraObjectsDir;
@@ -419,9 +435,14 @@ CStreaming::LoadCdDirectory(void)
 	i = CdStreamGetNumImages();
 	while(i-- >= 1){
 		strcpy(dirname, CdStreamGetImageName(i));
-		strncpy(strrchr(dirname, '.') + 1, "DIR", 3);
+		char *dot = strrchr(dirname, '.');
+		if(!dot)
+			MapMode::FatalAssetError("Missing archive extension", dirname);
+		strcpy(dot + 1, "DIR");
 		LoadCdDirectory(dirname, i);
 	}
+	if(ms_streamingBufferSize <= 0)
+		MapMode::FatalAssetError("No streaming directory entries", MapMode::DatFile());
 
 	if(!s_basePlayer.size && ms_pExtraObjectsDir->FindItem("player", s_basePlayer.pos, s_basePlayer.size)){
 		strcpy(s_basePlayer.name, "player");
@@ -441,36 +462,26 @@ CStreaming::LoadCdDirectory(const char *dirname, int n)
 
 	lastID = -1;
 	fd = CFileMgr::OpenFile(dirname, "rb");
-	if(fd <= 0){
-		Error("Streaming: cannot open %s\n", dirname);
-		if(n == 0)
-			PedConfig::RequiredAssetFailure("Missing main game directory (GTA3.DIR).");
-		return;
+	if(fd <= 0)
+		MapMode::FatalAssetError("Cannot open streaming directory", dirname);
+	const int32 dirSize = CFileMgr::GetFileSize(fd);
+	const uint64 imageBytes = CdStreamGetImageSize(n);
+	if(dirSize <= 0 || dirSize % sizeof(direntry) || !imageBytes || imageBytes % CDSTREAM_SECTOR_SIZE){
+		CFileMgr::CloseFile(fd);
+		MapMode::FatalAssetError("Invalid IMG/DIR length", dirname);
 	}
 
 	imgSelector = n<<24;
 	assert(sizeof(direntry) == 32);
-	size_t bytes;
-	while((bytes = CFileMgr::Read(fd, (char*)&direntry, sizeof(direntry))) != 0){
-		if(bytes != sizeof(direntry)){
-			Error("Streaming: truncated entry in %s\n", dirname);
-			break;
+	for(size_t i = 0; i < dirSize / sizeof(direntry); ++i){
+		if(CFileMgr::Read(fd, (char*)&direntry, sizeof(direntry)) != sizeof(direntry) ||
+		   !direntry.IsValid(imageBytes / CDSTREAM_SECTOR_SIZE)){
+			CFileMgr::CloseFile(fd);
+			Error("Streaming: invalid record %u in %s\n", (unsigned)i, dirname);
+			MapMode::FatalAssetError("Truncated or out-of-range streaming directory", dirname);
 		}
 		bool bAddToStreaming = false;
-
-		if(!memchr(direntry.name, '\0', sizeof(direntry.name)) ||
-		   !direntry.size || direntry.size > (uint32)(INT32_MAX / CDSTREAM_SECTOR_SIZE) ||
-		   (direntry.offset >> 24) != 0){
-			Error("Streaming: invalid directory record in %s\n", dirname);
-			lastID = -1;
-			continue;
-		}
 		dot = strchr(direntry.name, '.');
-		if(dot == nil || dot == direntry.name || dot-direntry.name > 19 || strlen(dot + 1) != 3){
-			Error("Streaming: invalid or overlong resource in %s: %s\n", dirname, direntry.name);
-			lastID = -1;
-			continue;
-		}
 
 		if(direntry.size > (uint32)ms_streamingBufferSize)
 			ms_streamingBufferSize = direntry.size;
@@ -672,11 +683,9 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 		bool success = CColStore::LoadCol(streamId-STREAM_OFFSET_COL, mem.start, mem.length);
 		POP_MEMID();
 		if(!success){
-			debug("Failed to load %s.col\n", CColStore::GetColName(streamId - STREAM_OFFSET_COL));
 			RemoveModel(streamId);
-			ReRequestModel(streamId);
 			RwStreamClose(stream, &mem);
-			return false;
+			MapMode::FatalAssetError("Invalid streamed collision", CColStore::GetColName(streamId - STREAM_OFFSET_COL));
 		}
 	}else if(streamId >= STREAM_OFFSET_ANIM){
 		assert(streamId < NUMSTREAMINFO);
@@ -1137,8 +1146,7 @@ CStreaming::StagePlayerModel(const CPlayerModelSource &source, CPedModelInfo &st
 	if(!HasTxdLoaded(slot)){
 		const bool cold = ms_aInfoForModel[STREAM_OFFSET_TXD + slot].m_loadState == STREAMSTATE_NOTLOADED;
 		RequestTxd(slot, STREAMFLAGS_DEPENDENCY);
-		LoadAllRequestedModels(false);
-		if(!HasTxdLoaded(slot) || !CTxdStore::GetSlot(slot)->texDict){
+		if(!TryLoadAllRequestedModels(false) || !HasTxdLoaded(slot) || !CTxdStore::GetSlot(slot)->texDict){
 			if(cold && !CTxdStore::GetNumRefs(slot) && CanRemoveTxd(slot) && !IsTxdUsedByRequestedModels(slot))
 				RemoveTxd(slot);
 			return false;
@@ -2502,11 +2510,16 @@ CStreaming::RequestModelStream(int32 ch)
 	// clear remaining slots
 	for(; i < 4; i++)
 		ms_channel[ch].streamIds[i] = -1;
+	if(!totalSize){
+		ms_bLoadingBigModel = false;
+		return;
+	}
 	// Now read the data
 	assert(!(ms_bLoadingBigModel && ch == 1));	// this would clobber the buffer
-	if(CdStreamRead(ch, ms_pStreamingBuffer[ch], imgOffset+posn, totalSize) == STREAM_NONE)
-		debug("FUCKFUCKFUCK\n");
-	ms_channel[ch].state = CHANNELSTATE_READING;
+	const bool submitted = CdStreamRead(ch, ms_pStreamingBuffer[ch], imgOffset+posn, totalSize) == STREAM_SUCCESS;
+	ms_channel[ch].state = submitted ? CHANNELSTATE_READING : CHANNELSTATE_ERROR;
+	if(!submitted)
+		ms_channelError = ch;
 	ms_channel[ch].field24 = 0;
 	ms_channel[ch].size = totalSize;
 	ms_channel[ch].position = imgOffset+posn;
@@ -2582,47 +2595,58 @@ CStreaming::ProcessLoadingChannel(int32 ch)
 	return true;
 }
 
+static char streamReadError[256];
+
+static bool
+ReadStreamSectors(int ch, uint32 pos, uint32 size, int attempts)
+{
+	CStreamingChannel &channel = CStreaming::ms_channel[ch];
+	const uint32 capacity = (ch == 0 ? 2u : 1u) * CStreaming::ms_streamingBufferSize;
+	const bool inRange = size <= capacity && CdStreamInRange(pos, size);
+	int tries = 0;
+	while(inRange && tries < attempts){
+		++tries;
+		const int submitted = CdStreamRead(ch, CStreaming::ms_pStreamingBuffer[ch], pos, size);
+		const int result = CdStreamSync(ch);
+		if(submitted == STREAM_SUCCESS && result == STREAM_NONE)
+			return true;
+	}
+
+	const int image = _GET_INDEX(pos);
+	const int id = channel.streamIds[0];
+	snprintf(streamReadError, sizeof(streamReadError), "%s: %s, id %d (%s), sector %u + %u, attempts %d",
+	         inRange ? "Short read or I/O error" : "Out of range",
+	         image < CdStreamGetNumImages() ? CdStreamGetImageName(image) : "invalid IMG", id,
+	         id >= 0 ? GetObjectName(id) : "cancelled request", _GET_OFFSET(pos), size, tries);
+	Error("Streaming: %s\n", streamReadError);
+	CdStreamGetStatus(ch);
+	for(int i = 0; i < 4; ++i){
+		int streamId = channel.streamIds[i];
+		if(streamId >= 0 && CStreaming::ms_aInfoForModel[streamId].m_loadState == STREAMSTATE_READING)
+			CStreaming::RemoveModel(streamId);
+		channel.streamIds[i] = channel.offsets[i] = -1;
+	}
+	channel.state = CHANNELSTATE_IDLE;
+	CStreaming::ms_channelError = -1;
+	CStreaming::ms_bLoadingBigModel = false;
+	return false;
+}
+
 void
 CStreaming::RetryLoadFile(int32 ch)
 {
-	Const char *key;
-
-	CPad::StopPadsShaking();
-
-	if(ms_channel[ch].numTries >= 3){
-		switch(ms_channel[ch].status){
-		case STREAM_ERROR_NOCD: key = "NOCD"; break;
-		case STREAM_ERROR_OPENCD: key = "OPENCD"; break;
-		case STREAM_ERROR_WRONGCD: key = "WRONGCD"; break;
-		default: key = "CDERROR"; break;
-		}
-		CHud::SetMessage(TheText.Get(key));
-		CTimer::SetCodePause(true);
-	}
-
-	switch(ms_channel[ch].state){
-	case CHANNELSTATE_ERROR:
-		ms_channel[ch].numTries++;
-		if (CdStreamGetStatus(ch) == STREAM_READING || CdStreamGetStatus(ch) == STREAM_WAITING) break;
-	case CHANNELSTATE_IDLE:
-		CdStreamRead(ch, ms_pStreamingBuffer[ch], ms_channel[ch].position, ms_channel[ch].size);
-		ms_channel[ch].state = CHANNELSTATE_READING;
-		ms_channel[ch].field24 = -600;
-		break;
-	case CHANNELSTATE_READING:
-		if(ProcessLoadingChannel(ch)){
-			ms_channelError = -1;
-			CTimer::SetCodePause(false);
-		}
-		break;
-	}
+	// The asynchronous attempt already failed. Do not let a flush recycle its buffer.
+	CdStreamSync(ch);
+	if(!ReadStreamSectors(ch, ms_channel[ch].position, ms_channel[ch].size, 2))
+		MapMode::FatalAssetError("Streaming failed", streamReadError);
+	ms_channelError = -1;
+	ms_channel[ch].state = CHANNELSTATE_READING;
+	ProcessLoadingChannel(ch);
 }
 
 void
 CStreaming::LoadRequestedModels(void)
 {
-	static int currentChannel = 0;
-
 	// We can't read with channel 1 while channel 0 is using its buffer
 	if(ms_bLoadingBigModel)
 		currentChannel = 0;
@@ -2772,18 +2796,29 @@ CStreaming::LoadAllRequestedModels(bool priority)
 	bInsideLoadAll = false;
 }
 #else
+static bool bInsideLoadAll;
+
 void
 CStreaming::LoadAllRequestedModels(bool priority)
 {
-	static bool bInsideLoadAll = false;
-	int imgOffset, streamId, status;
+	// Legacy callers immediately dereference required assets.
+	if(!bInsideLoadAll && !TryLoadAllRequestedModels(priority))
+		MapMode::FatalAssetError("Streaming failed", streamReadError);
+}
+
+bool
+CStreaming::TryLoadAllRequestedModels(bool priority)
+{
+	int imgOffset, streamId;
 	int i;
 	uint32 posn, size;
 
 	int numRequests = 4*ms_numModelsRequested;
 
-	if(bInsideLoadAll)
-		return;
+	if(bInsideLoadAll){
+		Error("Streaming: cannot start another synchronous load during conversion\n");
+		return false;
+	}
 	bInsideLoadAll = true;
 
 	if(priority)
@@ -2803,10 +2838,11 @@ CStreaming::LoadAllRequestedModels(bool priority)
 		DecrementRef(streamId);
 
 		if(ms_aInfoForModel[streamId].GetCdPosnAndSize(posn, size)){
-			do
-				status = CdStreamRead(0, ms_pStreamingBuffer[0], imgOffset+posn, size);
-			while(CdStreamSync(0) || status == STREAM_NONE);
 			ms_aInfoForModel[streamId].m_loadState = STREAMSTATE_READING;
+			if(!ReadStreamSectors(0, imgOffset+posn, size, 3)){
+				bInsideLoadAll = false;
+				return false;
+			}
 
 			MakeSpaceFor(size * CDSTREAM_SECTOR_SIZE);
 			ConvertBufferToObject(ms_pStreamingBuffer[0], streamId);
@@ -2822,6 +2858,7 @@ CStreaming::LoadAllRequestedModels(bool priority)
 			// empty
 			ms_aInfoForModel[streamId].m_loadState = STREAMSTATE_LOADED;
 		}
+		ms_channel[0].streamIds[0] = -1;
 	}
 
 	ms_bLoadingBigModel = false;
@@ -2831,6 +2868,7 @@ CStreaming::LoadAllRequestedModels(bool priority)
 	}
 	ms_channel[1].state = CHANNELSTATE_IDLE;
 	bInsideLoadAll = false;
+	return true;
 }
 #endif
 
@@ -2844,6 +2882,8 @@ CStreaming::FlushChannels(void)
 		CdStreamSync(0);
 		ProcessLoadingChannel(0);
 	}
+	if(ms_channel[0].state == CHANNELSTATE_ERROR)
+		RetryLoadFile(0);
 	if(ms_channel[0].state == CHANNELSTATE_STARTED)
 		ProcessLoadingChannel(0);
 
@@ -2851,6 +2891,8 @@ CStreaming::FlushChannels(void)
 		CdStreamSync(1);
 		ProcessLoadingChannel(1);
 	}
+	if(ms_channel[1].state == CHANNELSTATE_ERROR)
+		RetryLoadFile(1);
 	if(ms_channel[1].state == CHANNELSTATE_STARTED)
 		ProcessLoadingChannel(1);
 }
@@ -2864,14 +2906,7 @@ CStreaming::FlushRequestList(void)
 		next = si->m_next;
 		RemoveModel(si - ms_aInfoForModel);
 	}
-#ifdef FLUSHABLE_STREAMING
-	if(ms_channel[0].state == CHANNELSTATE_READING) {
-		flushStream[0] = 1;
-	}
-	if(ms_channel[1].state == CHANNELSTATE_READING) {
-		flushStream[1] = 1;
-	}
-#endif
+	// FlushChannels converts outstanding reads, so their data must not be cancelled mid-read.
 	FlushChannels();
 }
 

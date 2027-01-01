@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """
-Deterministic, in-place whitelist patcher for Myriad Islands data/maps_myriad/main.scm.
-
-Source input:
-  C:\\Program Files (x86)\\RockstarGames\\GTA Myriad Islands\\data\\main.scm
+Rebuild Myriad's main.scm into a new file. Accept the v90 whitelist build,
+or a pinned original that reproduces that build exactly.
 
 What it does (all equal-length in-place edits; file size and offsets stay identical):
   1. Fixes 18 real type-conversion opcode mismatches against src/control/ScriptCommands.h
@@ -18,26 +16,42 @@ What it does (all equal-length in-place edits; file size and offsets stay identi
      empty aPickUpsCollected[i] == 0 in CPickups::IsPickUpPickedUp(0)).
   5. Removes Mission 0 non-vanilla cheats: max_armour += 150, infinite_run_to 1,
      money += 1000, money += 110000, and sets both #ODIE_RING car generators to 0.
+  6. Checks each axis of the dispatcher before truncation, retrying after WAIT.
 """
 
+import argparse
 import hashlib
-import shutil
 import struct
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ORIG = Path(r'C:\Program Files (x86)\RockstarGames\GTA Myriad Islands\data\main.scm')
-OUT_GF = ROOT / 'gamefiles' / 'data' / 'maps_myriad' / 'main.scm'
-OUT_RL = ROOT / 'bin' / 'win-amd64-librw_d3d9-oal' / 'Release' / 'data' / 'maps_myriad' / 'main.scm'
+V90_SHA = '58a1afefcdadd7f1adb7d28174c58a4ae541d5ba1e0290e99e0d40d3fef0d599'
+REPAIRED_SHA = '48d75664314e8c16d07b7acded9bb08a8951fc9ff51e0b27c28d999c182a9eb3'
 
-sc_lines = (ROOT / 'src' / 'control' / 'ScriptCommands.h').read_text(errors='ignore').splitlines()
+sc_lines = (ROOT / 'src' / 'control' / 'ScriptCommands.h').read_text(encoding='utf-8').splitlines()
+
+
+def require(ok: bool, message: str) -> None:
+    if not ok:
+        raise ValueError(message)
 
 
 def enum_val(name: str) -> int:
     val = -1
+    skip = False
     for ln in sc_lines:
         s = ln.split('//')[0].strip()
-        if s.startswith('COMMAND_'):
+        # v90 PC enables GInput. Its alternative occupies the same opcode.
+        # Do not guess at the platform-specific tail of the enum.
+        if val >= 0 and s.startswith('#'):
+            if s == '#else':
+                skip = True
+            elif s == '#endif':
+                skip = False
+            elif s != '#ifdef SUPPORT_GINPUT_SCRIPT':
+                break
+            continue
+        if not skip and s.startswith('COMMAND_'):
             tok = s.split(',')[0].strip()
             if '=' in tok:
                 k, v = [x.strip() for x in tok.split('=')]
@@ -102,8 +116,8 @@ PICKUPSAVE_SITES = [
 
 def disable_start_new_script(scm: bytearray, pos: int, expected_tgt: int, label: str) -> None:
     expected = struct.pack('<HBi', OP_START, 0x01, expected_tgt)
-    assert bytes(scm[pos:pos + 7]) == expected, f'{label} mismatch @{pos}'
-    assert scm[pos + 7] == 0x00, f'{label} missing trailing ARGUMENT_END 0x00 @{pos + 7}'
+    require(scm[pos:pos + 7] == expected, f'{label} mismatch @{pos}')
+    require(scm[pos + 7] == 0, f'{label} missing ARGUMENT_END @{pos + 7}')
     scm[pos:pos + 7] = struct.pack('<HBi', OP_GOTO, 0x01, pos + 8)
     next_op = struct.unpack_from('<H', scm, pos + 8)[0]
     print(f'  DISABLED @{pos:6d}: {label} -> GOTO {pos + 8} (next=0x{next_op:04X})')
@@ -133,25 +147,21 @@ def find_mismatches(buf: bytearray, mi: int):
     return out
 
 
-def main() -> None:
-    scm = bytearray(ORIG.read_bytes())
-    orig_len = len(scm)
-    orig_sha = hashlib.sha256(scm).hexdigest()[:16]
-
+def whitelist(scm: bytearray) -> None:
     vars_sz = struct.unpack_from('<I', scm, 3)[0]
     mi = scm.find(bytes([0xA4, 0x03]) + b'MAIN', vars_sz)
-    assert mi == 35150 - 2 or mi == 35148, f'Unexpected MAIN offset: {mi}'
+    require(vars_sz == 34336 and mi == 35148, f'Unexpected MAIN offset: {mi}')
 
     # 1. Fix conversion opcodes
     mismatches = find_mismatches(scm, mi)
-    assert len(mismatches) == 18, f'Expected 18 mismatches, got {len(mismatches)}'
+    require(len(mismatches) == 18, f'Expected 18 mismatches, got {len(mismatches)}')
     for pos, op, kind, t1, v1, t2, v2 in mismatches:
         dst_op = BY_KIND_TYPES[(kind, t1, t2)]
         struct.pack_into('<H', scm, pos, dst_op)
     print(f'[1] Fixed {len(mismatches)} conversion opcode mismatches.')
 
     # 2. MAIN startup threads (keep only MAIN_3149)
-    assert bytes(scm[35398:35405]) == struct.pack('<HBi', OP_START, 0x01, mi + 3149)
+    require(scm[35398:35406] == struct.pack('<HBiB', OP_START, 1, mi + 3149, 0), 'Missing dispatcher')
     print('[2] MAIN startup threads (keeping MAIN_3149):')
     for pos, tgt, label in DISABLE_MAIN_THREADS:
         disable_start_new_script(scm, pos, tgt, label)
@@ -175,20 +185,20 @@ def main() -> None:
             p += 8
             continue
         p += 1
-    assert kept == 10 and disabled == 14 or (kept == 9 and disabled == 15), f'Unexpected keep={kept}, disabled={disabled}'
+    require((kept, disabled) == (9, 15), f'Unexpected keep={kept}, disabled={disabled}')
     print(f'  Summary: kept={kept} sites, disabled={disabled} sites.')
 
     # 4. Disable 4 #PICKUPSAVE creation sites ($var = -1 + GOTO next)
     print('[4] #PICKUPSAVE sites:')
     for pos, expected in PICKUPSAVE_SITES:
-        assert bytes(scm[pos:pos + len(expected)]) == expected, f'PICKUPSAVE mismatch @{pos}'
+        require(scm[pos:pos + len(expected)] == expected, f'PICKUPSAVE mismatch @{pos}')
         var_off = struct.unpack_from('<H', expected, 22)[0]
         patch = (
             struct.pack('<HBHBb', OP_SET_V, 0x02, var_off, 0x04, -1) +
             struct.pack('<HBi', OP_GOTO, 0x01, pos + len(expected)) +
             b'\x00' * (len(expected) - 14)
         )
-        assert len(patch) == len(expected)
+        require(len(patch) == len(expected), f'PICKUPSAVE length @{pos}')
         scm[pos:pos + len(expected)] = patch
         print(f'  PATCHED  @{pos:6d}: $({var_off}) = -1 + GOTO {pos + len(expected)}')
 
@@ -204,19 +214,67 @@ def main() -> None:
     ]
     for pos, expected, replacement, desc in m0_patches:
         actual = bytes(scm[pos:pos + len(expected)])
-        assert actual == expected, f'{desc} mismatch @{pos}: {actual.hex(" ")} != {expected.hex(" ")}'
-        assert len(replacement) == len(expected)
+        require(actual == expected, f'{desc} mismatch @{pos}: {actual.hex(" ")} != {expected.hex(" ")}')
+        require(len(replacement) == len(expected), f'Invalid replacement length @{pos}')
         scm[pos:pos + len(expected)] = replacement
         print(f'  PATCHED  @{pos:6d}: {desc}')
 
-    assert len(scm) == orig_len
-    assert len(find_mismatches(scm, mi)) == 0
+    require(not find_mismatches(scm, mi), 'Unresolved conversion opcode mismatches')
 
-    OUT_GF.write_bytes(scm)
-    if OUT_RL.parent.exists():
-        shutil.copy2(OUT_GF, OUT_RL)
-    new_sha = hashlib.sha256(scm).hexdigest()[:16]
-    print(f'\nDONE! orig_sha={orig_sha} -> new_sha={new_sha} ({len(scm)} B)')
+
+def repair_scm(source: bytes, original_sha: str = '') -> bytes:
+    require(len(source) == 157517, 'Unexpected SCM length')
+    scm = bytearray(source)
+    if original_sha:
+        require(hashlib.sha256(source).hexdigest() == original_sha.lower(), 'Original SCM digest mismatch')
+        whitelist(scm)
+    require(hashlib.sha256(scm).hexdigest() == V90_SHA, 'Not the v90 whitelist SCM')
+    table = 38483
+    for opcode, arg, target in struct.iter_unpack('<HBi', scm[table:table + 700]):
+        require((opcode, arg) == (OP_GOTO, 1) and 39183 <= target <= 41246, 'Unexpected region table')
+
+    def var(offset: int) -> bytes:
+        return struct.pack('<BH', 2, offset)
+
+    def op(name: str) -> bytes:
+        return struct.pack('<H', enum_val('COMMAND_' + name))
+
+    x, y, region, jump = map(var, (340, 344, 356, 360))
+    # Keep WAIT 250. A standalone player test needs no ANDOR 0. Invalidate the
+    # published region so that active child scripts can leave an old cell.
+    code = bytearray(op('SET_VAR_INT') + region + b'\x04\xff')
+    code += scm[38306:38372]  # player test, failure -> WAIT, coordinates, offsets and division
+    code += op('ANDOR') + b'\x04\x03'  # four tests
+    for axis in (x, y):
+        # INT8 0 is expanded by CollectParameters to the bit pattern of float +0.
+        code += op('IS_FLOAT_VAR_GREATER_OR_EQUAL_TO_NUMBER') + axis + b'\x04\x00'
+        code += op('IS_NUMBER_GREATER_THAN_FLOAT_VAR') + struct.pack('<Bf', 6, 10.0) + axis
+    code += op('GOTO_IF_FALSE') + struct.pack('<Bi', 1, 38297)
+    code += op('CSET_VAR_INT_TO_VAR_FLOAT') + x + x
+    code += op('CSET_VAR_INT_TO_VAR_FLOAT') + region + y
+    code += op('MULT_INT_VAR_BY_VAL') + region + b'\x04\x0a'
+    code += op('ADD_INT_VAR_TO_INT_VAR') + region + x
+    code += op('SET_VAR_INT_TO_VAR_INT') + jump + region
+    code += op('MULT_INT_VAR_BY_VAL') + jump + b'\x04\x07'
+    code += op('ADD_VAL_TO_INT_VAR') + jump + struct.pack('<Bi', 1, table)
+    code += op('NOP') + op('GOTO') + jump
+    require(len(code) == table - 38302, 'Dispatcher no longer fits')
+    scm[38302:table] = code
+    require(len(scm) == len(source) and not find_mismatches(scm, 35148), 'Invalid rebuilt SCM')
+    require(hashlib.sha256(scm).hexdigest() == REPAIRED_SHA, 'Rebuilt SCM digest mismatch; check ScriptCommands.h')
+    return bytes(scm)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source', type=Path)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--original-sha256', default='', help='only for a separately verified pre-whitelist original')
+    args = parser.parse_args()
+    result = repair_scm(args.source.read_bytes(), args.original_sha256)
+    with args.output.open('xb') as out:
+        out.write(result)
+    print(args.output, hashlib.sha256(result).hexdigest())
 
 
 if __name__ == '__main__':

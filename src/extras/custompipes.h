@@ -79,6 +79,7 @@ void CustomPipeRegisterGL(void);
 void CustomPipeInit(void);
 void CustomPipeShutdown(void);
 void SetTxdFindCallback(void);
+void ResetTxdFindCallback(void);
 
 extern bool bRenderingEnvMap;
 extern int32 EnvMapSize;

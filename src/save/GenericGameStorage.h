@@ -11,6 +11,14 @@ int32 GetSavedRadioStationPosition(int32 station);
 void PopulateRadioStationPositionList();
 bool GenericSave(int file);
 bool GenericLoad();
+namespace VCReturn
+{
+	bool Capture(void);
+	bool HasSnapshot(void);
+	bool Validate(uint32 scriptId);
+	bool Restore(void);
+	void Discard(void);
+}
 bool ReadInSizeofSaveFileBuffer(int32 &file, uint32 &size);
 bool ReadDataFromFile(int32 file, uint8 *buf, uint32 size);
 bool CloseFile(int32 file);

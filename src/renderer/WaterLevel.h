@@ -118,6 +118,10 @@ public:
 	static RpAtomic    *ms_pWavyAtomic;
 	static RpAtomic    *ms_pMaskAtomic;
 
+	static bool    ReadCache(int file, bool install);
+#ifndef MASTER
+	static bool    ReadSource(int file, bool install);
+#endif
 	static void    Initialise(Const char *pWaterDat); // out of class in III PC and later because of SecuROM
 	static void    Shutdown();
 

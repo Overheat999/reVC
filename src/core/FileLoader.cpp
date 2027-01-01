@@ -2,6 +2,7 @@
 #include "VehicleConfig.h"
 #include "PedConfig.h"
 #include <ctype.h>
+#include <cmath>
 #include "main.h"
 
 #include "General.h"
@@ -11,6 +12,7 @@
 #include "TempColModels.h"
 #include "VisibilityPlugins.h"
 #include "FileMgr.h"
+#include "MapMode.h"
 #include "HandlingMgr.h"
 #include "CarCtrl.h"
 #include "PedType.h"
@@ -128,7 +130,7 @@ IsAboveWaterFoliage(CSimpleModelInfo *model, const CColModel &col, float z, int 
 		"washbuild231"
 	};
 	for(const char *name : names)
-		if(!strcmpi(model->GetModelName(), name))
+		if(!strcasecmp(model->GetModelName(), name))
 			return true;
 	return false;
 }
@@ -175,14 +177,21 @@ AddPalmBuildings(void)
 	}
 }
 
+static void
+CloseLevelFile(int fd, const char *filename)
+{
+	const bool failed = CFileMgr::ReadFailed(fd);
+	if(CFileMgr::CloseFile(fd) != 0 || failed)
+		MapMode::FatalAssetError("Level file read failed", filename);
+}
+
 void
 CFileLoader::LoadLevel(const char *filename)
 {
 	int fd;
 	RwTexDictionary *savedTxd;
 	bool objectsLoaded;
-	char *line;
-	char txdname[64];
+	char levelLine[sizeof(ms_line)];
 
 	savedTxd = RwTexDictionaryGetCurrent();
 	objectsLoaded = false;
@@ -191,45 +200,44 @@ CFileLoader::LoadLevel(const char *filename)
 		RwTexDictionarySetCurrent(savedTxd);
 	}
 	fd = CFileMgr::OpenFile(filename, "r");
-	assert(fd > 0);
+	if(fd <= 0)
+		MapMode::FatalAssetError("Cannot open level DAT", filename);
 
-	for(line = LoadLine(fd); line; line = LoadLine(fd)){
-		if(*line == '#')
+	// Nested IDE, palm and collision loaders reuse ms_line.
+	while(CFileMgr::ReadLine(fd, levelLine, sizeof(levelLine))){
+		char *path;
+		const char *kind = MapMode::SplitLevelLine(levelLine, path);
+		if(!kind)
 			continue;
 
-		if(strncmp(line, "EXIT", 4) == 0)
+		if(!strcmp(kind, "EXIT"))
 			break;
 
-		if(strncmp(line, "IMAGEPATH", 9) == 0){
-			RwImageSetPath(line + 10);
-		}else if(strncmp(line, "TEXDICTION", 10) == 0){
+		if(!strcmp(kind, "IMAGEPATH")){
+			RwImageSetPath(path);
+		}else if(!strcmp(kind, "TEXDICTION")){
 			PUSH_MEMID(MEMID_TEXTURES);
-			strcpy(txdname, line+11);
-			LoadingScreenLoadingFile(txdname);
-			RwTexDictionary *txd = LoadTexDictionary(txdname);
+			LoadingScreenLoadingFile(path);
+			RwTexDictionary *txd = LoadTexDictionary(path);
 			AddTexDictionaries(savedTxd, txd);
 			RwTexDictionaryDestroy(txd);
 			POP_MEMID();
-		}else if(strncmp(line, "COLFILE", 7) == 0){
-			LoadingScreenLoadingFile(line+10);
-			LoadCollisionFile(line+10, 0);
-		}else if(strncmp(line, "MODELFILE", 9) == 0){
-			LoadingScreenLoadingFile(line + 10);
-			LoadModelFile(line + 10);
-		}else if(strncmp(line, "HIERFILE", 8) == 0){
-			LoadingScreenLoadingFile(line + 9);
-			LoadClumpFile(line + 9);
-		}else if(strncmp(line, "IDE", 3) == 0){
-			LoadingScreenLoadingFile(line + 4);
-			LoadObjectTypes(line + 4);
-		}else if(strncmp(line, "IPL", 3) == 0){
+		}else if(!strcmp(kind, "COLFILE")){
+			LoadingScreenLoadingFile(path);
+			LoadCollisionFile(path, 0);
+		}else if(!strcmp(kind, "MODELFILE")){
+			LoadingScreenLoadingFile(path);
+			LoadModelFile(path);
+		}else if(!strcmp(kind, "HIERFILE")){
+			LoadingScreenLoadingFile(path);
+			LoadClumpFile(path);
+		}else if(!strcmp(kind, "IDE")){
+			LoadingScreenLoadingFile(path);
+			LoadObjectTypes(path);
+		}else if(!strcmp(kind, "IPL")){
 			if(!objectsLoaded){
 				PedConfig::RegisterIniModels();
-				// LoadLine shares ms_line with the enclosing level parser.
-				char firstIPL[sizeof(ms_line)];
-				strcpy(firstIPL, ms_line);
 				LoadPalmClusters();
-				strcpy(ms_line, firstIPL);
 				LoadingScreenLoadingFile("Collision");
 				PUSH_MEMID(MEMID_WORLD);
 				CObjectData::Initialise("DATA\\OBJECT.DAT");
@@ -252,21 +260,22 @@ CFileLoader::LoadLevel(const char *filename)
 				objectsLoaded = true;
 			}
 			PUSH_MEMID(MEMID_WORLD);
-			LoadingScreenLoadingFile(line + 4);
-			LoadScene(line + 4);
+			LoadingScreenLoadingFile(path);
+			LoadScene(path);
 			POP_MEMID();
-		}else if(strncmp(line, "SPLASH", 6) == 0){
+		}else if(!strcmp(kind, "SPLASH")){
 #ifndef DISABLE_LOADING_SCREEN
 			LoadSplash(GetRandomSplashScreen());
 #endif
 #ifndef GTA_PS2
-		}else if(strncmp(line, "CDIMAGE", 7) == 0){
-			CdStreamAddImage(line + 8);
+		}else if(!strcmp(kind, "CDIMAGE")){
+			if(objectsLoaded || !CdStreamAddImage(path))
+				MapMode::FatalAssetError("Late or unavailable CDIMAGE", path);
 #endif
 		}
 	}
 
-	CFileMgr::CloseFile(fd);
+	CloseLevelFile(fd, filename);
 	if(objectsLoaded)
 		AddPalmBuildings();
 	RwTexDictionarySetCurrent(savedTxd);
@@ -309,7 +318,7 @@ CFileLoader::LoadTexDictionary(const char *filename)
 		RwStreamClose(stream, nil);
 	}
 	if(txd == nil)
-		txd = RwTexDictionaryCreate();
+		MapMode::FatalAssetError("Invalid level texture dictionary", filename);
 	return txd;
 }
 
@@ -330,6 +339,40 @@ GetCollisionScratchBuffer(uint32 dataSize, uint8 **dynBuf)
 	return work_buff;
 }
 
+static void
+InstallCollisionModel(CBaseModelInfo *mi, uint8 *data, uint8 slot, char *name)
+{
+	CColModel *model = mi->GetColModel();
+	if(model && mi->DoesOwnColModel()){
+		model->RemoveCollisionVolumes();
+	}else{
+		model = new CColModel;
+		mi->SetColModel(model, true);
+	}
+	model->level = slot;
+	model->ownsCollisionVolumes = true;
+	CFileLoader::LoadCollisionModel(data, *model, name);
+}
+
+static bool
+ValidCollisionData(const uint8 *data, uint32 bytes)
+{
+	// Bounding volumes, then five count-prefixed arrays in the VC COLL layout.
+	const uint32 strides[] = {20, 24, 28, 12, 16};
+	uint32 pos = 40;
+	for(uint32 stride : strides){
+		if(pos > bytes || bytes - pos < 4)
+			return false;
+		int16 count;
+		memcpy(&count, data + pos, sizeof(count));
+		pos += 4;
+		if(count < 0 || (uint32)count > (bytes - pos) / stride)
+			return false;
+		pos += (uint32)count * stride;
+	}
+	return true;
+}
+
 void
 CFileLoader::LoadCollisionFile(const char *filename, uint8 colSlot)
 {
@@ -342,42 +385,35 @@ CFileLoader::LoadCollisionFile(const char *filename, uint8 colSlot)
 
 	debug("Loading collision file %s\n", filename);
 	fd = CFileMgr::OpenFile(filename, "rb");
-	assert(fd > 0);
-	if(fd <= 0){
-		POP_MEMID();
-		return;
-	}
-
-	while(CFileMgr::Read(fd, (char*)&header, sizeof(header)) == sizeof(header)){
-		assert(header.ident == 'LLOC');
-		if(header.ident != 'LLOC' || header.size < 24)
-			break;
+	int32 remaining = CFileMgr::GetFileSize(fd);
+	if(remaining <= 0)
+		MapMode::FatalAssetError("Missing or empty collision file", filename);
+	while(remaining > 0){
+		if(CFileMgr::Read(fd, (char*)&header, sizeof(header)) != sizeof(header) ||
+		   header.ident != 'LLOC' || header.size < 84 || remaining < (int32)sizeof(header) ||
+		   header.size > remaining - sizeof(header))
+			MapMode::FatalAssetError("Invalid COL record", filename);
+		remaining -= sizeof(header) + header.size;
 		uint8 *dynBuf = nil;
 		uint8 *colData = GetCollisionScratchBuffer(header.size, &dynBuf);
-		if(CFileMgr::Read(fd, (char*)colData, header.size) != (ssize_t)header.size){
+		if(CFileMgr::Read(fd, (char*)colData, header.size) != header.size ||
+		   !ValidCollisionData(colData + 24, header.size - 24)){
 			delete[] dynBuf;
-			break;
+			MapMode::FatalAssetError("Truncated collision data", filename);
 		}
 		memcpy(modelname, colData, 23);
 		modelname[23] = '\0';
 
 		mi = CModelInfo::GetModelInfo(modelname, nil);
 		if(mi){
-			if(mi->GetColModel() && mi->DoesOwnColModel()){
-				LoadCollisionModel(colData+24, *mi->GetColModel(), modelname);
-			}else{
-				CColModel *model = new CColModel;
-				model->level = colSlot;
-				LoadCollisionModel(colData+24, *model, modelname);
-				mi->SetColModel(model, true);
-			}
+			InstallCollisionModel(mi, colData+24, colSlot, modelname);
 		}else{
 			debug("colmodel %s can't find a modelinfo\n", modelname);
 		}
 		delete[] dynBuf;
 	}
 
-	CFileMgr::CloseFile(fd);
+	CloseLevelFile(fd, filename);
 
 	POP_MEMID();
 }
@@ -386,6 +422,7 @@ CFileLoader::LoadCollisionFile(const char *filename, uint8 colSlot)
 bool
 CFileLoader::LoadCollisionFileFirstTime(uint8 *buffer, uint32 size, uint8 colSlot)
 {
+	const uint32 archiveBytes = size;
 	uint32 modelsize;
 	char modelname[24];
 	CBaseModelInfo *mi;
@@ -396,8 +433,8 @@ CFileLoader::LoadCollisionFileFirstTime(uint8 *buffer, uint32 size, uint8 colSlo
 		header = (ColHeader*)buffer;
 		modelsize = header->size;
 		if(header->ident != 'LLOC')
-			return size-8 < CDSTREAM_SECTOR_SIZE;
-		if(modelsize < 24 || modelsize > size - 8)
+			return size < archiveBytes && size < CDSTREAM_SECTOR_SIZE;
+		if(modelsize < 84 || modelsize > size - 8 || !ValidCollisionData(buffer + 32, modelsize - 24))
 			return false;
 		uint32 payloadSize = modelsize - 24;
 		uint8 *dynBuf = nil;
@@ -414,21 +451,19 @@ CFileLoader::LoadCollisionFileFirstTime(uint8 *buffer, uint32 size, uint8 colSlo
 		mi = CModelInfo::GetModelInfo(modelname, &modelIndex);
 		if(mi){
 			CColStore::IncludeModelIndex(colSlot, modelIndex);
-			CColModel *model = new CColModel;
-			model->level = colSlot;
-			LoadCollisionModel(colData, *model, modelname);
-			mi->SetColModel(model, true);
+			InstallCollisionModel(mi, colData, colSlot, modelname);
 		}else{
 			debug("colmodel %s can't find a modelinfo\n", modelname);
 		}
 		delete[] dynBuf;
 	}
-	return true;
+	return size < archiveBytes;
 }
 
 bool
 CFileLoader::LoadCollisionFile(uint8 *buffer, uint32 size, uint8 colSlot)
 {
+	const uint32 archiveBytes = size;
 	uint32 modelsize;
 	char modelname[24];
 	CBaseModelInfo *mi;
@@ -438,8 +473,8 @@ CFileLoader::LoadCollisionFile(uint8 *buffer, uint32 size, uint8 colSlot)
 		header = (ColHeader*)buffer;
 		modelsize = header->size;
 		if(header->ident != 'LLOC')
-			return size-8 < CDSTREAM_SECTOR_SIZE;
-		if(modelsize < 24 || modelsize > size - 8)
+			return size < archiveBytes && size < CDSTREAM_SECTOR_SIZE;
+		if(modelsize < 84 || modelsize > size - 8 || !ValidCollisionData(buffer + 32, modelsize - 24))
 			return false;
 		uint32 payloadSize = modelsize - 24;
 		uint8 *dynBuf = nil;
@@ -455,20 +490,13 @@ CFileLoader::LoadCollisionFile(uint8 *buffer, uint32 size, uint8 colSlot)
 
 		mi = CModelInfo::GetModelInfo(modelname, CColStore::GetSlot(colSlot)->minIndex, CColStore::GetSlot(colSlot)->maxIndex);
 		if(mi){
-			if(mi->GetColModel()){
-				LoadCollisionModel(colData, *mi->GetColModel(), modelname);
-			}else{
-				CColModel *model = new CColModel;
-				model->level = colSlot;
-				LoadCollisionModel(colData, *model, modelname);
-				mi->SetColModel(model, true);
-			}
+			InstallCollisionModel(mi, colData, colSlot, modelname);
 		}else{
 			debug("colmodel %s can't find a modelinfo\n", modelname);
 		}
 		delete[] dynBuf;
 	}
-	return true;
+	return size < archiveBytes;
 }
 
 void
@@ -616,14 +644,11 @@ CFileLoader::LoadModelFile(const char *filename)
 
 	debug("Loading model file %s\n", filename);
 	stream = RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, filename);
-	if(RwStreamFindChunk(stream, rwID_CLUMP, nil, nil)){
-		clump = RpClumpStreamRead(stream);
-		if(clump){
-			InitClump(clump);
-			RpClumpForAllAtomics(clump, FindRelatedModelInfoCB, clump);
-			RpClumpDestroy(clump);
-		}
-	}
+	if(!stream || !RwStreamFindChunk(stream, rwID_CLUMP, nil, nil) || !(clump = RpClumpStreamRead(stream)))
+		MapMode::FatalAssetError("Invalid MODELFILE", filename);
+	InitClump(clump);
+	RpClumpForAllAtomics(clump, FindRelatedModelInfoCB, clump);
+	RpClumpDestroy(clump);
 	RwStreamClose(stream, nil);
 }
 
@@ -638,21 +663,27 @@ CFileLoader::LoadClumpFile(const char *filename)
 
 	debug("Loading model file %s\n", filename);
 	stream = RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, filename);
+	if(!stream)
+		MapMode::FatalAssetError("Cannot open HIERFILE", filename);
+	bool found = false;
 	while(RwStreamFindChunk(stream, rwID_CLUMP, nil, nil)){
 		clump = RpClumpStreamRead(stream);
-		if(clump){
-			nodename = GetFrameNodeName(RpClumpGetFrame(clump));
-			GetNameAndLOD(nodename, name, &n);
-			mi = (CClumpModelInfo*)CModelInfo::GetModelInfo(name, nil);
-			if(mi){
-				InitClump(clump);
-				assert(mi->IsClump());
-				mi->SetClump(clump);
-			}else
-				RpClumpDestroy(clump);
-		}
+		if(!clump)
+			MapMode::FatalAssetError("Invalid HIERFILE clump", filename);
+		found = true;
+		nodename = GetFrameNodeName(RpClumpGetFrame(clump));
+		GetNameAndLOD(nodename, name, &n);
+		mi = (CClumpModelInfo*)CModelInfo::GetModelInfo(name, nil);
+		if(mi){
+			InitClump(clump);
+			assert(mi->IsClump());
+			mi->SetClump(clump);
+		}else
+			RpClumpDestroy(clump);
 	}
 	RwStreamClose(stream, nil);
+	if(!found)
+		MapMode::FatalAssetError("Empty HIERFILE", filename);
 }
 
 bool
@@ -821,8 +852,11 @@ CFileLoader::LoadObjectTypes(const char *filename)
 	debug("Loading object types from %s...\n", filename);
 
 	fd = CFileMgr::OpenFile(filename, "rb");
-	assert(fd > 0);
+	if(fd <= 0)
+		MapMode::FatalAssetError("Cannot open IDE", filename);
+	int lineNo = 0;
 	for(line = CFileLoader::LoadLine(fd); line; line = CFileLoader::LoadLine(fd)){
+		++lineNo;
 		if(*line == '\0' || *line == '#')
 			continue;
 
@@ -896,11 +930,11 @@ CFileLoader::LoadObjectTypes(const char *filename)
 			}
 			break;
 		case TWODFX:
-			Load2dEffect(line);
+			Load2dEffect(line, filename, lineNo);
 			break;
 		}
 	}
-	CFileMgr::CloseFile(fd);
+	CloseLevelFile(fd, filename);
 
 	for(id = minID; id <= maxID; id++){
 		CSimpleModelInfo *mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(id);
@@ -921,12 +955,51 @@ SetModelInfoFlags(CSimpleModelInfo *mi, uint32 flags)
 	mi->m_noZwrite =	!!(flags & 0x40);
 	// Overlapping ivy cards: keep depth testing against walls, but don't
 	// let a translucent fringe block the leaves behind it.
-	if(mi->m_drawLast && !strcmpi(mi->GetModelName(), "washbuild231"))
+	if(mi->m_drawLast && !strcasecmp(mi->GetModelName(), "washbuild231"))
 		mi->m_noZwrite = true;
 	mi->m_noShadows =	!!(flags & 0x80);
 	mi->m_ignoreDrawDist =	!!(flags & 0x100);
 	mi->m_isCodeGlass =	!!(flags & 0x200);
 	mi->m_isArtistGlass =	!!(flags & 0x400);
+}
+
+static bool
+ReadObjectDefinition(const char *line, int &id, char *model, char *txd, int &numObjs,
+                     float *dist, uint32 &flags, int *timeOn = nil, int *timeOff = nil)
+{
+	int offset;
+	if(sscanf(line, "%d %23s %23s %d%n", &id, model, txd, &numObjs, &offset) != 4 ||
+	   id < 0 || id >= MODELINFOSIZE || numObjs < 1 || numObjs > 3 ||
+	   strlen(model) >= MAX_MODEL_NAME || strlen(txd) >= sizeof(TxdDef::name) ||
+	   !isspace((unsigned char)line[offset]))
+		return false;
+	line += offset;
+	for(int i = 0; i < numObjs; i++){
+		if(sscanf(line, "%f%n", &dist[i], &offset) != 1 || !std::isfinite(dist[i]) ||
+		   !isspace((unsigned char)line[offset]))
+			return false;
+		line += offset;
+	}
+	unsigned int mask;
+	if(timeOn){
+		if(sscanf(line, "%u %d %d%n", &mask, timeOn, timeOff, &offset) != 3)
+			return false;
+	}else if(sscanf(line, "%u%n", &mask, &offset) != 1)
+		return false;
+	if(line[offset] && !isspace((unsigned char)line[offset]))
+		return false;
+	flags = mask;
+	return true;
+}
+
+static int
+FirstDamagedAtomic(int count, const float *dist)
+{
+	if(count < 2)
+		return 0;
+	if(dist[0] >= dist[1])
+		return 1;
+	return count == 3 && dist[1] >= dist[2] ? 2 : 0;
 }
 
 int
@@ -936,32 +1009,11 @@ CFileLoader::LoadObject(const char *line)
 	char model[24], txd[24];
 	float dist[3] = {};
 	uint32 flags;
-	int damaged;
 	CSimpleModelInfo *mi;
 
-	if(sscanf(line, "%d %s %s %d", &id, model, txd, &numObjs) != 4)
-		return 0;	// game returns return value
-
-	switch(numObjs){
-	case 1:
-		sscanf(line, "%d %s %s %d %f %d",
-			&id, model, txd, &numObjs, &dist[0], &flags);
-		damaged = 0;
-		break;
-	case 2:
-		sscanf(line, "%d %s %s %d %f %f %d",
-			&id, model, txd, &numObjs, &dist[0], &dist[1], &flags);
-		damaged = dist[0] < dist[1] ?	// Are distances increasing?
-			0 :	// Yes, no damage model
-			1;	// No, 1 is damaged
-		break;
-	case 3:
-		sscanf(line, "%d %s %s %d %f %f %f %d",
-			&id, model, txd, &numObjs, &dist[0], &dist[1], &dist[2], &flags);
-		damaged = dist[0] < dist[1] ?	// Are distances increasing?
-				(dist[1] < dist[2] ? 0 : 2) :	// Yes, only 2 can still be a damage model
-			1;	// No, 1 and 2 are damaged
-		break;
+	if(!ReadObjectDefinition(line, id, model, txd, numObjs, dist, flags)){
+		Error("Invalid IDE object: %s\n", line);
+		return 0;
 	}
 
 	mi = CModelInfo::AddSimpleModel(id);
@@ -969,7 +1021,7 @@ CFileLoader::LoadObject(const char *line)
 	mi->SetNumAtomics(numObjs);
 	mi->SetLodDistances(dist);
 	SetModelInfoFlags(mi, flags);
-	mi->m_firstDamaged = damaged;
+	mi->m_firstDamaged = FirstDamagedAtomic(numObjs, dist);
 	mi->SetTexDictionary(txd);
 	MatchModelString(model, id);
 
@@ -981,35 +1033,14 @@ CFileLoader::LoadTimeObject(const char *line)
 {
 	int id, numObjs;
 	char model[24], txd[24];
-	float dist[3];
+	float dist[3] = {};
 	uint32 flags;
 	int timeOn, timeOff;
-	int damaged;
 	CTimeModelInfo *mi, *other;
 
-	if(sscanf(line, "%d %s %s %d", &id, model, txd, &numObjs) != 4)
-		return 0;	// game returns return value
-
-	switch(numObjs){
-	case 1:
-		sscanf(line, "%d %s %s %d %f %d %d %d",
-			&id, model, txd, &numObjs, &dist[0], &flags, &timeOn, &timeOff);
-		damaged = 0;
-		break;
-	case 2:
-		sscanf(line, "%d %s %s %d %f %f %d %d %d",
-			&id, model, txd, &numObjs, &dist[0], &dist[1], &flags, &timeOn, &timeOff);
-		damaged = dist[0] < dist[1] ?	// Are distances increasing?
-			0 :	// Yes, no damage model
-			1;	// No, 1 is damaged
-		break;
-	case 3:
-		sscanf(line, "%d %s %s %d %f %f %f %d %d %d",
-			&id, model, txd, &numObjs, &dist[0], &dist[1], &dist[2], &flags, &timeOn, &timeOff);
-		damaged = dist[0] < dist[1] ?	// Are distances increasing?
-				(dist[1] < dist[2] ? 0 : 2) :	// Yes, only 2 can still be a damage model
-			1;	// No, 1 and 2 are damaged
-		break;
+	if(!ReadObjectDefinition(line, id, model, txd, numObjs, dist, flags, &timeOn, &timeOff)){
+		Error("Invalid timed IDE object: %s\n", line);
+		return 0;
 	}
 
 	mi = CModelInfo::AddTimeModel(id);
@@ -1017,7 +1048,7 @@ CFileLoader::LoadTimeObject(const char *line)
 	mi->SetNumAtomics(numObjs);
 	mi->SetLodDistances(dist);
 	SetModelInfoFlags(mi, flags);
-	mi->m_firstDamaged = damaged;
+	mi->m_firstDamaged = FirstDamagedAtomic(numObjs, dist);
 	mi->SetTimes(timeOn, timeOff);
 	mi->SetTexDictionary(txd);
 	other = mi->FindOtherTimeModel();
@@ -1293,51 +1324,46 @@ CFileLoader::LoadCarPathNode(const char *line, int id, int node, bool waterPath)
 }
 
 
-void
-CFileLoader::Load2dEffect(const char *line)
+static bool
+ReadEffectTexture(const char *&line, char (&name)[32])
 {
-	int id, r, g, b, a, type, ptype;
+	line += strspn(line, " \t");
+	if(*line != '"')
+		return false;
+	const char *end = strchr(++line, '"');
+	if(!end || end == line || end - line >= (int)sizeof(name))
+		return false;
+	memcpy(name, line, end - line);
+	name[end - line] = '\0';
+	line = end + 1;
+	return true;
+}
+
+static bool
+ReadEffect(const char *line, int &id, C2dEffect *effect, char (&corona)[32], char (&shadow)[32])
+{
+	int r, g, b, a, type, ptype, offset;
 	float x, y, z;
-	char corona[32], shadow[32];
 	int shadowIntens, lightType, roadReflection, flare, flags, probability;
-	CBaseModelInfo *mi;
-	C2dEffect *effect;
-	char *p;
 
-	sscanf(line, "%d %f %f %f %d %d %d %d %d", &id, &x, &y, &z, &r, &g, &b, &a, &type);
-
-	CTxdStore::PushCurrentTxd();
-	CTxdStore::SetCurrentTxd(CTxdStore::FindTxdSlot("particle"));
-
-	mi = CModelInfo::GetModelInfo(id);
-	effect = CModelInfo::Get2dEffectStore().Alloc();
-	mi->Add2dEffect(effect);
+	if(sscanf(line, "%d %f %f %f %d %d %d %d %d%n", &id, &x, &y, &z, &r, &g, &b, &a, &type, &offset) != 9 ||
+	   id < 0 || id >= MODELINFOSIZE || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+		return false;
+	line += offset;
 	effect->pos = CVector(x, y, z);
 	effect->col = CRGBA(r, g, b, a);
 	effect->type = type;
 
-	switch(effect->type){
+	switch(type){
 	case EFFECT_LIGHT:
-		while(*line++ != '"');
-		p = corona;
-		while(*line != '"') *p++ = *line++;
-		*p = '\0';
-		line++;
-
-		while(*line++ != '"');
-		p = shadow;
-		while(*line != '"') *p++ = *line++;
-		*p = '\0';
-		line++;
-
-		sscanf(line, "%f %f %f %f %d %d %d %d %d",
-			&effect->light.dist,
-			&effect->light.range,
-			&effect->light.size,
-			&effect->light.shadowSize,
-			&shadowIntens, &lightType, &roadReflection, &flare, &flags);
-		effect->light.corona = RwTextureRead(corona, nil);
-		effect->light.shadow = RwTextureRead(shadow, nil);
+		if(!ReadEffectTexture(line, corona) || !ReadEffectTexture(line, shadow) ||
+		   sscanf(line, "%f %f %f %f %d %d %d %d %d",
+		          &effect->light.dist, &effect->light.range, &effect->light.size, &effect->light.shadowSize,
+		          &shadowIntens, &lightType, &roadReflection, &flare, &flags) != 9 ||
+		   !std::isfinite(effect->light.dist) || !std::isfinite(effect->light.range) ||
+		   !std::isfinite(effect->light.size) || !std::isfinite(effect->light.shadowSize))
+			return false;
+		effect->light.corona = effect->light.shadow = nil;
 		effect->light.shadowIntensity = shadowIntens;
 		effect->light.lightType = lightType;
 		effect->light.roadReflection = roadReflection;
@@ -1349,23 +1375,13 @@ CFileLoader::Load2dEffect(const char *line)
 		break;
 
 	case EFFECT_PARTICLE:
-		sscanf(line, "%d %f %f %f %d %d %d %d %d %d %f %f %f %f",
-			&id, &x, &y, &z, &r, &g, &b, &a, &type,
-			&effect->particle.particleType,
-			&effect->particle.dir.x,
-			&effect->particle.dir.y,
-			&effect->particle.dir.z,
-			&effect->particle.scale);
-		break;
+		return sscanf(line, "%d %f %f %f %f", &effect->particle.particleType, &effect->particle.dir.x,
+		              &effect->particle.dir.y, &effect->particle.dir.z, &effect->particle.scale) == 5;
 
 	case EFFECT_ATTRACTOR:
-		sscanf(line, "%d %f %f %f %d %d %d %d %d %d %f %f %f %d",
-			&id, &x, &y, &z, &r, &g, &b, &a, &type,
-			&flags,
-			&effect->attractor.dir.x,
-			&effect->attractor.dir.y,
-			&effect->attractor.dir.z,
-			&probability);
+		if(sscanf(line, "%d %f %f %f %d", &flags, &effect->attractor.dir.x,
+		          &effect->attractor.dir.y, &effect->attractor.dir.z, &probability) != 5)
+			return false;
 		effect->attractor.type = flags;
 #ifdef FIX_BUGS
 		effect->attractor.probability = Clamp(probability, 0, 255);
@@ -1374,20 +1390,42 @@ CFileLoader::Load2dEffect(const char *line)
 #endif
 		break;
 	case EFFECT_PED_ATTRACTOR:
-		sscanf(line, "%d %f %f %f %d %d %d %d %d %d %f %f %f %f %f %f",
-			&id, &x, &y, &z, &r, &g, &b, &a, &type,
-			&ptype,
-			&effect->pedattr.queueDir.x,
-			&effect->pedattr.queueDir.y,
-			&effect->pedattr.queueDir.z,
-			&effect->pedattr.useDir.x,
-			&effect->pedattr.useDir.y,
-			&effect->pedattr.useDir.z);
+		if(sscanf(line, "%d %f %f %f %f %f %f", &ptype,
+		          &effect->pedattr.queueDir.x, &effect->pedattr.queueDir.y, &effect->pedattr.queueDir.z,
+		          &effect->pedattr.useDir.x, &effect->pedattr.useDir.y, &effect->pedattr.useDir.z) != 7)
+			return false;
 		effect->pedattr.type = ptype;
 		break;
+	case EFFECT_SUNGLARE:
+		break;
+	default:
+		return false;
 	}
+	return true;
+}
 
-	CTxdStore::PopCurrentTxd();
+void
+CFileLoader::Load2dEffect(const char *line, const char *filename, int lineNo)
+{
+	C2dEffect parsed{};
+	int id;
+	char corona[32], shadow[32];
+	auto &store = CModelInfo::Get2dEffectStore();
+	if(!ReadEffect(line, id, &parsed, corona, shadow) || !CModelInfo::GetModelInfo(id) ||
+	   store.allocPtr >= TWODFXSIZE || CModelInfo::GetModelInfo(id)->GetNum2dEffects() == 255){
+		Error("%s:%d invalid or unallocatable 2DFX: %s\n", filename, lineNo, line);
+		return;
+	}
+	C2dEffect *effect = store.Alloc();
+	*effect = parsed;
+	CModelInfo::GetModelInfo(id)->Add2dEffect(effect);
+	if(effect->type == EFFECT_LIGHT){
+		CTxdStore::PushCurrentTxd();
+		CTxdStore::SetCurrentTxd(CTxdStore::FindTxdSlot("particle"));
+		effect->light.corona = RwTextureRead(corona, nil);
+		effect->light.shadow = RwTextureRead(shadow, nil);
+		CTxdStore::PopCurrentTxd();
+	}
 }
 
 void
@@ -1412,8 +1450,11 @@ CFileLoader::LoadScene(const char *filename)
 	debug("Creating objects from %s...\n", filename);
 
 	fd = CFileMgr::OpenFile(filename, "rb");
-	assert(fd > 0);
+	if(fd <= 0)
+		MapMode::FatalAssetError("Cannot open IPL", filename);
+	int lineNo = 0;
 	for(line = CFileLoader::LoadLine(fd); line; line = CFileLoader::LoadLine(fd)){
+		++lineNo;
 		if(*line == '\0' || *line == '#')
 			continue;
 
@@ -1428,7 +1469,7 @@ CFileLoader::LoadScene(const char *filename)
 			section = NONE;
 		}else switch(section){
 		case INST:
-			LoadObjectInstance(line);
+			LoadObjectInstance(line, filename, lineNo);
 			break;
 		case ZONE:
 			LoadZone(line);
@@ -1461,13 +1502,13 @@ CFileLoader::LoadScene(const char *filename)
 			break;
 		}
 	}
-	CFileMgr::CloseFile(fd);
+	CloseLevelFile(fd, filename);
 
 	debug("Finished loading IPL\n");
 }
 
 void
-CFileLoader::LoadObjectInstance(const char *line)
+CFileLoader::LoadObjectInstance(const char *line, const char *filename, int lineNo)
 {
 	int id;
 	char name[24];
@@ -1478,20 +1519,27 @@ CFileLoader::LoadObjectInstance(const char *line)
 	CEntity *entity;
 	float area;
 
-	if(sscanf(line, "%d %s %f %f %f %f %f %f %f %f %f %f %f",
+	if(sscanf(line, "%d %23s %f %f %f %f %f %f %f %f %f %f %f",
 	          &id, name, &area,
 	          &trans.x, &trans.y, &trans.z,
 	          &scale.x, &scale.y, &scale.z,
 	          &axis.x, &axis.y, &axis.z, &angle) != 13){
-		if(sscanf(line, "%d %s %f %f %f %f %f %f %f %f %f %f",
+		if(sscanf(line, "%d %23s %f %f %f %f %f %f %f %f %f %f",
 		          &id, name,
 		          &trans.x, &trans.y, &trans.z,
 		          &scale.x, &scale.y, &scale.z,
-		          &axis.x, &axis.y, &axis.z, &angle) != 12)
+		          &axis.x, &axis.y, &axis.z, &angle) != 12){
+			Error("%s:%d invalid IPL instance: %s\n", filename, lineNo, line);
 			return;
+		}
 		area = 0;
 	}
 
+	if(id < 0 || id >= MODELINFOSIZE || !std::isfinite(area) ||
+	   !std::isfinite(trans.x) || !std::isfinite(trans.y) || !std::isfinite(trans.z)){
+		Error("%s:%d invalid IPL position or ID: %s\n", filename, lineNo, line);
+		return;
+	}
 	mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(id);
 	if(mi == nil)
 		return;
@@ -1505,10 +1553,27 @@ CFileLoader::LoadObjectInstance(const char *line)
 	if(!CStreaming::IsObjectInCdImage(id))
 		debug("Not in cdimage %s\n", mi->GetModelName());
 
-	angle = -RADTODEG(2.0f * Acos(angle));
+	const float axisLengthSq = axis.x*axis.x + axis.y*axis.y + axis.z*axis.z;
+	if(!std::isfinite(angle) || Abs(angle) > 1.00001f || !std::isfinite(axisLengthSq) ||
+	   (axisLengthSq == 0.0f && Abs(angle) < 1.0f)){
+		Error("%s:%d invalid IPL rotation, using identity: %s\n", filename, lineNo, line);
+		angle = 1.0f;
+	}
 	xform = RwMatrixCreate();
-	RwMatrixRotate(xform, &axis, angle, rwCOMBINEREPLACE);
-	RwMatrixTranslate(xform, &trans, rwCOMBINEPOSTCONCAT);
+	if(Abs(angle) >= 1.0f){
+		RwMatrixTranslate(xform, &trans, rwCOMBINEREPLACE);
+	}else{
+		// Some exports retain a usable axis direction at almost zero magnitude.
+		if(axisLengthSq <= 1.0e-16f){
+			const float inv = 1.0f / Sqrt(axisLengthSq);
+			axis.x *= inv;
+			axis.y *= inv;
+			axis.z *= inv;
+		}
+		angle = -RADTODEG(2.0f * Acos(angle));
+		RwMatrixRotate(xform, &axis, angle, rwCOMBINEREPLACE);
+		RwMatrixTranslate(xform, &trans, rwCOMBINEPOSTCONCAT);
+	}
 
 	if(mi->GetObjectID() == -1){
 		if(ThePaths.IsPathObject(id)){
@@ -1678,7 +1743,9 @@ CFileLoader::ReloadObjectTypes(const char *filename)
 	int fd = CFileMgr::OpenFile(filename, "r");
 	assert(fd > 0);
 	CFileMgr::ChangeDir("\\");
+	int lineNo = 0;
 	for (line = CFileLoader::LoadLine(fd); line; line = CFileLoader::LoadLine(fd)) {
+		++lineNo;
 		if (*line == '\0' || *line == '#')
 			continue;
 
@@ -1695,7 +1762,7 @@ CFileLoader::ReloadObjectTypes(const char *filename)
 					ReloadObject(line);
 					break;
 				case TWODFX:
-					Load2dEffect(line);
+					Load2dEffect(line, filename, lineNo);
 					break;
 				default:
 					break;

@@ -427,6 +427,14 @@ void DoRWStuffEndOfFrame(void);
 void
 CMenuManager::SwitchToNewScreen(int8 screen)
 {
+	if (!MapMode::HasFeature(MAPFEAT_ALLOW_SAVE)) {
+		int target = screen == 0 ? aScreens[m_nCurrScreen].m_aEntries[m_nCurrOption].m_TargetMenu : screen;
+		if (target == MENUPAGE_CHOOSE_DELETE_SLOT || target == MENUPAGE_DELETE_SLOT_CONFIRM ||
+		    target == MENUPAGE_DELETING_IN_PROGRESS) {
+			debug("Save deletion is disabled on this map\n");
+			return;
+		}
+	}
 	bMenuChangeOngoing = true;
 	DoRWStuffStartOfFrame(0, 0, 0, 0, 0, 0, 255);
 	DrawBackground(true);
@@ -5504,7 +5512,7 @@ CMenuManager::ProcessFileActions()
 
 			if (waitedForScreen) {
 				bool SlotPopulated = false;
-				if (PcSaveHelper.DeleteSlot(m_nCurrSaveSlot)) {
+				if (MapMode::HasFeature(MAPFEAT_ALLOW_SAVE) && PcSaveHelper.DeleteSlot(m_nCurrSaveSlot)) {
 					PcSaveHelper.PopulateSlotInfo();
 					SlotPopulated = true;
 				}

@@ -143,14 +143,21 @@ CSaveExtRegistry::ReadChunk(const uint8 *buf, uint32 size)
 	return true;
 }
 
-void
-CSaveExtRegistry::EndLoad(void)
+bool
+CSaveExtRegistry::EndLoad(bool requireAll)
 {
 	const SaveChunkDesc *table = CheckedTable();
+	if (requireAll)
+		for (uint32 i = 0; i < s_nChunks; i++)
+			if (!s_aLoaded[i]) {
+				Error("VC return: save chunk %u not restored\n", i);
+				return false;
+			}
 	for (uint32 i = 0; i < s_nChunks; i++)
 		if (s_aValid[i] && !s_aLoaded[i] && table[i].missing != nil)
 			table[i].missing();
 	for (uint32 i = 0; i < s_nChunks; i++)
 		if (s_aValid[i] && table[i].afterLoad != nil)
 			table[i].afterLoad();
+	return true;
 }

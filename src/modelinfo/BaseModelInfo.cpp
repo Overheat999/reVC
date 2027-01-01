@@ -6,6 +6,7 @@
 #include "BaseModelInfo.h"
 #include "ModelInfo.h"
 #include "ColModel.h"
+#include "MapMode.h"
 
 CBaseModelInfo::CBaseModelInfo(ModelInfoType type)
 {
@@ -24,6 +25,19 @@ CBaseModelInfo::Shutdown(void)
 {
 	DeleteCollisionModel();
 	DeleteRwObject();
+	// AddRef pins the TXD as well. Retire any remaining world pins before
+	// GameShutdown decides which dictionaries may survive into the new world.
+	if(MapMode::IsReloading() && m_refCount && m_txdSlot >= 0){
+		if(CTxdStore::GetSlot(m_txdSlot) && CTxdStore::GetNumRefs(m_txdSlot) >= m_refCount){
+			for(int i = 0; i < m_refCount; ++i)
+				CTxdStore::RemoveRefWithoutDelete(m_txdSlot);
+		}else
+			Error("Model/TXD reference mismatch at shutdown: %s (%u)\n", GetModelName(), (unsigned)m_refCount);
+	}
+	// A non-owning day/night alias may outlive its owner in the model store.
+	m_colModel = nil;
+	m_bOwnsColModel = false;
+	m_refCount = 0;
 	m_2dEffectsID = -1;
 	m_num2dEffects = 0;
 	m_txdSlot = -1;

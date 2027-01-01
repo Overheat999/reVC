@@ -24,6 +24,7 @@ int32 gNumImages;
 int32 gNumChannels;
 
 HANDLE gImgFiles[MAX_CDIMAGES];
+static uint64 gImageBytes[MAX_CDIMAGES];
 
 static HANDLE gStreamThread;
 static CdReadInfo gChannels[MAX_CDCHANNELS];
@@ -105,11 +106,13 @@ CdStreamInit(int32 numChannels)
 uint64
 GetGTA3ImgSize(void)
 {
-	ASSERT( gImgFiles[0] != nil );
-	LARGE_INTEGER fileSize;
-	if ( !GetFileSizeEx(gImgFiles[0], &fileSize) || fileSize.QuadPart <= 0 )
-		return 0;
-	return (uint64)fileSize.QuadPart;
+	return CdStreamGetImageSize(0);
+}
+
+uint64
+CdStreamGetImageSize(int cd)
+{
+	return cd >= 0 && cd < gNumImages ? gImageBytes[cd] : 0;
 }
 
 void
@@ -187,7 +190,7 @@ CdStreamRead(int32 channel, void *buffer, uint32 offset, uint32 size)
 	if (IsBusy(request))
 		return STREAM_NONE;
 
-	if (!buffer || _GET_INDEX(offset) >= (uint32)gNumImages || size > MAXDWORD / CDSTREAM_SECTOR_SIZE ||
+	if (!buffer || !CdStreamInRange(offset, size) || size > MAXDWORD / CDSTREAM_SECTOR_SIZE ||
 	    (gStreamThread && (gChannelRequestQ.tail + 1) % gChannelRequestQ.size == gChannelRequestQ.head)) {
 		request.nStatus = STREAM_ERROR;
 		return STREAM_NONE;
@@ -316,6 +319,12 @@ CdStreamAddImage(char const *path)
 		return false;
 	}
 
+	LARGE_INTEGER fileSize;
+	if (!GetFileSizeEx(hFile, &fileSize) || fileSize.QuadPart <= 0 || fileSize.QuadPart % CDSTREAM_SECTOR_SIZE) {
+		CloseHandle(hFile);
+		return false;
+	}
+	gImageBytes[gNumImages] = (uint64)fileSize.QuadPart;
 	gImgFiles[gNumImages] = hFile;
 	strncpy(gCdImageNames[gNumImages], path, sizeof(gCdImageNames[gNumImages]) - 1);
 	gCdImageNames[gNumImages][sizeof(gCdImageNames[gNumImages]) - 1] = '\0';

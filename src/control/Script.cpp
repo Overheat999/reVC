@@ -744,32 +744,78 @@ int32 CTheScripts::DebugMainFileSize = -1;
 uint32 CTheScripts::DebugMissionHeader;
 #endif
 
-static int32 ReadInitialScript(int file)
+static int32 ReadScriptImage(int file, uint8 *data, int32 &header)
 {
-	if (!file)
+	if (file <= 0)
 		return -1;
 	const int32 length = CFileMgr::GetFileSize(file);
 	const int32 bytes = Min(length, int32(SIZE_MAIN_SCRIPT));
-	const bool read = bytes >= 40 && CFileMgr::Read(file, (char *)CTheScripts::ScriptSpace, bytes) == size_t(bytes);
+	const bool read = bytes >= 40 && CFileMgr::Read(file, (char *)data, bytes) == size_t(bytes);
 	if (CFileMgr::CloseFile(file) != 0 || !read)
 		return -1;
 
-	// Check both jump targets and counts before either fixed-size table is populated.
-	const int32 vars = CTheScripts::GetSizeOfVariableSpace();
+	// The same checks must work without touching a running world's ScriptSpace.
+	auto word = [data](int32 at) { int32 value; memcpy(&value, data + at, 4); return value; };
+	auto jump = [data, word](int32 at) {
+		return data[at] == 2 && !data[at+1] && data[at+2] == 1 ? word(at+3) : -1;
+	};
+	const int32 vars = jump(0);
 	if (vars < 8 || vars > bytes - 12)
 		return -1;
-	uint32 ip = vars + 3;
-	const int32 header = CTheScripts::Read4BytesFromScript(&ip);
-	ip = vars + 8;
-	const uint16 objects = CTheScripts::Read2BytesFromScript(&ip);
+	header = jump(vars);
+	const int32 objects = word(vars + 8) & 0xFFFF;
 	if (objects > MAX_NUM_USED_OBJECTS || header < vars + 12 + objects * USED_OBJECT_NAME_LENGTH || header > bytes - 20)
 		return -1;
-	ip = header + 8;
-	const int32 mainBytes = CTheScripts::Read4BytesFromScript(&ip);
-	ip += 4;
-	const uint16 missions = CTheScripts::Read2BytesFromScript(&ip);
-	if (missions > MAX_NUM_MISSION_SCRIPTS || mainBytes < header + 20 + missions * 4 || mainBytes > bytes)
+	for (int32 i = 1; i < objects; ++i)
+		if (!memchr(data + vars + 12 + i * USED_OBJECT_NAME_LENGTH, '\0', USED_OBJECT_NAME_LENGTH))
+			return -1;
+	const int32 entry = jump(header);
+	const int32 mainBytes = word(header + 8);
+	const int32 largest = word(header + 12);
+	const int32 missions = word(header + 16) & 0xFFFF;
+	if (missions > MAX_NUM_MISSION_SCRIPTS || (uint32(word(header + 16)) >> 16) > uint32(missions) ||
+	    entry < header + 20 + missions * 4 ||
+	    entry >= mainBytes || mainBytes > bytes || largest < 0 || largest > SIZE_MISSION_SCRIPT)
 		return -1;
+	for (int32 i = 0; i < missions; ++i) {
+		const int32 start = word(header + 20 + i * 4);
+		const int32 end = i + 1 == missions ? length : word(header + 24 + i * 4);
+		if (start < mainBytes || end <= start || end > length || end - start > largest)
+			return -1;
+	}
+	return length;
+}
+
+uint32 CTheScripts::LoadedScriptId;
+
+// Identify the image before the running script changes its variable space.
+static uint32 ScriptImageId(const uint8 *data, int32 length)
+{
+	uint32 id = 2166136261u ^ (uint32)length;
+	const int32 bytes = Min(length, int32(SIZE_MAIN_SCRIPT));
+	for (int32 i = 0; i < bytes; ++i)
+		id = (id ^ data[i]) * 16777619u;
+	return id;
+}
+
+bool CTheScripts::ValidateMainScript(const char *path, uint32 *scriptId)
+{
+	int32 header;
+	uint8 *scratch = new uint8[SIZE_MAIN_SCRIPT];
+	const int32 length = ReadScriptImage(CFileMgr::OpenFile(path, "rb"), scratch, header);
+	if (length > 0 && scriptId)
+		*scriptId = ScriptImageId(scratch, length);
+	delete[] scratch;
+	return length > 0;
+}
+
+static int32 ReadInitialScript(int file)
+{
+	int32 header;
+	const int32 length = ReadScriptImage(file, CTheScripts::ScriptSpace, header);
+	if (length < 0)
+		return -1;
+	CTheScripts::LoadedScriptId = ScriptImageId(CTheScripts::ScriptSpace, length);
 #ifdef MISSION_SWITCHER
 	CTheScripts::DebugMissionHeader = header + 8;
 #endif
@@ -788,10 +834,19 @@ void CTheScripts::Init()
 	MissionCleanUp.Init();
 	UpsideDownCars.Init();
 	StuckCars.Init();
+#ifdef MISSION_REPLAY
+	if (MapMode::IsReloading()) {
+		// A retry deadline from the previous clock can block MAIN before CREATE_PLAYER.
+		AllowMissionReplay = MISSION_RETRY_STAGE_NORMAL;
+		WaitForMissionActivate = WaitForSave = MissionStartTime = 0;
+		missionRetryScriptIndex = MissionSkipLevel = IsInAmmunation = 0;
+		doingMissionRetry = gbTryingPorn4Again = false;
+		FrontEndMenuManager.m_bAttemptingMissionRetry = false;
+	}
+#endif
 #ifdef USE_DEBUG_SCRIPT_LOADER
-	// glfwGetKey doesn't work because of CGame::Initialise is blocking
-	CPad::UpdatePads();
-	if (MapMode::HasFeature(MAPFEAT_ALLOW_VC_SCRIPTS)) {
+	if (!MapMode::IsReloading() && MapMode::HasFeature(MAPFEAT_ALLOW_VC_SCRIPTS)) {
+		CPad::UpdatePads();
 		if(CPad::GetPad(0)->GetChar('G')) ScriptToLoad = 0;
 		if(CPad::GetPad(0)->GetChar('R')) ScriptToLoad = 1;
 		if(CPad::GetPad(0)->GetChar('D')) ScriptToLoad = 2;

@@ -20,6 +20,7 @@
 #include "Draw.h"
 #include "Explosion.h"
 #include "FileMgr.h"
+#include "MapMode.h"
 #include "Fire.h"
 #include "Frontend.h"
 #include "Garages.h"
@@ -1613,7 +1614,8 @@ void CReplay::RestoreStuffFromMem(void)
 			if (mi2 != -1)
 				CStreaming::RequestModel(mi2, STREAMFLAGS_DEPENDENCY);
 			CStreaming::LoadAllRequestedModels(false);
-			ped->m_weapons[j].Initialise(ped->m_weapons[j].m_eWeaponType, ped->m_weapons[j].m_nAmmoTotal);
+			// CopyBack already restored the live magazine, reload pose and timer.
+			ped->m_weapons[j].AddModelRefs();
 		}
 		if (ped->m_wepModelID >= 0) {
 			ped->m_pWeaponModel = nil;
@@ -1828,63 +1830,106 @@ void CReplay::MarkEverythingAsNew(void)
 	}
 }
 
+static const char *
+ReplayFileName(void)
+{
+	return MapMode::IsMyriad() ? "replay-myriad.rep" : "replay.rep";
+}
+
+static const char *
+ReplaySignature(void)
+{
+	return MapMode::IsMyriad() ? "my90_7f" : "vc90_7f";
+}
+
 void CReplay::SaveReplayToHD(void)
 {
-	CFileMgr::SetDirMyDocuments();
-	int fw = CFileMgr::OpenFileForWriting("replay.rep");
-#ifdef FIX_REPLAY_BUGS
-	if (fw == 0) {
-#else
-	if (fw < 0){ // BUG?
-#endif
-		printf("Couldn't open replay.rep for writing");
-		CFileMgr::SetDir("");
-		return;
-	}
-	CFileMgr::Write(fw, "gta3_7f", sizeof("gta3_7f"));
 	int current;
 	for (current = 0; current < NUM_REPLAYBUFFERS; current++)
 		if (BufferStatus[current] == REPLAYBUFFER_RECORD)
 			break;
+	if (current == NUM_REPLAYBUFFERS) {
+		Error("Replay: no recording buffer\n");
+		return;
+	}
+	CFileMgr::SetDirMyDocuments();
+	int fw = CFileMgr::OpenFileForWriting(ReplayFileName());
+	CFileMgr::SetDir("");
+	if (fw <= 0) {
+		Error("Replay: cannot write %s\n", ReplayFileName());
+		return;
+	}
+	bool ok = CFileMgr::Write(fw, ReplaySignature(), 8) == 8;
 	int first;
 	for (first = (current + 1) % NUM_REPLAYBUFFERS; ; first = (first + 1) % NUM_REPLAYBUFFERS)
 		if (BufferStatus[first] == REPLAYBUFFER_RECORD || BufferStatus[first] == REPLAYBUFFER_PLAYBACK)
 			break;
-	for(int i = first; ; i = (i + 1) % NUM_REPLAYBUFFERS){
-		CFileMgr::Write(fw, (char*)Buffers[i], sizeof(Buffers[i]));
+	for(int i = first; ok; i = (i + 1) % NUM_REPLAYBUFFERS){
+		ok = CFileMgr::Write(fw, (char*)Buffers[i], sizeof(Buffers[i])) == sizeof(Buffers[i]);
 		if (BufferStatus[i] == REPLAYBUFFER_RECORD)
 			break;
 	}
-	CFileMgr::CloseFile(fw);
-	CFileMgr::SetDir("");
+	if (CFileMgr::CloseFile(fw) != 0 || !ok)
+		Error("Replay: incomplete write to %s\n", ReplayFileName());
 }
 
 void CReplay::PlayReplayFromHD(void)
 {
 	CFileMgr::SetDirMyDocuments();
-	int fr = CFileMgr::OpenFile("replay.rep", "rb");
-	if (fr == 0) {
-		printf("Couldn't open replay.rep for reading");
-#ifdef FIX_REPLAY_BUGS
+	int fr = CFileMgr::OpenFile(ReplayFileName(), "rb");
 	CFileMgr::SetDir("");
-#endif
+	if (fr <= 0) {
+		Error("Replay: cannot open %s\n", ReplayFileName());
 		return;
 	}
-	CFileMgr::Read(fr, gString, 8);
-	if (strncmp(gString, "gta3_7f", sizeof("gta3_7f"))){
+	char header[8];
+	int32 bytes = CFileMgr::GetFileSize(fr) - 8;
+	if (bytes <= 0 || bytes > (int32)sizeof(Buffers) || bytes % REPLAYBUFFERSIZE != 0 ||
+	    CFileMgr::Read(fr, header, 8) != 8 ||
+	    (memcmp(header, ReplaySignature(), 8) && (MapMode::IsMyriad() || memcmp(header, "gta3_7f", 8)))) {
 		CFileMgr::CloseFile(fr);
-		printf("Wrong file type for replay");
-		CFileMgr::SetDir("");
+		Error("Replay: invalid size or wrong map for %s\n", ReplayFileName());
 		return;
 	}
-	int slot;
-	for (slot = 0; CFileMgr::Read(fr, (char*)Buffers[slot], sizeof(Buffers[slot])); slot++)
-		BufferStatus[slot] = REPLAYBUFFER_PLAYBACK;
-	BufferStatus[slot - 1] = REPLAYBUFFER_RECORD;
-	while (slot < NUM_REPLAYBUFFERS)
-		BufferStatus[slot++] = REPLAYBUFFER_UNUSED;
-	CFileMgr::CloseFile(fr);
-	CFileMgr::SetDir("");
+	uint8 *data = new uint8[bytes];
+	bool valid = CFileMgr::Read(fr, (char*)data, bytes) == (size_t)bytes;
+	if (CFileMgr::CloseFile(fr) != 0)
+		valid = false;
+	bool hasFrame = false;
+	for (int start = 0; valid && start < bytes; start += REPLAYBUFFERSIZE) {
+		size_t pos = 0;
+		bool inFrame = false;
+		while (pos < REPLAYBUFFERSIZE && data[start + pos] != REPLAYPACKET_END) {
+			uint8 type = data[start + pos];
+			size_t size = type <= REPLAYPACKET_MISC ? FindSizeOfPacket(type) : 0;
+			if (!size || size >= REPLAYBUFFERSIZE - pos ||
+			    (type == REPLAYPACKET_GENERAL && inFrame) ||
+			    (!inFrame && type != REPLAYPACKET_GENERAL && type != REPLAYPACKET_PARTICLE)) {
+				valid = false;
+				break;
+			}
+			if (type == REPLAYPACKET_GENERAL)
+				inFrame = true;
+			if (type == REPLAYPACKET_ENDOFFRAME) {
+				inFrame = false;
+				hasFrame = true;
+			}
+			pos += size;
+		}
+		if (inFrame)
+			valid = false;
+	}
+	if (!valid || !hasFrame) {
+		delete[] data;
+		Error("Replay: incomplete or malformed buffers in %s\n", ReplayFileName());
+		return;
+	}
+	memcpy(Buffers, data, bytes);
+	delete[] data;
+	int count = bytes / REPLAYBUFFERSIZE;
+	for (int slot = 0; slot < NUM_REPLAYBUFFERS; ++slot)
+		BufferStatus[slot] = slot < count ? REPLAYBUFFER_PLAYBACK : REPLAYBUFFER_UNUSED;
+	BufferStatus[count - 1] = REPLAYBUFFER_RECORD;
 	TriggerPlayback(REPLAYCAMMODE_ASSTORED, 0.0f, 0.0f, 0.0f, false);
 	bPlayingBackFromFile = true;
 	bAllowLookAroundCam = true;

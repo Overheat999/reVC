@@ -1,5 +1,6 @@
 #include "common.h"
 #include <cstdlib>
+#include <cmath>
 #include "VehicleConfig.h"
 #include "main.h"
 #include "MapMode.h"
@@ -135,63 +136,101 @@ float fStartBlendDistanceAdd  = 64.0f;
 float fMinWaterAlphaMult      = -30.0f;
 
 
+bool
+CWaterLevel::ReadCache(int file, bool install)
+{
+	if(file <= 0)
+		return false;
+	int32 count;
+	float levels[ARRAY_SIZE(ms_aWaterZs)];
+	CRect rects[ARRAY_SIZE(ms_aWaterRects)];
+	int8 blocks[sizeof(aWaterBlockList)], fine[sizeof(aWaterFineBlockList)];
+	const bool ok = CFileMgr::GetFileSize(file) == sizeof(count) + sizeof(levels) + sizeof(rects) + sizeof(blocks) + sizeof(fine) &&
+		CFileMgr::Read(file, (char*)&count, sizeof(count)) == sizeof(count) &&
+		CFileMgr::Read(file, (char*)levels, sizeof(levels)) == sizeof(levels) &&
+		CFileMgr::Read(file, (char*)rects, sizeof(rects)) == sizeof(rects) &&
+		CFileMgr::Read(file, (char*)blocks, sizeof(blocks)) == sizeof(blocks) &&
+		CFileMgr::Read(file, (char*)fine, sizeof(fine)) == sizeof(fine);
+	if(CFileMgr::CloseFile(file) != 0 || !ok || count <= 0 || count > (int32)ARRAY_SIZE(levels))
+		return false;
+	for(int i = 0; i < count; ++i)
+		if(!std::isfinite(levels[i]) || !std::isfinite(rects[i].left) || !std::isfinite(rects[i].right) ||
+		   !std::isfinite(rects[i].top) || !std::isfinite(rects[i].bottom))
+			return false;
+	for(int8 index : blocks)
+		if(index != NO_WATER && (index < 0 || index >= count))
+			return false;
+	for(int8 index : fine)
+		if(index != NO_WATER && (index < 0 || index >= count))
+			return false;
+	if(install){
+		ms_nNoOfWaterLevels = count;
+		memcpy(ms_aWaterZs, levels, sizeof(levels));
+		memcpy(ms_aWaterRects, rects, sizeof(rects));
+		memcpy(aWaterBlockList, blocks, sizeof(blocks));
+		memcpy(aWaterFineBlockList, fine, sizeof(fine));
+	}
+	return true;
+}
+
+#ifndef MASTER
+bool
+CWaterLevel::ReadSource(int file, bool install)
+{
+	if(file <= 0)
+		return false;
+	int count = 0;
+	char line[256];
+	bool valid = true;
+	while(CFileMgr::ReadLine(file, line, sizeof(line))){
+		for(char *p = line; *p; ++p)
+			if(*p == ',')
+				*p = ' ';
+		const char *p = line + strspn(line, " \t\r\n");
+		if(!*p || *p == ';' || *p == '#')
+			continue;
+		if(strstr(p, "* ;end of file"))
+			break;
+		float z, l, b, r, t;
+		if(count >= (int)ARRAY_SIZE(ms_aWaterZs) || sscanf(p, "%f %f %f %f %f", &z, &l, &b, &r, &t) != 5 ||
+		   !std::isfinite(z) || !std::isfinite(l) || !std::isfinite(b) || !std::isfinite(r) || !std::isfinite(t)){
+			valid = false;
+			break;
+		}
+		if(install)
+			AddWaterLevel(l, b, r, t, z);
+		++count;
+	}
+	const bool readError = CFileMgr::ReadFailed(file);
+	return CFileMgr::CloseFile(file) == 0 && !readError && valid && count > 0;
+}
+#endif
+
 void
 CWaterLevel::Initialise(Const char *pWaterDat)
 {
 	ms_nNoOfWaterLevels = 0;
-	
-#ifdef MASTER
-	int32 hFile = -1;
-
-	do
-	{
-		hFile = CFileMgr::OpenFile(MapMode::WaterFile(), "rb");
-	}
-	while ( hFile < 0 );
-#else
 	int32 hFile = CFileMgr::OpenFile(MapMode::WaterFile(), "rb");
-#endif
-	
-	if (hFile > 0)
-	{
-		CFileMgr::Read(hFile, (char *)&ms_nNoOfWaterLevels, sizeof(ms_nNoOfWaterLevels));
-		CFileMgr::Read(hFile, (char *)ms_aWaterZs,	sizeof(ms_aWaterZs));
-		CFileMgr::Read(hFile, (char *)ms_aWaterRects, sizeof(ms_aWaterRects));
-		CFileMgr::Read(hFile, (char *)aWaterBlockList, sizeof(aWaterBlockList));
-		CFileMgr::Read(hFile, (char *)aWaterFineBlockList, sizeof(aWaterFineBlockList));
-		CFileMgr::CloseFile(hFile);
+	if (hFile > 0) {
+		if (!ReadCache(hFile, true))
+			MapMode::FatalAssetError("Invalid or truncated water cache", MapMode::WaterFile());
 	}
-#ifndef MASTER
+#ifdef MASTER
+	else
+		MapMode::FatalAssetError("Missing water cache", MapMode::WaterFile());
+#else
 	else
 	{
-		if (MapMode::Active() != MAP_VC) {
-			const char *waterPath = MapMode::WaterFile();
-			fprintf(stderr, "[WaterLevel] Missing or unreadable %s; refusing to fall back to VC WATER.DAT.\n", waterPath);
-			Error("[WaterLevel] Missing or unreadable %s; refusing to fall back to VC WATER.DAT.\n", waterPath);
-			USERERROR("Missing or unreadable water cache:\n%s\n\nRefusing to fall back to Vice City water.", waterPath);
-			std::exit(EXIT_FAILURE);
-		}
+		if (MapMode::Active() != MAP_VC)
+			MapMode::FatalAssetError("Missing water cache; refusing VC fallback", MapMode::WaterFile());
 		printf("Init waterlevels\n");
 
 		// collision is streamed in VC
 		CColStore::LoadAllCollision();
 
 		CFileMgr::SetDir("");
-		hFile = CFileMgr::OpenFile(pWaterDat, "r");
-
-		char *line;
-
-		while ((line = CFileLoader::LoadLine(hFile)))
-		{
-			if (*line && *line != ';' && !strstr(line, "* ;end of file"))
-			{
-				float z, l, b, r, t;
-				sscanf(line, "%f %f %f %f %f", &z, &l, &b, &r, &t);
-				AddWaterLevel(l, b, r, t, z);
-			}
-		}
-
-		CFileMgr::CloseFile(hFile);
+		if (!ReadSource(CFileMgr::OpenFile(pWaterDat, "r"), true))
+			MapMode::FatalAssetError("Missing or invalid water source", pWaterDat);
 
 		for (int32 x = 0; x < MAX_SMALL_SECTORS; x++)
 		{
