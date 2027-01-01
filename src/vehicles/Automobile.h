@@ -82,6 +82,7 @@ public:
 	static bool m_sAllTaxiLights;
 
 	CAutomobile(int32 id, uint8 CreatedBy);
+	~CAutomobile() { SetDamageReference(m_pSetOnFireEntity, nil); }
 
 	// from CEntity
 	void SetModelIndex(uint32 id);

@@ -304,7 +304,7 @@ public:
 	bool8 GetEntityStatus(int32 id);
 	void SetEntityStatus(int32 id, bool8 status);
 	void *GetEntityPointer(int32 id);
-	void PlayOneShot(int32 index, uint16 sound, float vol);
+	bool PlayOneShot(int32 index, uint16 sound, float vol);
 	void SetEffectsMasterVolume(uint8 volume);
 	void SetMusicMasterVolume(uint8 volume);
 	void SetMP3BoostVolume(uint8 volume);

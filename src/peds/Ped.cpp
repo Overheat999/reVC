@@ -342,6 +342,7 @@ CPed::CPed(uint32 pedType) : m_pedIK(this)
 	m_currentWeapon = WEAPONTYPE_UNARMED;
 	m_storedWeapon = WEAPONTYPE_UNIDENTIFIED;
 	m_delayedWeapon = WEAPONTYPE_UNIDENTIFIED;
+	m_delayedWeaponAmmo = 0;
 
 	for(int i = 0; i < TOTAL_WEAPON_SLOTS; i++) {
 		CWeapon &weapon = GetWeapon(i);
@@ -386,8 +387,19 @@ ReleaseLawEnforcerDriverSlot(CPed *ped)
 		ped->m_pMyVehicle->ChangeLawEnforcerState(false);
 }
 
+static void
+ReleaseExitDoor(CPed *ped)
+{
+	if (ped->m_nPedState != PED_EXIT_CAR && ped->m_nPedState != PED_DRAG_FROM_CAR)
+		return;
+	CVehicle *vehicle = ped->m_pMyVehicle;
+	const int8 flags = vehicle->IsBike() ? GetBikeDoorFlagInclJumpInFromFront(ped->m_vehDoor) : GetCarDoorFlag(ped->m_vehDoor);
+	vehicle->m_nGettingOutFlags &= ~flags;
+}
+
 CPed::~CPed(void)
 {
+	SetDamageReference(m_lastDamEntity, nil);
 	PedConfig::ForgetEventPed(this);
 #ifdef TACTICAL_NPC_COMBAT
 	CNpcCombatAI::Forget(this);
@@ -400,7 +412,7 @@ CPed::~CPed(void)
 		GetPedAttractorManager()->DeRegisterPed(this, m_attractor);
 	CRadar::ClearBlipForEntity(BLIP_CHAR, CPools::GetPedPool()->GetIndex(this));
 	if (InVehicle()){
-		uint8 door_flag = GetCarDoorFlag(m_vehDoor);
+		ReleaseExitDoor(this);
 		if (m_pMyVehicle->pDriver == this) {
 			ReleaseLawEnforcerDriverSlot(this);
 			m_pMyVehicle->pDriver = nil;
@@ -408,8 +420,6 @@ CPed::~CPed(void)
 			// FIX: Passenger counter now being decreased after removing ourself from vehicle.
 			m_pMyVehicle->RemovePassenger(this);
 		}
-		if (m_nPedState == PED_EXIT_CAR || m_nPedState == PED_DRAG_FROM_CAR)
-			m_pMyVehicle->m_nGettingOutFlags &= ~door_flag;
 		bInVehicle = false;
 		m_pMyVehicle = nil;
 	} else if (EnteringCar()) {
@@ -1183,7 +1193,11 @@ CPed::MoveHeadToLook(void)
 		bool handFreeToMove = false;
 		AnimationId animToPlay = ANIM_STD_NUM;
 
-		if (!GetWeapon()->IsType2Handed() && GetWeapon()->m_eWeaponType != WEAPONTYPE_ROCKETLAUNCHER)
+		if (!GetWeapon()->IsType2Handed() && GetWeapon()->m_eWeaponType != WEAPONTYPE_ROCKETLAUNCHER
+#ifdef FIX_BUGS
+			&& GetWeapon()->m_eWeaponType != WEAPONTYPE_CHAINSAW
+#endif
+		)
 			handFreeToMove = true;
 
 		if (IsPlayer() && handFreeToMove) {
@@ -4735,8 +4749,10 @@ CPed::RequestDelayedWeapon()
 		if ((modelId1 == -1 || CStreaming::HasModelLoaded(modelId1))
 			&& (modelId2 == -1 || CStreaming::HasModelLoaded(modelId2))) {
 			const eWeaponType delivered = m_delayedWeapon;
-			const int slot = GiveWeapon(delivered, m_delayedWeaponAmmo, true);
+			const uint32 ammo = m_delayedWeaponAmmo;
 			m_delayedWeapon = WEAPONTYPE_UNIDENTIFIED;
+			m_delayedWeaponAmmo = 0;
+			const int slot = GiveWeapon(delivered, ammo, true);
 			if (slot < 0 || m_nPedType != PEDTYPE_COP || CharCreatedBy != RANDOM_CHAR || DyingOrDead() ||
 			    GetWeapon(slot).m_eWeaponType != delivered || !GetWeapon(slot).m_nAmmoTotal)
 				return;
@@ -4831,6 +4847,10 @@ CPed::GiveWeapon(eWeaponType weaponType, uint32 ammo, bool unused)
 
 	int slot = GetWeaponSlot(weaponType);
 
+	if (m_delayedWeapon != WEAPONTYPE_UNIDENTIFIED && GetWeaponSlot(m_delayedWeapon) == slot) {
+		m_delayedWeapon = WEAPONTYPE_UNIDENTIFIED;
+		m_delayedWeaponAmmo = 0;
+	}
 	if (m_weapons[slot].m_eWeaponType == weaponType) {
 		GetWeapon(slot).m_nAmmoTotal += ammo;
 		if (weaponType != WEAPONTYPE_UNARMED && CWeaponInfo::GetMaxAmmo(weaponType) >= 0) {
@@ -4848,8 +4868,10 @@ CPed::GiveWeapon(eWeaponType weaponType, uint32 ammo, bool unused)
 			if (CWeaponInfo::IsWeaponSlotAmmoMergeable(slot))
 				ammo += GetWeapon(slot).m_nAmmoTotal;
 
-			if (slot == m_currentWeapon)
+			if (slot == m_currentWeapon) {
+				m_sawContactType = ENTITY_TYPE_NOTHING;
 				RemoveWeaponModel(CWeaponInfo::GetWeaponInfo(GetWeapon(slot).m_eWeaponType)->m_nModelId);
+			}
 			GetWeapon(slot).Shutdown();
 		}
 		GetWeapon(slot).Initialise(weaponType, ammo);
@@ -4875,6 +4897,8 @@ CPed::SetCurrentWeapon(int slot)
 {
 	if (slot == -1)
 		return;
+	if (slot != m_currentWeapon)
+		m_sawContactType = ENTITY_TYPE_NOTHING;
 
 	CWeaponInfo* weaponInfo;
 	if (GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED) {
@@ -4946,6 +4970,8 @@ CPed::SetAmmo(eWeaponType weaponType, uint32 ammo)
 void
 CPed::ClearWeapons(void)
 {
+	m_delayedWeapon = WEAPONTYPE_UNIDENTIFIED;
+	m_delayedWeaponAmmo = 0;
 	RemoveWeaponModel(-1);
 	for (int i = 0; i < ARRAY_SIZE(m_weapons); i++) {
 		GetWeapon(i).Shutdown();
@@ -9162,6 +9188,7 @@ CPed::FlagToDestroyWhenNextProcessed(void)
 	bRemoveFromWorld = true;
 	if (!InVehicle())
 		return;
+	ReleaseExitDoor(this);
 	if (m_pMyVehicle->pDriver == this){
 		ReleaseLawEnforcerDriverSlot(this);
 		m_pMyVehicle->pDriver = nil;

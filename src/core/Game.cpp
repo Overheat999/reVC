@@ -10,6 +10,7 @@
 #include "platform.h"
 
 #include "Game.h"
+#include "MapMode.h"
 #include "main.h"
 #include "RwHelper.h"
 #include "Accident.h"
@@ -122,7 +123,7 @@ bool CGame::frenchGame;
 bool CGame::germanGame;
 bool CGame::noProstitutes;
 bool CGame::playingIntro;
-char CGame::aDatFile[32];
+char CGame::aDatFile[64];
 #ifdef MORE_LANGUAGES
 bool CGame::russianGame = false;
 bool CGame::japaneseGame = false;
@@ -312,6 +313,12 @@ CGame::InitialiseRenderWare(void)
 
 void CGame::ShutdownRenderWare(void)
 {
+#if defined FIX_BUGS && defined EXTENDED_COLOURFILTER
+	// The post effects' shaders and buffers kept the old D3D9 device alive: in fullscreen it then still owned the screen
+	// and the new device (antialiasing or resolution change) failed with D3DERR_DEVICELOST. CPostFX::Render opens them
+	// again when needed.
+	CMBlur::MotionBlurClose();
+#endif
 #ifdef SCREEN_DROPLETS
 	ScreenDroplets::Shutdown();
 #endif
@@ -400,7 +407,14 @@ CGame::FinalShutdown(void)
 bool CGame::Initialise(const char* datFile)
 {
 	ResetLoadingScreenBar();
-	strcpy(aDatFile, datFile);
+	if (!datFile || strlen(datFile) >= sizeof(aDatFile)) {
+		Error("CGame::Initialise: invalid or overlong datFile path\n");
+		return false;
+	}
+	strncpy(aDatFile, datFile, sizeof(aDatFile) - 1);
+	aDatFile[sizeof(aDatFile) - 1] = '\0';
+	if (!MapMode::ValidateActiveAssets(true))
+		return false;
 
 #ifdef GTA_PS2
 	// TODO: upload VU0 collision code here

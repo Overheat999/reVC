@@ -136,6 +136,7 @@ CAnimBlendAssociation::SetCurrentTime(float time)
 			break;
 		}
 
+	previousTime = currentTime;
 	CAnimManager::UncompressAnimation(hierarchy);
 #ifdef ANIM_COMPRESSION
 	// strangely PC has this but android doesn't
@@ -175,6 +176,7 @@ CAnimBlendAssociation::UpdateTimeStep(float timeDelta, float relSpeed)
 bool
 CAnimBlendAssociation::UpdateTime(float timeDelta, float relSpeed)
 {
+	previousTime = currentTime;
 	if(!IsRunning())
 		return true;
 	if(currentTime >= hierarchy->totalLength){

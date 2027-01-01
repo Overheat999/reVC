@@ -624,6 +624,11 @@ CPed::SetAttack(CEntity *victim)
 				animAssoc = CAnimManager::BlendAnimation(GetClump(), curWeapon->m_AnimToPlay, fireAnim, animDelta);
 			}
 
+			if (!IsPlayer() && curWeapon->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT &&
+			    animAssoc->callbackType == CAnimBlendAssociation::CB_DELETE) {
+				animAssoc->flags &= ~ASSOC_DELETEFADEDOUT;
+				animAssoc->SetCurrentTime(0.0f);
+			}
 			animAssoc->SetRun();
 #ifdef MODERN_TPS_COMBAT
 			if (aimedFlameLoop) {
@@ -653,6 +658,7 @@ void
 CPed::ClearAttack(void)
 {
 	bBurstOwesShot = false;   // the attack is over, shot or no shot
+	m_sawContactType = ENTITY_TYPE_NOTHING;
 	if (m_nPedState != PED_ATTACK || (bIsDucking && !IsPlayer()) || m_nWaitState == WAITSTATE_PLAYANIM_DUCK)
 		return;
 
@@ -674,10 +680,15 @@ void
 CPed::ClearAttackByRemovingAnim(void)
 {
 	bBurstOwesShot = false;   // being hit ends the burst that was on; one approved after it has its own
+	m_sawContactType = ENTITY_TYPE_NOTHING;
 	if (m_nPedState != PED_ATTACK)
 		return;
 
 	CWeaponInfo *weapon = CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType);
+	if (!IsPlayer() && weapon->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT) {
+		bIsAttacking = false;
+		m_shootTimer = 0;
+	}
 	CAnimBlendAssociation *weaponAssoc = RpAnimBlendClumpGetAssociation(GetClump(), GetPrimaryFireAnim(weapon));
 
 	if (!weaponAssoc) {
@@ -1096,6 +1107,10 @@ CPed::Attack(void)
 		return;
 	}
 
+	const bool npcWithGun = !IsPlayer() && ourWeapon->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT;
+	if (AttackLoop::DiscardingGun(npcWithGun, (weaponAnimAssoc->flags & ASSOC_DELETEFADEDOUT) != 0, weaponAnimAssoc->blendDelta))
+		return; // Leave any newly approved shot for the next association.
+
 	if (meleeAttackStarted && IsPlayer()) {
 		if (((CPlayerPed*)this)->m_bHaveTargetSelected || ((CPlayerPed*)this)->m_fMoveSpeed < 0.5f) {
 			weaponAnimAssoc->SetRun();
@@ -1118,8 +1133,10 @@ CPed::Attack(void)
 	}
 
 	float restartTime = animLoopStart;
-	bool crossedFireKey = weaponAnimTime > delayBetweenAnimAndFire &&
-		weaponAnimTime - weaponAnimAssoc->timeStep <= delayBetweenAnimAndFire;
+	// Subtracting timeStep can round a parked pose past the fire key.
+	const float before = weaponAnimAssoc->previousTime;
+	weaponAnimAssoc->previousTime = weaponAnimTime;
+	bool crossedFireKey = AttackLoop::Crossed(before, weaponAnimTime, delayBetweenAnimAndFire);
 #ifdef TACTICAL_NPC_COMBAT
 	// On foot only. Replace the frame lost on each restart with a fixed recovery
 	// (midpoint of 30 and 60 Hz) without delaying the first fire key.
@@ -1131,8 +1148,7 @@ CPed::Attack(void)
 	    animLoopStart <= delayBetweenAnimAndFire && delayBetweenAnimAndFire <= animLoopEnd) {
 		// Keep the fourth M16A1 restart clear of the 660 ms burst boundary at both rates.
 		animLoopEnd += gun == WEAPONTYPE_M16A1 ? 0.030f : 0.025f;
-		if (attackShouldContinue && weaponAnimTime > animLoopEnd &&
-		    weaponAnimTime - weaponAnimAssoc->timeStep <= animLoopEnd) {
+		if (attackShouldContinue && AttackLoop::Crossed(before, weaponAnimTime, animLoopEnd)) {
 			const float overshoot = weaponAnimTime - animLoopEnd;
 			restartTime += fmodf(overshoot, animLoopEnd - animLoopStart);
 			// MP5 fires at loop start. A step crossing both markers still emits at most once.
@@ -1144,8 +1160,7 @@ CPed::Attack(void)
 	// Ingram fires on the seam itself. Preserve overshoot there too, but never wrap a zero-length loop.
 	if (tps && (attackShouldContinue || (tpsFlamethrower && keepFlameLoopFiring))
 		&& (ourWeapon->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT || tpsFlamethrower)
-		&& !GetSecondFireAnim(ourWeapon) && weaponAnimTime > animLoopEnd
-		&& weaponAnimTime - weaponAnimAssoc->timeStep <= animLoopEnd
+		&& !GetSecondFireAnim(ourWeapon) && AttackLoop::Crossed(before, weaponAnimTime, animLoopEnd)
 		&& animLoopStart < animLoopEnd && animLoopStart <= delayBetweenAnimAndFire && delayBetweenAnimAndFire <= animLoopEnd) {
 		const float overshoot = weaponAnimTime - animLoopEnd;
 		restartTime += fmodf(overshoot, animLoopEnd - animLoopStart);
@@ -1159,6 +1174,7 @@ CPed::Attack(void)
 		|| weaponAnimAssoc->currentTime - weaponAnimAssoc->timeStep > delayBetweenAnimAndFire) {
 
 		if (GetWeapon()->m_eWeaponType == WEAPONTYPE_CHAINSAW) {
+			m_sawContactType = ENTITY_TYPE_NOTHING;
 			DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_CHAINSAW_IDLE, 0.0f);
 		} else if (!crossedFireKey || !weaponAnimAssoc->IsRunning() || cancelTpsFire
 #ifdef MODERN_TPS_COMBAT
@@ -1273,13 +1289,13 @@ CPed::Attack(void)
 			firePos.z = 0.7f * ourWeapon->m_fRadius - 1.0f;
 
 		firePos = GetMatrix() * firePos;
-		GetWeapon()->Fire(this, &firePos);
-		if (GetWeapon()->m_eWeaponState == WEAPONSTATE_MELEE_MADECONTACT) {
-			int damagerType = ENTITY_TYPE_PED;
-			if (m_pDamageEntity)
-				damagerType = m_pDamageEntity->GetType();
-
-			DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_CHAINSAW_MADECONTACT, (float)damagerType);
+		// Keep feedback from the last contact sample between game-time ticks.
+		if (GetWeapon()->Fire(this, &firePos)) {
+			m_sawContactType = GetWeapon()->m_eWeaponState == WEAPONSTATE_MELEE_MADECONTACT
+				? (m_pDamageEntity ? m_pDamageEntity->GetType() : ENTITY_TYPE_PED) : ENTITY_TYPE_NOTHING;
+		}
+		if (m_sawContactType != ENTITY_TYPE_NOTHING) {
+			DMAudio.PlayOneShot(m_audioEntityId, SOUND_WEAPON_CHAINSAW_MADECONTACT, (float)m_sawContactType);
 			if (IsPlayer()) {
 				CPad::GetPad(0)->StartShake(240, 180);
 			}
@@ -1405,7 +1421,6 @@ CPed::Attack(void)
 		// This is the one place that moves a fire animation back to its loop (AttackLoopRules.h).
 		// An animation that is fading away to be removed is left to go: the branch above that
 		// finds none starts the next one from the draw.
-		const bool npcWithGun = !IsPlayer() && ourWeapon->m_eWeaponFire == WEAPON_FIRE_INSTANT_HIT;
 		const bool fadingAway = (weaponAnimAssoc->flags & ASSOC_DELETEFADEDOUT) && weaponAnimAssoc->blendDelta < 0.0f;
 		const bool inWrapWindow = AttackLoop::InWrapWindow(weaponAnimTime, weaponAnimAssoc->timeStep, animLoopEnd);
 		const bool wrapsLate = AttackLoop::WrapsLate(inWrapWindow, npcWithGun, fadingAway);
@@ -3145,7 +3160,9 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 	bool willLinger = false;
 	int random;
 
-	if (damagedBy == FindPlayerPed() && damagedBy != this && damage > 3.0f)
+	if (m_bKillRegistered && m_objective == OBJECTIVE_LEAVE_CAR_AND_DIE)
+		return false;
+	if (damagedBy && damagedBy == player && damagedBy != this && damage > 3.0f)
 		++CWorld::Players[CWorld::PlayerInFocus].m_nHavocLevel;
 
 	if (player == this) {
@@ -3171,7 +3188,7 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 	if (!bUsesCollision && (!bInVehicle || m_nPedState != PED_DRIVING) && method != WEAPONTYPE_DROWNING)
 		return false;
 
-	if (bOnlyDamagedByPlayer && damagedBy != player && damagedBy != FindPlayerVehicle() &&
+	if (bOnlyDamagedByPlayer && !IsPlayerAttacker(damagedBy) &&
 		method != WEAPONTYPE_DROWNING && method != WEAPONTYPE_EXPLOSION)
 		return false;
 
@@ -3546,7 +3563,7 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 			CWorld::Players[CWorld::PlayerInFocus].m_nTimeLastHealthLoss = CTimer::GetTimeInMilliseconds();
 
 		m_lastWepDam = method;
-		m_lastDamEntity = damagedBy;
+		SetDamageReference(m_lastDamEntity, damagedBy);
 	}
 
 	if (method == WEAPONTYPE_FALL) {
@@ -3573,6 +3590,11 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 #endif
 
 	const bool accountFatalHit = CHeli::ClaimGunshipCrewDeath(this, damagedBy);
+	if (accountFatalHit && healthImpact == 0.0f) {
+		m_lastWepDam = method;
+		SetDamageReference(m_lastDamEntity, damagedBy);
+	}
+	const bool playerKill = this != player && IsPlayerAttacker(damagedBy);
 
 	if (bInVehicle) {
 		if (method != WEAPONTYPE_DROWNING) {
@@ -3606,7 +3628,7 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 						}
 						SetDie(dieAnim, dieDelta, dieSpeed);
 
-						if (damagedBy == FindPlayerPed() && damagedBy != this) {
+						if (damagedBy && damagedBy == player && damagedBy != this) {
 							CWorld::Players[CWorld::PlayerInFocus].m_nHavocLevel += 10;
 							CWorld::Players[CWorld::PlayerInFocus].m_fMediaAttention += 5.f;
 						}
@@ -3622,7 +3644,7 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 				if (driverOfVeh && driverOfVeh != this && damagedBy)
 					driverOfVeh->ReactToAttack(damagedBy);
 
-				if (damagedBy == FindPlayerPed() || damagedBy && damagedBy == FindPlayerVehicle()) {
+				if (playerKill) {
 					if (accountFatalHit)
 						CDarkel::RegisterKillByPlayer(this, method, headShot);
 					m_threatEntity = FindPlayerPed();
@@ -3655,7 +3677,7 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 		reportTpsDamage();
 #endif
 
-		if (damagedBy == player || damagedBy && damagedBy == FindPlayerVehicle()) {
+		if (playerKill) {
 			CDarkel::RegisterKillByPlayer(this, method, headShot);
 			CWorld::Players[CWorld::PlayerInFocus].m_nHavocLevel += 10;
 			CWorld::Players[CWorld::PlayerInFocus].m_fMediaAttention += 5.f;

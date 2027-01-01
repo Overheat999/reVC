@@ -16,6 +16,7 @@
 #include "Shadows.h"
 #include "SpecialFX.h"
 #include "Timer.h"
+#include "CombatClock.h"
 #include "Vehicle.h"
 #include "WaterLevel.h"
 #include "World.h"
@@ -43,6 +44,14 @@ CExplosion::Initialise()
 }
 
 void
+CExplosion::Retire()
+{
+	CEntity::SetDamageReference(m_pCreatorEntity, nil);
+	CEntity::SetDamageReference(m_pVictimEntity, nil);
+	m_nIteration = 0;
+}
+
+void
 CExplosion::ClearAllExplosions()
 {
 	for (int i = 0; i < ARRAY_SIZE(gaExplosion); i++) {
@@ -51,10 +60,9 @@ CExplosion::ClearAllExplosions()
 		gaExplosion[i].m_fRadius = 1.0f;
 		gaExplosion[i].m_fPropagationRate = 0.0f;
 		gaExplosion[i].m_fZshift = 0.0f;
-		gaExplosion[i].m_pCreatorEntity = nil;
-		gaExplosion[i].m_pVictimEntity = nil;
+		gaExplosion[i].Retire();
 		gaExplosion[i].m_fStopTime = 0.0f;
-		gaExplosion[i].m_nIteration = 0;
+		gaExplosion[i].m_nActiveCounter = 0;
 		gaExplosion[i].m_fStartTime = 0.0f;
 		gaExplosion[i].m_bIsBoat = false;
 		gaExplosion[i].m_bMakeSound = true;
@@ -65,6 +73,7 @@ void
 CExplosion::Shutdown()
 {
 	debug("Shutting down CExplosion...\n");
+	ClearAllExplosions();
 	if (AudioHandle >= 0) {
 		DMAudio.DestroyEntity(AudioHandle);
 		AudioHandle = AEHANDLE_NONE;
@@ -141,12 +150,8 @@ CExplosion::AddExplosion(CEntity *explodingEntity, CEntity *culprit, eExplosionT
 	explosion.m_vecPosition = pos;
 	explosion.m_fRadius = 1.0f;
 	explosion.m_fZshift = 0.0f;
-	explosion.m_pCreatorEntity = culprit;
-	if (culprit != nil)
-		culprit->RegisterReference(&explosion.m_pCreatorEntity);
-	explosion.m_pVictimEntity = explodingEntity;
-	if (explodingEntity != nil)
-		explodingEntity->RegisterReference(&explosion.m_pVictimEntity);
+	CEntity::SetDamageReference(explosion.m_pCreatorEntity, culprit);
+	CEntity::SetDamageReference(explosion.m_pVictimEntity, explodingEntity);
 	explosion.m_nIteration = 1;
 	explosion.m_nActiveCounter = 1;
 	explosion.m_bIsBoat = false;
@@ -347,7 +352,7 @@ CExplosion::AddExplosion(CEntity *explodingEntity, CEntity *culprit, eExplosionT
 	}
 
 	if (bDontExplode) {
-		explosion.m_nIteration = 0;
+		explosion.Retire();
 		return false;
 	}
 
@@ -503,9 +508,9 @@ CExplosion::Update()
 				break;
 			}
 			if (someTime > 0)
-				explosion.m_nIteration++;
+				explosion.m_nIteration = CombatClock::NextIteration(explosion.m_nIteration);
 			else
-				explosion.m_nIteration = 0;
+				explosion.Retire();
 		}
 	}
 }
@@ -534,7 +539,7 @@ CExplosion::RemoveAllExplosionsInArea(CVector pos, float radius)
 	for (int i = 0; i < ARRAY_SIZE(gaExplosion); i++) {
 		if (gaExplosion[i].m_nIteration != 0) {
 			if ((pos - gaExplosion[i].m_vecPosition).MagnitudeSqr() < SQR(radius))
-				gaExplosion[i].m_nIteration = 0;
+				gaExplosion[i].Retire();
 		}
 	}
 }

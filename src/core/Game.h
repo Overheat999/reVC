@@ -47,7 +47,7 @@ public:
 #endif
 	static bool noProstitutes;
 	static bool playingIntro;
-	static char aDatFile[32];
+	static char aDatFile[64];
 
 #ifndef MASTER
 	static CVector PlayerCoords;

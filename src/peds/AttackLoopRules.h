@@ -18,6 +18,18 @@
 
 namespace AttackLoop {
 
+inline bool
+Crossed(float before, float after, float key)
+{
+	return before <= key && after > key;
+}
+
+inline bool
+DiscardingGun(bool npcWithGun, bool deleteOnFade, float blendDelta)
+{
+	return npcWithGun && deleteOnFade && blendDelta < 0.0f;
+}
+
 // The loop's end went by no more than two steps ago. Inside this window the animation goes
 // back as the game has always done it, for the player and for everybody else.
 inline bool

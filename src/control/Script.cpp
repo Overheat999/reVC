@@ -2,6 +2,7 @@
 #include <cstdlib>
 
 #include "Script.h"
+#include "MapMode.h"
 #include "ScriptCommands.h"
 #include "ActivitySlot.h"
 
@@ -726,6 +727,8 @@ int CTheScripts::ScriptToLoad = 0;
 int CTheScripts::OpenScript()
 {
 	CFileMgr::ChangeDir("\\");
+	if (!MapMode::HasFeature(MAPFEAT_ALLOW_VC_SCRIPTS))
+		return CFileMgr::OpenFile(MapMode::MainScmFile(), "rb");
 	switch (ScriptToLoad) {
 	case 0: return CFileMgr::OpenFile("data\\main.scm", "rb");
 	case 1: return CFileMgr::OpenFile("data\\freeroam_miami.scm", "rb");
@@ -788,12 +791,16 @@ void CTheScripts::Init()
 #ifdef USE_DEBUG_SCRIPT_LOADER
 	// glfwGetKey doesn't work because of CGame::Initialise is blocking
 	CPad::UpdatePads();
-	if(CPad::GetPad(0)->GetChar('G')) ScriptToLoad = 0;
-	if(CPad::GetPad(0)->GetChar('R')) ScriptToLoad = 1;
-	if(CPad::GetPad(0)->GetChar('D')) ScriptToLoad = 2;
+	if (MapMode::HasFeature(MAPFEAT_ALLOW_VC_SCRIPTS)) {
+		if(CPad::GetPad(0)->GetChar('G')) ScriptToLoad = 0;
+		if(CPad::GetPad(0)->GetChar('R')) ScriptToLoad = 1;
+		if(CPad::GetPad(0)->GetChar('D')) ScriptToLoad = 2;
+	} else {
+		ScriptToLoad = 0;
+	}
 
 	int32 scriptBytes = ReadInitialScript(OpenScript());
-	if (scriptBytes < 0 && ScriptToLoad == 2) {
+	if (scriptBytes < 0 && ScriptToLoad == 2 && MapMode::HasFeature(MAPFEAT_ALLOW_VC_SCRIPTS)) {
 		Error("main_d.scm missing or invalid; retrying main.scm\n");
 		fprintf(stderr, "main_d.scm missing or invalid; retrying main.scm\n");
 		ScriptToLoad = 0;
@@ -801,8 +808,8 @@ void CTheScripts::Init()
 		scriptBytes = ReadInitialScript(OpenScript());
 	}
 #else
-	CFileMgr::SetDir("data");
-	const int32 scriptBytes = ReadInitialScript(CFileMgr::OpenFile("main.scm", "rb"));
+	CFileMgr::SetDir("");
+	const int32 scriptBytes = ReadInitialScript(CFileMgr::OpenFile(MapMode::MainScmFile(), "rb"));
 #endif
 	CFileMgr::SetDir("");
 	if (scriptBytes < 0) {
@@ -817,7 +824,7 @@ void CTheScripts::Init()
 		std::exit(EXIT_FAILURE);
 	}
 #ifdef MISSION_SWITCHER
-	DebugMainFileSize = scriptBytes;
+	DebugMainFileSize = MapMode::HasFeature(MAPFEAT_ALLOW_VC_SCRIPTS) ? scriptBytes : -1;
 #ifdef USE_DEBUG_SCRIPT_LOADER
 	if (ScriptToLoad != 0)
 		DebugMainFileSize = -1;

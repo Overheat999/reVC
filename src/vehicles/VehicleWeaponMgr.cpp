@@ -20,6 +20,7 @@
 #include "Pad.h"
 #include "Particle.h"
 #include "Ped.h"
+#include "Plane.h"
 #include "PlayerInfo.h"
 #include "PlayerPed.h"
 #include "PointLights.h"
@@ -1232,6 +1233,15 @@ void DetonateProjectile(const VehProjectile &proj, const CVector &hitPos,
 		return;
 	}
 
+#ifdef AERIAL_TARGETS_EXPANDED
+	if (hitEntity && hitEntity->IsVehicle() && hitEntity->GetModelIndex() == MI_AIRTRAIN) {
+		// Big buildings miss CWorld's vehicle blast pass. Use its centre damage, not the tank's zero directDamage.
+		const float damage = proj.kind == VEHWEP_TANK_CANNON ? 1100.0f : proj.directDamage;
+		CPlane::ApplyGunSegmentHit(CPools::GetVehiclePool()->GetJustIndex(static_cast<CVehicle *>(hitEntity)), hitPos, damage);
+		hitEntity = nil;
+	}
+#endif
+
 	if (proj.kind == VEHWEP_TANK_CANNON) {
 #ifdef MODERN_TPS_COMBAT
 		bool canReportHit = false;
@@ -1354,13 +1364,79 @@ bool ReadSceneLine(CVehicle *ignore, const CVector &from, const CVector &to,
 	return hit;
 }
 
-bool ReadStartContact(CAutomobile *car, const CVector &pivot, const CVector &start,
-                      CColPoint &point, CEntity *&entity)
+enum class SceneStep { Moving, Solid, Water, Finished };
+
+// Water is flat within each fine grid cell. Visit cells in flight order, including dry shore cells.
+bool ReadWaterContact(const CVector &from, const CVector &to, CVector &contact)
 {
-	if (!ReadSceneLine(car, pivot, start, point, entity) || !entity)
-		return false;
-	point.point += point.normal * 0.15f;
-	return true;
+	const CVector step = to - from;
+	const auto firstEdge = [](float cell, float delta) {
+		if (delta == 0.0f)
+			return 2.0f;
+		return (Floor(cell) + (delta > 0.0f ? 1.0f : 0.0f) - cell) * SMALL_SECTOR_SIZE / delta;
+	};
+	float tx = firstEdge(WATER_TO_SMALL_SECTOR_X(from.x + WATER_X_OFFSET), step.x);
+	float ty = firstEdge(WATER_TO_SMALL_SECTOR_Y(from.y), step.y);
+	for (float entry = 0.0f; entry < 1.0f;) {
+		const float exit = Min(1.0f, Min(tx, ty));
+		const CVector mid = from + step * ((entry + exit) * 0.5f);
+		float level;
+		if (CWaterLevel::GetOpenSeaLevelNoWaves(mid.x, mid.y, mid.z, &level)) {
+			if (from.z + step.z * entry <= level) {
+				contact = from + step * entry;
+				return true;
+			}
+			if (step.z < 0.0f && from.z + step.z * exit <= level) {
+				contact = from + step * Clamp((level - from.z) / step.z, entry, exit);
+				return true;
+			}
+		}
+		if (tx == exit)
+			tx += SMALL_SECTOR_SIZE / Abs(step.x);
+		if (ty == exit)
+			ty += SMALL_SECTOR_SIZE / Abs(step.y);
+		entry = exit;
+	}
+	// A shoreline at the endpoint belongs to a cell with no interior sample in this step.
+	float level;
+	if (CWaterLevel::GetOpenSeaLevelNoWaves(to.x, to.y, to.z, &level) && to.z <= level) {
+		contact = to;
+		return true;
+	}
+	return false;
+}
+
+SceneStep ReadShellContact(CVehicle *owner, const CVector &from, const CVector &to,
+                           CColPoint &point, CEntity *&entity, float solidOffset)
+{
+	if ((to - from).MagnitudeSqr() == 0.0f)
+		return SceneStep::Moving;
+	bool solid = ReadSceneLine(owner, from, to, point, entity);
+#ifdef AERIAL_TARGETS_EXPANDED
+	int32 plane = -1;
+	CVector planePos;
+	if (CPlane::FindClosestGunSegmentHit(from, to, &planePos, &plane, true) &&
+	    (!solid || (planePos - from).MagnitudeSqr() < (point.point - from).MagnitudeSqr())) {
+		entity = CPools::GetVehiclePool()->GetSlot(plane);
+		point.point = planePos;
+		point.normal = from - to;
+		point.normal.Normalise();
+		solid = true;
+		solidOffset = 0.0f;
+	}
+#endif
+	CVector water;
+	if (ReadWaterContact(from, to, water) &&
+	    (!solid || (water - from).MagnitudeSqr() < (point.point - from).MagnitudeSqr())) {
+		point.point = water;
+		point.normal = CVector(0.0f, 0.0f, 1.0f);
+		entity = nil;
+		return SceneStep::Water;
+	}
+	if (!solid)
+		return SceneStep::Moving;
+	point.point += point.normal * solidOffset;
+	return SceneStep::Solid;
 }
 
 void InitMotion(VehProjectile &p, CAutomobile *car, const CVehicleWeaponSpec &spec,
@@ -1373,8 +1449,6 @@ void InitMotion(VehProjectile &p, CAutomobile *car, const CVehicleWeaponSpec &sp
 	p.maxRange = spec.maxRange;
 }
 
-enum class SceneStep { Moving, Solid, Water, Finished };
-
 // Advance only the supplied value. Effects and gameplay events belong to Update.
 SceneStep StepScene(VehProjectile &p, CVehicle *owner, float dt, uint32 ageMs,
                     CColPoint &point, CEntity *&entity)
@@ -1385,27 +1459,16 @@ SceneStep StepScene(VehProjectile &p, CVehicle *owner, float dt, uint32 ageMs,
 	p.prevPos = p.pos;
 	p.velMps.z -= p.gravityMps2 * dt;
 	const CVector step = p.velMps * dt;
-	const CVector nextPos = p.pos + step;
-	if (ReadSceneLine(owner, p.prevPos, nextPos, point, entity)) {
-		point.point += point.normal * 0.08f;
-		return SceneStep::Solid;
-	}
-	float waterZ = -1000.0f;
-	const bool belowWater =
-		(CWaterLevel::GetWaterLevelNoWaves(nextPos.x, nextPos.y, nextPos.z, &waterZ) && nextPos.z <= waterZ)
-#ifdef EXTENDED_AIRSPACE
-		|| (CWaterLevel::GetOpenSeaLevelNoWaves(nextPos.x, nextPos.y, nextPos.z, &waterZ) && nextPos.z <= waterZ)
-#endif
-		;
-	if (belowWater) {
-		point.point = CVector(nextPos.x, nextPos.y, waterZ);
-		point.normal = CVector(0.0f, 0.0f, 1.0f);
-		entity = nil;
-		return SceneStep::Water;
-	}
+	const float length = step.Magnitude();
+	const float remaining = p.maxRange - p.distTravelled;
+	const bool last = length >= remaining;
+	const CVector nextPos = p.pos + step * (last ? remaining / length : 1.0f);
+	const SceneStep contact = ReadShellContact(owner, p.prevPos, nextPos, point, entity, 0.08f);
+	if (contact != SceneStep::Moving)
+		return contact;
 	p.pos = nextPos;
-	p.distTravelled += step.Magnitude();
-	return SceneStep::Moving;
+	p.distTravelled = last ? p.maxRange : p.distTravelled + length;
+	return last ? SceneStep::Finished : SceneStep::Moving;
 }
 
 void PublishHudFrame(CAutomobile *car, const CVehicleWeaponSpec &spec, float dt)
@@ -1432,20 +1495,20 @@ void PublishHudFrame(CAutomobile *car, const CVehicleWeaponSpec &spec, float dt)
 	ComputeTurretMuzzleWorld(car, spec, pivot, start, dir);
 	CColPoint point;
 	CEntity *entity = nil;
-	if (ReadStartContact(car, pivot, start, point, entity)) {
+	if (ReadShellContact(car, pivot, start, point, entity, 0.15f) != SceneStep::Moving) {
 		s_hud.worldPos = point.point;
 		s_hud.valid = true;
 		return;
 	}
 	VehProjectile view;
 	InitMotion(view, car, spec, start, dir);
-	const float previewDt = Max(dt, 1.0f / 30.0f);
+	const float previewDt = Max(dt, (kLifetimeMs + 1) * 0.001f / kMaxPreviewSteps);
 	for (int32 i = 1; i <= kMaxPreviewSteps; ++i) {
 		const uint32 ageMs = (uint32)(i * previewDt * 1000.0f);
 		const SceneStep state = StepScene(view, car, previewDt, ageMs, point, entity);
 		if (state == SceneStep::Moving)
 			continue;
-		if (state == SceneStep::Finished && i == 1)
+		if (state == SceneStep::Finished && view.distTravelled == 0.0f)
 			return;
 		s_hud.worldPos = state == SceneStep::Finished ? view.pos : point.point;
 		s_hud.valid = true;
@@ -1504,14 +1567,15 @@ void FireVehicleWeapon(CAutomobile *car, const CVehicleWeaponSpec &spec)
 	// Prevent muzzle spawning inside a flush wall: trace from turret pivot to muzzle tip
 	CColPoint muzzleCp;
 	CEntity *muzzleHit = nil;
-	if (ReadStartContact(car, pivotW, muzzleW, muzzleCp, muzzleHit)) {
+	const SceneStep contact = ReadShellContact(car, pivotW, muzzleW, muzzleCp, muzzleHit, 0.15f);
+	if (contact != SceneStep::Moving) {
 		VehProjectile instant;
 		instant.kind = spec.kind;
 		instant.ownerVehRef = CPools::GetVehicleRef(car);
 		instant.ownerPedRef = (car->pDriver) ? CPools::GetPedRef(car->pDriver) : -1;
 		instant.directDamage = spec.directDamage;
 		instant.splashRadius = spec.splashRadius;
-		DetonateProjectile(instant, muzzleCp.point, muzzleCp.normal, muzzleHit, false);
+		DetonateProjectile(instant, muzzleCp.point, muzzleCp.normal, muzzleHit, contact == SceneStep::Water);
 	} else {
 		SpawnProjectile(car, spec, muzzleW, dirW);
 	}
@@ -1804,8 +1868,8 @@ CVehicleWeaponMgr::ProcessVehicleControl(CAutomobile *pCar)
 	const bool mouseView = UsesMouseView(pCar);
 	bool yawDrivenByCam = mouseView;
 #ifdef FREE_CAM
-	// A user-enabled legacy FreeCam already drives horizontal turret yaw via Cam.cpp.
-	yawDrivenByCam = yawDrivenByCam || (CCamera::bFreeCam && IsFollowTarget(pCar));
+	const bool legacyTurret = pCar->GetModelIndex() == MI_RHINO || pCar->GetModelIndex() == MI_FIRETRUCK;
+	yawDrivenByCam = yawDrivenByCam || (legacyTurret && CCamera::bFreeCam && IsFollowTarget(pCar));
 #endif
 	const bool pitchDrivenByCam = mouseView;
 	VehicleFireSlot *slot = FindOrAllocFireSlot(pCar);

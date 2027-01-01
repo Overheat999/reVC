@@ -163,6 +163,7 @@ extern CSlowMoPrefs gSlowMoPrefs;
 
 CPlayerPed *FindPlayerPed(void);
 CVehicle *FindPlayerVehicle(void);
+bool IsPlayerAttacker(const CEntity *source);
 CVehicle *FindPlayerTrain(void);
 CEntity *FindPlayerEntity(void);
 CVector FindPlayerCoors(void);

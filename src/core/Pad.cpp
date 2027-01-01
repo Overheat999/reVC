@@ -398,11 +398,9 @@ void ChangePlayerCheat()
 }
 
 void ChangePlayerModel(const char* name) {
-	if (!FindPlayerVehicle()) {
-		FindPlayerPed()->Undress(name);
-		CStreaming::LoadAllRequestedModels(0);
-		FindPlayerPed()->Dress();
-	}
+	if (!FindPlayerPed() || FrontEndMenuManager.m_bMenuActive)
+		return;
+	PedConfig::ApplyPlayerOutfit(name);
 }
 
 void MayhemCheat()
@@ -1080,8 +1078,14 @@ CControllerState CPad::ReconcileTwoControllersInput(CControllerState const &Stat
 
 	ReconState.Clear();
 
+#ifdef FIX_BUGS
+// the larger press wins, so an analog trigger keeps how far it is pressed
+#define _RECONCILE_BUTTON(button) \
+	{ ReconState.button = Max(State1.button, State2.button); }
+#else
 #define _RECONCILE_BUTTON(button) \
 	{ if ( State1.button || State2.button ) ReconState.button = 255; }
+#endif
 
 #define _RECONCILE_AXIS_POSITIVE(axis) \
 	{ if ( State1.axis >= 0 && State2.axis >= 0 ) ReconState.axis = Max(State1.axis, State2.axis); }

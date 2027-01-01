@@ -184,6 +184,10 @@ CCarCtrl::GenerateRandomCars()
 void
 CCarCtrl::GenerateOneRandomCar()
 {
+#ifdef FIX_BUGS
+	if (!CPopulation::HasPedPoolRoomForRandomSpawn())
+		return;
+#endif
 	bool bTopDownCamera = false;
 	CPlayerInfo* pPlayer = &CWorld::Players[CWorld::PlayerInFocus];
 	CVector vecTargetPos = FindPlayerCentreOfWorld(CWorld::PlayerInFocus);
@@ -3383,6 +3387,10 @@ void CCarCtrl::FindLinksToGoWithTheseNodes(CVehicle* pVehicle)
 
 void CCarCtrl::GenerateEmergencyServicesCar(void)
 {
+#ifdef FIX_BUGS
+	if (!CPopulation::HasPedPoolRoomForRandomSpawn())
+		return;
+#endif
 	if (FindPlayerPed()->m_pWanted->GetWantedLevel() > 3)
 		return;
 	if (CGame::IsInInterior())

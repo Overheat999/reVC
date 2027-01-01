@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "GameHooks.h"
+#include "MapMode.h"
 #include "ActivitySlot.h"
 #include "AirUnitMgr.h"
 #include "AirVigilanteMgr.h"
@@ -40,17 +41,187 @@
 
 #ifdef AIR_UNIT_MANAGER
 static void
+AirUnitsInit(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_AIR_UNITS))
+		CAirUnitMgr::Init();
+}
+
+static void
+AirUnitsUpdate(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_AIR_UNITS))
+		CAirUnitMgr::Update();
+}
+
+static void
+AirUnitsShutdown(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_AIR_UNITS))
+		CAirUnitMgr::Shutdown();
+}
+
+static void
+AirUnitsSaveForReplay(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_AIR_UNITS))
+		CAirUnitMgr::SaveForReplay();
+}
+
+static void
+AirUnitsRestoreAfterReplay(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_AIR_UNITS))
+		CAirUnitMgr::RestoreAfterReplay();
+}
+
+static bool
+AirUnitsIsManagedVehicle(const CVehicle *vehicle)
+{
+	return MapMode::HasFeature(MAPFEAT_AIR_UNITS) && CAirUnitMgr::IsManagedVehicle(vehicle);
+}
+
+static void
 AirUnitsVehicleDestroyed(CVehicle *vehicle, CEntity *)
 {
-	CAirUnitMgr::OnVehicleWrecked(vehicle);
+	if (MapMode::HasFeature(MAPFEAT_AIR_UNITS))
+		CAirUnitMgr::OnVehicleWrecked(vehicle);
 }
+#endif
+
+#ifdef AIR_VIGILANTE_MISSION
+static void
+AirVigilanteUpdate(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_AIR_VIGILANTE))
+		CAirVigilanteMgr::Update();
+}
+
+static void
+AirVigilanteRestoreAfterReplay(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_AIR_VIGILANTE))
+		CAirVigilanteMgr::RestoreAfterReplay();
+}
+
+static bool
+AirVigilanteOwnsRadarBlip(int32 arrayIndex)
+{
+	return MapMode::HasFeature(MAPFEAT_AIR_VIGILANTE) && CAirVigilanteMgr::OwnsRadarBlip(arrayIndex);
+}
+#endif
+
+#ifdef USS_NIMITZ_CARRIER
+static void
+NimitzInit(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_NIMITZ))
+		CNimitzMgr::Init();
+}
+
+static void
+NimitzUpdate(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_NIMITZ))
+		CNimitzMgr::Update();
+}
+
+static void
+NimitzShutdown(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_NIMITZ))
+		CNimitzMgr::Shutdown();
+}
+
+static void
+NimitzSaveForReplay(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_NIMITZ))
+		CNimitzMgr::SaveForReplay();
+}
+
+static void
+NimitzRestoreAfterReplay(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_NIMITZ))
+		CNimitzMgr::RestoreAfterReplay();
+}
+
+static bool
+NimitzIsManagedVehicle(const CVehicle *vehicle)
+{
+	return MapMode::HasFeature(MAPFEAT_NIMITZ) && CNimitzMgr::IsManagedVehicle(vehicle);
+}
+
+static bool
+NimitzOwnsRadarBlip(int32 arrayIndex)
+{
+	return MapMode::HasFeature(MAPFEAT_NIMITZ) && CNimitzMgr::OwnsRadarBlip(arrayIndex);
+}
+#endif
+
+#ifdef PROPERTY_MGR
+static void
+PropertyInit(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_VC_SHOPS))
+		CPropertyMgr::Init();
+}
+
+static void
+PropertyEnsureAll(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_VC_SHOPS))
+		CPropertyMgr::EnsureAll();
+}
+
+static void
+PropertyUpdate(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_VC_SHOPS))
+		CPropertyMgr::Update();
+}
+
+static void
+PropertyOnMissionPassed(const char *missionKey)
+{
+	if (MapMode::HasFeature(MAPFEAT_VC_SHOPS))
+		CPropertyMgr::OnMissionPassed(missionKey);
+}
+
+static bool
+PropertyOwnsObject(const CObject *object)
+{
+	return MapMode::HasFeature(MAPFEAT_VC_SHOPS) && CPropertyMgr::OwnsObject(object);
+}
+
+static bool
+PropertyOwnsPickup(const CPickup &pickup)
+{
+	return MapMode::HasFeature(MAPFEAT_VC_SHOPS) && CPropertyMgr::OwnsPickup(pickup);
+}
+
+static bool
+PropertyOwnsRadarBlip(int32 arrayIndex)
+{
+	return MapMode::HasFeature(MAPFEAT_VC_SHOPS) && CPropertyMgr::OwnsRadarBlip(arrayIndex);
+}
+
+#ifdef DEBUGMENU
+static void
+PropertyRegisterDebugMenu(void)
+{
+	if (MapMode::HasFeature(MAPFEAT_VC_SHOPS))
+		CPropertyMgr::RegisterDebugMenu();
+}
+#endif
 #endif
 
 const GameStageHook g_aGameStageHooks[] = {
 	// ---- read data files
 	{ GAMESTAGE_LOAD_DATA, CForkText::Load },
 #ifdef PROPERTY_MGR
-	{ GAMESTAGE_LOAD_DATA, CPropertyMgr::Init },
+	{ GAMESTAGE_LOAD_DATA, PropertyInit },
 #endif
 	{ GAMESTAGE_LOAD_DATA, CSellerTruck::LoadData },
 	{ GAMESTAGE_LOAD_DATA, CCarValues::Load },
@@ -83,10 +254,10 @@ const GameStageHook g_aGameStageHooks[] = {
 
 	// ---- the session's world is set up
 #ifdef AIR_UNIT_MANAGER
-	{ GAMESTAGE_SESSION_START, CAirUnitMgr::Init },
+	{ GAMESTAGE_SESSION_START, AirUnitsInit },
 #endif
 #ifdef USS_NIMITZ_CARRIER
-	{ GAMESTAGE_SESSION_START, CNimitzMgr::Init },
+	{ GAMESTAGE_SESSION_START, NimitzInit },
 #endif
 	{ GAMESTAGE_SESSION_START, CVehicleWeaponMgr::Init },
 #ifdef BRICK_PHONE
@@ -95,7 +266,7 @@ const GameStageHook g_aGameStageHooks[] = {
 
 	// ---- the player exists
 #ifdef PROPERTY_MGR
-	{ GAMESTAGE_WORLD_READY, CPropertyMgr::EnsureAll },
+	{ GAMESTAGE_WORLD_READY, PropertyEnsureAll },
 #endif
 
 	// ---- a save has been read
@@ -105,20 +276,20 @@ const GameStageHook g_aGameStageHooks[] = {
 
 	// ---- every unpaused frame
 #ifdef AIR_UNIT_MANAGER
-	{ GAMESTAGE_UPDATE, CAirUnitMgr::Update },
+	{ GAMESTAGE_UPDATE, AirUnitsUpdate },
 #endif
 #ifdef USS_NIMITZ_CARRIER
-	{ GAMESTAGE_UPDATE, CNimitzMgr::Update },
+	{ GAMESTAGE_UPDATE, NimitzUpdate },
 #endif
 	{ GAMESTAGE_UPDATE, CVehicleWeaponMgr::Update },
 #ifdef BRICK_PHONE
 	{ GAMESTAGE_UPDATE, CBrickPhoneUI::Update },
 #endif
 #ifdef AIR_VIGILANTE_MISSION
-	{ GAMESTAGE_UPDATE, CAirVigilanteMgr::Update },
+	{ GAMESTAGE_UPDATE, AirVigilanteUpdate },
 #endif
 #ifdef PROPERTY_MGR
-	{ GAMESTAGE_UPDATE, CPropertyMgr::Update },
+	{ GAMESTAGE_UPDATE, PropertyUpdate },
 #endif
 	{ GAMESTAGE_UPDATE, CGroundUnitMgr::Update },
 	// After the units: the dealer looks at his truck as the manager has left it this frame.
@@ -139,10 +310,10 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_SESSION_END, CTaskMgr::EndSession },
 	{ GAMESTAGE_SESSION_END, CGroundUnitMgr::EndSession },
 #ifdef AIR_UNIT_MANAGER
-	{ GAMESTAGE_SESSION_END, CAirUnitMgr::Shutdown },
+	{ GAMESTAGE_SESSION_END, AirUnitsShutdown },
 #endif
 #ifdef USS_NIMITZ_CARRIER
-	{ GAMESTAGE_SESSION_END, CNimitzMgr::Shutdown },
+	{ GAMESTAGE_SESSION_END, NimitzShutdown },
 #endif
 	{ GAMESTAGE_SESSION_END, CVehicleWeaponMgr::Shutdown },
 	{ GAMESTAGE_SESSION_END, CHeli::ShutdownGunship },
@@ -159,10 +330,10 @@ const GameStageHook g_aGameStageHooks[] = {
 	// Transient targets go first: nothing below may still point at them when the pools are copied.
 	{ GAMESTAGE_REPLAY_STORE, CVehicle::SaveAceRuntimeForReplay },
 #ifdef AIR_UNIT_MANAGER
-	{ GAMESTAGE_REPLAY_STORE, CAirUnitMgr::SaveForReplay },
+	{ GAMESTAGE_REPLAY_STORE, AirUnitsSaveForReplay },
 #endif
 #ifdef USS_NIMITZ_CARRIER
-	{ GAMESTAGE_REPLAY_STORE, CNimitzMgr::SaveForReplay },
+	{ GAMESTAGE_REPLAY_STORE, NimitzSaveForReplay },
 #endif
 	{ GAMESTAGE_REPLAY_STORE, CVehicleWeaponMgr::SaveForReplay },
 #ifdef TACTICAL_NPC_COMBAT
@@ -184,14 +355,14 @@ const GameStageHook g_aGameStageHooks[] = {
 #endif
 	{ GAMESTAGE_REPLAY_RESTORE, CHeli::RestoreGunshipsAfterReplay },
 #ifdef AIR_UNIT_MANAGER
-	{ GAMESTAGE_REPLAY_RESTORE, CAirUnitMgr::RestoreAfterReplay },
+	{ GAMESTAGE_REPLAY_RESTORE, AirUnitsRestoreAfterReplay },
 #endif
 #ifdef USS_NIMITZ_CARRIER
-	{ GAMESTAGE_REPLAY_RESTORE, CNimitzMgr::RestoreAfterReplay },
+	{ GAMESTAGE_REPLAY_RESTORE, NimitzRestoreAfterReplay },
 #endif
 	{ GAMESTAGE_REPLAY_RESTORE, CVehicleWeaponMgr::RestoreAfterReplay },
 #ifdef AIR_VIGILANTE_MISSION
-	{ GAMESTAGE_REPLAY_RESTORE, CAirVigilanteMgr::RestoreAfterReplay },
+	{ GAMESTAGE_REPLAY_RESTORE, AirVigilanteRestoreAfterReplay },
 #endif
 #ifdef FIGHTER_MISSILES
 	{ GAMESTAGE_REPLAY_RESTORE, CFighterMissiles::RestoreAfterReplay },
@@ -212,7 +383,7 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_DEBUG_MENU, CBrickPhoneUI::RegisterDebugMenu },
 #endif
 #ifdef PROPERTY_MGR
-	{ GAMESTAGE_DEBUG_MENU, CPropertyMgr::RegisterDebugMenu },
+	{ GAMESTAGE_DEBUG_MENU, PropertyRegisterDebugMenu },
 #endif
 	{ GAMESTAGE_DEBUG_MENU, TaskDemo::RegisterDebugMenu },
 	{ GAMESTAGE_DEBUG_MENU, CGroundUnitMgr::RegisterDebugMenu },
@@ -220,6 +391,7 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_DEBUG_MENU, COwnedCars::RegisterDebugMenu },
 	{ GAMESTAGE_DEBUG_MENU, CRandomEventMgr::RegisterDebugMenu },
 	{ GAMESTAGE_DEBUG_MENU, CHotCar::RegisterDebugMenu },
+	{ GAMESTAGE_DEBUG_MENU, MapMode::RegisterDebugMenu },
 #endif // DEBUGMENU
 
 	{ GAMESTAGE_NONE, nil }
@@ -234,7 +406,7 @@ const GameMissionPassedFn g_aMissionPassedHooks[] = {
 	CBrickPhoneUI::OnMissionPassed,
 #endif
 #ifdef PROPERTY_MGR
-	CPropertyMgr::OnMissionPassed,
+	PropertyOnMissionPassed,
 #endif
 	CSellerTruck::OnMissionPassed,
 	nil
@@ -295,10 +467,10 @@ const RandomEvent g_aRandomEvents[] = {
 
 const GameOwnsVehicleFn g_aRuntimeVehicleOwners[] = {
 #ifdef AIR_UNIT_MANAGER
-	CAirUnitMgr::IsManagedVehicle,
+	AirUnitsIsManagedVehicle,
 #endif
 #ifdef USS_NIMITZ_CARRIER
-	CNimitzMgr::IsManagedVehicle,
+	NimitzIsManagedVehicle,
 #endif
 	CGroundUnitMgr::IsManagedVehicle,
 	nil
@@ -306,7 +478,7 @@ const GameOwnsVehicleFn g_aRuntimeVehicleOwners[] = {
 
 const GameOwnsObjectFn g_aRuntimeObjectOwners[] = {
 #ifdef PROPERTY_MGR
-	CPropertyMgr::OwnsObject,
+	PropertyOwnsObject,
 #endif
 	CTruckShop::OwnsObject,
 	nil
@@ -314,20 +486,20 @@ const GameOwnsObjectFn g_aRuntimeObjectOwners[] = {
 
 const GameOwnsPickupFn g_aRuntimePickupOwners[] = {
 #ifdef PROPERTY_MGR
-	CPropertyMgr::OwnsPickup,
+	PropertyOwnsPickup,
 #endif
 	nil
 };
 
 const GameOwnsRadarBlipFn g_aRuntimeRadarBlipOwners[] = {
 #ifdef AIR_VIGILANTE_MISSION
-	CAirVigilanteMgr::OwnsRadarBlip,
+	AirVigilanteOwnsRadarBlip,
 #endif
 #ifdef PROPERTY_MGR
-	CPropertyMgr::OwnsRadarBlip,
+	PropertyOwnsRadarBlip,
 #endif
 #ifdef USS_NIMITZ_CARRIER
-	CNimitzMgr::OwnsRadarBlip,
+	NimitzOwnsRadarBlip,
 #endif
 	CGroundUnitMgr::OwnsRadarBlip,
 	CHotCar::OwnsRadarBlip,

@@ -1198,7 +1198,8 @@ CPlane::TestRocketSegmentCollision(const CVector &p0, const CVector &p1, CVector
 }
 
 bool
-CPlane::FindClosestGunSegmentHit(const CVector &p0, const CVector &p1, CVector *pOutHit, int32 *pOutPlaneIdx)
+CPlane::FindClosestGunSegmentHit(const CVector &p0, const CVector &p1, CVector *pOutHit, int32 *pOutPlaneIdx,
+                                 bool airtrainHullOnly)
 {
 	int32 bestPlaneIdx = -1;
 	float bestFrac = 2.0f;
@@ -1214,6 +1215,8 @@ CPlane::FindClosestGunSegmentHit(const CVector &p0, const CVector &p1, CVector *
 		int16 mi = plane->GetModelIndex();
 		if(mi != MI_AIRTRAIN && mi != MI_DEADDODO)
 			continue;
+		if(airtrainHullOnly && (mi != MI_AIRTRAIN || !plane->bUsesCollision))
+			continue;
 
 		bool bHit = false;
 		CVector hitPos = p1;
@@ -1228,7 +1231,7 @@ CPlane::FindClosestGunSegmentHit(const CVector &p0, const CVector &p1, CVector *
 				bHit = true;
 			}
 		}
-		if(!bHit){
+		if(!bHit && !airtrainHullOnly){
 			CVector closest;
 			float d = CCollision::DistToLine(&p0, &p1, &plane->GetPosition(), closest);
 			float thresh = (mi == MI_AIRTRAIN) ? 10.5f : 5.5f;

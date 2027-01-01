@@ -881,15 +881,6 @@ void ConfigureGunshipDoors(CAutomobile *heli)
 	}
 }
 
-bool IsPlayerAttacker(CEntity *ent)
-{
-	if (!ent)
-		return false;
-	CEntity *playerEnt = FindPlayerPed();
-	CEntity *playerVehEnt = FindPlayerVehicle();
-	return ent == playerEnt || (playerVehEnt && ent == playerVehEnt);
-}
-
 bool IsPlayerInAircraft()
 {
 	CVehicle *veh = FindPlayerVehicle();

@@ -52,13 +52,14 @@ cl /nologo /EHsc /std:c++17 /W4 /D_CRT_SECURE_NO_WARNINGS /I ..\src\core ..\chec
 Pop-Location
 ```
 
-Other tools: `tools/build_radar_icons.py` (`res/radaricons` -> `radaricons.txd`), `tools/deploy_weapon_pose.py` (`weapon_pose.dat` publish/sync), `utils/gxt/build.bat` (`american.gxt`).
+Other tools: `tools/build_radar_icons.py` (`res/radaricons` -> `radaricons.txd`), `tools/deploy_weapon_pose.py` (`weapon_pose.dat` publish/sync), `tools/patch_myriad_scm.py` (deterministic whitelist patcher for `gamefiles/data/maps_myriad/main.scm`), `utils/gxt/build.bat` (`american.gxt`).
 
 ## Subsystem Map
 
 | Subsystem | Key Source | Data / Config | Guard / Toggle | Reference |
 |---|---|---|---|---|
 | **Module hooks & lifecycle** | `src/core/GameHooks.*`, `GameModules.cpp` | — | Always on | [architecture-and-saves.md](docs/architecture-and-saves.md) |
+| **Dual-map mode (VC / Myriad Islands)** | `src/core/MapMode.*`, `Game.cpp`, `WaterLevel.cpp`, `Script.cpp` | `gamefiles/data/MYRIAD.DAT`, `maps_myriad/`, `models/MYRIAD.{IMG,DIR}` | `--map=vc\|myriad`, `--skip-menu` | [architecture-and-saves.md](docs/architecture-and-saves.md) |
 | **Bilingual text & INI reader** | `src/text/ForkText.*`, `src/core/DataFile.h` | `gamefiles/data/text.ini` | Always on | [architecture-and-saves.md](docs/architecture-and-saves.md) |
 | **UI focus & world prompts** | `src/core/UiFocus*`, `src/control/InteractPoints.*` | — | Always on | [architecture-and-saves.md](docs/architecture-and-saves.md) |
 | **Activity slot, tasks & HUD** | `src/control/ActivitySlot.*`, `TaskMgr.*`, `TaskHud.*` | — | Always on | [architecture-and-saves.md](docs/architecture-and-saves.md) |
@@ -89,12 +90,15 @@ Other tools: `tools/build_radar_icons.py` (`res/radaricons` -> `radaricons.txd`)
 - **Live reload scope:** only non-structural **car** specs/handling reload in-game (`Ctrl+M -> Debug -> Reload Ground Vehicle Specs`). Bikes, aircraft, boats, and structural edits require a restart.
 - **Do not run `--prepare-v53-physics`** on tuned repos/bundles; it is for pristine baselines only.
 - **Never overwrite local `models/gta3.dir`** with `gamefiles/gta3_models/gta3.dir.ref`.
+- **Dual-map isolation (`--map=myriad`):** `MapMode` switches maps via `CreateProcessA` self-reload (`Debug -> Map: Switch to Myriad Islands / Return to Vice City`). Never silently fall back to VC assets on invalid `--map` or missing/corrupt `MYRIAD.DAT`, `MYRIAD.{IMG,DIR}`, `maps_myriad\main.scm`, or `maps_myriad\waterpro.dat`. `MYRIAD.DAT` must declare `CDIMAGE MODELS\MYRIAD.IMG` before its first `IPL` so `LoadCdDirectory`'s reverse scan overrides base DFFs/TXDs (incl. `radar00..63.txd`). In non-VC modes, saves/loads and VC-coord modules (`Nimitz`, `AirUnits`, `AirVigilante`, `PropertyMgr`) are disabled, and `waterpro.dat` write-back is blocked.
 - **Save compatibility:** `ACE1` v4 only (`'FGUN'`, `'HNGR'`, `'AVIG'`, `'PHON'`, `'PROP'`, `'SELL'`, `'OCAR'`). Versions 1–3 are rejected. Do not change `HangarBay` in `properties.ini` for existing saves.
 - **Build macros:** keep upstream feature/bugfix macros (`FIX_BUGS`, `FREE_CAM`, etc.); defining `MASTER` disables `DEBUGMENU` and `DEV_COORDS_HUD` ([`src/core/config.h`](src/core/config.h)).
 - **No external code mods:** `.asi` / CLEO / limit adjusters are unsupported.
 
 ## Recent Notable Commits
 
+- **(HEAD)** — Added **Myriad Islands dual-map mode** (`MapMode.{h,cpp}`, `--map=vc|myriad --skip-menu`, `MYRIAD.{IMG,DIR}` incl. `radar00..63.txd`, `paths.ipl` fix, `tools/patch_myriad_scm.py` whitelist `main.scm`) along with current engine/audio/replay/combat/rendering fixes.
+- `490ffaaa` — Restructured README for developers/agents and split reference docs into `docs/`.
 - `a85eb5d8` — Added **A-6E Intruder** (`MI_A6E = 4859`, hangar slot 17, AI gear-hide).
 - `cfcc9642` — Ported 6 standalone upstream bugfixes from `hez-gta-re3` (`sampman_oal`, `PlayerSkin`, `Coronas`, `PedAI`, `Door`/`Automobile::Fix`, `Wanted`).
 - `bb40eb28` — V89 stability and compatibility fixes (`stream.h`, `Collision`, `ControllerConfig`, `Frontend`, `main`).

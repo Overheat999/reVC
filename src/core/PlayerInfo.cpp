@@ -517,11 +517,13 @@ CPlayerInfo::Process(void)
 		}
 
 		if (m_nUpsideDownCounter > 6 && veh->bCanBeDamaged) {
+			if (veh->m_fHealth >= 250.0f)
+				veh->m_lastBurnMs = uint16(CTimer::GetTimeInMilliseconds());
 			veh->m_fHealth = 249.0f < veh->m_fHealth ? 249.0f : veh->m_fHealth;
 			if (veh->IsCar()) {
 				CAutomobile* car = (CAutomobile*)veh;
 				car->Damage.SetEngineStatus(225);
-				car->m_pSetOnFireEntity = nil;
+				CEntity::SetDamageReference(car->m_pSetOnFireEntity, nil);
 			}
 		}
 	}
@@ -1192,6 +1194,12 @@ FindPlayerEntity(void)
 		return ped->m_pMyVehicle;
 	else
 		return ped;
+}
+
+bool
+IsPlayerAttacker(const CEntity *source)
+{
+	return source && (source == FindPlayerPed() || source == FindPlayerVehicle());
 }
 
 CVehicle *

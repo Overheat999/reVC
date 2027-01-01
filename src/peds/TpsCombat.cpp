@@ -491,7 +491,7 @@ ReportTpsPedDamage(CPed *ped, CEntity *source, eWeaponType method, float before,
 {
 	if(ped == FindPlayerPed() || !IsTpsAttributedGunSource(source) || !IsTpsGunDamageMethod(method))
 		return;
-	if(ped->DyingOrDead())
+	if(ped->DyingOrDead() || ped->m_bKillRegistered)
 		QueueTpsHitMarker(headshot ? TPS_HEADSHOT : TPS_KILL);
 	else if(ped->m_fHealth + ped->m_fArmour < before - .01f)
 		QueueTpsHitMarker(TPS_HIT);

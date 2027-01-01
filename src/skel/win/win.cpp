@@ -50,6 +50,7 @@
 #include "rwcore.h"
 #include "resource.h"
 #include "skeleton.h"
+#include "MapMode.h"
 #include "platform.h"
 #include "crossplatform.h"
 
@@ -257,6 +258,24 @@ psCameraShowRaster(RwCamera *camera)
 	return;
 }
 
+#if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
+bool gbD3D9LowLatency = false;
+
+void
+psReleaseFrameQuery(void)
+{
+	rw::d3d::setLowLatency(false);
+}
+
+void
+psWaitForPreviousFrame(void)
+{
+	rw::d3d::setLowLatency(gbD3D9LowLatency);
+	if (gbD3D9LowLatency)
+		rw::d3d::waitForPreviousFrame();
+}
+#endif
+
 
 /*
  *****************************************************************************
@@ -314,6 +333,10 @@ psMouseSetPos(RwV2d *pos)
 
 	ClientToScreen(PSGLOBAL(window), &point);
 
+#ifdef FIX_BUGS
+	// the game centres the cursor every frame, which kept it locked in the window after alt-tabbing out
+	if (GetForegroundWindow() == PSGLOBAL(window))
+#endif
 	SetCursorPos(point.x, point.y);
 	
 	PSGLOBAL(lastMousePos.x) = (RwInt32)pos->x;
@@ -1031,6 +1054,9 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 
 			if (RwInitialised && r.h > 0 && r.w > 0)
 			{
+#if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
+				psReleaseFrameQuery();
+#endif
 				RsEventHandler(rsCAMERASIZE, &r);
 
 				if (r.w != LOWORD(lParam) && r.h != HIWORD(lParam))
@@ -1289,6 +1315,10 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 			
 			CPad::GetPad(0)->Clear(false);
 			CPad::GetPad(1)->Clear(false);
+#if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
+			if (!(BOOL)wParam)
+				psReleaseFrameQuery();
+#endif
 			
 			return 0L;
 		}
@@ -1607,6 +1637,19 @@ psSelectDevice()
 			}
 		}
 
+#ifdef FIX_BUGS
+		// nothing fits the saved resolution (e.g. an ini from another monitor), use the largest fullscreen mode instead
+		if(bestFsMode < 0){
+			for (GcurSelVM = 0; GcurSelVM < RwEngineGetNumVideoModes(); GcurSelVM++) {
+				RwEngineGetVideoModeInfo(&vm, GcurSelVM);
+				if ((vm.flags & rwVIDEOMODEEXCLUSIVE) && vm.width >= bestWidth && vm.height >= bestHeight){
+					bestWidth = vm.width;
+					bestHeight = vm.height;
+					bestFsMode = GcurSelVM;
+				}
+			}
+		}
+#endif
 		if(bestFsMode < 0){
 			MessageBox(nil, "Cannot find desired video mode", "GTA: Vice City", MB_OK);
 			return FALSE;
@@ -1706,7 +1749,10 @@ psSelectDevice()
 #endif
 	}
 #ifdef MULTISAMPLING
-	RwD3D8EngineSetMultiSamplingLevels(1 << FrontEndMenuManager.m_nPrefsMSAALevel);
+	const int8 maxLevel = CMenuManager::MaxMSAALevel(RwD3D8EngineGetMaxMultiSamplingLevels());
+	const int8 level = Clamp(FrontEndMenuManager.m_nPrefsMSAALevel, 0, maxLevel);
+	FrontEndMenuManager.m_nPrefsMSAALevel = FrontEndMenuManager.m_nDisplayMSAALevel = level;
+	RwD3D8EngineSetMultiSamplingLevels(1u << level);
 #endif
 	return TRUE;
 }
@@ -1718,6 +1764,10 @@ RwBool _psSetVideoMode(RwInt32 subSystem, RwInt32 videoMode)
 {
 	RwInitialised = FALSE;
 	
+#if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
+	// Release the frame query before tearing down the device so fullscreen mode switches never fail with D3DERR_DEVICELOST.
+	psReleaseFrameQuery();
+#endif
 	RsEventHandler(rsRWTERMINATE, nil);
 	
 	GcurSel = subSystem;
@@ -2397,6 +2447,12 @@ WinMain(HINSTANCE instance,
 	 */
 	argv = CommandLineToArgv(cmdLine, &argc);
 
+	if ( !MapMode::InitFromCommandLine(argc, argv) )
+	{
+		free(argv);
+		return FALSE;
+	}
+
 
 	/* 
 	 * Parse command line parameters (except program name) one at 
@@ -2441,6 +2497,12 @@ WinMain(HINSTANCE instance,
 	 */
 	if( rsEVENTERROR == RsEventHandler(rsRWINITIALIZE, PSGLOBAL(window)) )
 	{
+#ifdef FIX_BUGS
+		MessageBoxA(nil, "reVC could not initialize the renderer. No settings were reset.\n\n"
+			"Check your graphics driver. If you have a reVC.ini file, check the resolution "
+			"under [VideoMode] and try setting MultiSampling=0 under [Graphics], then restart reVC.",
+			"reVC", MB_OK | MB_ICONERROR);
+#endif
 		DestroyWindow(PSGLOBAL(window));
 
 		RsEventHandler(rsTERMINATE, nil);
@@ -2612,6 +2674,12 @@ WinMain(HINSTANCE instance,
 				{
 					case GS_START_UP:
 					{
+						if ( MapMode::ShouldSkipMenu() )
+						{
+							gGameState = GS_INIT_ONCE;
+							TRACE("gGameState = GS_INIT_ONCE (skip menu)");
+							break;
+						}
 #ifdef NO_MOVIES
 						gGameState = gbNoMovies ? GS_INIT_ONCE : GS_INIT_LOGO_MPEG;
 #else
@@ -2727,8 +2795,17 @@ WinMain(HINSTANCE instance,
 #ifdef PS2_MENU
 						gGameState = GS_INIT_PLAYING_GAME;
 #else
-						gGameState = GS_INIT_FRONTEND;
-						TRACE("gGameState = GS_INIT_FRONTEND;");
+						if ( MapMode::ShouldSkipMenu() )
+						{
+							FrontEndMenuManager.m_bWantToLoad = false;
+							gGameState = GS_INIT_PLAYING_GAME;
+							TRACE("gGameState = GS_INIT_PLAYING_GAME (skip menu)");
+						}
+						else
+						{
+							gGameState = GS_INIT_FRONTEND;
+							TRACE("gGameState = GS_INIT_FRONTEND;");
+						}
 #endif
 						break;
 					}
@@ -2833,6 +2910,9 @@ WinMain(HINSTANCE instance,
 								sPendingCameraResize = false;
 								if (GetClientRect(PSGLOBAL(window), &rc) && rc.right > rc.left && rc.bottom > rc.top)
 								{
+#ifdef FIX_BUGS
+									psReleaseFrameQuery();
+#endif
 									RwRect r = { 0, 0, rc.right - rc.left, rc.bottom - rc.top };
 									RsEventHandler(rsCAMERASIZE, &r);
 								}
@@ -2847,6 +2927,9 @@ WinMain(HINSTANCE instance,
 			}
 			else
 			{
+#if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
+				psReleaseFrameQuery();
+#endif
 				if ( RwCameraBeginUpdate(Scene.camera) )
 				{
 					RwCameraEndUpdate(Scene.camera);

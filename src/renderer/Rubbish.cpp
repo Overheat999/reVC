@@ -84,7 +84,13 @@ CRubbish::Render(void)
 				pos = sheet->m_animatedPos;
 				// Not fully visible during animation, calculate current alpha
 				if(!sheet->m_isVisible || !sheet->m_targetIsVisible){
+#ifdef FIX_BUGS
+					const uint32 elapsed = CTimer::GetTimeInMilliseconds() - sheet->m_moveStart;
+					const uint32 currentTime = elapsed < sheet->m_moveDuration ? elapsed : sheet->m_moveDuration;
+					float t = (float)currentTime/sheet->m_moveDuration;
+#else
 					float t = (float)(CTimer::GetTimeInMilliseconds() - sheet->m_moveStart)/sheet->m_moveDuration;
+#endif
 					float f1 = sheet->m_isVisible ? 1.0f-t : 0.0f;
 					float f2 = sheet->m_targetIsVisible ? t : 0.0f;
 					alpha = 100 * (f1+f2);

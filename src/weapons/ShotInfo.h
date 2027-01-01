@@ -24,4 +24,6 @@ public:
 	static void Update(void);
 };
 
+extern CShotInfo gaShotInfo[NUMSHOTINFOS];
+
 #endif // __GTA_SHOTINFO_H__

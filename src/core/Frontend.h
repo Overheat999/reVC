@@ -721,6 +721,16 @@ public:
 #ifdef MULTISAMPLING
 	int8 m_nPrefsMSAALevel;
 	int8 m_nDisplayMSAALevel;
+
+	static int8 MaxMSAALevel(uint32 samples)
+	{
+		int8 level = 0;
+		while (samples > 1) {
+			samples >>= 1;
+			level++;
+		}
+		return level;
+	}
 #endif
 
 #ifdef MISSION_REPLAY

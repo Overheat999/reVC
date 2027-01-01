@@ -5,9 +5,7 @@
 #include "AnimBlendAssociation.h"
 #include "DMAudio.h"
 #include "AudioScriptObject.h"
-#ifdef FIX_BUGS
 #include "Collision.h"
-#endif
 #include "RpAnimBlend.h"
 #include "Entity.h"
 #include "EventList.h"
@@ -37,24 +35,81 @@ uint32 bulletInfoInUse;
 #define NUM_OTHER_SPARKS (8)
 #define BULLET_HIT_FORCE (7.5f)
 
-#define BULLET_BOUNDARY_MIN_X -2400.0f
-#define BULLET_BOUNDARY_MAX_X 1600.0f
-#define BULLET_BOUNDARY_MIN_Y -2000.0f
-#define BULLET_BOUNDARY_MAX_Y 2000.0f
-
 CBulletInfo gaBulletInfo[CBulletInfo::NUM_BULLETS];
-bool bPlayerSniperBullet;
-CVector PlayerSniperBulletStart;
-CVector PlayerSniperBulletEnd;
+CBulletInfo::SniperFrame CBulletInfo::ms_sniperFrame;
+
+static bool
+ClipBulletSegment(const CVector &start, CVector &end)
+{
+#ifdef EXTENDED_AIRSPACE
+	const float minX = -EXTENDED_AIRSPACE_LIMIT, maxX = EXTENDED_AIRSPACE_LIMIT;
+	const float minY = -EXTENDED_AIRSPACE_LIMIT, maxY = EXTENDED_AIRSPACE_LIMIT;
+#else
+	// In the original map the sector at the upper limit is already out of bounds.
+	const float minX = WORLD_MIN_X, maxX = WORLD_MAX_X - 0.001f;
+	const float minY = WORLD_MIN_Y, maxY = WORLD_MAX_Y - 0.001f;
+#endif
+	if (start.x < minX || start.x > maxX || start.y < minY || start.y > maxY) {
+		end = start;
+		return true;
+	}
+	const CVector delta = end - start;
+	float t = 1.0f;
+	if (end.x < minX || end.x > maxX)
+		t = ((delta.x < 0.0f ? minX : maxX) - start.x) / delta.x;
+	if (end.y < minY || end.y > maxY)
+		t = Min(t, ((delta.y < 0.0f ? minY : maxY) - start.y) / delta.y);
+	if (t >= 1.0f)
+		return false;
+	end = start + delta * t;
+	end.x = Clamp(end.x, minX, maxX);
+	end.y = Clamp(end.y, minY, maxY);
+	return true;
+}
+
+static CVector
+CabinTraceEnd(CEntity *hit, const CVector &contact, const CVector &start, const CVector &end, float futureDistance)
+{
+	if (!hit->IsVehicle() || ((CVehicle*)hit)->GetVehicleAppearance() != VEHICLE_APPEARANCE_CAR)
+		return end;
+	CVector direction = end - start;
+	if (direction.MagnitudeSqr() < 0.000001f)
+		return end;
+	direction.Normalise();
+	const float reach = (end - contact).Magnitude() + futureDistance;
+	CVector limit = contact + direction * Min(2.0f * hit->GetBoundRadius(), reach);
+	ClipBulletSegment(contact, limit);
+	if ((limit - contact).MagnitudeSqr() < 0.000001f)
+		return contact;
+	CEntity *saved = CWorld::pIgnoreEntity;
+	CWorld::pIgnoreEntity = hit;
+	CColPoint point;
+	CEntity *blocker = nil;
+	if (CWorld::ProcessLineOfSight(contact, limit, point, blocker, true, true, true, true, true, false, false, true))
+		limit = point.point;
+	CWorld::pIgnoreEntity = saved;
+	return limit;
+}
+
+void
+CBulletInfo::Retire()
+{
+	CEntity::SetDamageReference(m_pSource, nil);
+#ifdef SQUEEZE_PERFORMANCE
+	if (m_bInUse)
+		--bulletInfoInUse;
+#endif
+	m_bInUse = false;
+}
 
 void CBulletInfo::Initialise(void)
 {
 	debug("Initialising CBulletInfo...\n");
+	ms_sniperFrame.count = 0;
 	for (int i = 0; i < NUM_BULLETS; i++) {
-		gaBulletInfo[i].m_bInUse = false;
+		gaBulletInfo[i].Retire();
 		gaBulletInfo[i].m_eWeaponType = WEAPONTYPE_COLT45;
 		gaBulletInfo[i].m_fTimer = 0.0f;
-		gaBulletInfo[i].m_pSource = nil;
 	}
 	debug("CBulletInfo ready\n");
 #ifdef SQUEEZE_PERFORMANCE
@@ -65,6 +120,9 @@ void CBulletInfo::Initialise(void)
 void CBulletInfo::Shutdown(void)
 {
 	debug("Shutting down CBulletInfo...\n");
+	for (int i = 0; i < NUM_BULLETS; ++i)
+		gaBulletInfo[i].Retire();
+	ms_sniperFrame.count = 0;
 	debug("CBulletInfo shut down\n");
 }
 
@@ -77,7 +135,7 @@ bool CBulletInfo::AddBullet(CEntity* pSource, eWeaponType type, CVector vecPosit
 	}
 	if (i == NUM_BULLETS)
 		return false;
-	gaBulletInfo[i].m_pSource = pSource;
+	CEntity::SetDamageReference(gaBulletInfo[i].m_pSource, pSource);
 	gaBulletInfo[i].m_eWeaponType = type;
 	gaBulletInfo[i].m_nDamage = CWeaponInfo::GetWeaponInfo(type)->m_nDamage;
 	gaBulletInfo[i].m_vecPosition = vecPosition;
@@ -93,7 +151,7 @@ bool CBulletInfo::AddBullet(CEntity* pSource, eWeaponType type, CVector vecPosit
 
 void CBulletInfo::Update(void)
 {
-	bPlayerSniperBullet = false;
+	ms_sniperFrame.count = 0;
 #ifdef SQUEEZE_PERFORMANCE
 	if (bulletInfoInUse == 0)
 		return;
@@ -103,24 +161,20 @@ void CBulletInfo::Update(void)
 		if (!pBullet->m_bInUse)
 			continue;
 		if (CTimer::GetTimeInMilliseconds() > pBullet->m_fTimer) {
-			pBullet->m_bInUse = false;
-#ifdef SQUEEZE_PERFORMANCE
-			bulletInfoInUse--;
-#endif
+			pBullet->Retire();
 			continue;
 		}
-		if (pBullet->m_pSource && pBullet->m_pSource->IsPed() && !((CPed*)pBullet->m_pSource)->IsPointerValid())
-			pBullet->m_pSource = nil;
 		CVector vecOldPos = pBullet->m_vecPosition;
 		CVector vecNewPos = pBullet->m_vecPosition + pBullet->m_vecSpeed * CTimer::GetTimeStep() * 0.5f;
 
-		if ( vecNewPos.x <= BULLET_BOUNDARY_MIN_X || vecNewPos.x >= BULLET_BOUNDARY_MAX_X || vecNewPos.y <= BULLET_BOUNDARY_MIN_Y || vecNewPos.y >= BULLET_BOUNDARY_MAX_Y ) {
-			pBullet->m_bInUse = false;
-#ifdef SQUEEZE_PERFORMANCE
-			bulletInfoInUse--;
-#endif
+		bool stop = ClipBulletSegment(vecOldPos, vecNewPos);
+		if ((vecNewPos - vecOldPos).MagnitudeSqr() == 0.0f) {
+			if (stop)
+				pBullet->Retire();
 			continue;
 		}
+		CEntity *savedIgnore = CWorld::pIgnoreEntity;
+		const bool savedDead = CWorld::bIncludeDeadPeds, savedBikers = CWorld::bIncludeBikers, savedTyres = CWorld::bIncludeCarTyres;
 		CWorld::bIncludeDeadPeds = true;
 		CWorld::bIncludeBikers = true;
 		CWorld::bIncludeCarTyres = true;
@@ -129,7 +183,10 @@ void CBulletInfo::Update(void)
 		CEntity* pHitEntity;
 		if (CWorld::ProcessLineOfSight(vecOldPos, vecNewPos, point, pHitEntity, true, true, true, true, true, false, false, true)) {
 
-			CWeapon::CheckForShootingVehicleOccupant(&pHitEntity, &point, pBullet->m_eWeaponType, vecOldPos, vecNewPos);
+			const float remainingMs = pBullet->m_fTimer - CTimer::GetTimeInMilliseconds();
+			const float futureDistance = pBullet->m_vecSpeed.Magnitude() * (0.5f * 50.0f / 1000.0f) * remainingMs;
+			const CVector cabinEnd = CabinTraceEnd(pHitEntity, point.point, vecOldPos, vecNewPos, futureDistance);
+			CWeapon::CheckForShootingVehicleOccupant(&pHitEntity, &point, pBullet->m_eWeaponType, vecOldPos, cabinEnd);
 			if (pHitEntity->IsPed()) {
 				CPed* pPed = (CPed*)pHitEntity;
 				const bool hitLivePed = !pPed->DyingOrDead() && pPed != pBullet->m_pSource;
@@ -163,10 +220,7 @@ void CBulletInfo::Update(void)
 					}
 				}
 				if (hitLivePed || CGame::nastyGame) {
-					pBullet->m_bInUse = false;
-#ifdef SQUEEZE_PERFORMANCE
-					bulletInfoInUse--;
-#endif
+					stop = true;
 					vecNewPos = point.point;
 				}
 			}
@@ -191,10 +245,7 @@ void CBulletInfo::Update(void)
 					}
 				}
 #ifdef FIX_BUGS
-				pBullet->m_bInUse = false;
-#ifdef SQUEEZE_PERFORMANCE
-				bulletInfoInUse--;
-#endif
+				stop = true;
 				vecNewPos = point.point;
 #endif
 			} else {
@@ -212,51 +263,20 @@ void CBulletInfo::Update(void)
 					}
 				}
 #ifdef FIX_BUGS
-				pBullet->m_bInUse = false;
-#ifdef SQUEEZE_PERFORMANCE
-				bulletInfoInUse--;
-#endif
+				stop = true;
 				vecNewPos = point.point;
 #endif
 			}
 			if (pBullet->m_eWeaponType == WEAPONTYPE_SNIPERRIFLE || pBullet->m_eWeaponType == WEAPONTYPE_LASERSCOPE) {
-				cAudioScriptObject* pAudio;
 				switch (pHitEntity->GetType()) {
 					case ENTITY_TYPE_BUILDING:
-						if (!DMAudio.IsAudioInitialised())
-							break;
-
-						pAudio = new cAudioScriptObject();
-						if (pAudio)
-							pAudio->Reset();
-						pAudio->Posn = pHitEntity->GetPosition();
-						pAudio->AudioId = SCRIPT_SOUND_BULLET_HIT_GROUND_1;
-						pAudio->AudioEntity = AEHANDLE_NONE;
-						DMAudio.CreateOneShotScriptObject(pAudio);
+						PlayOneShotScriptObject(SCRIPT_SOUND_BULLET_HIT_GROUND_1, pHitEntity->GetPosition());
 						break;
 					case ENTITY_TYPE_OBJECT:
-						if (!DMAudio.IsAudioInitialised())
-							break;
-
-						pAudio = new cAudioScriptObject();
-						if (pAudio)
-							pAudio->Reset();
-						pAudio->Posn = pHitEntity->GetPosition();
-						pAudio->AudioId = SCRIPT_SOUND_BULLET_HIT_GROUND_2;
-						pAudio->AudioEntity = AEHANDLE_NONE;
-						DMAudio.CreateOneShotScriptObject(pAudio);
+						PlayOneShotScriptObject(SCRIPT_SOUND_BULLET_HIT_GROUND_2, pHitEntity->GetPosition());
 						break;
 					case ENTITY_TYPE_DUMMY:
-						if (!DMAudio.IsAudioInitialised())
-							break;
-
-						pAudio = new cAudioScriptObject();
-						if (pAudio)
-							pAudio->Reset();
-						pAudio->Posn = pHitEntity->GetPosition();
-						pAudio->AudioId = SCRIPT_SOUND_BULLET_HIT_GROUND_3;
-						pAudio->AudioEntity = AEHANDLE_NONE;
-						DMAudio.CreateOneShotScriptObject(pAudio);
+						PlayOneShotScriptObject(SCRIPT_SOUND_BULLET_HIT_GROUND_3, pHitEntity->GetPosition());
 						break;
 					case ENTITY_TYPE_PED:
 						++CStats::BulletsThatHit;
@@ -271,66 +291,30 @@ void CBulletInfo::Update(void)
 				}
 			}
 			CGlass::WasGlassHitByBullet(pHitEntity, point.point);
-			CWeapon::BlowUpExplosiveThings(pHitEntity);
+			CWeapon::BlowUpExplosiveThings(pHitEntity, pBullet->m_pSource);
 		}
-		CWorld::pIgnoreEntity = nil;
-		CWorld::bIncludeDeadPeds = false;
-		CWorld::bIncludeCarTyres = false;
-		CWorld::bIncludeBikers = false;
+		CWorld::pIgnoreEntity = savedIgnore;
+		CWorld::bIncludeDeadPeds = savedDead;
+		CWorld::bIncludeCarTyres = savedTyres;
+		CWorld::bIncludeBikers = savedBikers;
 		if (pBullet->m_eWeaponType == WEAPONTYPE_SNIPERRIFLE || pBullet->m_eWeaponType == WEAPONTYPE_LASERSCOPE) {
-			bPlayerSniperBullet = true;
-			PlayerSniperBulletStart = pBullet->m_vecPosition;
-			PlayerSniperBulletEnd = vecNewPos;
+			const int slot = ms_sniperFrame.count++;
+			ms_sniperFrame.start[slot] = vecOldPos;
+			ms_sniperFrame.end[slot] = vecNewPos;
+			CHeli::TestSniperCollision(&ms_sniperFrame.start[slot], &ms_sniperFrame.end[slot]);
 		}
 		pBullet->m_vecPosition = vecNewPos;
-		CHeli::TestSniperCollision(&PlayerSniperBulletStart, &PlayerSniperBulletEnd);
+		if (stop)
+			pBullet->Retire();
 	}
 }
 
 bool CBulletInfo::TestForSniperBullet(float x1, float x2, float y1, float y2, float z1, float z2)
 {
-	if (!bPlayerSniperBullet)
-		return false;
-#ifdef FIX_BUGS // original code is not going work anyway...
-	CColLine line(PlayerSniperBulletStart, PlayerSniperBulletEnd);
 	CColBox box;
 	box.Set(CVector(x1, y1, z1), CVector(x2, y2, z2), SURFACE_DEFAULT, 0);
-	return CCollision::TestLineBox(line, box);
-#else
-	float minP = 0.0f;
-	float maxP = 1.0f;
-	float minX = Min(PlayerSniperBulletStart.x, PlayerSniperBulletEnd.x);
-	float maxX = Max(PlayerSniperBulletStart.x, PlayerSniperBulletEnd.x);
-	if (minX < x2 || maxX > x1) {
-		if (minX < x1)
-			minP = Min(minP, (x1 - minX) / (maxX - minX));
-		if (maxX > x2)
-			maxP = Max(maxP, (maxX - x2) / (maxX - minX));
-	}
-	else
-		return false;
-	float minY = Min(PlayerSniperBulletStart.y, PlayerSniperBulletEnd.y);
-	float maxY = Max(PlayerSniperBulletStart.y, PlayerSniperBulletEnd.y);
-	if (minY < y2 || maxY > y1) {
-		if (minY < y1)
-			minP = Min(minP, (y1 - minY) / (maxY - minY));
-		if (maxY > y2)
-			maxP = Max(maxP, (maxY - y2) / (maxY - minY));
-	}
-#ifdef FIX_BUGS
-	else
-		return false;
-#endif
-	float minZ = Min(PlayerSniperBulletStart.z, PlayerSniperBulletEnd.z);
-	float maxZ = Max(PlayerSniperBulletStart.z, PlayerSniperBulletEnd.z);
-	if (minZ < z2 || maxZ > z1) {
-		if (minZ < z1)
-			minP = Min(minP, (z1 - minZ) / (maxZ - minZ));
-		if (maxZ > z2)
-			maxP = Max(maxP, (maxZ - z2) / (maxZ - minZ));
-	}
-	else
-		return false;
-	return minP <= maxP;
-#endif
+	for (int i = 0; i < ms_sniperFrame.count; ++i)
+		if (CCollision::TestLineBox(CColLine(ms_sniperFrame.start[i], ms_sniperFrame.end[i]), box))
+			return true;
+	return false;
 }

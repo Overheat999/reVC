@@ -12,6 +12,7 @@
 #include "Explosion.h"
 #include "Weapon.h"
 #include "World.h"
+#include "CombatClock.h"
 
 #ifdef SQUEEZE_PERFORMANCE
 uint32 projectileInUse;
@@ -40,7 +41,7 @@ CProjectileInfo::Initialise()
 	for (int i = 0; i < ARRAY_SIZE(ms_apProjectile); i++) {
 		ms_apProjectile[i] = nil;
 		gaProjectileInfo[i].m_eWeaponType = WEAPONTYPE_GRENADE;
-		gaProjectileInfo[i].m_pSource = nil;
+		CEntity::SetDamageReference(gaProjectileInfo[i].m_pSource, nil);
 		gaProjectileInfo[i].m_nExplosionTime = 0;
 		gaProjectileInfo[i].m_bInUse = false;
 	}
@@ -56,6 +57,7 @@ void
 CProjectileInfo::Shutdown()
 {
 	debug("Shutting down CProjectileInfo...\n");
+	RemoveAllProjectiles();
 	debug("CProjectileInfo shut down\n");
 }
 
@@ -213,7 +215,7 @@ CProjectileInfo::AddProjectile(CEntity *entity, eWeaponType weapon, CVector pos,
 		return false;
 
 	gaProjectileInfo[i].m_eWeaponType = weapon;
-	gaProjectileInfo[i].m_pSource = ped;
+	CEntity::SetDamageReference(gaProjectileInfo[i].m_pSource, entity);
 	ms_apProjectile[i]->GetMatrix() = matrix;
 	ms_apProjectile[i]->SetMoveSpeed(velocity);
 	ms_apProjectile[i]->bAffectedByGravity = gravity;
@@ -242,6 +244,7 @@ DeleteProjectileInSlot(int32 slot)
 {
 	CProjectile *projectile = CProjectileInfo::ms_apProjectile[slot];
 	CProjectileInfo::ms_apProjectile[slot] = nil;
+	CEntity::SetDamageReference(gaProjectileInfo[slot].m_pSource, nil);
 	gaProjectileInfo[slot].m_bInUse = false;
 #ifdef SQUEEZE_PERFORMANCE
 	projectileInUse--;
@@ -309,10 +312,6 @@ CProjectileInfo::Update()
 	for (int i = 0; i < ARRAY_SIZE(gaProjectileInfo); i++) {
 		if (!gaProjectileInfo[i].m_bInUse) continue;
 
-		CPed *ped = (CPed*)gaProjectileInfo[i].m_pSource;
-		if (ped != nil && ped->IsPed() && !ped->IsPointerValid())
-			gaProjectileInfo[i].m_pSource = nil;
-
 		if (ms_apProjectile[i] == nil) {
 			DeleteProjectileInSlot(i);
 			continue;
@@ -335,7 +334,9 @@ CProjectileInfo::Update()
 			CParticle::AddParticle(PARTICLE_TEARGAS, projectilePos, CVector(-0.2f, tearGasOffset, 0.0f), 0, 0.0f, 0, 0, 0, 0);
 			CParticle::AddParticle(PARTICLE_TEARGAS, projectilePos, CVector(tearGasOffset, tearGasOffset, 0.0f), 0, 0.0f, 0, 0, 0, 0);
 
-			if ( CTimer::GetTimeInMilliseconds() & 0x200 )
+			const int ticks = CombatClock::Ticks(CTimer::GetTimeInMilliseconds(), CTimer::GetGameFrameMs(),
+				true, gaProjectileInfo[i].m_nExplosionTime);
+			for (int tick = 0; tick < ticks; ++tick)
 				CWorld::SetPedsChoking(projectilePos.x, projectilePos.y, projectilePos.z, 6.0f, gaProjectileInfo[i].m_pSource);
 		}
 
@@ -371,7 +372,7 @@ CProjectileInfo::Update()
 				CWorld::pIgnoreEntity = nil;
 				if (!gaProjectileInfo[i].m_bInUse || !ms_apProjectile[i])
 					continue;
-				ms_apProjectile[i]->m_vecMoveSpeed *= 1.07f;
+				ms_apProjectile[i]->m_vecMoveSpeed *= CombatClock::RocketFactor(CTimer::GetTimeStepInSeconds());
 
 			} else if (gaProjectileInfo[i].m_eWeaponType == WEAPONTYPE_MOLOTOV) {
 				CVector pos = ms_apProjectile[i]->GetPosition();

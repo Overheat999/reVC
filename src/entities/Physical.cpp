@@ -2185,7 +2185,7 @@ CPhysical::ProcessCollision(void)
 	CVector savedMoveSpeed = m_vecMoveSpeed;
 	float savedTimeStep = CTimer::GetTimeStep();
 
-	int8 n = 1;	// The number of steps we divide the time step into
+	int32 n = 1;	// The number of steps we divide the time step into
 	float step = 0.0f;	// divided time step
 	float distSq = m_vecMoveSpeed.MagnitudeSqr() * sq(CTimer::GetTimeStep());
 

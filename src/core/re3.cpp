@@ -39,6 +39,7 @@
 #include "Frontend.h"
 #include "WaterLevel.h"
 #include "main.h"
+#include "platform.h"
 #include "Script.h"
 #include "MBlur.h"
 #include "postfx.h"
@@ -311,7 +312,13 @@ bool ReadIniIfExists(const char *cat, const char *key, int8 *out)
 	mINI::INIMap<std::string> section = cfg.get(cat);
 	if (section.has(key)) {
 		char *endPtr;
-		*out = strtol(section.get(key).c_str(), &endPtr, 0);
+		long value = strtol(section.get(key).c_str(), &endPtr, 0);
+#ifdef MULTISAMPLING
+		// Both legacy and current INIs store the exponent. Clamp before narrowing to int8.
+		if (out == &FrontEndMenuManager.m_nPrefsMSAALevel)
+			value = Clamp(value, 0L, 30L);
+#endif
+		*out = (int8)value;
 		return true;
 	}
 	return false;
@@ -605,6 +612,9 @@ bool LoadINISettings()
 	ReadIniIfExists("CustomPipesValues", "GlossMult", &CustomPipes::GlossMult);
 #endif
 	ReadIniIfExists("Rendering", "BackfaceCulling", &gBackfaceCulling);
+#if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
+	ReadIniIfExists("Rendering", "D3D9LowLatency", &gbD3D9LowLatency);
+#endif
 #ifdef EXTENDED_RENDER_DISTANCE
 	ReadIniIfExists("Rendering", "AceDistantTraffic", &CDistantCars::gbEnabled);
 #endif
@@ -787,7 +797,17 @@ bool LoadINISettings()
 					ReadIniIfExists(option.m_CFO->saveCat, option.m_CFO->save, (int8*)option.m_CFO->value);
 
 				if (option.m_Action == MENUACTION_CFO_SELECT) {
+#ifdef FIX_BUGS
+					// an older or hand-edited ini can hold a value past the end of the list
+					int8 *value = (int8*)option.m_CFO->value;
+					if (option.m_CFOSelect->numRightTexts > 0) {
+						const int32 clamped = Clamp((int32)*value, 0, (int32)option.m_CFOSelect->numRightTexts - 1);
+						*value = (int8)clamped;
+					}
+					option.m_CFOSelect->lastSavedValue = option.m_CFOSelect->displayedValue = *value;
+#else
 					option.m_CFOSelect->lastSavedValue = option.m_CFOSelect->displayedValue = *(int8*)option.m_CFO->value;
+#endif
 				}
 			}
 		}
@@ -860,6 +880,9 @@ void SaveINISettings()
 	StoreIni("CustomPipesValues", "GlossMult", CustomPipes::GlossMult);
 #endif
 	StoreIni("Rendering", "BackfaceCulling", gBackfaceCulling);
+#if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
+	StoreIni("Rendering", "D3D9LowLatency", gbD3D9LowLatency);
+#endif
 #ifdef EXTENDED_RENDER_DISTANCE
 	StoreIni("Rendering", "AceDistantTraffic", CDistantCars::gbEnabled);
 #endif
@@ -1587,6 +1610,12 @@ DebugMenuPopulate(void)
 		DebugMenuAddVarBool8("Render", "Fix Sprites", &CDraw::ms_bFixSprites, nil);
 #endif
 		DebugMenuAddVarBool8("Render", "Backface Culling", &gBackfaceCulling, nil);
+#if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
+		DebugMenuAddVarBool8("Render", "D3D9 Low Latency", &gbD3D9LowLatency, []() {
+			if (!gbD3D9LowLatency)
+				psReleaseFrameQuery();
+		});
+#endif
 		DebugMenuAddVarBool8("Render", "PS2 Alpha test Emu", &gPS2alphaTest, nil);
 		DebugMenuAddVarBool8("Render", "Frame limiter", &FrontEndMenuManager.m_PrefsFrameLimiter, nil);
 		DebugMenuAddVarBool8("Render", "VSynch", &FrontEndMenuManager.m_PrefsVsync, []() {

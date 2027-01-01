@@ -4,6 +4,11 @@
 #include "Game.h"
 #include "PedType.h"
 
+// Ped pool slots that random peds and cars leave free for mission, script and fork-managed peds
+#define PED_POOL_RESERVE 12
+// The most peds one random spawn adds at once (driver + up to 8 passengers, exceeding a mall group of 6)
+#define MAX_PEDS_IN_ONE_SPAWN 9
+
 class CPed;
 class CVehicle;
 class CDummyObject;
@@ -75,6 +80,7 @@ public:
 	static bool IsSkateable(CVector const&);
 	static bool CanJeerAtStripper(int32 model);
 	static void RemovePedsIfThePoolGetsFull(void);
+	static bool HasPedPoolRoomForRandomSpawn(void);
 	static bool IsMale(int32);
 	static bool IsFemale(int32);
 	static bool IsSunbather(int32);

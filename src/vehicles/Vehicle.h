@@ -414,6 +414,7 @@ public:
 	uint8 m_nRoadblockType;
 	float m_fHealth;           // 1000.0f = full health. 250.0f = fire. 0 -> explode
 	uint8 m_nCurrentGear;
+	uint16 m_lastBurnMs = 0;
 	float m_fChangeGearTime;
 #if (!defined GTA_PS2 || defined FIX_BUGS)
 	CEntity* m_pBombRigger;
@@ -428,6 +429,7 @@ public:
 	float m_fMapObjectHeightBehind;	// rear Z?
 	eCarLock m_nDoorLock;
 	int8 m_nLastWeaponDamage; // see eWeaponType, -1 if no damage
+	uint16 m_lastBombMs = 0;
 	CEntity *m_pLastDamageEntity;
 	uint8 m_nRadioStation;
 	uint8 m_bRainAudioCounter;
@@ -534,6 +536,8 @@ public:
 	void ProcessBikeWheel(CVector &wheelFwd, CVector &wheelRight, CVector &wheelContactSpeed, CVector &wheelContactPoint,
 		int32 wheelsOnGround, float thrust, float brake, float adhesion, float destabTraction, int8 wheelId, float *wheelSpeed, tWheelState *wheelState, eBikeWheelSpecial special, uint16 wheelStatus);
 	void ExtinguishCarFire(void);
+	void StartBombTimer(int16 delay, CEntity *source);
+	uint32 BurnFrameMs(void);
 	void ProcessDelayedExplosion(void);
 	float ProcessWheelRotation(tWheelState state, const CVector &fwd, const CVector &speed, float radius);
 	int FindTyreNearestPoint(float x, float y);
@@ -573,7 +577,7 @@ public:
 	void FireFixedMachineGuns(void);
 	void ActivateBomb(void);
 	void ActivateBombWhenEntered(void);
-	void KillPedsInVehicle(void);
+	void KillPedsInVehicle(CEntity *culprit);
 
 	void SetComponentAtomicAlpha(RpAtomic *atomic, int32 alpha);
 	void UpdateClumpAlpha(void);

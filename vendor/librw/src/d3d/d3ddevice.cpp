@@ -2,6 +2,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
+#ifdef RW_D3D9
+#include <chrono>
+#endif
 
 #define WITH_D3D
 #include "../rwbase.h"
@@ -25,6 +28,78 @@ D3d9Globals d3d9Globals;
 
 static bool resetInProgress, resourcesReleased, deviceLost, sceneActive;
 static DWORD lastRetry;
+
+static IDirect3DQuery9 *frameQuery;
+static bool lowLatency, framePending, queryFailed;
+
+static void
+releaseFrameQuery(void)
+{
+	if(frameQuery)
+		frameQuery->Release();
+	frameQuery = nil;
+	framePending = false;
+}
+
+void
+setLowLatency(bool enabled)
+{
+	if(lowLatency == enabled)
+		return;
+	lowLatency = enabled;
+	queryFailed = false;
+	if(!enabled)
+		releaseFrameQuery();
+}
+
+static void
+disableFrameQuery(void)
+{
+	// Do not stall or try to allocate an unsupported query on every frame.
+	releaseFrameQuery();
+	queryFailed = true;
+	printf("D3D9: low latency query failed or timed out; bypassing until reset or toggle\n");
+}
+
+static void
+markFrameEnd(void)
+{
+	if(!lowLatency || queryFailed || framePending)
+		return;
+	if(!frameQuery && FAILED(d3ddevice->CreateQuery(D3DQUERYTYPE_EVENT, &frameQuery))){
+		disableFrameQuery();
+		return;
+	}
+	if(!frameQuery || FAILED(frameQuery->Issue(D3DISSUE_END))){
+		disableFrameQuery();
+		return;
+	}
+	framePending = true;
+}
+
+void
+waitForPreviousFrame(void)
+{
+	if(!framePending)
+		return;
+	if(deviceLost || resetInProgress || resourcesReleased){
+		releaseFrameQuery();
+		return;
+	}
+	using namespace std::chrono;
+	const auto deadline = steady_clock::now() + milliseconds(16);
+	do {
+		HRESULT hr = frameQuery->GetData(nil, 0, D3DGETDATA_FLUSH);
+		if(hr == S_OK){
+			framePending = false;
+			return;
+		}
+		if(hr != S_FALSE)
+			break;
+		Sleep(1);
+	} while(steady_clock::now() < deadline);
+	disableFrameQuery();
+}
 
 bool
 canResizeWindow(void)
@@ -1210,6 +1285,8 @@ recreateDynamicIBs(void)
 static void
 releaseVideoMemory(void)
 {
+	releaseFrameQuery();
+	queryFailed = false;
 	int32 i;
 	for(i = 0; i < MAXNUMSTAGES; i++)
 		d3ddevice->SetTexture(i, nil);
@@ -1401,8 +1478,10 @@ beginUpdate(Camera *cam)
 	setViewport(cam->frameBuffer);
 	HRESULT hr = d3ddevice->BeginScene();
 	sceneActive = SUCCEEDED(hr);
-	if(hr == D3DERR_DEVICELOST)
+	if(hr == D3DERR_DEVICELOST){
+		releaseFrameQuery();
 		deviceLost = true;
+	}
 }
 
 static void
@@ -1442,6 +1521,7 @@ showRaster(Raster *raster, uint32 flag)
 	if(FAILED(hr)){
 		if(hr != D3DERR_DEVICELOST)
 			reportFailure("Present", hr, "showRaster");
+		releaseFrameQuery();
 		deviceLost = true;
 		return;
 	}
@@ -1450,7 +1530,8 @@ showRaster(Raster *raster, uint32 flag)
 		D3DPRESENT_PARAMETERS requested = d3d9Globals.present;
 		requested.PresentationInterval = interval;
 		resetDevice(requested, "Reset:interval");
-	}
+	}else
+		markFrameEnd();
 }
 
 static bool32

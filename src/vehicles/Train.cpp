@@ -653,11 +653,7 @@ void
 PlayAnnouncement(uint8 sound, uint8 station)
 {
 	// this was gone in a PC version but inlined on PS2
-	cAudioScriptObject *obj = new cAudioScriptObject;
-	obj->AudioId = sound;
-	obj->Posn = CTrain::aStationCoors[station];
-	obj->AudioEntity = AEHANDLE_NONE;
-	DMAudio.CreateOneShotScriptObject(obj);
+	PlayOneShotScriptObject(sound, CTrain::aStationCoors[station]);
 }
 
 void

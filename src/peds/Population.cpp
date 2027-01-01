@@ -653,6 +653,11 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 	int32 modelToAdd;
 	int pedAmount;
 
+#ifdef FIX_BUGS
+	if (!HasPedPoolRoomForRandomSpawn())
+		return;
+#endif
+
 	CZoneInfo zoneInfo;
 	int32 man = -1, woman = -1;
 	CPed *gangLeader = nil;
@@ -1447,11 +1452,17 @@ CPopulation::CanJeerAtStripper(int32 model)
 	return model == MI_WMOBE || model == MI_WMYBE || model == MI_WMOST || model == MI_BMYBB;
 }
 
+bool
+CPopulation::HasPedPoolRoomForRandomSpawn(void)
+{
+	return CPools::GetPedPool()->GetNoOfFreeSpaces() >= MAX_PEDS_IN_ONE_SPAWN + PED_POOL_RESERVE;
+}
+
 void
 CPopulation::RemovePedsIfThePoolGetsFull(void)
 {
 	if ((CTimer::GetFrameCounter() & 7) == 5) {
-		if (CPools::GetPedPool()->GetNoOfFreeSpaces() < 12) {
+		if (CPools::GetPedPool()->GetNoOfFreeSpaces() < PED_POOL_RESERVE) {
 			CPed *best = nil;
 			float bestScore = -1.0f;
 			for (int i = CPools::GetPedPool()->GetSize() - 1; i >= 0; i--) {

@@ -7,6 +7,7 @@
 
 #include "General.h"
 #include "Timer.h"
+#include "CombatClock.h"
 #include "Pad.h"
 #include "Vehicle.h"
 #include "Heli.h"
@@ -245,6 +246,8 @@ CVehicle::CVehicle(uint8 CreatedBy)
 
 CVehicle::~CVehicle()
 {
+	SetDamageReference(m_pLastDamageEntity, nil);
+	SetDamageReference(m_pBlowUpEntity, nil);
 	m_nAlarmState = 0;
 	if (m_audioEntityId >= 0){
 		DMAudio.DestroyEntity(m_audioEntityId);
@@ -4512,7 +4515,7 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 {
 	if (!bCanBeDamaged)
 		return;
-	if (GetStatus() != STATUS_PLAYER && bOnlyDamagedByPlayer && (damagedBy != FindPlayerPed() && damagedBy != FindPlayerVehicle()))
+	if (GetStatus() != STATUS_PLAYER && bOnlyDamagedByPlayer && !IsPlayerAttacker(damagedBy))
 		return;
 
 	bool bFrightensDriver = false;
@@ -4592,7 +4595,7 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 	if(GetStatus() == STATUS_PLAYER && CStats::GetPercentageProgress() >= 100.0f)
 		damage *= 0.5f;
 
-	if(damage > 10.0f && (damagedBy == FindPlayerPed() || damagedBy == FindPlayerVehicle()) && GetStatus() != STATUS_WRECKED){
+	if(damage > 10.0f && IsPlayerAttacker(damagedBy) && GetStatus() != STATUS_WRECKED){
 		CWorld::Players[CWorld::PlayerInFocus].m_nHavocLevel += 2;
 		CWorld::Players[CWorld::PlayerInFocus].m_fMediaAttention += 1.0f;
 		CStats::PropertyDestroyed += CGeneral::GetRandomNumberInRange(5, 25);
@@ -4673,7 +4676,7 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 			}
 		}
 		m_nLastWeaponDamage = weaponType;
-		m_pLastDamageEntity = damagedBy;
+		SetDamageReference(m_pLastDamageEntity, damagedBy);
 		float oldHealth = m_fHealth;
 		if (m_fHealth > damage) {
 			m_fHealth -= damage;
@@ -4725,23 +4728,21 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 				}
 			}
 			if (oldHealth >= DAMAGE_HEALTH_TO_CATCH_FIRE && m_fHealth < DAMAGE_HEALTH_TO_CATCH_FIRE) {
+				if (GetStatus() == STATUS_SIMPLE) {
+					SetStatus(STATUS_PHYSICS);
+					CCarCtrl::SwitchVehicleToRealPhysics(this);
+				}
+				m_lastBurnMs = uint16(CTimer::GetTimeInMilliseconds());
 				if (IsCar()) {
 					CAutomobile* pThisCar = (CAutomobile*)this;
 					pThisCar->Damage.SetEngineStatus(ENGINE_STATUS_ON_FIRE);
-					pThisCar->m_pSetOnFireEntity = damagedBy;
-					if (damagedBy)
-						damagedBy->RegisterReference((CEntity**)&pThisCar->m_pSetOnFireEntity);
+					SetDamageReference(pThisCar->m_pSetOnFireEntity, damagedBy);
+				} else if (IsBoat()) {
+					SetDamageReference(((CBoat*)this)->m_pSetOnFireEntity, damagedBy);
+				} else if (IsBike()) {
+					((CBike*)this)->bIsOnFire = true;
+					SetDamageReference(((CBike*)this)->m_pSetOnFireEntity, damagedBy);
 				}
-#ifdef AIR_UNIT_MANAGER
-				else if (IsBoat()) {
-					CBoat* pThisBoat = (CBoat*)this;
-					if (pThisBoat->m_pSetOnFireEntity)
-						pThisBoat->m_pSetOnFireEntity->CleanUpOldReference((CEntity**)&pThisBoat->m_pSetOnFireEntity);
-					pThisBoat->m_pSetOnFireEntity = damagedBy;
-					if (damagedBy)
-						damagedBy->RegisterReference((CEntity**)&pThisBoat->m_pSetOnFireEntity);
-				}
-#endif
 			}
 		}
 		else {
@@ -4749,16 +4750,7 @@ CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage
 			CHeli::NoteGunshipHullDamage(this, oldHealth, damagedBy);
 			if (weaponType == WEAPONTYPE_EXPLOSION && !IsHeli()) {
 				// between 1000 and 3047. Also not very nice: can't be saved by respray or cheat
-				const int roll = CGeneral::GetRandomNumber();
-#ifdef AIR_UNIT_MANAGER
-				if(CAirUnitMgr::IsManagedVehicle(this))
-					m_nBombTimer = 1000 + (roll & 0x7FF);
-				else
-#endif
-					m_nBombTimer = (1000 + roll) & 0x7FF;
-				m_pBlowUpEntity = damagedBy;
-				if (damagedBy)
-					damagedBy->RegisterReference((CEntity**)&m_pBlowUpEntity);
+				StartBombTimer(CombatClock::VehicleDelay(CGeneral::GetRandomNumber()), damagedBy);
 			}
 			else {
 				BlowUpCar(damagedBy);
@@ -4858,8 +4850,7 @@ CVehicle::ActivateBomb(void)
 {
 	if(m_bombType == CARBOMB_TIMED){
 		m_bombType = CARBOMB_TIMEDACTIVE;
-		m_nBombTimer = 7000;
-		m_pBlowUpEntity = FindPlayerPed();
+		StartBombTimer(7000, FindPlayerPed());
 		CGarages::TriggerMessage("GA_12", -1, 3000, -1);
 		DMAudio.PlayOneShot(m_audioEntityId, SOUND_BOMB_TIMED_ACTIVATED, 1.0f);
 	}else if(m_bombType == CARBOMB_ONIGNITION){
@@ -4875,10 +4866,7 @@ CVehicle::ActivateBombWhenEntered(void)
 	if(pDriver){
 		if(!bDriverLastFrame && m_bombType == CARBOMB_ONIGNITIONACTIVE){
 			// If someone enters the car and there is a bomb, detonate
-			m_nBombTimer = 1000;
-			m_pBlowUpEntity = m_pBombRigger;
-			if(m_pBlowUpEntity)
-				m_pBlowUpEntity->RegisterReference((CEntity**)&m_pBlowUpEntity);
+			StartBombTimer(1000, m_pBombRigger);
 			DMAudio.PlayOneShot(m_audioEntityId, SOUND_BOMB_TICK, 1.0f);
 		}
 		bDriverLastFrame = true;
@@ -5023,18 +5011,26 @@ CVehicle::MakeNonDraggedPedsLeaveVehicle(CPed *ped1, CPed *ped2, CPlayerPed *&pl
 }
 
 void
+CVehicle::StartBombTimer(int16 delay, CEntity *source)
+{
+	m_nBombTimer = delay;
+	m_lastBombMs = uint16(CTimer::GetTimeInMilliseconds());
+	SetDamageReference(m_pBlowUpEntity, source);
+}
+
+uint32
+CVehicle::BurnFrameMs(void)
+{
+	return CombatClock::Advance(m_lastBurnMs, CTimer::GetTimeInMilliseconds(), CTimer::GetGameFrameMs());
+}
+
+void
 CVehicle::ProcessDelayedExplosion(void)
 {
 	if(m_nBombTimer == 0)
 		return;
 
-	int tick;
-#ifdef AIR_UNIT_MANAGER
-	if(CAirUnitMgr::IsManagedVehicle(this))
-		tick = (int)CTimer::GetGameFrameMs();
-	else
-#endif
-		tick = (int)(CTimer::GetTimeStep() / 60.0f * 1000.0f);
+	const int tick = CombatClock::Advance(m_lastBombMs, CTimer::GetTimeInMilliseconds(), CTimer::GetGameFrameMs());
 	int16 prev = m_nBombTimer;
 	if(tick > m_nBombTimer)
 		m_nBombTimer = 0;
@@ -5816,35 +5812,34 @@ CVehicle::DoSunGlare(void)
 }
 
 void
-CVehicle::KillPedsInVehicle(void)
+CVehicle::KillPedsInVehicle(CEntity *culprit)
 {
-	int i;
-	if(pDriver){
-		if (!CHeli::AccountGunshipWreckPed(this, pDriver)
+	const bool byPlayer = culprit != this && IsPlayerAttacker(culprit);
+	const auto killOccupant = [&](CPed *ped) {
+		if (!ped)
+			return;
+		if (!CHeli::AccountGunshipWreckPed(this, ped)
 #ifdef AIR_VIGILANTE_MISSION
-		    && CAirUnitMgr::ClaimVigilantePilotDeath(this, pDriver)
+		    && CAirUnitMgr::ClaimVigilantePilotDeath(this, ped)
 #endif
-		)
-			CDarkel::RegisterKillByPlayer(pDriver, WEAPONTYPE_EXPLOSION);
-		if(pDriver->GetPedState() == PED_DRIVING){
-			pDriver->SetDead();
-			if(!pDriver->IsPlayer())
-				pDriver->FlagToDestroyWhenNextProcessed();
-		}else
-			pDriver->SetDie();
-	}
-	for(i = 0; i < m_nNumMaxPassengers; i++){
-		if(pPassengers[i]){
-			if (!CHeli::AccountGunshipWreckPed(this, pPassengers[i]))
-				CDarkel::RegisterKillByPlayer(pPassengers[i], WEAPONTYPE_EXPLOSION);
-			if(pPassengers[i]->GetPedState() == PED_DRIVING){
-				pPassengers[i]->SetDead();
-				if(!pPassengers[i]->IsPlayer())
-					pPassengers[i]->FlagToDestroyWhenNextProcessed();
-			}else
-				pPassengers[i]->SetDie();
+		    && !ped->m_bKillRegistered && !ped->DyingOrDead()) {
+			ped->m_lastWepDam = WEAPONTYPE_EXPLOSION;
+			SetDamageReference(ped->m_lastDamEntity, culprit);
+			if (byPlayer && !ped->IsPlayer() && culprit != ped)
+				CDarkel::RegisterKillByPlayer(ped, WEAPONTYPE_EXPLOSION);
+			else
+				CDarkel::RegisterKillNotByPlayer(ped, WEAPONTYPE_EXPLOSION, culprit);
 		}
-	}
+		if (ped->GetPedState() == PED_DRIVING) {
+			ped->SetDead();
+			if (!ped->IsPlayer())
+				ped->FlagToDestroyWhenNextProcessed();
+		} else if (!ped->DyingOrDead())
+			ped->SetDie();
+	};
+	killOccupant(pDriver);
+	for (int i = 0; i < m_nNumMaxPassengers; ++i)
+		killOccupant(pPassengers[i]);
 }
 
 void

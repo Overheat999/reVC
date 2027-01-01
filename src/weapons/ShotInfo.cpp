@@ -34,7 +34,7 @@ CShotInfo::Initialise()
 		gaShotInfo[i].m_startPos = CVector(0.0f, 0.0f, 0.0f);
 		gaShotInfo[i].m_areaAffected = CVector(0.0f, 0.0f, 0.0f);
 		gaShotInfo[i].m_radius = 1.0f;
-		gaShotInfo[i].m_sourceEntity = nil;
+		CEntity::SetDamageReference(gaShotInfo[i].m_sourceEntity, nil);
 		gaShotInfo[i].m_timeout = 0;
 	}
 
@@ -82,7 +82,7 @@ CShotInfo::AddShot(CEntity *sourceEntity, eWeaponType weapon, CVector startPos, 
 	else
 		gaShotInfo[slot].m_areaAffected *= weaponInfo->m_fSpeed;
 
-	gaShotInfo[slot].m_sourceEntity = sourceEntity;
+	CEntity::SetDamageReference(gaShotInfo[slot].m_sourceEntity, sourceEntity);
 	gaShotInfo[slot].m_timeout = CTimer::GetTimeInMilliseconds() + weaponInfo->m_fLifespan;
 
 	return true;
@@ -92,6 +92,13 @@ void
 CShotInfo::Shutdown()
 {
 	debug("Shutting down CShotInfo...\n");
+	for (int i = 0; i < ARRAY_SIZE(gaShotInfo); ++i) {
+		gaShotInfo[i].m_inUse = false;
+		CEntity::SetDamageReference(gaShotInfo[i].m_sourceEntity, nil);
+	}
+#ifdef SQUEEZE_PERFORMANCE
+	shotInfoInUse = 0;
+#endif
 	debug("CShotInfo shut down\n");
 }
 
@@ -111,12 +118,11 @@ CShotInfo::Update()
 #ifdef SQUEEZE_PERFORMANCE
 			shotInfoInUse--;
 #endif
+			CEntity::SetDamageReference(shot.m_sourceEntity, nil);
 			shot.m_inUse = false;
 			continue;
 		}
 
-		if (shot.m_sourceEntity && shot.m_sourceEntity->IsPed() && !((CPed*)shot.m_sourceEntity)->IsPointerValid())
-			shot.m_sourceEntity = nil;
 		CWeaponInfo *weaponInfo = CWeaponInfo::GetWeaponInfo(shot.m_weapon);
 		if (weaponInfo->IsFlagSet(WEAPONFLAG_SLOWS_DOWN))
 			shot.m_areaAffected *= pow(0.96, CTimer::GetTimeStep()); // FRAMERATE
@@ -126,6 +132,7 @@ CShotInfo::Update()
 
 		const CVector next = shot.m_startPos + CTimer::GetTimeStep() * shot.m_areaAffected;
 		if (!CWorld::IsFlamePathClear(shot.m_startPos, next)) {
+			CEntity::SetDamageReference(shot.m_sourceEntity, nil);
 			shot.m_inUse = false;
 #ifdef SQUEEZE_PERFORMANCE
 			shotInfoInUse--;

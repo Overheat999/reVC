@@ -991,7 +991,10 @@ bool CanReplayPed(int32 id, int32 type, int32 index)
 		return false;
 	if (id > MI_LAST_PED) {
 		const PedProfile *p = FindProfile(id);
-		if (!p || int(p->pedType) != type) return false;
+		if (!p) return false;
+		if (int(p->pedType) != type &&
+		    !(type == PEDTYPE_CIVMALE && p->pedType == PEDTYPE_SPECIAL && p == FindProfileByName("jet_pilot")))
+			return false;
 	}
 	return CStreaming::HasPedResources(id);
 }
@@ -1545,6 +1548,8 @@ bool ApplyPlayerOutfit(const char *sectionOrModel)
 		player->DeleteRwObject();
 		CStreaming::InstallPlayerModel(source, staged, instance);
 		player->Dress(instance);
+		// Replay stores MI_PLAYER, not the model source that was bound to it.
+		CReplay::EmptyReplayBuffer();
 		const eWeaponType held = player->GetWeapon()->m_eWeaponType;
 		if (!player->m_pWeaponModel && held != WEAPONTYPE_UNARMED && IsValidWeaponType(held)) {
 			const CWeaponInfo *wi = CWeaponInfo::GetWeaponInfo(held);

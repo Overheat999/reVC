@@ -634,6 +634,8 @@ public:
 	uint16 m_numNearPeds;
 	uint16 m_nPedMoney;
  	int8 m_lastWepDam;
+	bool m_bKillRegistered = false;
+	uint8 m_sawContactType = ENTITY_TYPE_NOTHING;
 	CEntity *m_lastDamEntity;
 	CEntity *m_attachedTo;
 	CVector m_vecAttachOffset;

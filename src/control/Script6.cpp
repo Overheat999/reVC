@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "Script.h"
+#include "MapMode.h"
 #include "ScriptCommands.h"
 
 #include "Bike.h"
@@ -397,7 +398,7 @@ int8 CRunningScript::ProcessCommands1000To1099(int32 command)
 		int handle = CTheScripts::OpenScript();
 #else
 		CFileMgr::ChangeDir("\\");
-		int handle = CFileMgr::OpenFile("data\\main.scm", "rb");
+		int handle = CFileMgr::OpenFile(MapMode::MainScmFile(), "rb");
 #endif
 		CFileMgr::Seek(handle, offset, 0);
 		CFileMgr::Read(handle, (char*)&CTheScripts::ScriptSpace[SIZE_MAIN_SCRIPT], SIZE_MISSION_SCRIPT);

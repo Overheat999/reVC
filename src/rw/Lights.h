@@ -4,7 +4,11 @@
 extern RpLight *pAmbient;
 extern RpLight *pDirect;
 extern RpLight *pExtraDirectionals[4];
+#ifdef FIX_BUGS
+extern float LightStrengths[4];
+#else
 extern int LightStrengths[4];
+#endif
 extern int NumExtraDirLightsInWorld;
 
 void SetLightsWithTimeOfDayColour(RpWorld *);

@@ -8,6 +8,8 @@
 #include "AnimBlendAssociation.h"
 #include "Bike.h"
 #include "Boat.h"
+#include "BulletInfo.h"
+#include "ShotInfo.h"
 #include "SpecialFX.h"
 #include "CarCtrl.h"
 #include "CivilianPed.h"
@@ -81,6 +83,7 @@ uint8 *CReplay::pPickups;
 uint8 *CReplay::pReferences;
 uint8 CReplay::BufferStatus[NUM_REPLAYBUFFERS];
 uint8 CReplay::Buffers[NUM_REPLAYBUFFERS][REPLAYBUFFERSIZE];
+const CReplay::tPedHeaderPacket *CReplay::PlaybackHeaders[NUMPEDS];
 bool CReplay::bPlayingBackFromFile;
 bool CReplay::bReplayEnabled = true;
 uint32 CReplay::SlowMotion;
@@ -143,6 +146,14 @@ CFire* CReplay::FireArray;
 uint32 CReplay::NumOfFires;
 uint8* CReplay::paProjectileInfo;
 uint8* CReplay::paProjectiles;
+static CExplosion savedExplosions[NUM_EXPLOSIONS];
+static CShotInfo savedShots[NUMSHOTINFOS];
+static CBulletInfo savedBullets[CBulletInfo::NUM_BULLETS];
+static CBulletInfo::SniperFrame savedSniperFrame;
+#ifdef SQUEEZE_PERFORMANCE
+extern uint32 projectileInUse, bulletInfoInUse, shotInfoInUse;
+static uint32 savedProjectilesInUse, savedBulletsInUse, savedShotsInUse;
+#endif
 uint8 CReplay::CurrArea;
 #ifdef FIX_BUGS
 int CReplay::nHandleOfPlayerPed[NUMPLAYERS];
@@ -392,6 +403,9 @@ void CReplay::RecordThisFrame(void)
 			ph->index = i;
 			ph->mi = p->GetModelIndex();
 			ph->pedtype = p->m_nPedType;
+			ph->generation = peds->GetId(i);
+			ph->tag[0] = 'P';
+			ph->tag[1] = 'G';
 			Record.m_nOffset += sizeof(*ph);
 			p->bHasAlreadyBeenRecorded = true;
 		}
@@ -574,6 +588,51 @@ void CReplay::StoreDetailedPedAnimation(CPed *ped, CStoredDetailedAnimationState
 			state->aGroupId2[i] = 0;
 		}
 	}
+}
+
+static void
+DeletePlaybackPed(CPed *ped)
+{
+	// A replay update sets only the actor's back-pointer. The vehicle may already be gone.
+	ped->bInVehicle = false;
+	ped->m_pMyVehicle = nil;
+	delete ped;
+}
+
+CPed *CReplay::ResolvePlaybackPed(int index, const tPedHeaderPacket *header, float interpolation)
+{
+	CPedPool *pool = CPools::GetPedPool();
+	CPed *ped = pool->GetSlot(index);
+	if (ped && header && ped->GetModelIndex() == header->mi && ped->m_nPedType == header->pedtype &&
+	    (!header->HasGeneration() || pool->GetId(index) == header->generation))
+		return ped;
+	// A fractional look-ahead must not replace the current actor or blend two identities.
+	if (interpolation < 1.0f)
+		return nil;
+	if (ped)
+		DeletePlaybackPed(ped);
+	if (!header)
+		return nil;
+	if (!CStreaming::HasModelLoaded(header->mi)) {
+		CStreaming::RequestModel(header->mi, 0);
+		return nil;
+	}
+	if (!CStreaming::IsPedReady(header->mi))
+		return nil;
+	const int handle = (index << 8) | (header->HasGeneration() ? header->generation : 0);
+	if (header->pedtype != PEDTYPE_PLAYER1)
+		ped = new(handle) CCivilianPed((ePedType)header->pedtype, header->mi);
+	else {
+		ped = new(handle) CPlayerPed();
+#ifdef FIX_BUGS
+		CWorld::Players[CWorld::PlayerInFocus].m_pPed = (CPlayerPed*)ped;
+		ped->RegisterReference((CEntity**)&CWorld::Players[CWorld::PlayerInFocus].m_pPed);
+#endif
+	}
+	ped->SetStatus(STATUS_PLAYER_PLAYBACKFROMBUFFER);
+	ped->GetMatrix().SetUnity();
+	CWorld::Add(ped);
+	return ped;
 }
 
 void CReplay::ProcessPedUpdate(CPed *ped, float interpolation, CAddressInReplayBuffer *buffer)
@@ -982,6 +1041,8 @@ void CReplay::ProcessBikeUpdate(CVehicle* vehicle, float interpolation, CAddress
 bool CReplay::PlayBackThisFrameInterpolation(CAddressInReplayBuffer *buffer, float interpolation, uint32 *pTimer)
 {
 	CBulletTraces::Init();
+	const tPedHeaderPacket *frameHeader = nil;
+	int headerIndex = -1;
 	float split = 1.0f - interpolation;
 	int ped_min_index = 0; /* Optimization due to peds and vehicles placed in buffer sequentially. */
 	int vehicle_min_index = 0; /* So next ped can't have pool index less than current. */
@@ -1092,21 +1153,10 @@ bool CReplay::PlayBackThisFrameInterpolation(CAddressInReplayBuffer *buffer, flo
 		case REPLAYPACKET_PED_HEADER:
 		{
 			tPedHeaderPacket* ph = (tPedHeaderPacket*)&ptr[offset];
-			if (PedConfig::CanReplayPed(ph->mi, ph->pedtype, ph->index) && !CPools::GetPedPool()->GetSlot(ph->index)) {
-				if (!CStreaming::HasModelLoaded(ph->mi)) {
-					CStreaming::RequestModel(ph->mi, 0);
-				}
-				else if (CStreaming::IsPedReady(ph->mi)) {
-					CPed* new_p;
-					if (ph->pedtype != PEDTYPE_PLAYER1)
-						new_p = new(ph->index << 8) CCivilianPed((ePedType)ph->pedtype, ph->mi);
-					else
-						new_p = new(ph->index << 8) CPlayerPed();
-					new_p->SetStatus(STATUS_PLAYER_PLAYBACKFROMBUFFER);
-					new_p->GetMatrix().SetUnity();
-					CWorld::Add(new_p);
-				}
-			}
+			headerIndex = ph->index;
+			frameHeader = PedConfig::CanReplayPed(ph->mi, ph->pedtype, ph->index) ? ph : nil;
+			if (interpolation >= 1.0f && headerIndex < NUMPEDS)
+				PlaybackHeaders[headerIndex] = frameHeader;
 			buffer->m_nOffset += sizeof(tPedHeaderPacket);
 			break;
 		}
@@ -1118,16 +1168,15 @@ bool CReplay::PlayBackThisFrameInterpolation(CAddressInReplayBuffer *buffer, flo
 				buffer->m_nOffset += sizeof(tPedUpdatePacket);
 				break;
 			}
-			for (int i = ped_min_index; i < pu->index; i++) {
-				CPed* p = CPools::GetPedPool()->GetSlot(i);
-				if (!p)
-					continue;
-				/* Removing peds not present in this frame. */
-				CWorld::Remove(p);
-				delete p;
-			}
+			for (int i = ped_min_index; i < pu->index; i++)
+				ResolvePlaybackPed(i, nil, interpolation);
 			ped_min_index = pu->index + 1;
-			ProcessPedUpdate(CPools::GetPedPool()->GetSlot(pu->index), interpolation, buffer);
+			const tPedHeaderPacket *header = pu->index == headerIndex ? frameHeader : PlaybackHeaders[pu->index];
+			CPed *actor = ResolvePlaybackPed(pu->index, header, interpolation);
+			if (actor)
+				ProcessPedUpdate(actor, interpolation, buffer);
+			else
+				buffer->m_nOffset += sizeof(tPedUpdatePacket);
 			break;
 		}
 		case REPLAYPACKET_GENERAL:
@@ -1227,22 +1276,27 @@ bool CReplay::PlayBackThisFrameInterpolation(CAddressInReplayBuffer *buffer, flo
 		CWorld::Remove(v);
 		delete v;
 	}
-	for (int i = ped_min_index; i < CPools::GetPedPool()->GetSize(); i++) {
-		CPed* p = CPools::GetPedPool()->GetSlot(i);
-		if (!p)
-			continue;
-		/* Removing peds not present in this frame. */
-		CWorld::Remove(p);
-		delete p;
-	}
+	for (int i = ped_min_index; i < CPools::GetPedPool()->GetSize(); i++)
+		ResolvePlaybackPed(i, nil, interpolation);
 	ProcessReplayCamera();
 	return false;
+}
+
+// Only after saving the reference pool, or before restoring it: these slots own references.
+static void
+ClearPlaybackWeapons()
+{
+	CExplosion::ClearAllExplosions();
+	CShotInfo::Initialise();
+	CBulletInfo::Initialise();
+	CProjectileInfo::RemoveAllProjectiles();
 }
 
 void CReplay::FinishPlayback(void)
 {
 	if (Mode != MODE_PLAYBACK)
 		return;
+	ClearPlaybackWeapons();
 	EmptyAllPools();
 	RestoreStuffFromMem();
 	Mode = MODE_RECORD;
@@ -1352,8 +1406,11 @@ void CReplay::TriggerPlayback(uint8 cam_mode, float cam_x, float cam_y, float ca
 	Playback.m_bSlot = first;
 	Playback.m_nOffset = 0;
 	Playback.m_pBase = Buffers[first];
+	for (auto &header : PlaybackHeaders)
+		header = nil;
 	CObject::DeleteAllTempObjectsInArea(CVector(0.0f, 0.0f, 0.0f), 1000000.0f);
 	StoreStuffInMem();
+	ClearPlaybackWeapons();
 	EmptyPedsAndVehiclePools();
 	SlowMotion = 1;
 	CSkidmarks::Clear();
@@ -1374,7 +1431,6 @@ void CReplay::TriggerPlayback(uint8 cam_mode, float cam_x, float cam_y, float ca
 	if (cam_mode == REPLAYCAMMODE_ASSTORED)
 		TheCamera.CarZoomIndicator = CAM_ZOOM_CINEMATIC;
 	gCrossHair.m_bActive = false;
-	CExplosion::ClearAllExplosions();
 	CPlaneBanners::Init();
 #ifndef FIX_BUGS // this doesn't do anything useful and accesses destroyed player ped
 	TheCamera.Restore();
@@ -1468,6 +1524,15 @@ void CReplay::StoreStuffInMem(void)
 	memcpy(paProjectileInfo, gaProjectileInfo, sizeof(gaProjectileInfo));
 	paProjectiles = new uint8[sizeof(CProjectileInfo::ms_apProjectile)];
 	memcpy(paProjectiles, CProjectileInfo::ms_apProjectile, sizeof(CProjectileInfo::ms_apProjectile));
+	memcpy(savedExplosions, gaExplosion, sizeof(gaExplosion));
+	memcpy(savedShots, gaShotInfo, sizeof(gaShotInfo));
+	memcpy(savedBullets, gaBulletInfo, sizeof(gaBulletInfo));
+	savedSniperFrame = CBulletInfo::ms_sniperFrame;
+#ifdef SQUEEZE_PERFORMANCE
+	savedProjectilesInUse = projectileInUse;
+	savedBulletsInUse = bulletInfoInUse;
+	savedShotsInUse = shotInfoInUse;
+#endif
 	CScriptPaths::Save_ForReplay();
 	CGameHooks::ReplayStored();
 }
@@ -1493,6 +1558,22 @@ void CReplay::RestoreStuffFromMem(void)
 	pReferences = nil;
 	CReferences::pEmptyList = pEmptyReferences;
 	pEmptyReferences = nil;
+	// Restore the original fields at their registered addresses before any streaming or hooks.
+	memcpy(gaExplosion, savedExplosions, sizeof(gaExplosion));
+	memcpy(gaShotInfo, savedShots, sizeof(gaShotInfo));
+	memcpy(gaBulletInfo, savedBullets, sizeof(gaBulletInfo));
+	CBulletInfo::ms_sniperFrame = savedSniperFrame;
+	memcpy(gaProjectileInfo, paProjectileInfo, sizeof(gaProjectileInfo));
+	delete[] paProjectileInfo;
+	paProjectileInfo = nil;
+	memcpy(CProjectileInfo::ms_apProjectile, paProjectiles, sizeof(CProjectileInfo::ms_apProjectile));
+	delete[] paProjectiles;
+	paProjectiles = nil;
+#ifdef SQUEEZE_PERFORMANCE
+	projectileInUse = savedProjectilesInUse;
+	bulletInfoInUse = savedBulletsInUse;
+	shotInfoInUse = savedShotsInUse;
+#endif
 	memcpy(&TheCamera, pStoredCam, sizeof(CCamera));
 	delete[] pStoredCam;
 	pStoredCam = nil;
@@ -1679,15 +1760,8 @@ void CReplay::RestoreStuffFromMem(void)
 	delete[] FireArray;
 	FireArray = nil;
 	gFireManager.m_nTotalFires = NumOfFires;
-	memcpy(gaProjectileInfo, paProjectileInfo, sizeof(gaProjectileInfo));
-	delete[] paProjectileInfo;
-	paProjectileInfo = nil;
-	memcpy(CProjectileInfo::ms_apProjectile, paProjectiles, sizeof(CProjectileInfo::ms_apProjectile));
-	delete[] paProjectiles;
-	paProjectiles = nil;
 	CScriptPaths::Load_ForReplay();
 	CGameHooks::ReplayRestore();
-	CExplosion::ClearAllExplosions();
 	DMAudio.ChangeMusicMode(MUSICMODE_FRONTEND);
 	DMAudio.SetRadioInCar(OldRadioStation);
 	DMAudio.ChangeMusicMode(MUSICMODE_GAME);
@@ -1708,8 +1782,10 @@ void CReplay::EmptyPedsAndVehiclePools(void)
 		CPed* p = CPools::GetPedPool()->GetSlot(i);
 		if (!p)
 			continue;
-		CWorld::Remove(p);
-		delete p;
+		if (p->GetStatus() == STATUS_PLAYER_PLAYBACKFROMBUFFER)
+			DeletePlaybackPed(p);
+		else
+			delete p;
 	}
 }
 

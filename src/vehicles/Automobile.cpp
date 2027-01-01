@@ -783,7 +783,7 @@ CAutomobile::ProcessControl(void)
 			return;
 		if(m_fHealth < 250.0f && GetStatus() != STATUS_WRECKED){
 			uint32 prevBurnTick = (uint32)(m_fFireBlowUpTimer / 55.0f);
-			m_fFireBlowUpTimer += CTimer::GetGameFrameMs();
+			m_fFireBlowUpTimer += BurnFrameMs();
 			uint32 curBurnTick = (uint32)(m_fFireBlowUpTimer / 55.0f);
 			if(curBurnTick != prevBurnTick || prevBurnTick == 0){
 				const CAircraftSpec *pBurnSpec = CVehicle::GetAircraftSpec(this);
@@ -1843,12 +1843,11 @@ CAutomobile::ProcessControl(void)
 		CParticle::AddParticle(PARTICLE_ENGINE_SMOKE2, damagePos, CVector(0.0f, 0.0f, 0.0f), nil, 0.5f);
 
 		// Blow up car after 5 seconds
+		m_fFireBlowUpTimer += BurnFrameMs();
 #ifdef AIR_UNIT_MANAGER
 		const bool managedBurn = CAirUnitMgr::IsManagedVehicle(this);
-		m_fFireBlowUpTimer += managedBurn ? CTimer::GetGameFrameMs() : CTimer::GetTimeStepInMilliseconds();
 		if(managedBurn ? m_fFireBlowUpTimer >= 5000.0f : m_fFireBlowUpTimer > 5000.0f)
 #else
-		m_fFireBlowUpTimer += CTimer::GetTimeStepInMilliseconds();
 		if(m_fFireBlowUpTimer > 5000.0f)
 #endif
 			BlowUpCar(m_pSetOnFireEntity);
@@ -4732,15 +4731,12 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 			CPad::GetPad(0)->StartShake(40000/freq, freq);
 		}
 
-		if(GetStatus() != STATUS_PLAYER && bOnlyDamagedByPlayer){
-			if(m_pDamageEntity != FindPlayerPed() &&
-			   m_pDamageEntity != FindPlayerVehicle())
-				return;
-		}
+		if(GetStatus() != STATUS_PLAYER && bOnlyDamagedByPlayer && !IsPlayerAttacker(m_pDamageEntity))
+			return;
 
 		if(m_pDamageEntity && m_pDamageEntity->IsVehicle()){
 			m_nLastWeaponDamage = WEAPONTYPE_RAMMEDBYCAR;
-			m_pLastDamageEntity = m_pDamageEntity;
+			SetDamageReference(m_pLastDamageEntity, m_pDamageEntity);
 		}
 
 		if(bCollisionProof)
@@ -4920,9 +4916,8 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 			// Set engine on fire and remember who did this
 			Damage.SetEngineStatus(ENGINE_STATUS_ON_FIRE);
 			m_fFireBlowUpTimer = 0.0f;
-			m_pSetOnFireEntity = m_pDamageEntity;
-			if(m_pSetOnFireEntity)
-				m_pSetOnFireEntity->RegisterReference(&m_pSetOnFireEntity);
+			m_lastBurnMs = uint16(CTimer::GetTimeInMilliseconds());
+			SetDamageReference(m_pSetOnFireEntity, m_pDamageEntity);
 		}
 	}else{
 		if(GetModelIndex() == MI_BFINJECT){
@@ -5420,14 +5415,15 @@ CAutomobile::BlowUpCar(CEntity *culprit)
 {
 	RpAtomic *atomic;
 
-	if(!bCanBeDamaged)
+	if(!bCanBeDamaged || GetStatus() == STATUS_WRECKED)
 		return;
 
 	const CHeli::GunshipWreck credit = CHeli::OnGunshipBlowUp(this, culprit);
 	if (credit == CHeli::WRECK_REPEAT)
 		return;
-	if (credit == CHeli::WRECK_PLAYER ||
-	    (credit == CHeli::WRECK_UNMANAGED && (culprit == FindPlayerPed() || culprit == FindPlayerVehicle()))) {
+	const bool byPlayer = credit == CHeli::WRECK_PLAYER ||
+		(credit == CHeli::WRECK_UNMANAGED && culprit != this && IsPlayerAttacker(culprit));
+	if (byPlayer) {
 		CWorld::Players[CWorld::PlayerInFocus].m_nHavocLevel += 20;
 		CWorld::Players[CWorld::PlayerInFocus].m_fMediaAttention += 10.0f;
 		CStats::PropertyDestroyed += CGeneral::GetRandomNumber()%6000 + 4000;
@@ -5496,7 +5492,7 @@ CAutomobile::BlowUpCar(CEntity *culprit)
 
 	TheCamera.CamShake(0.7f, GetPosition().x, GetPosition().y, GetPosition().z);
 
-	KillPedsInVehicle();
+	KillPedsInVehicle(culprit);
 
 	bEngineOn = false;
 	bLightsOn = false;
@@ -5513,7 +5509,7 @@ CAutomobile::BlowUpCar(CEntity *culprit)
 	ChangeLawEnforcerState(false);
 
 	gFireManager.StartFire(this, culprit, 0.8f, true);
-	if (credit == CHeli::WRECK_UNMANAGED || credit == CHeli::WRECK_PLAYER)
+	if (byPlayer)
 		CDarkel::RegisterCarBlownUpByPlayer(this);
 	if(GetModelIndex() == MI_RCBANDIT)
 		CExplosion::AddExplosion(this, culprit, EXPLOSION_CAR_QUICK, GetPosition(), 0);

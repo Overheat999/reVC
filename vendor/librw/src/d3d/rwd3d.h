@@ -33,6 +33,8 @@ extern Device renderdevice;
 #ifdef RW_D3D9
 bool canResizeWindow(void);
 bool isSceneActive(void);
+void setLowLatency(bool enabled);
+void waitForPreviousFrame(void);
 #endif
 
 #ifdef RW_D3D9

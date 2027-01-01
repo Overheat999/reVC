@@ -91,6 +91,7 @@ public:
 	tWheelState m_aWheelState[2];
 
 	CBike(int32 id, uint8 CreatedBy);
+	~CBike() { SetDamageReference(m_pSetOnFireEntity, nil); }
 
 	// from CEntity
 	void SetModelIndex(uint32 id);

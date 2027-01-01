@@ -25,6 +25,10 @@ extern RwBool psCameraBeginUpdate(RwCamera *camera);
 extern RwImage *psGrabScreen(RwCamera *camera);
 
 extern void psMouseSetPos(RwV2d *pos);
+#if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
+extern void psWaitForPreviousFrame(void);
+extern void psReleaseFrameQuery(void);
+#endif
 
 extern RwBool psSelectDevice();
 
@@ -57,5 +61,9 @@ extern RwInt32 _psGetNumVideModes();
 #ifdef    __cplusplus
 }
 #endif                          /* __cplusplus */
+
+#if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
+extern bool gbD3D9LowLatency;
+#endif
 
 #endif /* PLATFORM_H */

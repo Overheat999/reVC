@@ -253,7 +253,7 @@ static Const uint8 OneShotPriority[] = {
 										0, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 3, 1, 1, 2, 1, 1, 0, 0, 0, 0, 0, 3, 3, 1, 0
 										};
 
-void
+bool
 cAudioManager::PlayOneShot(int32 index, uint16 sound, float vol)
 {
 
@@ -267,6 +267,7 @@ cAudioManager::PlayOneShot(int32 index, uint16 sound, float vol)
 							entity.m_awAudioEvent[0] = sound;
 							entity.m_AudioEvents = 1;
 							m_sAudioScriptObjectManager.m_anScriptObjectEntityIndices[m_sAudioScriptObjectManager.m_nScriptObjectEntityTotal++] = index;
+							return true;
 						}
 					} else {
 						int32 i = 0;
@@ -276,8 +277,9 @@ cAudioManager::PlayOneShot(int32 index, uint16 sound, float vol)
 									entity.m_awAudioEvent[i] = sound;
 									entity.m_afVolume[i] = vol;
 									entity.m_AudioEvents++;
+									return true;
 								}
-								return;
+								return false;
 							}
 							if (OneShotPriority[entity.m_awAudioEvent[i]] > OneShotPriority[sound])
 								break;
@@ -291,11 +293,13 @@ cAudioManager::PlayOneShot(int32 index, uint16 sound, float vol)
 						entity.m_afVolume[i] = vol;
 						if (entity.m_AudioEvents < NUM_AUDIOENTITY_EVENTS)
 							entity.m_AudioEvents++;
+						return true;
 					}
 				}
 			}
 		}
 	}
+	return false;
 }
 
 void

@@ -1,6 +1,8 @@
 #include "common.h"
+#include <cstdlib>
 #include "VehicleConfig.h"
 #include "main.h"
+#include "MapMode.h"
 #include "FileMgr.h"
 #include "FileLoader.h"
 #include "TxdStore.h"
@@ -143,11 +145,11 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 
 	do
 	{
-		hFile = CFileMgr::OpenFile("DATA\\waterpro.dat", "rb");
+		hFile = CFileMgr::OpenFile(MapMode::WaterFile(), "rb");
 	}
 	while ( hFile < 0 );
 #else
-	int32 hFile = CFileMgr::OpenFile("DATA\\waterpro.dat", "rb");
+	int32 hFile = CFileMgr::OpenFile(MapMode::WaterFile(), "rb");
 #endif
 	
 	if (hFile > 0)
@@ -162,6 +164,13 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 #ifndef MASTER
 	else
 	{
+		if (MapMode::Active() != MAP_VC) {
+			const char *waterPath = MapMode::WaterFile();
+			fprintf(stderr, "[WaterLevel] Missing or unreadable %s; refusing to fall back to VC WATER.DAT.\n", waterPath);
+			Error("[WaterLevel] Missing or unreadable %s; refusing to fall back to VC WATER.DAT.\n", waterPath);
+			USERERROR("Missing or unreadable water cache:\n%s\n\nRefusing to fall back to Vice City water.", waterPath);
+			std::exit(EXIT_FAILURE);
+		}
 		printf("Init waterlevels\n");
 
 		// collision is streamed in VC
@@ -278,17 +287,21 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 			}
 		}
 
-		hFile = CFileMgr::OpenFileForWriting("data\\waterpro.dat");
+		if (MapMode::Active() == MAP_VC) {
+			hFile = CFileMgr::OpenFileForWriting("data\\waterpro.dat");
 
-		if (hFile > 0)
-		{
-			CFileMgr::Write(hFile, (char *)&ms_nNoOfWaterLevels, sizeof(ms_nNoOfWaterLevels));
-			CFileMgr::Write(hFile, (char *)ms_aWaterZs, sizeof(ms_aWaterZs));
-			CFileMgr::Write(hFile, (char *)ms_aWaterRects, sizeof(ms_aWaterRects));
-			CFileMgr::Write(hFile, (char *)aWaterBlockList, sizeof(aWaterBlockList));
-			CFileMgr::Write(hFile, (char *)aWaterFineBlockList, sizeof(aWaterFineBlockList));
+			if (hFile > 0)
+			{
+				CFileMgr::Write(hFile, (char *)&ms_nNoOfWaterLevels, sizeof(ms_nNoOfWaterLevels));
+				CFileMgr::Write(hFile, (char *)ms_aWaterZs, sizeof(ms_aWaterZs));
+				CFileMgr::Write(hFile, (char *)ms_aWaterRects, sizeof(ms_aWaterRects));
+				CFileMgr::Write(hFile, (char *)aWaterBlockList, sizeof(aWaterBlockList));
+				CFileMgr::Write(hFile, (char *)aWaterFineBlockList, sizeof(aWaterFineBlockList));
 
-			CFileMgr::CloseFile(hFile);
+				CFileMgr::CloseFile(hFile);
+			}
+		} else {
+			fprintf(stderr, "[WaterLevel] Refusing to write back data\\waterpro.dat outside Vice City mode.\n");
 		}
 
 		// collision is streamed in VC

@@ -268,9 +268,13 @@ CBoat::ProcessControl(void)
 					m_fHealth -= (collisionDamage-25.0f)/4.0f;
 			}
 
+			if (prevHealth >= 250.0f && m_fHealth < 250.0f) {
+				m_lastBurnMs = uint16(CTimer::GetTimeInMilliseconds());
+				SetDamageReference(m_pSetOnFireEntity, m_pDamageEntity);
+			}
 			if(m_fHealth <= 0.0f && prevHealth > 0.0f){
 				m_fHealth = 1.0f;
-				m_pSetOnFireEntity = m_pDamageEntity;
+				SetDamageReference(m_pSetOnFireEntity, m_pDamageEntity);
 			}
 		}
 	}
@@ -331,14 +335,6 @@ CBoat::ProcessControl(void)
 				CParticle::AddParticle(PARTICLE_CARFLAME_SMOKE, smokePos2, smokeDir, nil, 1.8f);
 #endif
 
-#ifdef AIR_UNIT_MANAGER
-			m_fDamage += bManagedAir ? CTimer::GetGameFrameMs() : CTimer::GetTimeStepInMilliseconds();
-			if(bManagedAir ? m_fDamage >= AIR_UNIT_SKIMMER_BURN_MS : m_fDamage > 5000.0f)
-#else
-			m_fDamage += CTimer::GetTimeStepInMilliseconds();
-			if(m_fDamage > 5000.0f)
-#endif
-				BlowUpCar(m_pSetOnFireEntity);
 		}
 
 #ifdef AIR_UNIT_MANAGER
@@ -360,14 +356,18 @@ CBoat::ProcessControl(void)
 				CParticle::AddParticle(PARTICLE_ENGINE_SMOKE, smokePos, 1.25f*smokeDir);
 		}
 	}
+	if (m_fHealth < 250.0f && GetStatus() != STATUS_WRECKED) {
+		m_fDamage += BurnFrameMs();
 #ifdef AIR_UNIT_MANAGER
-	else if(bManagedAir && m_fHealth < 250.0f && GetStatus() != STATUS_WRECKED){
-		// Still tick burn-to-explosion even if beyond smoke particle distance
-		m_fDamage += CTimer::GetGameFrameMs();
-		if(m_fDamage >= AIR_UNIT_SKIMMER_BURN_MS)
+		if (bManagedAir ? m_fDamage >= AIR_UNIT_SKIMMER_BURN_MS : m_fDamage > 5000.0f)
+#else
+		if (m_fDamage > 5000.0f)
+#endif
 			BlowUpCar(m_pSetOnFireEntity);
-	}
+	} else
+		m_fDamage = 0.0f;
 
+#ifdef AIR_UNIT_MANAGER
 	if(CAirUnitMgr::ProcessManagedBoatFlight(this)){
 		ProcessDelayedExplosion();
 		return;
@@ -941,9 +941,10 @@ CBoat::BlowUpCar(CEntity *culprit)
 	RwMatrix *matrix;
 	CObject *obj;
 
-	if(!bCanBeDamaged)
+	if(!bCanBeDamaged || GetStatus() == STATUS_WRECKED)
 		return;
 
+	const bool byPlayer = culprit != this && IsPlayerAttacker(culprit);
 	// explosion pushes vehicle up
 	m_vecMoveSpeed.z += 0.13f;
 #ifdef MODERN_TPS_COMBAT
@@ -959,14 +960,15 @@ CBoat::BlowUpCar(CEntity *culprit)
 	m_nBombTimer = 0;
 	TheCamera.CamShake(0.7f, GetPosition().x, GetPosition().y, GetPosition().z);
 
-	KillPedsInVehicle();
+	KillPedsInVehicle(culprit);
 
 	bEngineOn = false;
 	bLightsOn = false;
 	ChangeLawEnforcerState(false);
 
 	CExplosion::AddExplosion(this, culprit, EXPLOSION_BOAT, GetPosition(), 0);
-	CDarkel::RegisterCarBlownUpByPlayer(this);
+	if (byPlayer)
+		CDarkel::RegisterCarBlownUpByPlayer(this);
 	CGameHooks::VehicleDestroyed(this, culprit);
 	if(m_aBoatNodes[BOAT_MOVING] == nil)
 		return;

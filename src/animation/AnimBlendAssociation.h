@@ -50,6 +50,7 @@ public:
 	int16 animId;
 	int16 flags;
 	int32 callbackType;
+	float previousTime = 0.0f;
 	void (*callback)(CAnimBlendAssociation*, void*);
 	void *callbackArg;
 

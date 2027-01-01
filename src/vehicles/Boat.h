@@ -54,6 +54,7 @@ public:
 	static float WAKE_LIFETIME;
 
 	CBoat(int, uint8);
+	~CBoat() { SetDamageReference(m_pSetOnFireEntity, nil); }
 
 	virtual void SetModelIndex(uint32 id);
 	virtual void ProcessControl();

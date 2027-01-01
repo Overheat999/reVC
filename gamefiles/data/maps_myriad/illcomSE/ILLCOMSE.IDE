@@ -1,0 +1,206 @@
+objs
+2670, illcom_c2_r11, illcom, 1, 160, 1
+2680, illcom_c2_r12, illcom, 1, 160, 1
+2690, illcom_c3_r9, illcom, 1, 160, 1
+2700, illcom_c3_r10, illcom, 1, 160, 1
+2730, illcom_c4_r9, illcom, 1, 160, 1
+2750, illcom_c4_r11, illcom, 1, 160, 1
+2790, illcom_c5_r10, illcom, 1, 160, 1
+2830, illcom_c7_r8, illcom_c7_r8, 1, 160, 1
+2832, illcom_c7_r8a, illcom_c7_r8, 1, 250, 1
+2833, illcom_c7_r8b, illcom_c7_r8a, 1, 250, 1
+2834, illcom_c7_r8c, illcom_c7_r8, 1, 250, 1
+2835, illcom_c7_r8d, illcom_c7_r8a, 1, 250, 1
+2836, illcom_c7_r8e, illcom_c7_r8, 1, 250, 1
+2840, illcom_c7_r10, illcom, 1, 160, 1
+2850, illcom_c7_r11, illcom, 1, 160, 1
+2880, illcom_c10_r7, illcom, 1, 160, 1
+2881, lodcom_c10_r7, LODcom, 1, 4300, 1
+2890, illcom_c10_r8, illcom, 1, 160, 1
+2891, lodcom_c10_r8, LODcom, 1, 4300, 1
+2671, lodcom_c2_r11, LODcom, 1, 3300, 1
+2681, lodcom_c2_r12, LODcom, 1, 3300, 1
+2691, lodcom_c3_r9, LODcom, 1, 3300, 1
+2701, lodcom_c3_r10, LODcom, 1, 3300, 1
+2731, lodcom_c4_r9, LODcom, 1, 3300, 1
+2751, lodcom_c4_r11, LODcom, 1, 3300, 1
+2791, lodcom_c5_r10, LODcom, 1, 3300, 1
+2831, lodcom_c7_r8, LODcom, 1, 3300, 1
+2841, lodcom_c7_r10, LODcom, 1, 2300, 1
+2851, lodcom_c7_r11, LODcom, 1, 3300, 1
+2810, illcom_c6_r9, park_illcom, 1, 160, 1
+2811, LODcom_c6_r9, park_lod, 1, 4000, 1
+2812, park_fence, park_buildings, 1, 150, 0
+2813, LODk_fence, park_lod, 1, 4500, 0
+2814, park_imbiss1, park_buildings, 1, 150, 0
+2815, park_imbiss2, park_buildings, 1, 150, 0
+2816, park_toilets, park_buildings, 1, 150, 0
+2817, LODk_imbiss1, park_lod, 1, 4500, 0
+2818, LODk_imbiss2, park_lod, 1, 4500, 0
+2819, LODk_toilets, park_lod, 1, 4500, 0
+2780, illcom_c5_r9, illpolice, 1, 300, 1
+2781, LODcom_c5_r9, LODpolice, 1, 4500, 0
+2782, illprecinct, illpolice, 1, 300, 1
+2783, LODprecinct, LODpolice, 1, 4500, 0
+2784, precinctint, policeint, 1, 30, 1
+2785, illhospital, illpolice, 1, 300, 1
+2786, LODhospital, LODpolice, 1, 4500, 0
+2787, illcopgate, policeint, 1, 30, 1
+2788, illjaildoor, policeint, 1, 30, 1
+2820, illcom_c6_r10, jasonb_commerce, 1, 300, 1
+2821, LODcom_c6_r10, LODonb_commerce, 1, 4800, 1
+2822, jasonb_bar, jasonb_commerce, 1, 300, 1
+2860, illcom_c8_r8, park_illcom, 1, 160, 1
+2861, LODcom_c8_r8, park_lod, 1, 4000, 1
+2862, park_rest_ext, park_buildings, 1, 150, 0
+2863, LODk_rest_ext, park_lod, 1, 4500, 0
+2864, park_rest_extstuff, park_rest, 1, 80, 0
+2865, park_rest_int, park_buildings, 1, 50, 0
+2866, park_rest_intstuff1, park_rest, 1, 50, 0
+2867, park_rest_intstuff2, park_rest, 1, 50, 0
+2868, park_rest_stair, park_buildings, 1, 50, 0
+2869, park_rest_roomint, park_rest, 1, 50, 0
+2870, illcom_c9_r8, park_illcom, 1, 260, 1
+2871, LODcom_c9_r8, park_lod, 1, 4000, 1
+2872, park_flowers, park_buildings, 1, 100, 0
+2873, park_bridge1, park_buildings, 1, 150, 0
+2874, LODk_bridge1, park_lod, 1, 4500, 0
+2875, park_water, park_buildings, 1, 150, 4
+2876, LODk_water, park_lod, 1, 2500, 4
+2877, park_signs, park_buildings, 1, 150, 0
+2878, park_rest_intstuff3, park_rest, 1, 50, 0
+2879, park_rest_door, park_buildings, 1, 30, 0
+
+2710, illcom_c3_r11, massivesoft, 1, 300, 1
+2711, c3r11fountain, massivesoft, 1, 300, 1
+2712, c3r11shelterdoor, massivesoft, 1, 300, 1
+2713, c3r11webserver, massivesoft, 1, 300, 1
+2715, c3_r11_interior, massivesoft, 1, 300, 1
+2716, LODcom_c3_r11, massivesoftlod, 1, 1800, 1
+
+2740, illcom_c4_r10, illcom_c4_r10, 1, 300, 1
+2741, spam, illcom_c4_r10, 1, 40, 128
+2746, postglass, illcom_c4_r10, 1, 300, 1028
+2747, man_frntstepGD, illcom_c4_r10, 1, 300, 1
+2748, LODcom_c4_r10, LODcom_c4_r10, 1, 3800, 1
+
+2760, illcom_c4_r111, cp_nron, 1, 300, 1
+2761, cp_nron, cp_nron, 1, 250, 1
+2762, LODnron, cp_nron, 1, 750, 1
+2763, cp_nronsign, cp_nron, 1, 150, 1
+2764, cp_glassramp, wglass, 1, 150, 4
+2765, LODcom_c4_r111, cp_nron, 1, 1300, 1
+
+2720, illcom_c3_r12, jasonb_nuclear, 1, 200, 1
+2721, LODcom_c3_r12, jasonb_nuclear, 1, 4800, 0
+2770, illcom_c4_r12, jasonb_nuclear, 1, 200, 5
+2771, LODcom_c4_r12, jasonb_nuclear, 1, 4800, 0
+2800, illcom_c5_r11, jasonb_nuclear, 1, 200, 1
+2801, jasonb_island, jasonb_nuclear, 1, 200, 0
+2802, LODonb_island, jasonb_nuclear, 1, 4800, 0
+2803, LODcom_c5_r11, jasonb_nuclear, 1, 4800, 0
+2804, jasonb_cooling, jasonb_nuclear, 1, 200, 0
+2805, LODonb_cooling, jasonb_nuclear, 1, 4800, 0
+2806, jasonb_nuclear, jasonb_nuclear, 1, 200, 4
+2807, LODonb_nuclear, jasonb_nuclear, 1, 4800, 0
+2808, jasonb_barrel, jasonb_nuclear, 1, 50, 0
+2809, jasonb_vault, jasonb_nuclear, 1, 30, 0
+end
+tobj
+end
+path
+end
+2dfx
+#fountain
+2761, -14.7, -23, 15.0374,  177, 26, 88, 200, 1, 6, 8.25081e-005, 0.00472687, 0.00162784, 0.5
+2761, -14.7, -23, 15.574,  177, 26, 88, 200, 1, 6, 8.25081e-005, 0.00472687, 0.00162784, 0.5
+2761, -14.7, -23, 16.0,  177, 26, 88, 200, 1, 6, 8.25081e-005, 0.00472687, 0.00162784, 0.5
+#entrancewaylights
+2761, -16, -5, 18, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 150, 12, 1, 8, 40, 1, 0, 0, 0
+2761, -16, -12, 18, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 150, 12, 1, 8, 40, 1, 0, 0, 0
+2761, -16, -23.7, 18, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 150, 12, 1, 8, 40, 1, 0, 0, 0
+2761, -16, -33, 18, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 150, 12, 1, 8, 40, 1, 0, 0, 0
+2761, -16, -41, 18, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 150, 12, 1, 8, 40, 1, 0, 0, 0
+#roof1
+2761, -26.5, -18, 71.8, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+2761, -26.5, -34.4, 71.8, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+2761, -45.38, -34.4, 71.8, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+2761, -45.38, -18, 71.8, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+#roof2
+2761, -40, 16.4, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+2761, -34.6, 28.1, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+2761, -26.4.6, 19.1, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+2761, -20.8, 33.3, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+#roof3
+2761, -9.4, 16.4, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+2761, -9.2, 33.3, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+2761, 10, 33.3, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+2761, 10, 16.4, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+#roof4
+2761, 19.3, 24.6, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+2761, 19.3, 7.7, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+2761, 51.3, 24.6, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+2761, 51, 7.7, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 250, 12, 1, 8, 40, 1, 0, 0, 0
+#LODroof1
+2762, -26.5, -18, 71.8, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+2762, -26.5, -34.4, 71.8, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+2762, -45.38, -34.4, 71.8, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+2762, -45.38, -18, 71.8, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+#LODroof2
+2762, -40, 16.4, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+2762, -34.6, 28.1, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+2762, -26.4.6, 19.1, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+2762, -20.8, 33.3, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+#LODroof3
+2762, -9.4, 16.4, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+2762, -9.2, 33.3, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+2762, 10, 33.3, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+2762, 10, 16.4, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+#LODroof4
+2762, 19.3, 24.6, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+2762, 19.3, 7.7, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+2762, 51.3, 24.6, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+2762, 51, 7.7, 68.35, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 750, 12, 1, 8, 40, 1, 0, 0, 0
+#signlights
+2763, 0.28, 8.5 4.76, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 150, 12, 1, 8, 40, 11, 0, 0, 0
+2763, 0.28, 0, 4.76, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 150, 12, 1, 8, 40, 1, 0, 0, 0
+2763, 0.28, -8.5, 4.76, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 150, 12, 1, 8, 40, 1, 0, 0, 0
+2763, 0.28, 4.5 4.76, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 150, 12, 1, 8, 40, 1, 0, 0, 0
+2763, 0.28, -4.5, 4.76, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 150, 12, 1, 8, 40, 11, 0, 0, 0
+2763, 0.28, 6.5 4.76, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 150, 12, 1, 8, 40, 1, 0, 0, 0
+2763, 0.28, -6.5, 4.76, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 150, 12, 1, 8, 40, 11, 0, 0, 0
+2763, 0.28, 2.5 4.76, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 150, 12, 1, 8, 40, 1, 0, 0, 0
+2763, 0.28, -2.5, 4.76, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 150, 12, 1, 8, 40, 1, 0, 0, 0
+
+2809, 12, 0, 4.5, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 100, 8, 1, 0, 40, 0, 0, 0, 0
+2809, -8, 0, 4.5, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 100, 8, 1, 0, 40, 0, 0, 0, 0
+2809, 27, 0, 4.5, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 100, 8, 1, 0, 40, 0, 0, 0, 0
+2806, -23.2, -42.2, 14.2, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 300, 8, 1, 0, 40, 1, 0, 0, 0
+2806, -23.2, 42, 14.2, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 300, 8, 1, 0, 40, 1, 0, 0, 0
+2806, 23.2, -42.2, 14.2, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 300, 8, 1, 0, 40, 1, 0, 0, 0
+2806, 23.2, 42, 14.2, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 300, 8, 1, 0, 40, 1, 0, 0, 0
+2806, -14.9, -38, 26.2, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 300, 8, 1, 0, 40, 1, 0, 0, 0
+2806, -14.9, -8, 26.2, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 300, 8, 1, 0, 40, 1, 0, 0, 0
+2806, 14.9, -38, 26.2, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 300, 8, 1, 0, 40, 1, 0, 0, 0
+2806, 14.9, -8, 26.2, 255, 0, 0, 200, 0, "coronastar", "shad_exp", 300, 8, 1, 0, 40, 1, 0, 0, 0
+2806, -10.8, -23.2, 25, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 30, 8, 1, 0, 40, 1, 0, 0, 0
+2806, -16, -21.7, 3.3, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 30, 8, 1, 0, 40, 1, 0, 0, 0
+2806, -16, -16, 3.3, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 30, 8, 1, 0, 40, 1, 0, 0, 0
+
+2862, -9.27973, 1.88385, 9.63438, 128, 128, 128, 250, 1, 2, 0.0871557, 0.777146, 0.34202, 1
+2864, -10.4637, -11.0624, 1.9526, 247, 234, 72, 200, 0, "coronastar", "shad_exp", 100, 18, 1, 8, 10, 1, 0, 0, 0
+2864, -10.4637, -14.2426, 2.1192, 247, 234, 72, 200, 0, "coronastar", "shad_exp", 100, 18, 1, 8, 10, 1, 0, 0, 0
+2864, 10.6942, -11.0624, 1.9526, 247, 234, 72, 200, 0, "coronastar", "shad_exp", 100, 18, 1, 8, 10, 1, 0, 0, 0
+2864, 10.6942, -14.2426, 2.1192, 247, 234, 72, 200, 0, "coronastar", "shad_exp", 100, 18, 1, 8, 10, 1, 0, 0, 0
+2864, 8.64721, -16.4612, 2.1192, 247, 234, 72, 200, 0, "coronastar", "shad_exp", 100, 18, 1, 8, 10, 1, 0, 0, 0
+2864, 5.64721, -16.4612, 2.1192, 247, 234, 72, 200, 0, "coronastar", "shad_exp", 100, 18, 1, 8, 10, 1, 0, 0, 0
+2864, 1.64721, -16.4612, 2.1192, 247, 234, 72, 200, 0, "coronastar", "shad_exp", 100, 18, 1, 8, 10, 1, 0, 0, 0
+2864, -1.64721, -16.4612, 2.1192, 247, 234, 72, 200, 0, "coronastar", "shad_exp", 100, 18, 1, 8, 10, 1, 0, 0, 0
+2864, -5.64721, -16.4612, 2.1192, 247, 234, 72, 200, 0, "coronastar", "shad_exp", 100, 18, 1, 8, 10, 1, 0, 0, 0
+2864, -8.64721, -16.4612, 2.1192, 247, 234, 72, 200, 0, "coronastar", "shad_exp", 100, 18, 1, 8, 10, 1, 0, 0, 0
+2867, 9.46163, -0.596076, 4.67597, 134, 59, 8, 200, 1, 3, 0, 0, 0.005, 0.5
+2867, 9.46163, -0.596076, 1.53193, 134, 59, 8, 200, 1, 3, 0, 0, 0.005, 0.5
+2869, 1.0789, 2.88781, 0.918005, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 100, 8, 1, 0, 10, 1, 0, 0, 0
+2869, -3.49624, 4.58463, 1.11208, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 100, 8, 1, 0, 10, 1, 0, 0, 0
+2869, -3.44903, -3.06128, 1.24056, 255, 255, 255, 200, 0, "coronastar", "shad_exp", 100, 8, 1, 0, 10, 1, 0, 0, 0
+end

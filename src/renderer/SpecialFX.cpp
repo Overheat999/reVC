@@ -578,7 +578,12 @@ void CBulletTraces::Render(void)
 		RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
 		RwRenderStateSet(rwRENDERSTATETEXTURERASTER, RwTextureGetRaster(gpSmokeTrailTexture));
 
+#ifdef FIX_BUGS
+		const uint32 elapsed = CTimer::GetTimeInMilliseconds() - aTraces[i].m_nCreationTime;
+		float timeAlive = (float)(elapsed < aTraces[i].m_nLifeTime ? elapsed : aTraces[i].m_nLifeTime);
+#else
 		float timeAlive = CTimer::GetTimeInMilliseconds() - aTraces[i].m_nCreationTime;
+#endif
 
 		float traceThickness = aTraces[i].m_fThickness * timeAlive / aTraces[i].m_nLifeTime;
 		CVector horizontalOffset = aTraces[i].m_vecEndPos - aTraces[i].m_vecStartPos;

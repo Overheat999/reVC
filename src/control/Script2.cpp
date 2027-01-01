@@ -10,6 +10,7 @@
 #include "CopPed.h"
 #include "Cranes.h"
 #include "DMAudio.h"
+#include "AudioScriptObject.h"
 #include "EmergencyPed.h"
 #include "Garages.h"
 #include "General.h"
@@ -716,13 +717,7 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 		default:
 			break;
 		}
-		if (!DMAudio.IsAudioInitialised())
-			return 0;
-		cAudioScriptObject* obj = new cAudioScriptObject();
-		obj->Posn = *(CVector*)&ScriptParams[0];
-		obj->AudioId = ScriptParams[3];
-		obj->AudioEntity = AEHANDLE_NONE;
-		DMAudio.CreateOneShotScriptObject(obj);
+		PlayOneShotScriptObject(ScriptParams[3], *(CVector*)&ScriptParams[0]);
 		return 0;
 	}
 	case COMMAND_ADD_CONTINUOUS_SOUND:
@@ -730,10 +725,18 @@ int8 CRunningScript::ProcessCommands300To399(int32 command)
 		CollectParameters(&m_nIp, 4);
 		if (DMAudio.IsAudioInitialised()) {
 			cAudioScriptObject* obj = new cAudioScriptObject();
-			obj->Posn = *(CVector*)&ScriptParams[0];
-			obj->AudioId = ScriptParams[3];
-			obj->AudioEntity = DMAudio.CreateLoopingScriptObject(obj);
-			ScriptParams[0] = CPools::GetAudioScriptObjectPool()->GetIndex(obj);
+			if (obj) {
+				obj->Posn = *(CVector*)&ScriptParams[0];
+				obj->AudioId = ScriptParams[3];
+				obj->AudioEntity = DMAudio.CreateLoopingScriptObject(obj);
+			}
+			if (obj && AEHANDLE_IS_OK(obj->AudioEntity))
+				ScriptParams[0] = CPools::GetAudioScriptObjectPool()->GetIndex(obj);
+			else {
+				debug("ADD_CONTINUOUS_SOUND - no audio slot\n");
+				delete obj;
+				ScriptParams[0] = -1;
+			}
 		}
 		else
 			ScriptParams[0] = -1;

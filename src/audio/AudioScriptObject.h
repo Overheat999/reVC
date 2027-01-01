@@ -24,6 +24,6 @@ public:
 
 VALIDATE_SIZE(cAudioScriptObject, 20);
 
-extern void PlayOneShotScriptObject(uint8 id, CVector const &pos);
+extern void PlayOneShotScriptObject(int16 id, CVector const &pos);
 
 #endif // __GTA_AUDIOSCRIPTOBJECT_H__

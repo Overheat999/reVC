@@ -5,21 +5,19 @@
 #include "CdStream.h"
 #include "MemoryMgr.h"
 
+#include <condition_variable>
+#include <mutex>
+
 struct CdReadInfo
 {
 	uint32 nSectorOffset;
 	uint32 nSectorsToRead;
 	void *pBuffer;
-	char field_C;
-	bool bLocked;
-	bool bReading;
 	int32 nStatus;
-	HANDLE pDoneSemaphore; // used for CdStreamSync
 	HANDLE hFile;
-	OVERLAPPED Overlapped;
 };
 
-VALIDATE_SIZE(CdReadInfo, 0x30);
+VALIDATE_SIZE(CdReadInfo, 0x14);
 
 char gCdImageNames[MAX_CDIMAGES+1][64];
 int32 gNumImages;
@@ -27,79 +25,41 @@ int32 gNumChannels;
 
 HANDLE gImgFiles[MAX_CDIMAGES];
 
-HANDLE _gCdStreamThread;
-HANDLE gCdStreamSema; // released when we have new thing to read(so channel is set)
-DWORD _gCdStreamThreadId;
+static HANDLE gStreamThread;
+static CdReadInfo gChannels[MAX_CDCHANNELS];
+static int32 gQueueItems[MAX_CDCHANNELS + 1];
+static Queue gChannelRequestQ;
 
-CdReadInfo *gpReadInfo;
-Queue gChannelRequestQ;
-
-int32 lastPosnRead;
+// The game thread owns image handles and stream lifetime. The mutex protects
+// the queue and WAITING -> READING -> NONE/ERROR transitions, never disk I/O.
+static std::mutex gStreamMutex;
+static std::condition_variable gWorkAvailable, gReadDone;
+static bool gStopping;
+static int32 lastPosnRead;
 
 BOOL _gbCdStreamOverlapped;
-BOOL _gbCdStreamAsync;
 DWORD _gdwCdStreamFlags;
 
-DWORD WINAPI CdStreamThread(LPVOID lpThreadParameter);
+static DWORD WINAPI CdStreamThread(LPVOID);
 
 void
 CdStreamInitThread(void)
 {
-	SetLastError(0);
-	
-	if ( gNumChannels > 0 )
-	{
-		for ( int32 i = 0; i < gNumChannels; i++ )
-		{
-			gpReadInfo[i].pDoneSemaphore = CreateSemaphore(nil, 0, 2, nil);
-			
-			if ( gpReadInfo[i].pDoneSemaphore == nil )
-			{
-				printf("%s: failed to create sync semaphore\n", "cdvd_stream");
-				ASSERT(0);
-				return;
-			}
-		}
-	}
-	
-	gChannelRequestQ.items = (int32 *)LocalAlloc(LMEM_ZEROINIT, sizeof(int32) * (gNumChannels + 1));
-	gChannelRequestQ.head = 0;
-	gChannelRequestQ.tail = 0;
+	gChannelRequestQ.items = gQueueItems;
+	gChannelRequestQ.head = gChannelRequestQ.tail = 0;
 	gChannelRequestQ.size = gNumChannels + 1;
-	ASSERT(gChannelRequestQ.items != nil );
-	
-#ifdef FIX_BUGS
-	gCdStreamSema = CreateSemaphore(nil, 0, 5, nil);
-#else
-	gCdStreamSema = CreateSemaphore(nil, 0, 5, "CdStream");
-#endif
-	
-	if ( gCdStreamSema == nil )
-	{
-		printf("%s: failed to create stream semaphore\n", "cdvd_stream");
-		ASSERT(0);
-		return;
-	}
-	
-	_gCdStreamThread = CreateThread(nil, 64*1024/*64KB*/, CdStreamThread, nil, CREATE_SUSPENDED, &_gCdStreamThreadId);
-	
-	if ( _gCdStreamThread == nil )
-	{
-		printf("%s: failed to create streaming thread\n", "cdvd_stream");
-		ASSERT(0);
-		return;
-	}
-
-	SetThreadPriority(_gCdStreamThread, GetThreadPriority(GetCurrentThread()) - 1);
-		
-	ResumeThread(_gCdStreamThread);	
+	gStreamThread = CreateThread(nil, 64*1024, CdStreamThread, nil, 0, nil);
+	if (gStreamThread)
+		SetThreadPriority(gStreamThread, GetThreadPriority(GetCurrentThread()) - 1);
+	else
+		debug("CdStream: worker creation failed, using blocking reads\n");
 }
 
 void
 CdStreamInit(int32 numChannels)
 {
 	DWORD SectorsPerCluster;
-	DWORD BytesPerSector;
+	DWORD BytesPerSector = CDSTREAM_SECTOR_SIZE;
 	DWORD NumberOfFreeClusters;
 	DWORD TotalNumberOfClusters;
 
@@ -119,49 +79,27 @@ CdStreamInit(int32 numChannels)
 
 	_gdwCdStreamFlags |= FILE_FLAG_OVERLAPPED;
 	
-	_gbCdStreamAsync = FALSE;
-	
-	void *pBuffer = (void *)RwMallocAlign(CDSTREAM_SECTOR_SIZE, BytesPerSector);
-	ASSERT( pBuffer != nil );
-	
-	SetLastError(0);
-	
+	ASSERT(numChannels > 0 && numChannels <= MAX_CDCHANNELS);
+	gNumChannels = Clamp(numChannels, 1, (int32)MAX_CDCHANNELS);
 	gNumImages = 0;
-	
-	gNumChannels = numChannels;
-	
-	gpReadInfo = (CdReadInfo *)LocalAlloc(LMEM_ZEROINIT, sizeof(CdReadInfo) * numChannels);
-	ASSERT( gpReadInfo != nil );
-	
-	debug("%s: read info %p\n", "cdvd_stream", gpReadInfo);
-	
-	CdStreamAddImage("MODELS\\GTA3.IMG");
-	
-	int32 nStatus = CdStreamRead(0, pBuffer, 0, 1);
-	
+	gStopping = false;
+	memset(gChannels, 0, sizeof(gChannels));
+
+	// Probe before starting the worker. CdStreamRead completes inline here.
+	void *pBuffer = RwMallocAlign(CDSTREAM_SECTOR_SIZE, BytesPerSector);
+	bool overlapped = pBuffer && CdStreamAddImage("MODELS\\GTA3.IMG") &&
+		CdStreamRead(0, pBuffer, 0, 1) == STREAM_SUCCESS && CdStreamSync(0) == STREAM_NONE;
 	CdStreamRemoveImages();
-	
-	if ( nStatus == STREAM_SUCCESS )
-	{
-		_gbCdStreamAsync = TRUE;
-		
-		debug("Using async loading for streaming\n");
-	}
-	else
-	{
+	gChannels[0].nStatus = STREAM_NONE;
+	if (!overlapped) {
 		_gdwCdStreamFlags &= ~FILE_FLAG_OVERLAPPED;
-		
 		_gbCdStreamOverlapped = FALSE;
-		
-		_gbCdStreamAsync = TRUE;
-		
-		debug("Using sync loading for streaming\n");
 	}
-	
+
 	CdStreamInitThread();
 	
-	ASSERT( pBuffer != nil );
-	RwFreeAlign(pBuffer);
+	if (pBuffer)
+		RwFreeAlign(pBuffer);
 }
 
 uint64
@@ -177,185 +115,130 @@ GetGTA3ImgSize(void)
 void
 CdStreamShutdown(void)
 {
-	if ( _gbCdStreamAsync )
 	{
-		LocalFree(gChannelRequestQ.items);
-		CloseHandle(gCdStreamSema);
-		CloseHandle(_gCdStreamThread);
-		
-		for ( int32 i = 0; i < gNumChannels; i++ )
-			CloseHandle(gpReadInfo[i].pDoneSemaphore);
+		std::lock_guard<std::mutex> lock(gStreamMutex);
+		gStopping = true;
 	}
-	
-	LocalFree(gpReadInfo);
+	gWorkAvailable.notify_one();
+	if (gStreamThread) {
+		// The worker drains already accepted reads before exiting.
+		if (WaitForSingleObject(gStreamThread, INFINITE) != WAIT_OBJECT_0) {
+			debug("CdStream: failed to join worker\n");
+			return;
+		}
+		CloseHandle(gStreamThread);
+		gStreamThread = nil;
+	}
+	CdStreamRemoveImages();
+	gNumChannels = 0;
 }
 
+static bool
+IsBusy(const CdReadInfo &request)
+{
+	return request.nStatus == STREAM_WAITING || request.nStatus == STREAM_READING;
+}
 
+static int32
+ReadChannel(const CdReadInfo &request)
+{
+	const uint64 offset = (uint64)request.nSectorOffset * CDSTREAM_SECTOR_SIZE;
+	const DWORD expected = request.nSectorsToRead * CDSTREAM_SECTOR_SIZE;
+	DWORD transferred = 0;
+	if (_gbCdStreamOverlapped) {
+		OVERLAPPED io = {};
+		io.Offset = (DWORD)offset;
+		io.OffsetHigh = (DWORD)(offset >> 32);
+		if (!ReadFile(request.hFile, request.pBuffer, expected, nil, &io) &&
+		    GetLastError() != ERROR_IO_PENDING)
+			return STREAM_ERROR;
+		// Verify the byte count even when ReadFile completed immediately.
+		if (!GetOverlappedResult(request.hFile, &io, &transferred, TRUE))
+			return STREAM_ERROR;
+	} else {
+		LARGE_INTEGER pos;
+		pos.QuadPart = offset;
+		if (!SetFilePointerEx(request.hFile, pos, nil, FILE_BEGIN) ||
+		    !ReadFile(request.hFile, request.pBuffer, expected, &transferred, nil))
+			return STREAM_ERROR;
+	}
+	return transferred == expected ? STREAM_NONE : STREAM_ERROR;
+}
+
+static void
+ProcessRead(CdReadInfo &request, std::unique_lock<std::mutex> &lock)
+{
+	// A busy channel cannot be resubmitted, so the request stays immutable.
+	request.nStatus = STREAM_READING;
+	lock.unlock();
+	const int32 result = ReadChannel(request);
+	lock.lock();
+	request.nStatus = result;
+	gReadDone.notify_all();
+}
 
 int32
 CdStreamRead(int32 channel, void *buffer, uint32 offset, uint32 size)
 {
-	ASSERT( channel < gNumChannels );
-	ASSERT( buffer != nil );
-	
-	lastPosnRead = size + offset;
-	
-	ASSERT( _GET_INDEX(offset) < MAX_CDIMAGES );
-	HANDLE hImage = gImgFiles[_GET_INDEX(offset)];
-	ASSERT( hImage != nil );
-	
-	
-	CdReadInfo *pChannel = &gpReadInfo[channel];
-	ASSERT( pChannel != nil );
-	
-	pChannel->hFile = hImage;
-	
-	SetLastError(0);
-	
-	if ( _gbCdStreamAsync )
-	{
-		if ( pChannel->nSectorsToRead != 0 || pChannel->bReading )
-			return STREAM_NONE;
-		
-		pChannel->nStatus = STREAM_NONE;
-		pChannel->nSectorOffset = _GET_OFFSET(offset);
-		pChannel->nSectorsToRead = size;
-		pChannel->pBuffer = buffer;
-		pChannel->bLocked = 0;
-		
-		AddToQueue(&gChannelRequestQ, channel);
-		
-		if ( !ReleaseSemaphore(gCdStreamSema, 1, nil) )
-			printf("Signal Sema Error\n");
-		
-		return STREAM_SUCCESS;
-	}
-	
-	if ( _gbCdStreamOverlapped )
-	{
-		ASSERT( channel < gNumChannels );
-		CdReadInfo *pChannel = &gpReadInfo[channel];
-		ASSERT( pChannel != nil );
-		
-		uint64 byteOffset = (uint64)_GET_OFFSET(offset) * CDSTREAM_SECTOR_SIZE;
-		pChannel->Overlapped.Offset = (DWORD)(byteOffset & 0xFFFFFFFFULL);
-		pChannel->Overlapped.OffsetHigh = (DWORD)(byteOffset >> 32);
-		
-		if ( !ReadFile(hImage, buffer, size * CDSTREAM_SECTOR_SIZE, NULL, &pChannel->Overlapped)
-					&& GetLastError() != ERROR_IO_PENDING )
-			return STREAM_NONE;
-		else
-			return STREAM_SUCCESS;
+	std::unique_lock<std::mutex> lock(gStreamMutex);
+	if (gStopping || channel < 0 || channel >= gNumChannels)
+		return STREAM_NONE;
+	CdReadInfo &request = gChannels[channel];
+	if (IsBusy(request))
+		return STREAM_NONE;
+
+	if (!buffer || _GET_INDEX(offset) >= (uint32)gNumImages || size > MAXDWORD / CDSTREAM_SECTOR_SIZE ||
+	    (gStreamThread && (gChannelRequestQ.tail + 1) % gChannelRequestQ.size == gChannelRequestQ.head)) {
+		request.nStatus = STREAM_ERROR;
+		return STREAM_NONE;
 	}
 
-#ifdef BIG_IMG
-	LARGE_INTEGER liDistanceToMove;
-	liDistanceToMove.QuadPart = _GET_OFFSET(offset);
-	liDistanceToMove.QuadPart *= CDSTREAM_SECTOR_SIZE;
-	SetFilePointerEx(hImage, liDistanceToMove, nil, FILE_BEGIN);
-#else
-	SetFilePointer(hImage, _GET_OFFSET(offset) * CDSTREAM_SECTOR_SIZE, nil, FILE_BEGIN);
-#endif
-	
-	DWORD NumberOfBytesRead;
-	
-	if ( !ReadFile(hImage, buffer, size * CDSTREAM_SECTOR_SIZE, &NumberOfBytesRead, nil) )
-		return STREAM_NONE;
-	else
-		return STREAM_SUCCESS;
+	request.hFile = gImgFiles[_GET_INDEX(offset)];
+	request.nSectorOffset = _GET_OFFSET(offset);
+	request.nSectorsToRead = size;
+	request.pBuffer = buffer;
+	lastPosnRead = size + offset;
+	if (!gStreamThread) {
+		ProcessRead(request, lock);
+		return request.nStatus == STREAM_NONE ? STREAM_SUCCESS : STREAM_NONE;
+	}
+
+	request.nStatus = STREAM_WAITING;
+	AddToQueue(&gChannelRequestQ, channel);
+	gWorkAvailable.notify_one();
+	return STREAM_SUCCESS;
 }
 
 int32
 CdStreamGetStatus(int32 channel)
 {
-	ASSERT( channel < gNumChannels );
-	CdReadInfo *pChannel = &gpReadInfo[channel];
-	ASSERT( pChannel != nil );
-	
-	if ( _gbCdStreamAsync )
-	{
-		if ( pChannel->bReading )
-			return STREAM_READING;
-		
-		if ( pChannel->nSectorsToRead != 0 )
-			return STREAM_WAITING;
-		
-		if ( pChannel->nStatus != STREAM_NONE )
-		{
-			int32 status = pChannel->nStatus;
-			
-			pChannel->nStatus = STREAM_NONE;
-			
-			return status;
-		}
-		
-		return STREAM_NONE;
-	}
-	
-	if ( _gbCdStreamOverlapped )
-	{
-		ASSERT( pChannel->hFile != nil );
-		if ( WaitForSingleObjectEx(pChannel->hFile, 0, TRUE) == WAIT_OBJECT_0 )
-			return STREAM_NONE;
-		else
-			return STREAM_READING;
-	}
-	
-	return STREAM_NONE;
+	std::lock_guard<std::mutex> lock(gStreamMutex);
+	if (channel < 0 || channel >= gNumChannels)
+		return STREAM_ERROR;
+	CdReadInfo &request = gChannels[channel];
+	const int32 status = request.nStatus;
+	// Polling consumes an error once; CdStreamSync does not.
+	if (!IsBusy(request))
+		request.nStatus = STREAM_NONE;
+	return status;
 }
 
 int32
 CdStreamGetLastPosn(void)
 {
+	std::lock_guard<std::mutex> lock(gStreamMutex);
 	return lastPosnRead;
 }
 
-// wait for channel to finish reading
 int32
 CdStreamSync(int32 channel)
 {
-	ASSERT( channel < gNumChannels );
-	CdReadInfo *pChannel = &gpReadInfo[channel];
-	ASSERT( pChannel != nil );
-	
-	if ( _gbCdStreamAsync )
-	{
-		if ( pChannel->nSectorsToRead != 0 )
-		{
-			pChannel->bLocked = true;
-
-			ASSERT( pChannel->pDoneSemaphore != nil );
-
-			// Deadlock fix 1
-#ifdef FIX_BUGS
-			// This is while loop on Posix streamer, for spurious wakeups
-			if (pChannel->bLocked && pChannel->nSectorsToRead != 0){
-				WaitForSingleObject(pChannel->pDoneSemaphore, INFINITE);
-			}
-			pChannel->bLocked = false;
-#else
-			WaitForSingleObject(pChannel->pDoneSemaphore, INFINITE);
-#endif
-		}
-
-		pChannel->bReading = false;
-		
-		return pChannel->nStatus;
-	}
-	
-	DWORD NumberOfBytesTransferred;
-
-	if ( _gbCdStreamOverlapped && pChannel->hFile )
-	{
-		ASSERT(pChannel->hFile != nil );
-		// Beware: This is blocking call (because of last parameter)
-		if ( GetOverlappedResult(pChannel->hFile, &pChannel->Overlapped, &NumberOfBytesTransferred, TRUE) )
-			return STREAM_NONE;
-		else
-			return STREAM_ERROR;
-	}
-	
-	return STREAM_NONE;
+	std::unique_lock<std::mutex> lock(gStreamMutex);
+	if (channel < 0 || channel >= gNumChannels)
+		return STREAM_ERROR;
+	CdReadInfo &request = gChannels[channel];
+	gReadDone.wait(lock, [&request] { return !IsBusy(request); });
+	return request.nStatus;
 }
 
 void
@@ -395,103 +278,19 @@ RemoveFirstInQueue(Queue *queue)
 	queue->head = (queue->head + 1) % queue->size;
 }
 
-DWORD
-WINAPI CdStreamThread(LPVOID lpThreadParameter)
+static DWORD WINAPI
+CdStreamThread(LPVOID)
 {
-	debug("Created cdstream thread\n");
-	
-	while ( true )
-	{
-		WaitForSingleObject(gCdStreamSema, INFINITE);
-		
-		int32 channel = GetFirstInQueue(&gChannelRequestQ);
-		ASSERT( channel < gNumChannels );
-		
-		CdReadInfo *pChannel = &gpReadInfo[channel];
-		ASSERT( pChannel != nil );
-		
-		pChannel->bReading = true;
-		
-		if ( pChannel->nStatus == STREAM_NONE )
-		{
-			if ( _gbCdStreamOverlapped )
-			{
-				uint64 byteOffset = (uint64)pChannel->nSectorOffset * CDSTREAM_SECTOR_SIZE;
-				pChannel->Overlapped.Offset = (DWORD)(byteOffset & 0xFFFFFFFFULL);
-				pChannel->Overlapped.OffsetHigh = (DWORD)(byteOffset >> 32);
-				
-				ASSERT(pChannel->hFile != nil );
-				ASSERT(pChannel->pBuffer != nil );
-				
-				DWORD expectedBytes = pChannel->nSectorsToRead * CDSTREAM_SECTOR_SIZE;
-				DWORD NumberOfBytesTransferred = 0;
-				
-				if ( ReadFile(pChannel->hFile,
-						pChannel->pBuffer,
-						expectedBytes,
-						NULL,
-						&pChannel->Overlapped) )
-				{
-					pChannel->nStatus = STREAM_NONE;
-				}
-				// Beware: This is blocking call (because of last parameter)
-				else if ( GetLastError() == ERROR_IO_PENDING
-						&& GetOverlappedResult(pChannel->hFile, &pChannel->Overlapped, &NumberOfBytesTransferred, TRUE)
-						&& NumberOfBytesTransferred == expectedBytes )
-				{
-					pChannel->nStatus = STREAM_NONE;
-				}
-				else
-				{
-					pChannel->nStatus = STREAM_ERROR;
-				}
-			}
-			else
-			{
-				ASSERT(pChannel->hFile != nil );
-				ASSERT(pChannel->pBuffer != nil );
-				
-				bool bSeekOk = true;
-#ifdef BIG_IMG
-				LARGE_INTEGER liDistanceToMove;
-				liDistanceToMove.QuadPart = (LONGLONG)pChannel->nSectorOffset * CDSTREAM_SECTOR_SIZE;
-				bSeekOk = SetFilePointerEx(pChannel->hFile, liDistanceToMove, nil, FILE_BEGIN) != 0;
-#else
-				bSeekOk = SetFilePointer(pChannel->hFile, pChannel->nSectorOffset * CDSTREAM_SECTOR_SIZE, nil, FILE_BEGIN) != INVALID_SET_FILE_POINTER;
-#endif
-
-				DWORD NumberOfBytesRead = 0;
-				DWORD expectedBytes = pChannel->nSectorsToRead * CDSTREAM_SECTOR_SIZE;
-				if ( bSeekOk && ReadFile(pChannel->hFile,
-						pChannel->pBuffer,
-						expectedBytes,
-						&NumberOfBytesRead,
-						NULL) && NumberOfBytesRead == expectedBytes )
-				{
-					pChannel->nStatus = STREAM_NONE;
-				}
-				else
-				{
-					pChannel->nStatus = STREAM_ERROR;
-				}
-			}
-		}
-		
+	std::unique_lock<std::mutex> lock(gStreamMutex);
+	for (;;) {
+		gWorkAvailable.wait(lock, [] {
+			return gStopping || gChannelRequestQ.head != gChannelRequestQ.tail;
+		});
+		const int32 channel = GetFirstInQueue(&gChannelRequestQ);
+		if (channel < 0)
+			return 0; // stopping and the queue is empty
 		RemoveFirstInQueue(&gChannelRequestQ);
-		
-		pChannel->nSectorsToRead = 0;
-		
-		if ( pChannel->bLocked )
-		{
-			ASSERT( pChannel->pDoneSemaphore != nil );
-			// Deadlock fix 2
-#ifdef FIX_BUGS
-			pChannel->bLocked = 0;
-#endif
-			ReleaseSemaphore(pChannel->pDoneSemaphore, 1, NULL);
-		}
-		
-		pChannel->bReading = false;
+		ProcessRead(gChannels[channel], lock);
 	}
 }
 

@@ -312,6 +312,11 @@ CStreaming::ReInit(void)
 void
 CStreaming::Shutdown(void)
 {
+#ifdef _WIN32
+	// Both halves of the shared allocation may still be a CdStream write target.
+	for (int32 ch = 0; ch < MAX_CDCHANNELS; ch++)
+		CdStreamSync(ch);
+#endif
 	RwFreeAlign(ms_pStreamingBuffer[0]);
 	ms_streamingBufferSize = 0;
 	if(ms_pExtraObjectsDir) {

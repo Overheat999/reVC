@@ -155,8 +155,10 @@ class CReplay
 		uint8 index;
 		uint16 mi;
 		uint8 pedtype;
-	private:
-		uint8 __align[3];
+		// Reuse the old padding. Untagged recordings still match by model and type.
+		uint8 generation;
+		uint8 tag[2];
+		bool HasGeneration() const { return tag[0] == 'P' && tag[1] == 'G' && generation < 128; }
 	};
 	VALIDATE_SIZE(tPedHeaderPacket, 8);
 
@@ -371,6 +373,7 @@ private:
 	static uint32 NumOfFires;
 	static uint8* paProjectileInfo;
 	static uint8* paProjectiles;
+	static const tPedHeaderPacket *PlaybackHeaders[NUMPEDS];
 	static uint8 CurrArea;
 #ifdef FIX_BUGS
 	static int nHandleOfPlayerPed[NUMPLAYERS];
@@ -401,6 +404,7 @@ private:
 	static void StorePedUpdate(CPed *ped, int id);
 	static void StorePedAnimation(CPed *ped, CStoredAnimationState *state);
 	static void StoreDetailedPedAnimation(CPed *ped, CStoredDetailedAnimationState *state);
+	static CPed *ResolvePlaybackPed(int index, const tPedHeaderPacket *header, float interpolation);
 	static void ProcessPedUpdate(CPed *ped, float interpolation, CAddressInReplayBuffer *buffer);
 	static void RetrievePedAnimation(CPed *ped, CStoredAnimationState *state);
 	static void RetrieveDetailedPedAnimation(CPed *ped, CStoredDetailedAnimationState *state);

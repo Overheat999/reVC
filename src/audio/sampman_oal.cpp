@@ -918,7 +918,13 @@ cSampleManager::Initialise(void)
 		int index = 0;
 		_maxSamples = Min(MAXCHANNELS, providers[index].sources);
 		
+#ifdef FIX_BUGS
+		// Mix at 48 kHz instead of DIGITALRATE (32 kHz): radio stations, MP3s and high-rate voice WAVs
+		// would otherwise be low-passed at 16 kHz before the OS resamples back up.
+		ALCint attr[] = {ALC_FREQUENCY,48000,
+#else
 		ALCint attr[] = {ALC_FREQUENCY,MAX_FREQ,
+#endif
 						ALC_MONO_SOURCES, MAX_DIGITAL_MIXER_CHANNELS - MAX2DCHANNELS,
 						ALC_STEREO_SOURCES, MAX2DCHANNELS,
 						0,
@@ -1795,7 +1801,12 @@ cSampleManager::SetChannelLoopPoints(uint32 nChannel, uint32 nLoopStart, int32 n
 {
 	ASSERT( nChannel < NUM_CHANNELS );
 	
+#ifdef FIX_BUGS
+	// -1 means "until the end of the sample", -1 / 2 would turn it into 0 and make the loop points invalid
+	aChannel[nChannel].SetLoopPoints(nLoopStart / (DIGITALBITS / 8), nLoopEnd < 0 ? -1 : nLoopEnd / (DIGITALBITS / 8));
+#else
 	aChannel[nChannel].SetLoopPoints(nLoopStart / (DIGITALBITS / 8), nLoopEnd / (DIGITALBITS / 8));
+#endif
 }
 
 void

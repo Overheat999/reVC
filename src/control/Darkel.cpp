@@ -118,7 +118,12 @@ CDarkel::DrawMessages()
 			CFont::SetRightJustifyOn();
 			CFont::SetFontStyle(FONT_HEADING);
 			if (TimeLimit >= 0) {
+#ifdef FIX_BUGS
+				const int32 rawTimeLeft = TimeLimit - (int32)(CTimer::GetTimeInMilliseconds() - TimeOfFrenzyStart);
+				uint32 timeLeft = rawTimeLeft > 0 ? (uint32)rawTimeLeft : 0u;
+#else
 				uint32 timeLeft = TimeLimit - (CTimer::GetTimeInMilliseconds() - TimeOfFrenzyStart);
+#endif
 				sprintf(gString, "%d:%02d", timeLeft / 60000, timeLeft % 60000 / 1000);
 				AsciiToUnicode(gString, gUString);
 				if (timeLeft > 4000 || CTimer::GetFrameCounter() & 1) {
@@ -238,6 +243,13 @@ CDarkel::RegisterKillByPlayer(CPed *victim, eWeaponType weapon, bool headshot)
 	if (CReplay::IsPlayingBack())
 		return;
 #endif
+	if (victim->m_bKillRegistered)
+		return;
+	if (victim->IsPlayer()) {
+		RegisterKillNotByPlayer(victim, weapon, victim);
+		return;
+	}
+	victim->m_bKillRegistered = true;
 	if (FrenzyOnGoing() && (weapon == WeaponType
 			|| weapon == WEAPONTYPE_EXPLOSION
 			|| weapon == WEAPONTYPE_UZI_DRIVEBY && WeaponType == WEAPONTYPE_UZI
@@ -270,6 +282,9 @@ CDarkel::RegisterKillNotByPlayer(CPed* victim, eWeaponType weapontype, CEntity *
 	if (CReplay::IsPlayingBack())
 		return;
 #endif
+	if (victim->m_bKillRegistered)
+		return;
+	victim->m_bKillRegistered = true;
 	CStats::PeopleKilledByOthers++;
 	CGameHooks::PedKilled(victim, killer, weapontype, false);
 }

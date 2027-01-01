@@ -1,4 +1,5 @@
 #include "common.h"
+#include <stdlib.h>
 #include <time.h>
 #include "rpmatfx.h"
 #include "rphanim.h"
@@ -10,6 +11,8 @@
 #endif
 
 #include "main.h"
+#include "MapMode.h"
+#include "platform.h"
 #include "CdStream.h"
 #include "General.h"
 #include "RwHelper.h"
@@ -184,6 +187,16 @@ ValidateVersion()
 	int32 file = CFileMgr::OpenFile("models\\coll\\peds.col", "rb");
 	char buff[128];
 
+#ifdef FIX_BUGS
+	// OpenFile returns 0 on failure, not -1: without the game data this seeked a null FILE and crashed
+	if ( file == 0 )
+	{
+		printf("ERROR: Game data not found (models/coll/peds.col).\n"
+		       "Put %s in the folder of a complete game installation and run it from there.\n", RsGlobal.appName);
+		fflush(stdout);
+		_Exit(1);
+	}
+#endif
 	if ( file != -1 )
 	{
 		CFileMgr::Seek(file, 100, SEEK_SET);
@@ -570,6 +583,9 @@ Terminate3D(void)
 	DebugMenuShutdown();
 #endif // !DEBUGMENU
 	
+#if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
+	psReleaseFrameQuery();
+#endif
 	RsRwTerminate();
 
 	return;
@@ -1600,6 +1616,9 @@ Render2dStuffAfterFade(void)
 void
 Idle(void *arg)
 {
+#if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
+	psWaitForPreviousFrame();
+#endif
 	CTimer::Update();
 
 	tbInit();
@@ -1767,6 +1786,9 @@ popret:	POP_MEMID();	// MEMID_RENDER
 void
 FrontendIdle(void)
 {
+#if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
+	psWaitForPreviousFrame();
+#endif
 	CDraw::CalculateAspectRatio();
 	CTimer::Update();
 	CSprite2d::SetRecipNearClip(); // this should be on InitialiseRenderWare according to PS2 asm. seems like a bug fix
@@ -1799,7 +1821,10 @@ void
 InitialiseGame(void)
 {
 	LoadingScreen(nil, nil, "loadsc0");
-	CGame::Initialise("DATA\\GTA_VC.DAT");
+	if (!CGame::Initialise(MapMode::DatFile())) {
+		Error("InitialiseGame failed for %s\n", MapMode::DatFile());
+		exit(EXIT_FAILURE);
+	}
 }
 
 RsEventStatus

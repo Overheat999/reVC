@@ -1123,7 +1123,7 @@ CBike::ProcessControl(void)
 		CParticle::AddParticle(PARTICLE_CARFLAME_SMOKE, damagePos, CVector(0.0f, 0.0f, 0.0f));
 
 		// Blow up car after 5 seconds
-		m_fFireBlowUpTimer += CTimer::GetTimeStepInMilliseconds();
+		m_fFireBlowUpTimer += BurnFrameMs();
 		if(m_fFireBlowUpTimer > 5000.0f)
 			BlowUpCar(m_pSetOnFireEntity);
 	}else
@@ -2169,9 +2169,8 @@ CBike::VehicleDamage(void)
 			// Set engine on fire and remember who did this
 			bIsOnFire = true;
 			m_fFireBlowUpTimer = 0.0f;
-			m_pSetOnFireEntity = m_pDamageEntity;
-			if(m_pSetOnFireEntity)
-				m_pSetOnFireEntity->RegisterReference(&m_pSetOnFireEntity);
+			m_lastBurnMs = uint16(CTimer::GetTimeInMilliseconds());
+			SetDamageReference(m_pSetOnFireEntity, m_pDamageEntity);
 		}
 	}
 }
@@ -2365,12 +2364,13 @@ CBike::RemoveRefsToVehicle(CEntity *ent)
 void
 CBike::BlowUpCar(CEntity *culprit)
 {
-	if(!bCanBeDamaged)
+	if(!bCanBeDamaged || GetStatus() == STATUS_WRECKED)
 		return;
 
+	const bool byPlayer = culprit != this && IsPlayerAttacker(culprit);
 #ifdef FIX_BUGS
 	// taken from CAutomobile. maybe tweak values?
-	if(culprit == FindPlayerPed() || culprit == FindPlayerVehicle()){
+	if(byPlayer){
 		CWorld::Players[CWorld::PlayerInFocus].m_nHavocLevel += 20;
 		CWorld::Players[CWorld::PlayerInFocus].m_fMediaAttention += 10.0f;
 		CStats::PropertyDestroyed += CGeneral::GetRandomNumber()%6000 + 4000;
@@ -2393,14 +2393,15 @@ CBike::BlowUpCar(CEntity *culprit)
 
 	TheCamera.CamShake(0.7f, GetPosition().x, GetPosition().y, GetPosition().z);
 
-	KillPedsInVehicle();
+	KillPedsInVehicle(culprit);
 
 	bEngineOn = false;
 	bLightsOn = false;
 	ChangeLawEnforcerState(false);
 
 	CExplosion::AddExplosion(this, culprit, EXPLOSION_CAR, GetPosition(), 0);
-	CDarkel::RegisterCarBlownUpByPlayer(this);
+	if (byPlayer)
+		CDarkel::RegisterCarBlownUpByPlayer(this);
 	CGameHooks::VehicleDestroyed(this, culprit);
 }
 

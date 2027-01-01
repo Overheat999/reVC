@@ -13,6 +13,7 @@
 #include "Messages.h"
 #include "PCSave.h"
 #include "ActivitySlot.h"
+#include "MapMode.h"
 #include "Text.h"
 
 const char* _psGetUserFilesFolder();
@@ -43,7 +44,18 @@ C_PcSave::DeleteSlot(int32 slot)
 
 	PcSaveHelper.nErrorCode = SAVESTATUS_SUCCESSFUL;
 	sprintf(FileName, "%s%i.b", DefaultPCSaveFileName, slot + 1);
+#ifdef FIX_BUGS
+#ifdef _WIN32
+	if (DeleteFile(FileName) == 0) {
+#else
+	if (DeleteFile(FileName) != 0) {
+#endif
+		PcSaveHelper.nErrorCode = SAVESTATUS_ERR_SAVE_CLOSE;
+		return false;
+	}
+#else
 	DeleteFile(FileName);
+#endif
 	SlotSaveDate[slot][0] = '\0';
 	return true;
 }
@@ -77,7 +89,7 @@ CreateSaveTempFile(const char *savePath, char (&tempPath)[MAX_PATH])
 int8
 C_PcSave::SaveSlot(int32 slot)
 {
-	if (CActivitySlot::BlockSave()) {
+	if (!MapMode::HasFeature(MAPFEAT_ALLOW_SAVE) || CActivitySlot::BlockSave()) {
 		nErrorCode = SAVESTATUS_ERR_SAVE_WRITE;
 		return 2;
 	}

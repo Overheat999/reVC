@@ -241,16 +241,11 @@ void MultiSamplingButtonPress(int8 action) {
 		if (FrontEndMenuManager.m_bGameNotLoaded) {
 			FrontEndMenuManager.m_nDisplayMSAALevel += (action == FEOPTION_ACTION_RIGHT ? 1 : -1);
 
-			int i = 0;
-			int maxAA = RwD3D8EngineGetMaxMultiSamplingLevels();
-			while (maxAA != 1) {
-				i++;
-				maxAA >>= 1;
-			}
+			const int8 maxLevel = CMenuManager::MaxMSAALevel(RwD3D8EngineGetMaxMultiSamplingLevels());
 
 			if (FrontEndMenuManager.m_nDisplayMSAALevel < 0)
-				FrontEndMenuManager.m_nDisplayMSAALevel = i;
-			else if (FrontEndMenuManager.m_nDisplayMSAALevel > i)
+				FrontEndMenuManager.m_nDisplayMSAALevel = maxLevel;
+			else if (FrontEndMenuManager.m_nDisplayMSAALevel > maxLevel)
 				FrontEndMenuManager.m_nDisplayMSAALevel = 0;
 		}
 	} else if (action == FEOPTION_ACTION_FOCUSLOSS) {
@@ -283,7 +278,7 @@ wchar* MultiSamplingDraw(bool *disabled, bool userHovering) {
 		case 0:
 			return TheText.Get("FEM_OFF");
 		default:
-			sprintf(gString, "%iX", 1 << (FrontEndMenuManager.m_nDisplayMSAALevel));
+			sprintf(gString, "%uX", 1u << FrontEndMenuManager.m_nDisplayMSAALevel);
 			AsciiToUnicode(gString, unicodeTemp);
 			return unicodeTemp;
 	}

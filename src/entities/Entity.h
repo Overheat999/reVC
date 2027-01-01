@@ -164,6 +164,7 @@ public:
 	void DetachFromRwObject(void);
 
 	void RegisterReference(CEntity **pent);
+	static void SetDamageReference(CEntity *&slot, CEntity *source);
 	void ResolveReferences(void);
 	void PruneReferences(void);
 	void CleanUpOldReference(CEntity **pent);

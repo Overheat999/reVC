@@ -115,11 +115,15 @@ cAudioScriptObject::SaveAllAudioScriptObjects(uint8 *buf, uint32 *size)
 }
 
 void
-PlayOneShotScriptObject(uint8 id, CVector const &pos)
+PlayOneShotScriptObject(int16 id, CVector const &pos)
 {
 	if (!DMAudio.IsAudioInitialised()) return;
 
 	cAudioScriptObject *audioScriptObject = new cAudioScriptObject();
+	if (!audioScriptObject) {
+		debug("One-shot audio object pool full: sound %d\n", id);
+		return;
+	}
 	audioScriptObject->Posn = pos;
 	audioScriptObject->AudioId = id;
 	audioScriptObject->AudioEntity = AEHANDLE_NONE;

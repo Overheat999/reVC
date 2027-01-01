@@ -29,6 +29,7 @@
 #include "TempColModels.h"
 #include "WaterLevel.h"
 #include "World.h"
+#include "CombatClock.h"
 
 #define OBJECT_REPOSITION_OFFSET_Z 2.0f
 
@@ -765,7 +766,8 @@ CWorld::FindObjectsInRangeSectorList(CPtrList &list, Const CVector &centre, floa
 	float radiusSqr = radius * radius;
 	float objDistSqr;
 
-	for(CPtrNode *node = list.first; node; node = node->next) {
+	for(CPtrNode *node = list.first, *next; node; node = next) {
+		next = node->next;
 		CEntity *object = (CEntity *)node->item;
 		if(object->m_scanCode != GetCurrentScanCode()) {
 			object->m_scanCode = GetCurrentScanCode();
@@ -854,7 +856,8 @@ CWorld::FindObjectsOfTypeInRangeSectorList(uint32 modelId, CPtrList &list, const
                                            bool bCheck2DOnly, int16 *nEntitiesFound, int16 maxEntitiesToFind,
                                            CEntity **aEntities)
 {
-	for(CPtrNode *pNode = list.first; pNode; pNode = pNode->next) {
+	for(CPtrNode *pNode = list.first, *pNext; pNode; pNode = pNext) {
+		pNext = pNode->next;
 		CEntity *pEntity = (CEntity *)pNode->item;
 		if(pEntity->m_scanCode != GetCurrentScanCode()) {
 			pEntity->m_scanCode = GetCurrentScanCode();
@@ -1063,7 +1066,8 @@ CWorld::TestSphereAgainstSectorList(CPtrList &list, CVector spherePos, float rad
 	CMatrix sphereMat;
 	sphereMat.SetTranslate(spherePos);
 
-	for(CPtrNode *node = list.first; node; node = node->next) {
+	for(CPtrNode *node = list.first, *next; node; node = next) {
+		next = node->next;
 		CEntity *e = (CEntity *)node->item;
 
 		if(e->m_scanCode != GetCurrentScanCode()) {
@@ -1238,7 +1242,8 @@ void
 CWorld::FindObjectsKindaCollidingSectorList(CPtrList &list, const CVector &position, float radius, bool bCheck2DOnly,
                                             int16 *nCollidingEntities, int16 maxEntitiesToFind, CEntity **aEntities)
 {
-	for(CPtrNode *pNode = list.first; pNode; pNode = pNode->next) {
+	for(CPtrNode *pNode = list.first, *pNext; pNode; pNode = pNext) {
+		pNext = pNode->next;
 		CEntity *pEntity = (CEntity *)pNode->item;
 		if(pEntity->m_scanCode != GetCurrentScanCode()) {
 			pEntity->m_scanCode = GetCurrentScanCode();
@@ -1329,7 +1334,8 @@ void
 CWorld::FindObjectsIntersectingCubeSectorList(CPtrList &list, const CVector &vecStartPos, const CVector &vecEndPos,
                                               int16 *nIntersecting, int16 maxEntitiesToFind, CEntity **aEntities)
 {
-	for(CPtrNode *pNode = list.first; pNode; pNode = pNode->next) {
+	for(CPtrNode *pNode = list.first, *pNext; pNode; pNode = pNext) {
+		pNext = pNode->next;
 		CEntity *pEntity = (CEntity *)pNode->item;
 		if(pEntity->m_scanCode != GetCurrentScanCode()) {
 			pEntity->m_scanCode = GetCurrentScanCode();
@@ -1424,7 +1430,8 @@ CWorld::FindObjectsIntersectingAngledCollisionBoxSectorList(CPtrList &list, cons
                                                             int16 *nEntitiesFound, int16 maxEntitiesToFind,
                                                             CEntity **aEntities)
 {
-	for(CPtrNode *pNode = list.first; pNode; pNode = pNode->next) {
+	for(CPtrNode *pNode = list.first, *pNext; pNode; pNode = pNext) {
+		pNext = pNode->next;
 		CEntity *pEntity = (CEntity *)pNode->item;
 		if(pEntity->m_scanCode != GetCurrentScanCode()) {
 			pEntity->m_scanCode = GetCurrentScanCode();
@@ -1500,7 +1507,8 @@ CWorld::FindMissionEntitiesIntersectingCubeSectorList(CPtrList &list, const CVec
                                                       int16 maxEntitiesToFind, CEntity **aEntities, bool bIsVehicleList,
                                                       bool bIsPedList)
 {
-	for(CPtrNode *pNode = list.first; pNode; pNode = pNode->next) {
+	for(CPtrNode *pNode = list.first, *pNext; pNode; pNode = pNext) {
+		pNext = pNode->next;
 		CEntity *pEntity = (CEntity *)pNode->item;
 		if(pEntity->m_scanCode != GetCurrentScanCode()) {
 			pEntity->m_scanCode = GetCurrentScanCode();
@@ -1611,7 +1619,8 @@ void
 CWorld::CallOffChaseForAreaSectorListVehicles(CPtrList &list, float x1, float y1, float x2, float y2, float fStartX,
                                               float fStartY, float fEndX, float fEndY)
 {
-	for(CPtrNode *pNode = list.first; pNode; pNode = pNode->next) {
+	for(CPtrNode *pNode = list.first, *pNext; pNode; pNode = pNext) {
+		pNext = pNode->next;
 		CVehicle *pVehicle = (CVehicle *)pNode->item;
 		if(pVehicle->m_scanCode != GetCurrentScanCode()) {
 			pVehicle->m_scanCode = GetCurrentScanCode();
@@ -1650,7 +1659,8 @@ CWorld::CallOffChaseForAreaSectorListVehicles(CPtrList &list, float x1, float y1
 void
 CWorld::CallOffChaseForAreaSectorListPeds(CPtrList &list, float x1, float y1, float x2, float y2)
 {
-	for(CPtrNode *pNode = list.first; pNode; pNode = pNode->next) {
+	for(CPtrNode *pNode = list.first, *pNext; pNode; pNode = pNext) {
+		pNext = pNode->next;
 		CPed *pPed = (CPed *)pNode->item;
 		const CVector &pedPos = pPed->GetPosition();
 		if(pPed->m_scanCode != GetCurrentScanCode()) {
@@ -1802,27 +1812,32 @@ CWorld::ShutDown(void)
 {
 	for(int i = 0; i < NUMSECTORS_X * NUMSECTORS_Y; i++) {
 		CSector *pSector = GetSector(i % NUMSECTORS_X, i / NUMSECTORS_Y);
-		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_BUILDINGS].first; pNode; pNode = pNode->next) {
+		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_BUILDINGS].first, *pNext; pNode; pNode = pNext) {
+			pNext = pNode->next;
 			CEntity *pEntity = (CEntity *)pNode->item;
 			Remove(pEntity);
 			delete pEntity;
 		}
-		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_VEHICLES].first; pNode; pNode = pNode->next) {
+		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_VEHICLES].first, *pNext; pNode; pNode = pNext) {
+			pNext = pNode->next;
 			CEntity *pEntity = (CEntity *)pNode->item;
 			Remove(pEntity);
 			delete pEntity;
 		}
-		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_PEDS].first; pNode; pNode = pNode->next) {
+		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_PEDS].first, *pNext; pNode; pNode = pNext) {
+			pNext = pNode->next;
 			CEntity *pEntity = (CEntity *)pNode->item;
 			Remove(pEntity);
 			delete pEntity;
 		}
-		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_OBJECTS].first; pNode; pNode = pNode->next) {
+		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_OBJECTS].first, *pNext; pNode; pNode = pNext) {
+			pNext = pNode->next;
 			CEntity *pEntity = (CEntity *)pNode->item;
 			Remove(pEntity);
 			delete pEntity;
 		}
-		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_DUMMIES].first; pNode; pNode = pNode->next) {
+		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_DUMMIES].first, *pNext; pNode; pNode = pNext) {
+			pNext = pNode->next;
 			CEntity *pEntity = (CEntity *)pNode->item;
 			Remove(pEntity);
 			delete pEntity;
@@ -1835,7 +1850,8 @@ CWorld::ShutDown(void)
 #endif
 	}
 	for(int32 i = 0; i < NUM_LEVELS; i++) {
-		for(CPtrNode *pNode = ms_bigBuildingsList[i].first; pNode; pNode = pNode->next) {
+		for(CPtrNode *pNode = ms_bigBuildingsList[i].first, *pNext; pNode; pNode = pNext) {
+			pNext = pNode->next;
 			CEntity *pEntity = (CEntity *)pNode->item;
 			// Maybe remove from world here?
 			delete pEntity;
@@ -1892,19 +1908,22 @@ CWorld::ClearForRestart(void)
 	CPopulation::ConvertAllObjectsToDummyObjects();
 	for(int i = 0; i < NUMSECTORS_X * NUMSECTORS_Y; i++) {
 		CSector *pSector = GetSector(i % NUMSECTORS_X, i / NUMSECTORS_Y);
-		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_PEDS].first; pNode; pNode = pNode->next) {
+		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_PEDS].first, *pNext; pNode; pNode = pNext) {
+			pNext = pNode->next;
 			CEntity *pEntity = (CEntity *)pNode->item;
 			Remove(pEntity);
 			delete pEntity;
 		}
-		for(CPtrNode *pNode = GetBigBuildingList(LEVEL_GENERIC).first; pNode; pNode = pNode->next) {
+		for(CPtrNode *pNode = GetBigBuildingList(LEVEL_GENERIC).first, *pNext; pNode; pNode = pNext) {
+			pNext = pNode->next;
 			CVehicle *pVehicle = (CVehicle *)pNode->item;
 			if(pVehicle && pVehicle->IsVehicle() && pVehicle->IsPlane()) {
 				Remove(pVehicle);
 				delete pVehicle;
 			}
 		}
-		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_VEHICLES].first; pNode; pNode = pNode->next) {
+		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_VEHICLES].first, *pNext; pNode; pNode = pNext) {
+			pNext = pNode->next;
 			CEntity *pEntity = (CEntity *)pNode->item;
 			Remove(pEntity);
 			delete pEntity;
@@ -2044,17 +2063,20 @@ CWorld::RemoveStaticObjects()
 {
 	for(int i = 0; i < NUMSECTORS_X * NUMSECTORS_Y; i++) {
 		CSector *pSector = GetSector(i % NUMSECTORS_X, i / NUMSECTORS_Y);
-		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_BUILDINGS].first; pNode; pNode = pNode->next) {
+		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_BUILDINGS].first, *pNext; pNode; pNode = pNext) {
+			pNext = pNode->next;
 			CEntity *pEntity = (CEntity *)pNode->item;
 			Remove(pEntity);
 			delete pEntity;
 		}
-		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_OBJECTS].first; pNode; pNode = pNode->next) {
+		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_OBJECTS].first, *pNext; pNode; pNode = pNext) {
+			pNext = pNode->next;
 			CEntity *pEntity = (CEntity *)pNode->item;
 			Remove(pEntity);
 			delete pEntity;
 		}
-		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_DUMMIES].first; pNode; pNode = pNode->next) {
+		for(CPtrNode *pNode = pSector->m_lists[ENTITYLIST_DUMMIES].first, *pNext; pNode; pNode = pNext) {
+			pNext = pNode->next;
 			CEntity *pEntity = (CEntity *)pNode->item;
 			Remove(pEntity);
 			delete pEntity;
@@ -2094,7 +2116,8 @@ CWorld::Process(void)
 		CRecordDataForChase::ProcessControlCars();
 		CRecordDataForChase::SaveOrRetrieveCarPositions();
 	} else {
-		for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
+		for(CPtrNode *node = ms_listMovingEntityPtrs.first, *next; node; node = next) {
+			next = node->next;
 			CEntity *movingEnt = (CEntity *)node->item;
 			if(!movingEnt->bRemoveFromWorld && movingEnt->m_rwObject && RwObjectGetType(movingEnt->m_rwObject) == rpCLUMP &&
 			   RpAnimBlendClumpGetFirstAssociation(movingEnt->GetClump())) {
@@ -2114,7 +2137,8 @@ CWorld::Process(void)
 				}
 			}
 		}
-		for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
+		for(CPtrNode *node = ms_listMovingEntityPtrs.first, *next; node; node = next) {
+			next = node->next;
 			CPhysical *movingEnt = (CPhysical *)node->item;
 			if(movingEnt->bRemoveFromWorld) {
 				RemoveEntityInsteadOfProcessingIt(movingEnt);
@@ -2124,7 +2148,8 @@ CWorld::Process(void)
 			}
 		}
 		bForceProcessControl = true;
-		for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
+		for(CPtrNode *node = ms_listMovingEntityPtrs.first, *next; node; node = next) {
+			next = node->next;
 			CPhysical *movingEnt = (CPhysical *)node->item;
 			if(movingEnt->bWasPostponed) {
 				if(movingEnt->bRemoveFromWorld) {
@@ -2137,7 +2162,8 @@ CWorld::Process(void)
 		}
 		bForceProcessControl = false;
 		if(CReplay::IsPlayingBack()) {
-			for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
+			for(CPtrNode *node = ms_listMovingEntityPtrs.first, *next; node; node = next) {
+				next = node->next;
 				CEntity *movingEnt = (CEntity *)node->item;
 				movingEnt->bIsInSafePosition = true;
 				movingEnt->GetMatrix().UpdateRW();
@@ -2145,7 +2171,8 @@ CWorld::Process(void)
 			}
 		} else {
 			bNoMoreCollisionTorque = false;
-			for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
+			for(CPtrNode *node = ms_listMovingEntityPtrs.first, *next; node; node = next) {
+				next = node->next;
 				CEntity *movingEnt = (CEntity *)node->item;
 				if(!movingEnt->bIsInSafePosition) {
 					movingEnt->ProcessCollision();
@@ -2155,7 +2182,8 @@ CWorld::Process(void)
 			}
 			bNoMoreCollisionTorque = true;
 			for(int i = 0; i < 4; i++) {
-				for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
+				for(CPtrNode *node = ms_listMovingEntityPtrs.first, *next; node; node = next) {
+					next = node->next;
 					CEntity *movingEnt = (CEntity *)node->item;
 					if(!movingEnt->bIsInSafePosition) {
 						movingEnt->ProcessCollision();
@@ -2164,7 +2192,8 @@ CWorld::Process(void)
 					}
 				}
 			}
-			for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
+			for(CPtrNode *node = ms_listMovingEntityPtrs.first, *next; node; node = next) {
+				next = node->next;
 				CEntity *movingEnt = (CEntity *)node->item;
 				if(!movingEnt->bIsInSafePosition) {
 					movingEnt->bIsStuck = true;
@@ -2175,7 +2204,8 @@ CWorld::Process(void)
 				}
 			}
 			bSecondShift = false;
-			for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
+			for(CPtrNode *node = ms_listMovingEntityPtrs.first, *next; node; node = next) {
+				next = node->next;
 				CEntity *movingEnt = (CEntity *)node->item;
 				if(!movingEnt->bIsInSafePosition) {
 					movingEnt->ProcessShift();
@@ -2185,7 +2215,8 @@ CWorld::Process(void)
 				}
 			}
 			bSecondShift = true;
-			for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
+			for(CPtrNode *node = ms_listMovingEntityPtrs.first, *next; node; node = next) {
+				next = node->next;
 				CPhysical *movingEnt = (CPhysical *)node->item;
 				if(!movingEnt->bIsInSafePosition) {
 					movingEnt->ProcessShift();
@@ -2203,7 +2234,8 @@ CWorld::Process(void)
 				}
 			}
 		}
-		for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
+		for(CPtrNode *node = ms_listMovingEntityPtrs.first, *next; node; node = next) {
+			next = node->next;
 			CPed *movingPed = (CPed *)node->item;
 			if(movingPed->IsPed()) {
 				if(movingPed->bInVehicle && movingPed->m_nPedState != PED_EXIT_TRAIN ||
@@ -2308,7 +2340,8 @@ CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, floa
 #ifndef AIR_VIGILANTE_MISSION
 	(void)vigilanteBlast;
 #endif
-	for(CPtrNode *pNode = list.first; pNode; pNode = pNode->next) {
+	for(CPtrNode *pNode = list.first, *pNext; pNode; pNode = pNext) {
+		pNext = pNode->next;
 		CPhysical *pEntity = (CPhysical *)pNode->item;
 		CVector vecDistance = pEntity->GetPosition() - position;
 		float fMagnitude = vecDistance.Magnitude();
@@ -2317,7 +2350,7 @@ CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, floa
 			if(vigilanteBlast && CAirUnitMgr::IsVigilanteExplosionSource(pEntity))
 				continue;
 #endif
-			CWeapon::BlowUpExplosiveThings(pEntity);
+			CWeapon::BlowUpExplosiveThings(pEntity, pCreator);
 			CPed *pPed = (CPed *)pEntity;
 			CObject *pObject = (CObject *)pEntity;
 			CVehicle *pVehicle = (CVehicle *)pEntity;
@@ -2398,15 +2431,8 @@ CWorld::TriggerExplosionSectorList(CPtrList &list, const CVector &position, floa
 						}
 						pVehicle->InflictDamage(pCreator, WEAPONTYPE_EXPLOSION,
 						                        1100.0f * fDamageMultiplier * damageScale);
-						if(bProcessVehicleBombTimer) {
-							if(pVehicle->m_nBombTimer){
-								pVehicle->m_nBombTimer /= 10;
-#ifdef AIR_UNIT_MANAGER
-								if(pVehicle->m_nBombTimer == 0 && CAirUnitMgr::IsManagedVehicle(pVehicle))
-									pVehicle->m_nBombTimer = 1;
-#endif
-							}
-						}
+						if (bProcessVehicleBombTimer)
+							pVehicle->m_nBombTimer = CombatClock::QuickDelay(pVehicle->m_nBombTimer);
 						break;
 					case ENTITY_TYPE_PED: {
 						int8 direction = pPed->GetLocalDirection(-vecForceDir);
@@ -2451,10 +2477,7 @@ CWorld::UseDetonator(CEntity *pEntity)
 		if(pVehicle && pVehicle->m_bombType == CARBOMB_REMOTE &&
 		   pVehicle->m_pBombRigger == pEntity) {
 			pVehicle->m_bombType = CARBOMB_NONE;
-			pVehicle->m_nBombTimer = 500;
-			pVehicle->m_pBlowUpEntity = pVehicle->m_pBombRigger;
-			if(pVehicle->m_pBlowUpEntity)
-				pVehicle->m_pBlowUpEntity->RegisterReference(&pVehicle->m_pBlowUpEntity);
+			pVehicle->StartBombTimer(500, pVehicle->m_pBombRigger);
 		}
 	}
 	CProjectileInfo::RemoveDetonatorProjectiles();

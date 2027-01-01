@@ -57,6 +57,7 @@ static eTaskEnd PlayerOut() { return Standins::playerOut; }
 #include "../src/control/TaskMgr.cpp"
 #include "../src/core/RadarRules.h"
 #include "../src/peds/AttackLoopRules.h"
+#include "../src/weapons/CombatClock.h"
 #include "../src/control/DeliveryRules.h"
 #include "../src/control/DriveRules.h"
 #include "../src/control/SellerRules.h"
@@ -1260,7 +1261,7 @@ static int FramesToShot(float time, float step, float loopStart, float loopEnd, 
 {
 	using namespace AttackLoop;
 	bool attacking = true;   // bIsAttacking, as SetAttack leaves it
-	float elapsed = 0.0f;
+	float elapsed = 0.0f, before = time;
 	for (int frame = 0; frame < 2000; frame++) {
 		const bool fading = frame < fade;
 		if (frame == fade && fade > 0) {
@@ -1268,9 +1269,9 @@ static int FramesToShot(float time, float step, float loopStart, float loopEnd, 
 				return -1;   // FinishedAttackCB has ended the attack
 			time = 0.0f;     // the branch of Attack that finds no animation
 		}
-		if (frame > 0 && !fading && time > fire && time - step <= fire)
+		if (frame > 0 && !fading && Crossed(before, time, fire))
 			return frame;
-		if (time > loopEnd) {
+		if (time > loopEnd && !DiscardingGun(true, fading, fading ? -8.0f : 0.0f)) {
 			const bool inWindow = InWrapWindow(time, step, loopEnd);
 			const bool late = WrapsLate(inWindow, true, fading);
 			if (Wraps(inWindow, late, attacking, elapsed < burst, owes && !fading))
@@ -1280,6 +1281,7 @@ static int FramesToShot(float time, float step, float loopStart, float loopEnd, 
 		}
 		if (time > fire)
 			attacking = false;
+		before = time;
 		if (!fading)
 			time += step;
 		elapsed += step;
@@ -1296,6 +1298,24 @@ static bool AboutEqual(float a, float b)
 static void CheckAttackLoop()
 {
 	using namespace AttackLoop;
+
+	// The MP5 was stopped at 200 ms. Even a live burst timer must not restart that clip.
+	for (float hz : {30.0f, 60.0f, 144.0f}) {
+		const float stopped = 0.2f, dt = 1.0f / hz;
+		const bool restart = !DiscardingGun(true, true, -8.0f) &&
+		                     Wraps(InWrapWindow(stopped, dt, 14.0f / 30), false, false, true, false);
+		CHECK(!restart);
+		CHECK(FramesToShot(stopped, dt, 11.0f / 30, 14.0f / 30, 11.0f / 30, 1.0f, 0.0f, true, 4) > 4 + int(0.3f * hz));
+	}
+	// Aiming an Uzi or crouching SPAS parks on the key. Consume precisely once.
+	for (float key : {12.0f / 30.0f, 14.0f / 30.0f}) {
+		for (int ticks : {166674, 166675, 166676, 333331, 333332, 333333}) {
+			const float dt = ticks / 10000000.0f;
+			const float next = key + dt;
+			CHECK(Crossed(key, next, key) && !Crossed(next, next, key));
+			CHECK(!Crossed(key - dt, key, key) && !Crossed(next, next + dt, key));
+		}
+	}
 
 	// The window the game has always had: two steps behind the loop's end.
 	CHECK(InWrapWindow(0.5f, 0.125f, 0.5f) && InWrapWindow(0.75f, 0.125f, 0.5f) && !InWrapWindow(0.8125f, 0.125f, 0.5f));
@@ -1372,6 +1392,55 @@ static void CheckAttackLoop()
 					}
 				}
 	CHECK(attacks > 50000);
+}
+
+static void CheckCombatClock()
+{
+	using namespace CombatClock;
+	for (int roll = 0; roll < 2048; ++roll) {
+		const int16_t delay = VehicleDelay(roll);
+		CHECK(delay >= 1000 && delay <= 3047 && QuickDelay(delay) > 0);
+	}
+	CHECK(!QuickDelay(0) && QuickDelay(1) == 1 && QuickDelay(9) == 1 && QuickDelay(10) == 1);
+	CHECK(QuickDelay(QuickDelay(17)) == 1);
+	uint8_t iter = 1;
+	for (int frame = 0; frame < 5200; ++frame) {
+		const uint8_t next = NextIteration(iter);
+		CHECK(next && (next & 1) != (iter & 1) && (frame < 6 || next > 5));
+		iter = next;
+	}
+	for (int hz : {30, 60, 120, 144, 240}) {
+		for (int percent : {100, 35, 20}) {
+			const uint32_t start = 65520;
+			uint16_t last = uint16_t(start);
+			CHECK(Advance(last, start, 33) == 0);
+			uint32_t old = 0, burned = 0;
+			int gas = 0, saw = 0;
+			float speed = 0.35f, distance = 0.0f;
+			const float dt = percent / (100.0f * hz);
+			for (uint32_t frame = 1; old < 7000; ++frame) {
+				const uint32_t now = frame * percent * 10 / hz;
+				const uint32_t ms = now - old;
+				burned += Advance(last, start + now, ms);
+				CHECK(burned == now && Advance(last, start + now, ms) == 0);
+				saw += Ticks(now, ms);
+				gas += Ticks(now, ms, true, 20000);
+				if (distance < 100.0f) {
+					speed *= RocketFactor(dt);
+					distance += speed * 50.0f * dt;
+					if (distance >= 100.0f)
+						CHECK(now >= 1220 && now <= 1280);
+				}
+				old = now;
+			}
+			CHECK(distance >= 100.0f && saw == 210);
+			CHECK(gas == Ticks(7000, 7000, true, 20000));
+			CHECK(Advance(last, start + old + 25, 0) == 0);
+		}
+	}
+	CHECK(Ticks(100, 100) == 3 && Ticks(125, 0) == 0);
+	CHECK(Ticks(1023, 512, true, 20000) == 15);
+	CHECK(Ticks(511, 511, true, 20000) == 0 && Ticks(20500, 500, true, 20000) == 0);
 }
 
 static void CheckDeliveryRules()
@@ -2410,6 +2479,7 @@ int main(int argc, char **argv)
 	CheckTasks();
 	CheckRadarRules();
 	CheckAttackLoop();
+	CheckCombatClock();
 	CheckDeliveryRules();
 	CheckDriveRules();
 	CheckSellerRules();

@@ -37,6 +37,7 @@ class CExplosion
 	uint32 m_nParticlesExpireTime;
 	float m_fPower;
 	float m_fZshift;
+	void Retire();
 public:
 #ifdef SIMPLER_MISSIONS
 	static bool AddExplosion(CEntity *explodingEntity, CEntity *culprit, eExplosionType type, const CVector &pos, uint32 lifetime, bool makeSound = true, float radius = -1.0f);

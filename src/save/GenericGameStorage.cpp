@@ -1,6 +1,7 @@
 #define WITHWINDOWS
 #include "common.h"
 #include "GameHooks.h"
+#include "MapMode.h"
 #include "crossplatform.h"
 #include "main.h"
 
@@ -188,6 +189,9 @@ do {\
 bool
 GenericSave(int file)
 {
+	if (!MapMode::HasFeature(MAPFEAT_ALLOW_SAVE))
+		return false;
+
 	uint8 *buf, *presize, *postsize;
 	uint32 size;
 	uint32 reserved;
@@ -338,6 +342,9 @@ GenericSave(int file)
 bool
 GenericLoad()
 {
+	if (!MapMode::HasFeature(MAPFEAT_ALLOW_SAVE))
+		return false;
+
 	SaveLoadClearFailure();
 	// Nothing of the session that is being replaced may carry over into the loaded one.
 	CGameHooks::Reset();
@@ -620,6 +627,11 @@ DoGameSpecificStuffAfterSucessLoad()
 bool
 CheckSlotDataValid(int32 slot)
 {
+	if (!MapMode::HasFeature(MAPFEAT_ALLOW_SAVE)) {
+		PcSaveHelper.nErrorCode = SAVESTATUS_ERR_DATA_INVALID;
+		return false;
+	}
+
 	PcSaveHelper.nErrorCode = SAVESTATUS_SUCCESSFUL;
 	if (CheckDataNotCorrupt(slot, LoadFileName)) {
 		CStreaming::DeleteAllRwObjects();

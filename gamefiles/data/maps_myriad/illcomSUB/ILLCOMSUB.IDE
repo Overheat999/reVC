@@ -1,0 +1,46 @@
+objs
+2900, illsub_c1_r1, illcom, 1, 200, 1
+2910, illsub_c1_r2, illcom, 1, 200, 1
+2920, illsub_c1_r3, illcom, 1, 200, 1
+2930, illsub_c1_r4, illcom, 1, 200, 1
+2950, illsub_c2_r2, illcom, 1, 200, 1
+2960, illsub_c2_r3, illcom, 1, 200, 1
+2970, illsub_c3_r3, illcom, 1, 200, 1
+2980, illsub_c3_r4, illcom, 1, 200, 1
+2901, lodsub_c1_r1, LODcom, 1, 4300, 1
+2911, lodsub_c1_r2, LODcom, 1, 4300, 1
+2921, lodsub_c1_r3, LODcom, 1, 4300, 1
+2931, lodsub_c1_r4, LODcom, 1, 4300, 1
+2951, lodsub_c2_r2, LODcom, 1, 4300, 1
+2961, lodsub_c2_r3, LODcom, 1, 4300, 1
+2971, lodsub_c3_r3, LODcom, 1, 4300, 1
+2981, lodsub_c3_r4, LODcom, 1, 4300, 1
+2992, illcom_bridge2, illcom_bridge2, 1, 100, 1
+2993, LODcom_bridge2, LODbridge, 1, 3000, 1
+2990, illcom_bridge1, illbridge, 1, 200, 1
+2991, LODcom_bridge1, LODbridge, 1, 3000, 0
+2940, illsub_c2_r1, mansion_c2_r1, 1, 200, 1
+2941, LODsub_c2_r1, mansion_c2_r1, 1, 4500, 1
+2942, Mans_Villa, mansion_villa, 1, 100, 0
+2943, LODs_Villa, mansion_villa, 1, 3000, 0
+2944, mans_country, mansion_country, 1, 90, 0
+2945, LODs_country, mansion_country, 1, 3000, 0
+2946, mans_castle, mansion_castle, 1, 90, 0
+2947, LODs_castle, mansion_castle, 1, 3000, 0
+2948, mans_house, mansion_house, 1, 90, 0
+2949, LODs_house, mansion_house, 1, 3000, 0
+4025, mans_hedges, mansion_plants, 1, 120, 0
+4026, mans_plants, mansion_plants, 1, 110, 4
+4027, LODs_plants, mansion_plants, 1, 3000, 4
+4028, mans_garagedoor, mansion_country, 1, 90, 0
+4029, mans_pools, mansion_pools, 1, 110, 0
+4030, Mans_Villa_int, mansion_villa, 1, 60, 0
+end
+tobj
+4031, mans_nightlight, mansion_plants, 1, 110, 4, 20, 6
+4032, LODs_nightlight, mansion_plants, 1, 3000, 4, 20, 6
+end
+path
+end
+2dfx
+end

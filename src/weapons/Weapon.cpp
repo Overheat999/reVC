@@ -23,12 +23,14 @@
 #include "PointLights.h"
 #include "Pools.h"
 #include "ProjectileInfo.h"
+#include "Replay.h"
 #include "RpAnimBlend.h"
 #include "ShotInfo.h"
 #include "SpecialFX.h"
 #include "Stats.h"
 #include "TempColModels.h"
 #include "Timer.h"
+#include "CombatClock.h"
 #include "Automobile.h"
 #include "AirUnitMgr.h"
 #include "Boat.h"
@@ -121,6 +123,8 @@ CWeapon::ShutdownWeapons(void)
 void
 CWeapon::UpdateWeapons(void)
 {
+	if (CReplay::IsPlayingBack())
+		return;
 	CShotInfo::Update();
 	CExplosion::Update();
 	CProjectileInfo::Update();
@@ -450,7 +454,10 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
 			}
 		}
 
-		fired = FireMelee(shooter, *source);
+		const int ticks = m_eWeaponType == WEAPONTYPE_CHAINSAW
+			? CombatClock::Ticks(CTimer::GetTimeInMilliseconds(), CTimer::GetGameFrameMs()) : 1;
+		for (int i = 0; i < ticks; ++i)
+			fired = FireMelee(shooter, *source) || fired;
 	}
 
 	if ( m_eWeaponType == WEAPONTYPE_UNARMED || m_eWeaponType == WEAPONTYPE_BASEBALLBAT )
@@ -824,7 +831,7 @@ CWeapon::FireMelee(CEntity *shooter, CVector &fireSource)
 		if (nearCar->m_fHealth < oldHealth)
 		{
 			nearCar->m_nLastWeaponDamage = m_eWeaponType;
-			nearCar->m_pLastDamageEntity = shooterPed;
+			CEntity::SetDamageReference(nearCar->m_pLastDamageEntity, shooterPed);
 		}
 		if (shooterPed->m_fDamageImpulse == 0.0f)
 		{
@@ -1124,7 +1131,7 @@ SameGunTeam(CPed *shooter, CPed *victim)
 static bool
 CountPlayerHit(CEntity *shooter, CEntity *victim)
 {
-	if (shooter->IsVehicle())
+	if (shooter && shooter->IsVehicle())
 		shooter = ((CVehicle*)shooter)->pDriver;
 	if (!shooter || !shooter->IsPed() || !((CPed*)shooter)->IsPlayer())
 		return false;
@@ -1970,7 +1977,12 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 				gunshellPos -= CVector(0.2f*ahead.x, 0.2f*ahead.y, 0.0f);
 			CVector dir = CrossProduct(CVector(ahead.x, ahead.y, 0.0f), CVector(0.0f, 0.0f, 5.0f));
 			dir.Normalise2D();
-			AddGunshell(shooter, gunshellPos, CVector2D(dir.x, dir.y), 0.015f);
+#ifdef FIX_BUGS
+			if (m_eWeaponType != WEAPONTYPE_PYTHON
+			 && m_eWeaponType != WEAPONTYPE_SNIPERRIFLE
+			 && m_eWeaponType != WEAPONTYPE_LASERSCOPE)
+#endif
+				AddGunshell(shooter, gunshellPos, CVector2D(dir.x, dir.y), 0.015f);
 
 			break;
 		}
@@ -2427,7 +2439,7 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 	if ( shooter == FindPlayerPed() )
 		CPad::GetPad(0)->StartShake_Distance(240, 128, FindPlayerPed()->GetPosition().x, FindPlayerPed()->GetPosition().y, FindPlayerPed()->GetPosition().z);
 
-	BlowUpExplosiveThings(victim);
+	BlowUpExplosiveThings(victim, shooter);
 }
 
 
@@ -2680,7 +2692,7 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 			if (!statUpdated)
 				statUpdated = CountPlayerHit(shooter, victim);
 			CGlass::WasGlassHitByBullet(victim, point.point);
-			CWeapon::BlowUpExplosiveThings(victim);
+			CWeapon::BlowUpExplosiveThings(victim, shooter);
 			if (i == checkObstacleOnShootNo)
 			{
 				if (shooter)
@@ -3972,6 +3984,12 @@ FireOneInstantHitRound(CVector *source, CVector *target, int32 damage, CEntity *
 	ASSERT(source!=nil);
 	ASSERT(target!=nil);
 
+	CEntity *attacker = shooter;
+	if (shooter && shooter->IsVehicle() && ((CVehicle*)shooter)->pDriver)
+		attacker = ((CVehicle*)shooter)->pDriver;
+	if (attacker && attacker->IsPed() && ((CPed*)attacker)->IsPlayer())
+		++CStats::RoundsFiredByPlayer;
+
 	CParticle::AddParticle(PARTICLE_GUNFLASH, *source, CVector(0.0f, 0.0f, 0.0f));
 
 	CPointLights::AddLight(CPointLights::LIGHT_POINT,
@@ -3986,6 +4004,7 @@ FireOneInstantHitRound(CVector *source, CVector *target, int32 damage, CEntity *
 
 	if ( victim )
 	{
+		CountPlayerHit(attacker, victim);
 		if ( victim->IsPed() )
 		{
 			CPed *victimPed = (CPed *)victim;
@@ -4003,7 +4022,7 @@ FireOneInstantHitRound(CVector *source, CVector *target, int32 damage, CEntity *
 				asoc->blendAmount = 0.0f;
 				asoc->blendDelta  = 8.0f;
 
-				victimPed->InflictDamage(nil, WEAPONTYPE_UZI, damage, (ePedPieceTypes)point.pieceB, localDir);
+				victimPed->InflictDamage(attacker, WEAPONTYPE_UZI, damage, (ePedPieceTypes)point.pieceB, localDir);
 
 				pos.z += 0.8f;
 
@@ -4025,11 +4044,10 @@ FireOneInstantHitRound(CVector *source, CVector *target, int32 damage, CEntity *
 			}
 		}
 		else if ( victim->IsVehicle() )
-			((CVehicle *)victim)->InflictDamage(nil, WEAPONTYPE_UZI,
+			((CVehicle *)victim)->InflictDamage(attacker, WEAPONTYPE_UZI,
 			    shooter && shooter->IsVehicle() && shooter->GetModelIndex() == MI_PREDATOR ? 24 : damage);
 		//BUG ? no CGlass::WasGlassHitByBullet
 
-		CountPlayerHit(shooter, victim);
 		switch ( victim->GetType() )
 		{
 			case ENTITY_TYPE_BUILDING:
@@ -4160,7 +4178,7 @@ CWeapon::HitsGround(CEntity *holder, CVector *fireSource, CEntity *aimingTo)
 }
 
 void
-CWeapon::BlowUpExplosiveThings(CEntity *thing)
+CWeapon::BlowUpExplosiveThings(CEntity *thing, CEntity *source)
 {
 #ifdef FIX_BUGS
 	if ( thing && thing->IsObject() )
@@ -4174,7 +4192,7 @@ CWeapon::BlowUpExplosiveThings(CEntity *thing)
 		{
 			object->bHasBeenDamaged = true;
 
-			CExplosion::AddExplosion(object, FindPlayerPed(), EXPLOSION_BARREL, object->GetPosition()+CVector(0.0f,0.0f,0.5f), 100);
+			CExplosion::AddExplosion(object, source, EXPLOSION_BARREL, object->GetPosition()+CVector(0.0f,0.0f,0.5f), 100);
 
 			if ( MI_EXPLODINGBARREL == mi )
 				object->m_vecMoveSpeed.z += 0.55f;

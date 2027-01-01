@@ -42,6 +42,25 @@ CEntity::RegisterReference(CEntity **pent)
 	}
 }
 
+// Only for stable fields, never locals. An untracked address must not outlive its owner.
+void
+CEntity::SetDamageReference(CEntity *&slot, CEntity *source)
+{
+	if (slot == source)
+		return;
+	if (slot)
+		slot->CleanUpOldReference(&slot);
+	slot = nil;
+	if (!source || source->IsBuilding())
+		return;
+	if (!CReferences::pEmptyList) {
+		debug("Damage reference pool full; clearing source\n");
+		return;
+	}
+	slot = source;
+	source->RegisterReference(&slot);
+}
+
 // Clean up the reference from *pent -> 'this'
 void
 CEntity::CleanUpOldReference(CEntity **pent)

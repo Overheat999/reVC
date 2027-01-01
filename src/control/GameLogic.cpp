@@ -252,6 +252,7 @@ CGameLogic::Update()
 				takeMoney = 1500;
 				break;
 			}
+			const bool bUsedOutOfJailFreeCard = pPlayerInfo.m_bGetOutOfJailFree;
 			if (pPlayerInfo.m_bGetOutOfJailFree) {
 				pPlayerInfo.m_bGetOutOfJailFree = false;
 			} else {
@@ -284,7 +285,10 @@ CGameLogic::Update()
 			PassTime(720);
 			RestorePlayerStuffDuringResurrection(pPlayerInfo.m_pPed, vecRestartPos, fRestartFloat);
 			AfterDeathArrestSetUpShortCutTaxi();
-			pPlayerInfo.m_pPed->ClearWeapons();
+#ifdef FIX_BUGS
+			if (!bUsedOutOfJailFreeCard)
+#endif
+				pPlayerInfo.m_pPed->ClearWeapons();
 			SortOutStreamingAndMemory(pPlayerInfo.GetPos());
 			TheCamera.m_fCamShakeForce = 0.0f;
 			TheCamera.SetMotionBlur(0, 0, 0, 0, MOTION_BLUR_NONE);
@@ -361,6 +365,7 @@ CGameLogic::RestorePlayerStuffDuringResurrection(CPlayerPed *pPlayerPed, CVector
 	CRemote::CleanupRemoteOnResurrection();
 	CPlayerInfo* pPlayerInfo = pPlayerPed->GetPlayerInfoForThisPlayerPed();
 	pPlayerPed->m_fHealth = pPlayerInfo->m_nMaxHealth;
+	pPlayerPed->m_bKillRegistered = false;
 	pPlayerPed->m_fArmour = 0.0f;
 	pPlayerPed->bIsVisible = true;
 	pPlayerPed->m_bloodyFootprintCountOrDeathTime = 0;

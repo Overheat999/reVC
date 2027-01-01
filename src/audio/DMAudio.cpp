@@ -226,13 +226,22 @@ cDMAudio::DestroyLoopingScriptObject(int32 audioEntity)
 void
 cDMAudio::CreateOneShotScriptObject(cAudioScriptObject *scriptObject)
 {
+	if (!scriptObject) {
+		debug("One-shot audio object pool full\n");
+		return;
+	}
 	int32 audioEntity = AudioManager.CreateEntity(AUDIOTYPE_SCRIPTOBJECT, scriptObject);
 
 	if ( AEHANDLE_IS_OK(audioEntity) )
 	{
 		AudioManager.SetEntityStatus(audioEntity, TRUE);
-		AudioManager.PlayOneShot(audioEntity, scriptObject->AudioId, 0.0f);
+		if (AudioManager.PlayOneShot(audioEntity, scriptObject->AudioId, 0.0f))
+			return; // Service owns both the handle and object only after enqueue.
+		AudioManager.m_asAudioEntities[audioEntity].m_pEntity = nil;
+		AudioManager.DestroyEntity(audioEntity);
 	}
+	debug("One-shot audio request rejected: sound %d, handle %d\n", scriptObject->AudioId, audioEntity);
+	delete scriptObject;
 }
 
 void

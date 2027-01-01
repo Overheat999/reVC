@@ -13,6 +13,7 @@
 #include "RwHelper.h"
 #include "Timer.h"
 #include "Game.h"
+#include "MapMode.h"
 #include "DMAudio.h"
 #include "FileMgr.h"
 #include "Streaming.h"
@@ -301,7 +302,7 @@ CMenuManager::PageDownList(bool playSoundOnSuccess)
 }
 
 #ifdef CUSTOM_FRONTEND_OPTIONS
-#define PLUS_LINE_HEIGHT_ON_SCREEN + (aScreens[m_nCurrScreen].layout ? aScreens[m_nCurrScreen].layout->lineHeight : MENU_DEFAULT_LINE_HEIGHT)
+#define PLUS_LINE_HEIGHT_ON_SCREEN + ((aScreens[m_nCurrScreen].layout && aScreens[m_nCurrScreen].layout->lineHeight > 0) ? aScreens[m_nCurrScreen].layout->lineHeight : MENU_DEFAULT_LINE_HEIGHT)
 bool ScreenHasOption(int screen, const char* gxtKey)
 {
 	for (int i = 0; i < NUM_MENUROWS; i++) {
@@ -4467,6 +4468,11 @@ CMenuManager::UserInput(void)
 				m_bShowMouse = false;
 				goBack = true;
 			}
+#ifdef FIX_BUGS
+			// the pad's back button on the pause menu resumes the game, like Escape does (handled in SwitchMenuOnAndOff)
+			else if (m_nCurrScreen == MENUPAGE_PAUSE_MENU && !m_bGameNotLoaded && CPad::GetPad(0)->GetBackJustDown())
+				m_bShutDownFrontEndRequested = true;
+#endif
 		}
 
 		if (((goDown) || (goUp)) || (optionSelected)) {
@@ -4770,7 +4776,8 @@ CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp, uint8 optionSelected, u
 					m_nCurrSaveSlot = saveSlot - SAVESLOT_1;
 					if (Slots[m_nCurrSaveSlot] != SLOT_EMPTY && Slots[m_nCurrSaveSlot] != SLOT_CORRUPTED) {
 						if (m_nCurrScreen == MENUPAGE_CHOOSE_LOAD_SLOT) {
-							SwitchToNewScreen(MENUPAGE_LOAD_SLOT_CONFIRM);
+							if (MapMode::HasFeature(MAPFEAT_ALLOW_SAVE))
+								SwitchToNewScreen(MENUPAGE_LOAD_SLOT_CONFIRM);
 						} else if (m_nCurrScreen == MENUPAGE_CHOOSE_DELETE_SLOT) {
 							SwitchToNewScreen(MENUPAGE_DELETE_SLOT_CONFIRM);
 						}
@@ -4810,6 +4817,8 @@ CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp, uint8 optionSelected, u
 #endif
 			case MENUACTION_SAVEGAME:
 			{
+				if (!MapMode::HasFeature(MAPFEAT_ALLOW_SAVE))
+					break;
 				int saveSlot = aScreens[m_nCurrScreen].m_aEntries[m_nCurrOption].m_SaveSlot;
 
 				if (saveSlot >= 2 && saveSlot <= 9) {
