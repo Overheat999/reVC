@@ -66,6 +66,7 @@ Source: [`src/core/RadarIcons.h`](../src/core/RadarIcons.h), [`src/core/RadarRul
 
 Source: [`src/audio/GameAudio.h`](../src/audio/GameAudio.h), [`src/control/CommsQueue.h`](../src/control/CommsQueue.h)
 
+- OpenAL opens only the system default, retrying a failed open at 100 ms intervals for up to 3 seconds. The active context must support all game channels plus two sources per stream; EAX presets also require device EFX support. Initialization failure leaves the game silent; it never picks a different entry from a filtered device list.
 - `GameAudio::PlayUiSound` uses two 2D sources; `GameAudio::PlayVoice` uses one non-interrupting source, each with a 32-entry OpenAL WAV cache independent of the aircraft mixer.
 - Nearby jets use a separate 4-slot 3D pool (`MAX_JET_AUDIO_SLOTS = 4`).
 - `CommsQueue` arbitrates Guard 121.5 and `[VICE RADAR]` calls by priority without cutting off the active line. RWR queues new calls and ducks voice to 25%; only active speech ducks the car radio. Pause, replay, and focus loss suspend playback. Captions draw even when WAV files are absent (requires `data/text.ini`).

@@ -28,6 +28,7 @@
 #include "SpecialFX.h"
 #include "Stats.h"
 #include "Streaming.h"
+#include "StreamTrace.h"
 #include "Timecycle.h"
 #include "User.h"
 #include "World.h"
@@ -484,7 +485,9 @@ int8 CRunningScript::ProcessCommands1200To1299(int32 command)
 		char key[KEY_LENGTH_IN_SCRIPT];
 		CTheScripts::ReadTextLabelFromScript(&m_nIp, key);
 		m_nIp += KEY_LENGTH_IN_SCRIPT;
-		UpdateCompareFlag(CAnimManager::GetAnimationBlock(key)->isLoaded);
+		CAnimBlock *block = CAnimManager::GetAnimationBlock(key);
+		STREAM_TRACE(if(!block->isLoaded) StreamTrace::Mark("script_poll", STREAM_OFFSET_ANIM + int(block - CAnimManager::GetAnimationBlock(0))));
+		UpdateCompareFlag(block->isLoaded);
 		return 0;
 	}
 	case COMMAND_REMOVE_ANIMATION:

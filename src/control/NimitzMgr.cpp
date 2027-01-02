@@ -7,6 +7,7 @@
 #include "Automobile.h"
 #include "Building.h"
 #include "CarCtrl.h"
+#include "Collision.h"
 #include "CutsceneMgr.h"
 #include "DMAudio.h"
 #include "Entity.h"
@@ -48,10 +49,10 @@ static const float   kActivateDist        = 540.0f; // Spawn dynamic parts & dis
 static const float   kDeactivateDist      = 760.0f; // Despawn unowned parts & aircraft beyond 760 m
 static const float   kInteractRange       = 250.0f; // Max carrier-center distance for markers & hotkeys
 
-static const float   kElevUpOriginZ       =   4.0f; // Flight deck flush (top Z = 29.23 m)
-static const float   kElevDownOriginZ     = -10.0f; // Hangar deck flush (top Z = 15.23 m, 14.0 m travel)
+static const float   kElevUpOriginZ       =   4.0f;
+static const float   kElevDownOriginZ     = -10.0f; // Keep the original 14 m stroke.
 static const float   kElevSpeedMps        =   2.8f; // 5.0 s full travel
-static const float   kElevTopLocalZ       =  25.23f;
+static const float   kElevTopLocalZ       =  25.16f; // Search centre only; the actual COL supplies the height.
 
 static const float   kJbdDownPitchDeg     =   0.0f;
 static const float   kJbdUpPitchDeg       =  60.0f; // Positive X rotation lifts local +Y panel upward
@@ -60,6 +61,7 @@ static const float   kJbdSpeedDegPerSec   =  30.0f; // 2.0 s full travel
 static const uint32  kAircraftRespawnMs   = 90000;  // 90 s respawn cooldown after player takes/destroys a slot
 static const float   kSpotClearRadius     =  10.0f; // Do not spawn on top of existing vehicle/player
 static const float   kSlotDriftDistSq     = 144.0f; // 12 m drift hands ownership to world
+static const float   kSlotVerticalDrift   =   5.0f;
 static const float   kRespawnPlayerSafeSq = 256.0f; // 16 m player standoff before respawning a taken slot
 
 static const uint32  kMarkerIdBase        = 0x4E4D5430u; // 'NMT0'
@@ -387,8 +389,46 @@ ApplyJbdTransform(int32 idx, bool bUpdateSectors)
 		obj->RemoveAndAdd();
 }
 
+static bool
+OnElevator(CObject *elevator, const CVector &pos, CVehicle *vehicle, CPed *ped)
+{
+	if(!elevator || (!vehicle && !ped))
+		return false;
+	const float z = elevator->GetPosition().z + kElevTopLocalZ;
+	const float base = pos.z - (vehicle ? vehicle->GetDistanceFromCentreOfMassToBaseOfModel() : FEET_OFFSET);
+	if(Abs(base - z) > 1.1f)
+		return false;
+
+	// Cast only against this moving part. The fixed deck also covers the
+	// notches in its rectangle. The outer ramps slope down to local Z 24.75.
+	const CColLine line(CVector(pos.x, pos.y, z + 0.2f), CVector(pos.x, pos.y, z - 0.41f));
+	float dist = 1.0f;
+	CColPoint hit;
+	if(!CCollision::ProcessVerticalLine(line, elevator->GetMatrix(), *elevator->GetColModel(), hit, dist, false, false, nil) ||
+	   Abs(hit.normal.z) < 0.8f)
+		return false;
+	const float gap = base - hit.point.z;
+	if(vehicle){
+		if(vehicle->IsCar() && ((CAutomobile*)vehicle)->m_nWheelsOnGround == 0 && Abs(vehicle->m_vecMoveSpeed.z) > 0.03f)
+			return false;
+		return gap >= -0.45f && gap <= 0.55f;
+	}
+	if(ped->m_pCurrentPhysSurface == elevator || ped->m_pCurSurface == elevator)
+		return Abs(gap) <= 0.85f;
+	return !ped->m_pCurSurface && !ped->m_pCurrentPhysSurface && ped->bIsStanding && Abs(gap) <= 0.35f;
+}
+
+static bool
+RidingElevator(CVehicle *vehicle)
+{
+	for(int32 i = 0; i < NUM_ELEVATORS; i++)
+		if(OnElevator(ResolveElevatorObject(s_aElevators[i]), vehicle->GetPosition(), vehicle, nil))
+			return true;
+	return false;
+}
+
 static void
-LiftEntitiesOnElevator(int32 idx, float prevTopZ, float dz)
+LiftEntitiesOnElevator(int32 idx, float dz)
 {
 	if(Abs(dz) < 1e-5f)
 		return;
@@ -410,10 +450,7 @@ LiftEntitiesOnElevator(int32 idx, float prevTopZ, float dz)
 		const CVector &pos = v->GetPosition();
 		if(pos.x < minX || pos.x > maxX || pos.y < minY || pos.y > maxY)
 			continue;
-		const float baseZ = pos.z - v->GetDistanceFromCentreOfMassToBaseOfModel();
-		if(baseZ < prevTopZ - 0.45f || baseZ > prevTopZ + 0.55f)
-			continue;
-		if(v->IsCar() && ((CAutomobile*)v)->m_nWheelsOnGround == 0 && Abs(v->m_vecMoveSpeed.z) > 0.03f)
+		if(!OnElevator(elevObj, pos, v, nil))
 			continue;
 
 		CVector newPos = pos;
@@ -440,12 +477,7 @@ LiftEntitiesOnElevator(int32 idx, float prevTopZ, float dz)
 		const CVector &pos = p->GetPosition();
 		if(pos.x < minX || pos.x > maxX || pos.y < minY || pos.y > maxY)
 			continue;
-		const float feetZ = pos.z - 1.0f;
-		const bool bSupportedByElev = (p->m_pCurrentPhysSurface == elevObj || p->m_pCurSurface == elevObj);
-		const bool bCloseStanding = p->bIsStanding && feetZ >= prevTopZ - 0.35f && feetZ <= prevTopZ + 0.35f;
-		if(!bSupportedByElev && !bCloseStanding)
-			continue;
-		if(feetZ < prevTopZ - 0.85f || feetZ > prevTopZ + 0.85f)
+		if(!OnElevator(elevObj, pos, nil, p))
 			continue;
 
 		CVector newPos = pos;
@@ -583,10 +615,15 @@ ReleaseAircraftSlotToWorld(int32 idx, uint32 nowMs)
 {
 	AircraftSlotState &slot = s_aAircraft[idx];
 	CVehicle *pVeh = ResolveAircraftSlot(slot);
-	SetNimitzEntityRef(slot.pVeh, (CVehicle*)nil);
+	if(pVeh)
+		SetNimitzEntityRef(slot.pVeh, (CVehicle*)nil);
+	else
+		slot.pVeh = nil;
 	slot.savedVehRef = -1;
 	slot.spawnedModelId = -1;
 	slot.respawnReadyMs = nowMs + kAircraftRespawnMs;
+	if(!slot.respawnReadyMs)
+		slot.respawnReadyMs = 1; // zero denotes a first spawn
 
 	if(pVeh && pVeh->VehicleCreatedBy == PERMANENT_VEHICLE){
 		// Exact CCarCtrl counter transfer: PERMANENT_VEHICLE -> RANDOM_VEHICLE
@@ -602,37 +639,52 @@ DestroyAircraftSlot(int32 idx)
 {
 	AircraftSlotState &slot = s_aAircraft[idx];
 	CVehicle *pVeh = ResolveAircraftSlot(slot);
+	if(slot.spawnedModelId >= 0 && (!pVeh || IsPlayerApproachingOrInVehicle(pVeh))){
+		ReleaseAircraftSlotToWorld(idx, CTimer::GetTimeInMilliseconds());
+		return;
+	}
 	SetNimitzEntityRef(slot.pVeh, (CVehicle*)nil);
 	slot.savedVehRef = -1;
 	slot.spawnedModelId = -1;
 
 	if(!pVeh)
 		return;
-	if(IsPlayerApproachingOrInVehicle(pVeh)){
-		// Never delete a vehicle the player is entering or inside; cleanly transfer ownership instead
-		if(pVeh->VehicleCreatedBy == PERMANENT_VEHICLE){
-			CCarCtrl::UpdateCarCount(pVeh, true);
-			pVeh->VehicleCreatedBy = RANDOM_VEHICLE;
-			CCarCtrl::UpdateCarCount(pVeh, false);
-			pVeh->bExtendedRange = false;
-		}
-		return;
-	}
 	CWorld::Remove(pVeh);
 	delete pVeh;
 }
 
 static bool
-IsSpawnAreaClear(const CVector &spotPos)
+BodyIntersects(const CMatrix &a, const CColModel &body, const CMatrix &b, CColModel &other)
 {
+	// Borrow only the rigid spheres. Suspension lines are not body contacts.
+	CColModel probe;
+	probe.ownsCollisionVolumes = false;
+	probe.boundingSphere = body.boundingSphere;
+	probe.boundingBox = body.boundingBox;
+	probe.numSpheres = body.numSpheres;
+	probe.spheres = body.spheres;
+	CColPoint contacts[MAX_COLLISION_POINTS];
+	return CCollision::ProcessColModels(a, probe, b, other, contacts, nil, nil) > 0;
+}
+
+static bool
+IsSpawnAreaClear(const CMatrix &pose, CColModel &model, const CVehicle *spawning = nil)
+{
+	const CVector centre = pose * model.boundingSphere.center;
 	CVehiclePool *vpool = CPools::GetVehiclePool();
 	const int32 vcnt = vpool->GetSize();
 	for(int32 i = 0; i < vcnt; i++){
 		CVehicle *v = vpool->GetSlot(i);
-		if(!v)
+		if(!v || v == spawning)
 			continue;
-		const CVector d = v->GetPosition() - spotPos;
+		const CVector d = v->GetPosition() - pose.GetPosition();
 		if(Abs(d.z) < 5.0f && d.MagnitudeSqr2D() < SQR(kSpotClearRadius))
+			return false;
+		CColModel *other = v->GetColModel();
+		if(!other || (v->GetBoundCentre() - centre).MagnitudeSqr() >= SQR(model.boundingSphere.radius + other->boundingSphere.radius))
+			continue;
+		if(BodyIntersects(pose, model, v->GetMatrix(), *other) ||
+		   BodyIntersects(v->GetMatrix(), *other, pose, model))
 			return false;
 	}
 	return true;
@@ -653,7 +705,9 @@ UpdateAircraftSlots(uint32 nowMs, const CVector &playerPos)
 			const CVector spotWorld = LocalToWorld(def.locX, def.locY, def.locFloorZ);
 			const bool bPlayerTook = IsPlayerBoardedVehicle(pVeh);
 			const bool bWrecked    = (pVeh->GetStatus() == STATUS_WRECKED || pVeh->m_fHealth <= 0.0f);
-			const bool bMovedAway  = (pVeh->GetPosition() - spotWorld).MagnitudeSqr2D() > kSlotDriftDistSq;
+			const float baseZ = pVeh->GetPosition().z - (def.zone == ZONE_WATERLINE ? 0.0f : pVeh->GetDistanceFromCentreOfMassToBaseOfModel());
+			const bool bMovedAway = (pVeh->GetPosition() - spotWorld).MagnitudeSqr2D() > kSlotDriftDistSq ||
+				(Abs(baseZ - spotWorld.z) > kSlotVerticalDrift && !RidingElevator(pVeh));
 			if(bPlayerTook || bWrecked || bMovedAway){
 				ReleaseAircraftSlotToWorld(i, nowMs);
 				continue;
@@ -667,11 +721,9 @@ UpdateAircraftSlots(uint32 nowMs, const CVector &playerPos)
 			continue;
 		}
 
-		// Clear stale ref if engine somehow deleted the vehicle externally
-		if(slot.pVeh || slot.savedVehRef >= 0){
-			SetNimitzEntityRef(slot.pVeh, (CVehicle*)nil);
-			slot.savedVehRef = -1;
-			slot.spawnedModelId = -1;
+		if(slot.spawnedModelId >= 0){
+			ReleaseAircraftSlotToWorld(i, nowMs);
+			continue;
 		}
 
 		// Reserved/disabled slot (guard against invalid or non-CAutomobile model IDs)
@@ -711,7 +763,16 @@ UpdateAircraftSlots(uint32 nowMs, const CVector &playerPos)
 			spawnGroundZ = gZ;
 		}
 
-		if(!IsSpawnAreaClear(CVector(spotWorld.x, spotWorld.y, spawnGroundZ)))
+		CColModel *col = CModelInfo::GetColModel(targetModel);
+		if(!col || !col->spheres || col->numSpheres <= 0)
+			continue;
+		const float heading = DEGTORAD(def.worldHeadingDeg);
+		const bool prepared = col->lines != nil;
+		const float predictedZ = def.zone == ZONE_WATERLINE ? spotWorld.z : spawnGroundZ - col->boundingBox.min.z + 0.08f;
+		CMatrix pose;
+		pose.SetRotateZ(heading);
+		pose.SetTranslateOnly(spotWorld.x, spotWorld.y, predictedZ);
+		if(prepared && !IsSpawnAreaClear(pose, *col))
 			continue;
 
 		CAutomobile *pAuto = new CAutomobile(targetModel, PERMANENT_VEHICLE);
@@ -735,7 +796,12 @@ UpdateAircraftSlots(uint32 nowMs, const CVector &playerPos)
 		const float baseOffset = pAuto->GetDistanceFromCentreOfMassToBaseOfModel();
 		const float finalZ = (def.zone == ZONE_WATERLINE) ? spotWorld.z : (spawnGroundZ + baseOffset + 0.08f);
 		pAuto->SetPosition(spotWorld.x, spotWorld.y, finalZ);
-		pAuto->SetOrientation(0.0f, 0.0f, DEGTORAD(def.worldHeadingDeg));
+		pAuto->SetOrientation(0.0f, 0.0f, heading);
+		// The first constructor calibrates the shared COL. The new plane already occupies a pool slot.
+		if((!prepared || predictedZ != finalZ) && !IsSpawnAreaClear(pAuto->GetMatrix(), *col, pAuto)){
+			delete pAuto;
+			continue;
+		}
 		pAuto->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
 		pAuto->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 		pAuto->GetMatrix().UpdateRW();
@@ -781,15 +847,15 @@ ProcessControlsAndMarkers(const CVector &playerPos)
 	// Detect if player (on foot or inside an aircraft) is on an elevator or at a console
 	int32 activeElev = -1;
 	bool  atJbdConsole = false;
+	CVehicle *pPlayerVeh = FindPlayerVehicle();
 
 	for(int32 i = 0; i < NUM_ELEVATORS; i++){
 		// 1) Standing or taxiing directly on elevator i
 		float minX, maxX, minY, maxY;
 		GetElevatorWorldAABB(i, minX, maxX, minY, maxY);
-		const float curTopZ = s_aElevators[i].curZ + kElevTopLocalZ;
 		if(playerPos.x >= minX && playerPos.x <= maxX &&
 		   playerPos.y >= minY && playerPos.y <= maxY &&
-		   playerPos.z >= curTopZ - 1.5f && playerPos.z <= curTopZ + 4.5f){
+		   OnElevator(ResolveElevatorObject(s_aElevators[i]), playerPos, pPlayerVeh, FindPlayerPed())){
 			activeElev = i;
 			break;
 		}
@@ -820,7 +886,6 @@ ProcessControlsAndMarkers(const CVector &playerPos)
 		localPos.x >= -65.0f && localPos.x <= 65.0f &&
 		localPos.y >= -220.0f && localPos.y <= 225.0f &&
 		localPos.z >= 9.0f && localPos.z <= 36.0f;
-	CVehicle *pPlayerVeh = FindPlayerVehicle();
 	const bool bSlowOrOnDeck = !pPlayerVeh ||
 		(pPlayerVeh->IsCar() && ((CAutomobile*)pPlayerVeh)->m_nWheelsOnGround > 0) ||
 		pPlayerVeh->m_vecMoveSpeed.MagnitudeSqr() < SQR(0.35f);
@@ -861,12 +926,12 @@ StepMechanicalAnimations(void)
 		if(Abs(diff) > 1e-4f){
 			const float maxStep = kElevSpeedMps * dt;
 			const float dz = Clamp(diff, -maxStep, maxStep);
-			const float prevTopZ = e.curZ + kElevTopLocalZ;
+			const float prevZ = e.curZ;
 			e.curZ += dz;
 			if(Abs(e.targetZ - e.curZ) < 1e-3f)
 				e.curZ = e.targetZ;
+			LiftEntitiesOnElevator(i, e.curZ - prevZ);
 			ApplyElevatorTransform(i, true);
-			LiftEntitiesOnElevator(i, prevTopZ, dz);
 		}
 	}
 
@@ -1178,10 +1243,8 @@ CNimitzMgr::RestoreAfterReplay(void)
 		if(veh && veh->GetModelIndex() != s.spawnedModelId)
 			veh = nil;
 		RestoreNimitzEntityRef(s.pVeh, veh);
-		if(!veh){
+		if(!veh)
 			s.savedVehRef = -1;
-			s.spawnedModelId = -1;
-		}
 	}
 }
 #endif

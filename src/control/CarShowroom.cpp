@@ -10,6 +10,7 @@
 #include "Font.h"
 #include "ForkText.h"
 #include "Frontend.h"
+#include "Game.h"
 #include "General.h"
 #include "Hud.h"
 #include "InteractPoints.h"
@@ -22,10 +23,12 @@
 #include "Radar.h"
 #include "RadarIcons.h"
 #include "Replay.h"
+#include "RwHelper.h"
 #include "Script.h"
 #include "Sprite2d.h"
 #include "Streaming.h"
 #include "Text.h"
+#include "Timecycle.h"
 #include "Timer.h"
 #include "UiFocus.h"
 #include "Vehicle.h"
@@ -100,6 +103,11 @@ static float s_bayHeadingDeg = 245.0f;
 static CVector s_camPos(-53.6f, -1394.8f, 11.75f);
 static CVector s_camLookAt(-59.5f, -1400.7f, 10.75f);
 static CVector s_camFallbackPos(-53.6f, -1397.8f, 11.75f);
+// Exterior signboard centered above the washbuild021 doorway (X=-52.703, Y=[-1404.28..-1393.63], Z=[13.502..16.577]).
+static CVector s_signPos(-52.703f, -1398.955f, 15.04f);
+static CVector s_signSize(8.75f, 2.30f, 0.18f); // width (Y), height (Z), depth (+X)
+static CSprite2d s_signSprite;
+static bool s_bSignLoadTried = false;
 
 static ShowroomCategory s_cats[MAX_CATEGORIES];
 static int32 s_numCats = 0;
@@ -806,6 +814,8 @@ CCarShowroom::LoadData(void)
 				if (DataFile::Same(key, "CamPos")) return ParseVec3(value, s_camPos);
 				if (DataFile::Same(key, "CamLookAt")) return ParseVec3(value, s_camLookAt);
 				if (DataFile::Same(key, "CamFallbackPos")) return ParseVec3(value, s_camFallbackPos);
+				if (DataFile::Same(key, "SignPos")) return ParseVec3(value, s_signPos);
+				if (DataFile::Same(key, "SignSize")) return ParseVec3(value, s_signSize);
 				return false;
 			}
 			if (secType == SEC_PALETTE) {
@@ -1136,6 +1146,171 @@ CCarShowroom::Update(void)
 			}
 		}
 	}
+}
+
+static bool
+EnsureSignTexture(void)
+{
+	if (s_signSprite.m_pTexture != nil)
+		return true;
+	if (s_bSignLoadTried)
+		return false;
+	s_bSignLoadTried = true;
+
+	// This optional sign needs one texture, not a shared streaming slot.
+	RwStream *stream = RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, "MODELS/CARSHOP.TXD");
+	if (stream == nil) {
+		debug("CarShowroom: models/carshop.txd not found, signboard disabled\n");
+		return false;
+	}
+	RwTexDictionary *dict = nil;
+	if (RwStreamFindChunk(stream, rwID_TEXDICTIONARY, nil, nil))
+		dict = RwTexDictionaryGtaStreamRead(stream);
+	RwStreamClose(stream, nil);
+	if (dict == nil) {
+		debug("CarShowroom: models/carshop.txd could not be read\n");
+		return false;
+	}
+
+	RwTexture *texture = RwTexDictionaryFindNamedTexture(dict, "ocean_motors");
+	if (texture != nil)
+		s_signSprite.m_pTexture = RwTextureAddRef(texture); // Released by ShutdownRender.
+	RwTexDictionaryDestroy(dict);
+	if (s_signSprite.m_pTexture == nil) {
+		debug("CarShowroom: texture 'ocean_motors' missing in models/carshop.txd\n");
+		return false;
+	}
+	return true;
+}
+
+static void
+ShadeSignFace(const CVector &normal, float baseR, float baseG, float baseB, uint8 &outR, uint8 &outG, uint8 &outB)
+{
+	const CVector &sun = CTimeCycle::GetSunDirection();
+	const float ndl = Max(0.0f, normal.x * sun.x + normal.y * sun.y + normal.z * sun.z);
+	// Non-illuminated painted enamel: follow world ambient + soft directional daylight.
+	const float lr = Clamp(CTimeCycle::GetAmbientRed() + ndl * CTimeCycle::GetDirectionalRed() * 0.75f, 0.14f, 1.05f);
+	const float lg = Clamp(CTimeCycle::GetAmbientGreen() + ndl * CTimeCycle::GetDirectionalGreen() * 0.75f, 0.14f, 1.05f);
+	const float lb = Clamp(CTimeCycle::GetAmbientBlue() + ndl * CTimeCycle::GetDirectionalBlue() * 0.75f, 0.14f, 1.05f);
+	outR = (uint8)Clamp((int32)(baseR * lr + 0.5f), 0, 255);
+	outG = (uint8)Clamp((int32)(baseG * lg + 0.5f), 0, 255);
+	outB = (uint8)Clamp((int32)(baseB * lb + 0.5f), 0, 255);
+}
+
+void
+CCarShowroom::ShutdownRender(void)
+{
+	s_signSprite.Delete();
+	s_bSignLoadTried = false;
+}
+
+void
+CCarShowroom::RenderSign(void)
+{
+	if (!MapMode::HasFeature(MAPFEAT_VC_SHOPS) || CGame::currArea != AREA_MAIN_MAP)
+		return;
+	if (s_signSize.x <= 0.0f || s_signSize.y <= 0.0f || s_signSize.z <= 0.0f)
+		return;
+	const float distSqr = (TheCamera.GetPosition() - s_signPos).MagnitudeSqr();
+	if (distSqr > sq(180.0f))
+		return;
+	if (!EnsureSignTexture())
+		return;
+
+	// Exterior wall face lies at s_signPos.x; offset back face slightly (+8 mm) to avoid Z-fighting.
+	const float x0 = s_signPos.x + 0.008f;
+	const float x1 = x0 + s_signSize.z;
+	const float halfW = s_signSize.x * 0.5f;
+	const float halfH = s_signSize.y * 0.5f;
+	const float y0 = s_signPos.y - halfW; // south (left when looking -X into the bay)
+	const float y1 = s_signPos.y + halfW; // north (right when looking -X into the bay)
+	const float z0 = s_signPos.z - halfH;
+	const float z1 = s_signPos.z + halfH;
+
+	// Save and configure opaque 3D world render state.
+	void *oldZTest = nil, *oldZWrite = nil, *oldAlpha = nil, *oldCull = nil;
+	void *oldAddr = nil, *oldFilter = nil, *oldFog = nil, *oldRaster = nil;
+	RwRenderStateGet(rwRENDERSTATEZTESTENABLE, &oldZTest);
+	RwRenderStateGet(rwRENDERSTATEZWRITEENABLE, &oldZWrite);
+	RwRenderStateGet(rwRENDERSTATEVERTEXALPHAENABLE, &oldAlpha);
+	RwRenderStateGet(rwRENDERSTATECULLMODE, &oldCull);
+	RwRenderStateGet(rwRENDERSTATETEXTUREADDRESS, &oldAddr);
+	RwRenderStateGet(rwRENDERSTATETEXTUREFILTER, &oldFilter);
+	RwRenderStateGet(rwRENDERSTATEFOGENABLE, &oldFog);
+	RwRenderStateGet(rwRENDERSTATETEXTURERASTER, &oldRaster);
+
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)FALSE);
+	RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
+	RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, (void *)rwTEXTUREADDRESSCLAMP);
+	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEARMIPLINEAR);
+	RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)TRUE);
+
+	static const RwImVertexIndex kQuadIdx[6] = { 0, 1, 2, 2, 1, 3 };
+
+	// 1. Front enameled face (+X), UV left-to-right from south (-Y) to north (+Y).
+	uint8 fr, fg, fb;
+	ShadeSignFace(CVector(1.0f, 0.0f, 0.0f), 255.0f, 255.0f, 255.0f, fr, fg, fb);
+	RwIm3DVertex front[4];
+	RwIm3DVertexSetPos(&front[0], x1, y0, z1);
+	RwIm3DVertexSetU(&front[0], 0.0f); RwIm3DVertexSetV(&front[0], 0.0f);
+	RwIm3DVertexSetRGBA(&front[0], fr, fg, fb, 255);
+	RwIm3DVertexSetPos(&front[1], x1, y1, z1);
+	RwIm3DVertexSetU(&front[1], 1.0f); RwIm3DVertexSetV(&front[1], 0.0f);
+	RwIm3DVertexSetRGBA(&front[1], fr, fg, fb, 255);
+	RwIm3DVertexSetPos(&front[2], x1, y0, z0);
+	RwIm3DVertexSetU(&front[2], 0.0f); RwIm3DVertexSetV(&front[2], 1.0f);
+	RwIm3DVertexSetRGBA(&front[2], fr, fg, fb, 255);
+	RwIm3DVertexSetPos(&front[3], x1, y1, z0);
+	RwIm3DVertexSetU(&front[3], 1.0f); RwIm3DVertexSetV(&front[3], 1.0f);
+	RwIm3DVertexSetRGBA(&front[3], fr, fg, fb, 255);
+
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, RwTextureGetRaster(s_signSprite.m_pTexture));
+	if (RwIm3DTransform(front, 4, nil, rwIM3D_VERTEXXYZ | rwIM3D_VERTEXRGBA | rwIM3D_VERTEXUV)) {
+		RwIm3DRenderIndexedPrimitive(rwPRIMTYPETRILIST, (RwImVertexIndex *)kQuadIdx, 6);
+		RwIm3DEnd();
+	}
+
+	// 2. Dark brushed metal/charcoal box sides (top, bottom, south, north).
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
+	RwIm3DVertex sides[16];
+	RwImVertexIndex sideIdx[24];
+	auto EmitSide = [&](int32 q, const CVector &n, const CVector &a, const CVector &b, const CVector &c, const CVector &d) {
+		uint8 sr, sg, sb;
+		ShadeSignFace(n, 64.0f, 70.0f, 78.0f, sr, sg, sb);
+		const int32 v = q * 4;
+		RwIm3DVertexSetPos(&sides[v + 0], a.x, a.y, a.z); RwIm3DVertexSetRGBA(&sides[v + 0], sr, sg, sb, 255);
+		RwIm3DVertexSetPos(&sides[v + 1], b.x, b.y, b.z); RwIm3DVertexSetRGBA(&sides[v + 1], sr, sg, sb, 255);
+		RwIm3DVertexSetPos(&sides[v + 2], c.x, c.y, c.z); RwIm3DVertexSetRGBA(&sides[v + 2], sr, sg, sb, 255);
+		RwIm3DVertexSetPos(&sides[v + 3], d.x, d.y, d.z); RwIm3DVertexSetRGBA(&sides[v + 3], sr, sg, sb, 255);
+		const int32 ix = q * 6;
+		sideIdx[ix + 0] = (RwImVertexIndex)(v + 0);
+		sideIdx[ix + 1] = (RwImVertexIndex)(v + 1);
+		sideIdx[ix + 2] = (RwImVertexIndex)(v + 2);
+		sideIdx[ix + 3] = (RwImVertexIndex)(v + 2);
+		sideIdx[ix + 4] = (RwImVertexIndex)(v + 1);
+		sideIdx[ix + 5] = (RwImVertexIndex)(v + 3);
+	};
+	// Top (+Z), Bottom (-Z), South (-Y), North (+Y)
+	EmitSide(0, CVector(0.0f, 0.0f, 1.0f),  CVector(x0, y0, z1), CVector(x0, y1, z1), CVector(x1, y0, z1), CVector(x1, y1, z1));
+	EmitSide(1, CVector(0.0f, 0.0f, -1.0f), CVector(x1, y0, z0), CVector(x1, y1, z0), CVector(x0, y0, z0), CVector(x0, y1, z0));
+	EmitSide(2, CVector(0.0f, -1.0f, 0.0f), CVector(x0, y0, z1), CVector(x1, y0, z1), CVector(x0, y0, z0), CVector(x1, y0, z0));
+	EmitSide(3, CVector(0.0f, 1.0f, 0.0f),  CVector(x1, y1, z1), CVector(x0, y1, z1), CVector(x1, y1, z0), CVector(x0, y1, z0));
+
+	if (RwIm3DTransform(sides, 16, nil, rwIM3D_VERTEXXYZ | rwIM3D_VERTEXRGBA)) {
+		RwIm3DRenderIndexedPrimitive(rwPRIMTYPETRILIST, sideIdx, 24);
+		RwIm3DEnd();
+	}
+
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, oldZTest);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, oldZWrite);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, oldAlpha);
+	RwRenderStateSet(rwRENDERSTATECULLMODE, oldCull);
+	RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, oldAddr);
+	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, oldFilter);
+	RwRenderStateSet(rwRENDERSTATEFOGENABLE, oldFog);
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, oldRaster);
 }
 
 void

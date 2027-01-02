@@ -1,6 +1,7 @@
 #include "common.h"
 #include "NpcCombatAI.h"
 #include "PedConfig.h"
+#include "GroundVehicleMgr.h"
 #include "TpsCombat.h"
 
 #include "main.h"
@@ -4386,6 +4387,22 @@ CPed::PedSetDraggedOutCarCB(CAnimBlendAssociation *dragAssoc, void *arg)
 	ped->bVehExitWillBeInstant = false;
 }
 
+static bool
+BoardPassenger(CVehicle *veh, CPed *ped)
+{
+	if (veh->m_nNumPassengers >= veh->m_nNumMaxPassengers || veh->IsPassenger(ped))
+		return false;
+	if (veh->bIsBus)
+		return veh->AddPassenger(ped);
+	if (veh->IsBike() || ped->m_vehDoor == CAR_DOOR_RF)
+		return veh->AddPassenger(ped, 0);
+	if (ped->m_vehDoor == CAR_DOOR_LR)
+		return veh->AddPassenger(ped, 1);
+	if (ped->m_vehDoor == CAR_DOOR_RR)
+		return veh->AddPassenger(ped, 2);
+	return veh->AddPassenger(ped);
+}
+
 void
 CPed::PedSetInCarCB(CAnimBlendAssociation *animAssoc, void *arg)
 {
@@ -4399,6 +4416,12 @@ CPed::PedSetInCarCB(CAnimBlendAssociation *animAssoc, void *arg)
 
 	// Situation of entering car as a driver while there is already a driver exiting atm.
 	CPed *driver = veh->pDriver;
+	const bool driving = ped->m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER || ped->m_nPedState == PED_CARJACK;
+	if (driver && driver != ped && driving && ((!ped->IsPlayer() && CGroundVehicleMgr::HasSealedCabin(veh)) ||
+	    (veh->HasInstantEntry() && ped->m_nPedState != PED_CARJACK))) {
+		ped->QuitEnteringCar();
+		return;
+	}
 	if (driver && driver->m_nPedState == PED_DRIVING && !veh->bIsBus && driver->m_objective == OBJECTIVE_LEAVE_CAR
 		&& (ped->m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER || ped->m_nPedState == PED_CARJACK)) {
 
@@ -4423,6 +4446,12 @@ CPed::PedSetInCarCB(CAnimBlendAssociation *animAssoc, void *arg)
 		}
 	}
 
+	if (!ped->IsNotInWreckedVehicle() || ped->DyingOrDead() ||
+	    (!driving && !veh->IsBoat() && !BoardPassenger(veh, ped))) {
+		ped->QuitEnteringCar();
+		return;
+	}
+
 	if (ped->bRemoveMeWhenIGotIntoCar) {
 		ped->bRemoveMeWhenIGotIntoCar = false;
 		ped->bRemoveFromWorld = true;
@@ -4432,9 +4461,6 @@ CPed::PedSetInCarCB(CAnimBlendAssociation *animAssoc, void *arg)
 		if (FindPlayerPed())
 			FindPlayerPed()->m_nLastBusFareCollected += 5;
 	}
-
-	if (!ped->IsNotInWreckedVehicle() || ped->DyingOrDead())
-		return;
 
 	ped->bInVehicle = true;
 	if (ped->m_nPedType == PEDTYPE_PROSTITUTE) {
@@ -4554,28 +4580,6 @@ CPed::PedSetInCarCB(CAnimBlendAssociation *animAssoc, void *arg)
 		if (ped->m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER && veh->pDriver && ped->CharCreatedBy == RANDOM_CHAR)
 			slowDown = true;
 
-		// VC also has a dead condition in here.
-
-		if (veh->IsBike()) {
-			veh->AddPassenger(ped, 0);
-		} else if (veh->bIsBus) {
-			veh->AddPassenger(ped);
-		} else {
-			switch (ped->m_vehDoor) {
-				case CAR_DOOR_RF:
-					veh->AddPassenger(ped, 0);
-					break;
-				case CAR_DOOR_RR:
-					veh->AddPassenger(ped, 2);
-					break;
-				case CAR_DOOR_LR:
-					veh->AddPassenger(ped, 1);
-					break;
-				default:
-					veh->AddPassenger(ped);
-				break;
-			}
-		}
 		ped->SetPedState(PED_DRIVING);
 		if (ped->m_prevObjective == OBJECTIVE_RUN_TO_AREA || ped->m_prevObjective == OBJECTIVE_GOTO_CHAR_ON_FOOT
 			|| ped->m_prevObjective == OBJECTIVE_SPRINT_TO_AREA || ped->m_prevObjective == OBJECTIVE_KILL_CHAR_ON_FOOT)
@@ -9691,6 +9695,20 @@ CPed::WarpPedIntoCar(CVehicle *car)
 {
 	if (RefuseShowroomEntry(car))
 		return;
+	if (m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER) {
+		const int32 seat = FindFreePassengerSeat(car);
+		if (bInVehicle || seat < 0 || !car->AddPassenger(this, seat)) {
+			RestorePreviousObjective();
+			return;
+		}
+		RegisterReference((CEntity**)&car->pPassengers[seat]);
+	} else if (m_objective != OBJECTIVE_ENTER_CAR_AS_DRIVER) {
+		return;
+	} else if (car->pDriver && car->pDriver != this &&
+	           (car->HasInstantEntry() || (!IsPlayer() && CGroundVehicleMgr::HasSealedCabin(car)))) {
+		RestorePreviousObjective();
+		return;
+	}
 	bInVehicle = true;
 	m_pMyVehicle = car;
 	m_pMyVehicle->RegisterReference((CEntity **) &m_pMyVehicle);
@@ -9703,21 +9721,7 @@ CPed::WarpPedIntoCar(CVehicle *car)
 	if (m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER) {
 		car->SetDriver(this);
 		car->pDriver->RegisterReference((CEntity **) &car->pDriver);
-
-	} else if (m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER) {
-		if (car->IsBike() && !car->pPassengers[0]) {
-			car->pPassengers[0] = this;
-			car->pPassengers[0]->RegisterReference((CEntity**) &car->pPassengers[0]);
-		}
-		for (int i = 0; i < 4; i++) {
-			if (!car->pPassengers[i]) {
-				car->pPassengers[i] = this;
-				car->pPassengers[i]->RegisterReference((CEntity **) &car->pPassengers[i]);
-				break;
-			}
-		}
-	} else
-		return;
+	}
 
 	if (IsPlayer()) {
 		car->SetStatus(STATUS_PLAYER);

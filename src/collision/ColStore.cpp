@@ -4,6 +4,7 @@
 #include "General.h"
 #include "ModelInfo.h"
 #include "Streaming.h"
+#include "StreamTrace.h"
 #include "FileLoader.h"
 #include "Script.h"
 #include "Timer.h"
@@ -162,6 +163,7 @@ CColStore::AddCollisionNeededAtPosn(const CVector2D &pos)
 void
 CColStore::LoadCollision(const CVector2D &pos)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::Collision));
 	int i;
 
 	if(CStreaming::ms_disableStreaming)
@@ -209,6 +211,7 @@ CColStore::LoadCollision(const CVector2D &pos)
 void
 CColStore::RequestCollision(const CVector2D &pos)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::Collision));
 	int i;
 
 	for(i = 1; i < COLSTORESIZE; i++)
@@ -219,6 +222,7 @@ CColStore::RequestCollision(const CVector2D &pos)
 void
 CColStore::EnsureCollisionIsInMemory(const CVector2D &pos)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::Collision));
 	int i;
 
 	if(CStreaming::ms_disableStreaming)
@@ -227,12 +231,16 @@ CColStore::EnsureCollisionIsInMemory(const CVector2D &pos)
 	for(i = 1; i < COLSTORESIZE; i++)
 		if(GetSlot(i) && GetBoundingBox(i).IsPointInside(pos, -110.0f) &&
 		   !CStreaming::HasColLoaded(i)){
+			STREAM_TRACE(StreamTrace::Span collision("collision"));
 			CStreaming::RequestCol(i, 0);
+			STREAM_TRACE(collision.Bind(i + STREAM_OFFSET_COL));
 			if(TheCamera.GetScreenFadeStatus() == FADE_0)
 				FrontEndMenuManager.MessageScreen("LOADCOL", false);
 			CTimer::Suspend();
 			CStreaming::LoadAllRequestedModels(false);
 			CTimer::Resume();
+			STREAM_TRACE(collision.x = CStreaming::HasColLoaded(i));
+			STREAM_TRACE(collision.y = GetSlot(i) && GetSlot(i)->isLoaded);
 		}
 }
 

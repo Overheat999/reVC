@@ -132,16 +132,27 @@ enum {
 // ============================================================================
 // State
 // ============================================================================
+struct ServiceTimer
+{
+	uint32 startMs, durationMs;
+
+	uint32 Remaining(uint32 now) const
+	{
+		const uint32 elapsed = now - startMs;
+		return elapsed < durationMs ? durationMs - elapsed : 0;
+	}
+};
+
 struct Delivery
 {
-	uint32 dueMs;
+	ServiceTimer timer;
 	void   (*cb)(const char *payload);
 	char   payload[24];
 	bool   active;
 };
 
 PhoneServiceDesc s_aServices[CPhoneServiceMgr::kMaxServices];
-uint32   s_aCooldownEndMs[CPhoneServiceMgr::kMaxServices];
+ServiceTimer s_aCooldowns[CPhoneServiceMgr::kMaxServices];
 int32    s_numServices = 0;
 Delivery s_aDeliveries[CPhoneServiceMgr::kMaxDeliveries];
 
@@ -853,7 +864,7 @@ void
 CPhoneServiceMgr::Init(void)
 {
 	s_numServices = 0;
-	memset(s_aCooldownEndMs, 0, sizeof(s_aCooldownEndMs));
+	memset(s_aCooldowns, 0, sizeof(s_aCooldowns));
 	memset(s_aDeliveries, 0, sizeof(s_aDeliveries));
 	RegisterBuiltinServices();
 	// The deliveries were just dropped, so whatever a service was waiting for will not arrive.
@@ -875,10 +886,23 @@ CPhoneServiceMgr::Shutdown(void)
 void
 CPhoneServiceMgr::Update(void)
 {
+	if (CReplay::IsPlayingBack())
+		return;
 	const uint32 now = CTimer::GetTimeInMilliseconds();
+	const bool paused = CDeliveryPoint::ServicesPaused();
+	for (int32 i = 0; i < s_numServices; i++)
+		if (s_aCooldowns[i].Remaining(now) == 0)
+			s_aCooldowns[i].durationMs = 0;
 	for (int32 i = 0; i < kMaxDeliveries; i++) {
 		Delivery &d = s_aDeliveries[i];
-		if (!d.active || now < d.dueMs)
+		if (!d.active)
+			continue;
+		if (paused) {
+			const uint32 frame = now - CTimer::GetPreviousTimeInMilliseconds();
+			d.timer.startMs += Min(frame, now - d.timer.startMs);
+			continue;
+		}
+		if (d.timer.Remaining(now))
 			continue;
 		// Copy first: the callback may schedule into this slot again.
 		void (*cb)(const char *) = d.cb;
@@ -888,6 +912,8 @@ CPhoneServiceMgr::Update(void)
 		if (cb)
 			cb(payload);
 	}
+	if (paused)
+		return;
 	for (int32 i = 0; i < s_numServices; i++)
 		if (s_aServices[i].onUpdate)
 			s_aServices[i].onUpdate();
@@ -898,7 +924,7 @@ CPhoneServiceMgr::RegisterService(const PhoneServiceDesc &desc)
 {
 	if (!desc.id || !desc.nameKey || s_numServices >= kMaxServices || FindServiceIndex(desc.id) != -1)
 		return false;
-	s_aCooldownEndMs[s_numServices] = 0;
+	s_aCooldowns[s_numServices] = {};
 	s_aServices[s_numServices++] = desc;
 	return true;
 }
@@ -924,7 +950,7 @@ CPhoneServiceMgr::ScheduleDelivery(uint32 delayMs, void (*cb)(const char *payloa
 		Delivery &d = s_aDeliveries[i];
 		if (d.active)
 			continue;
-		d.dueMs = CTimer::GetTimeInMilliseconds() + delayMs;
+		d.timer = { CTimer::GetTimeInMilliseconds(), delayMs };
 		d.cb = cb;
 		strncpy(d.payload, payload ? payload : "", sizeof(d.payload) - 1);
 		d.payload[sizeof(d.payload) - 1] = '\0';
@@ -939,7 +965,7 @@ CPhoneServiceMgr::SetCooldown(const char *serviceId, uint32 durationMs)
 {
 	const int32 idx = FindServiceIndex(serviceId);
 	if (idx != -1)
-		s_aCooldownEndMs[idx] = CTimer::GetTimeInMilliseconds() + durationMs;
+		s_aCooldowns[idx] = { CTimer::GetTimeInMilliseconds(), durationMs };
 }
 
 uint32
@@ -948,8 +974,7 @@ CPhoneServiceMgr::GetCooldownMs(const char *serviceId)
 	const int32 idx = FindServiceIndex(serviceId);
 	if (idx == -1)
 		return 0;
-	const uint32 now = CTimer::GetTimeInMilliseconds();
-	return s_aCooldownEndMs[idx] > now ? s_aCooldownEndMs[idx] - now : 0;
+	return s_aCooldowns[idx].Remaining(CTimer::GetTimeInMilliseconds());
 }
 
 void

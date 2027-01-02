@@ -651,6 +651,7 @@ CGlass::WindowRespondsToCollision(CEntity *entity, float amount, CVector speed, 
 		
 		CVector pa = object->GetMatrix() * CVector(minx, miny, minz);
 		CVector pb = object->GetMatrix() * CVector(maxx, maxy, minz);
+		CVector up = object->GetUp() * (maxz - minz);
 	
 		if ( amount > 300.0f )
 		{
@@ -658,7 +659,7 @@ CGlass::WindowRespondsToCollision(CEntity *entity, float amount, CVector speed, 
 	
 			GeneratePanesForWindow(0,
 				pa,
-				CVector(0.0f,      0.0f,      maxz-minz),
+				up,
 				pb - pa,
 				speed, point, 0.1f, !!object->bGlassCracked, explosion, 1, false);
 		}
@@ -668,7 +669,7 @@ CGlass::WindowRespondsToCollision(CEntity *entity, float amount, CVector speed, 
 	
 			GeneratePanesForWindow(1,
 				pa,
-				CVector(0.0f,      0.0f,      maxz-minz),
+				up,
 				pb - pa,
 				speed, point, 0.1f, !!object->bGlassCracked, explosion, 1, false);
 		}
@@ -1006,7 +1007,7 @@ CGlass::BreakGlassPhysically(CVector pos, float radius)
 
 							GeneratePanesForWindow(1,
 								pa,
-								CVector(0.0f, 0.0f, maxz-minz),
+								object->GetUp() * (maxz - minz),
 								pb - pa,
 								CVector(0.0f, 0.0f, 0.0f), pos, 0.1f, !!object->bGlassCracked, false, 1, false);								  
 								

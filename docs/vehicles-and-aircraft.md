@@ -19,6 +19,10 @@ Made native (no `VEHICLE_EXT` guard) in `df322909` / `194c1ece`:
 
 `VehicleConfig::Begin()` / `Finish()` pre-validate active IDE bindings and separate carrier type (`car` / `bike` / `boat`) from physics role (`Road`, `Bike`, `Boat`, `FixedWing`, `Rotor`, `WaterPlane`). Waterplane behavior is decoupled from `MI_SKIMMER` via `VehicleConfig::IsWaterPlane()`.
 
+- **Safehouses:** the door waits for all stored models and enough vehicle slots. Failed construction leaves the entire batch stored. Storage removes only eligible vehicles that fit in a free record; excess vehicles do not gain a save slot. Cars and bikes use the same device field in the existing 38-byte record. Rotated garage bounds are rebuilt from all four corners on creation and load.
+- **Pay 'n' Spray:** only the accepted car or bike has its fire timer held during closure and repair. Losing that vehicle aborts the service and returns control.
+- **Traffic:** road links, lane offsets and curve directions follow the selected segment. A car on rails without a new segment waits instead of running past the old curve. Emergency recycling protects vehicles in safehouses and prefers distant off-screen candidates. Wheel state belongs to the individual car or bike.
+
 ## 2. Five Required Startup Physics/Aircraft INIs
 
 All five files under `gamefiles/data/` are **mandatory at startup with no CFG fallback** (process restart required after edits):
@@ -53,8 +57,12 @@ Key runtime systems:
 - **Runtime pools:** `MAX_ACE_RUNTIME_SLOTS = 48`, `MAX_FIGHTER_GUN_SLOTS = 8`, `MAX_FLARE_DISPENSERS = 8`, 24-missile pool.
 - **Jet exhaust:** In dry weather, each active nozzle on the player's jet requests heat haze 15 times per game second (the original 30 FPS rate). No catch-up after rain or an inactive interval. Flame and corona registration still runs on every eligible render pass.
 - **Boarding:** `bInstantEntry = 1` jets use cockpit-seat proximity scanning (`GetAircraftEntryAnchor` in `PlayerInfo.cpp` / `Ped.cpp`) with per-airframe lateral intake offsets.
+  - Instant entry cannot displace a driver. Timed-out or forced passengers need a free seat and door; boarding must succeed before the ped is marked in the vehicle. Airborne Skimmer exits preserve flight velocity rather than using the beached-boat recovery.
+- **Gear calibration:** missing A-6E wheel frames use the gear hierarchy's clump-space anchors. Each calibrated collision model keeps the original height of every sphere and the original bounds until unload. Changing or disabling `fGearGroundZ` starts from that baseline, then rebuilds the suspension bounds.
 - **Weapons & avionics:** `FIGHTER_MISSILES` (pylon-alternating AAMs, proximity fuse, lateral-G smoothing made framerate-independent in `d7ada671`), `ACE_COMBAT_MISSILE_FCS` (search/focus/lock separation, airborne tactical scope), `CFighterVulcanTracers`, `ProcessUnguidedRocketPodStep` / `ComputeAircraftRocketCCIP` (`bHasRockets`), `CFighterRWR`, `CFighterFlares`.
 - **Air intercepts & carrier:** `CAirUnitMgr` (`24` slots, `AIR_EVENT_SLOT_BEGIN = 12`) runs ambient patrols, 6-star dual `MI_F18` intercepts (`NORMAL`/`HARD`/`ACE`), scheduled `MI_AIRTRAIN` flights, and `AIR_VIGILANTE_MISSION` (`Caps Lock` / numpad `+`, 12 waves + endless, `'AVIG'` save chunk, `route_*.dat`). `CNimitzMgr` (`USS_NIMITZ_CARRIER`) places the CVN-68 carrier (`wnimitz*`, `nimitz.col`, `nimitz.ide`, `nimitz.ipl`), moored Sea Sparrow, configurable deck heli (`CNimitzMgr::SetReservedHeliModel`, default `MI_UH60`), and one custom radar blip.
+
+Carrier spawns check rigid collision geometry at the intended pose in addition to the `10 m` clearance rule. A lost or displaced aircraft starts the `90 s` cooldown. The elevator's own collision surface determines who rides it and who can operate it from the platform; the separate deck and hangar consoles still work.
 
 ## 4. Helicopters, `POLMAV` Gunship & Vehicle Turrets
 

@@ -521,8 +521,7 @@ SampleNodeRotation(const CAnimBlendNode *n, float weight, bool compressed, CQuat
 	if (compressed && n->sequence->keyFramesCompressed) {
 		KeyFrameCompressed *kfA = n->sequence->GetKeyFrameCompressed(n->frameA);
 		KeyFrameCompressed *kfB = n->sequence->GetKeyFrameCompressed(n->frameB);
-		kfA->GetRotation(&rotA);
-		kfB->GetRotation(&rotB);
+		kfA->GetAlignedRotations(kfB, rotA, rotB);
 		deltaTime = kfA->GetDeltaTime();
 	} else if (n->sequence->keyFrames) {
 		KeyFrame *kfA = n->sequence->GetKeyFrame(n->frameA);

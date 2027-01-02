@@ -20,13 +20,14 @@ struct DriveEntry
 {
 	DeliveryPoint point;   // on the road, in its lane, facing the way it will go; dist is from the place
 	float route;           // to the place by road, in metres
-	int32 arriveFrom;      // the node the way reaches the place's node by; -1 when it is too long to tell
+	int32 arriveFrom;      // the last node before the destination
 };
 
 class CGroundDrive
 {
 public:
-	// The way by road from a road node to a place. False when there is none. second is the
+	enum { MAX_ROUTE_NODES = 400 };
+	// A complete open route; the vehicle may leave a closed starting stretch. second is the
 	// node after fromNode on it; arriveFrom as in DriveEntry.
 	static bool Route(int32 fromNode, const DeliveryPoint &place, float &route, int32 &second, int32 &arriveFrom);
 

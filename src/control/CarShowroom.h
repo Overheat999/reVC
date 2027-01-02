@@ -20,6 +20,8 @@ public:
 	static void LoadData(void);          // GAMESTAGE_LOAD_DATA
 	static void Reset(void);             // GAMESTAGE_RESET
 	static void Update(void);            // GAMESTAGE_UPDATE
+	static void RenderSign(void);        // RenderScene (opaque exterior signboard)
+	static void ShutdownRender(void);    // GAMESTAGE_SHUTDOWN
 	static void DrawMenu(void);          // Hud::Draw
 	static bool IsMenuActive(void);      // Replay / hotkey guards
 

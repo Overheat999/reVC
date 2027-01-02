@@ -1,4 +1,5 @@
 #include "common.h"
+#include "StreamTrace.h"
 
 #include "VuVector.h"
 #include "General.h"
@@ -114,6 +115,7 @@ CEntity::SetModelIndexNoCreate(uint32 id)
 void
 CEntity::CreateRwObject(void)
 {
+	STREAM_TRACE(StreamTrace::Span instance(StreamTrace::FirstInstance(m_modelIndex), m_modelIndex));
 	CBaseModelInfo *mi;
 
 	mi = CModelInfo::GetModelInfo(m_modelIndex);
@@ -123,6 +125,8 @@ CEntity::CreateRwObject(void)
 	POP_MEMID();
 
 	if(m_rwObject){
+		STREAM_TRACE(instance.x = 1);
+		STREAM_TRACE(StreamTrace::Instanced(m_modelIndex));
 		if(IsBuilding())
 			gBuildings++;
 		if(RwObjectGetType(m_rwObject) == rpATOMIC)
@@ -423,6 +427,7 @@ CEntity::Render(void)
 #endif
 	if(m_rwObject){
 		bImBeingRendered = true;
+		STREAM_TRACE(StreamTrace::Span draw(StreamTrace::FirstDraw(m_modelIndex), m_modelIndex, 1));
 		if(RwObjectGetType(m_rwObject) == rpATOMIC)
 			RpAtomicRender((RpAtomic*)m_rwObject);
 		else

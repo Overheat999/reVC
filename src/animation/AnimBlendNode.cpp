@@ -73,8 +73,7 @@ CAnimBlendNode::UpdateCompressed(CVector &trans, CQuaternion &rot, float weight)
 		}
 		if(sequence->type & CAnimBlendSequence::KF_ROT){
 			CQuaternion rotA, rotB;
-			kfA->GetRotation(&rotA);
-			kfB->GetRotation(&rotB);
+			kfA->GetAlignedRotations(kfB, rotA, rotB);
 			rot.Slerp(rotB, rotA, theta, invSin, t);
 			rot.Scale(blend);
 		}
@@ -233,14 +232,7 @@ CAnimBlendNode::CalcDeltasCompressed(void)
 	KeyFrameCompressed *kfA = sequence->GetKeyFrameCompressed(frameA);
 	KeyFrameCompressed *kfB = sequence->GetKeyFrameCompressed(frameB);
 	CQuaternion rotA, rotB;
-	kfA->GetRotation(&rotA);
-	kfB->GetRotation(&rotB);
-	float cos = DotProduct(rotA, rotB);
-	if(cos < 0.0f){
-		rotB = -rotB;
-		kfB->SetRotation(-rotB);
-	}
-	cos = DotProduct(rotA, rotB);
+	float cos = kfA->GetAlignedRotations(kfB, rotA, rotB);
 	if(cos > 1.0f)
 		cos = 1.0f;
 	theta = Acos(cos);

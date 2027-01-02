@@ -845,6 +845,16 @@ CVehicleModelInfo::GetWheelPosn(int32 n, CVector &pos)
 {
 	RwFrame *f = GetFrameFromId(m_clump, wheelIds[n]);
 	if (f == nil) {
+		// A-6E meshes live on the gear parents; the empty child dummies are
+		// stripped. These are their clump-space positions (LF, LB, RF, RB).
+		if(this == CModelInfo::GetModelInfo(MI_A6E)){
+			static const CVector gear[] = {
+				CVector(0.0f, 3.6464f, -1.4631f), CVector(-1.5659f, -1.7909f, -1.3033f),
+				CVector(0.0f, 3.6464f, -1.4631f), CVector(1.5712f, -1.7912f, -1.2955f)
+			};
+			pos = gear[n];
+			return;
+		}
 		// Fallback suspension coordinates for vehicles without wheel dummy frames (e.g. MI_FIGHTER)
 		static const float fallbackX[4] = { -1.4f, -1.4f, 1.4f, 1.4f };
 		static const float fallbackY[4] = {  2.2f, -3.5f, 2.2f, -3.5f };

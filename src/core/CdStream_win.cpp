@@ -4,6 +4,7 @@
 
 #include "CdStream.h"
 #include "MemoryMgr.h"
+#include "StreamTrace.h"
 
 #include <condition_variable>
 #include <mutex>
@@ -28,6 +29,7 @@ static uint64 gImageBytes[MAX_CDIMAGES];
 
 static HANDLE gStreamThread;
 static CdReadInfo gChannels[MAX_CDCHANNELS];
+STREAM_TRACE(static StreamTrace::Transfer transfers[MAX_CDCHANNELS]);
 static int32 gQueueItems[MAX_CDCHANNELS + 1];
 static Queue gChannelRequestQ;
 
@@ -174,7 +176,10 @@ ProcessRead(CdReadInfo &request, std::unique_lock<std::mutex> &lock)
 	// A busy channel cannot be resubmitted, so the request stays immutable.
 	request.nStatus = STREAM_READING;
 	lock.unlock();
+	STREAM_TRACE(auto &transfer = transfers[&request - gChannels]);
+	STREAM_TRACE(if(transfer.ticket) transfer.begin = StreamTrace::Now());
 	const int32 result = ReadChannel(request);
+	STREAM_TRACE(if(transfer.ticket) transfer.end = StreamTrace::Now());
 	lock.lock();
 	request.nStatus = result;
 	gReadDone.notify_all();
@@ -189,6 +194,7 @@ CdStreamRead(int32 channel, void *buffer, uint32 offset, uint32 size)
 	CdReadInfo &request = gChannels[channel];
 	if (IsBusy(request))
 		return STREAM_NONE;
+	STREAM_TRACE(transfers[channel].Observe(channel, request.nStatus));
 
 	if (!buffer || !CdStreamInRange(offset, size) || size > MAXDWORD / CDSTREAM_SECTOR_SIZE ||
 	    (gStreamThread && (gChannelRequestQ.tail + 1) % gChannelRequestQ.size == gChannelRequestQ.head)) {
@@ -201,8 +207,9 @@ CdStreamRead(int32 channel, void *buffer, uint32 offset, uint32 size)
 	request.nSectorsToRead = size;
 	request.pBuffer = buffer;
 	lastPosnRead = size + offset;
+	STREAM_TRACE(transfers[channel].Submit(channel, offset, size, gStreamThread != nil));
 	if (!gStreamThread) {
-		ProcessRead(request, lock);
+		STREAM_TIME("inline_read", ProcessRead(request, lock));
 		return request.nStatus == STREAM_NONE ? STREAM_SUCCESS : STREAM_NONE;
 	}
 
@@ -220,6 +227,7 @@ CdStreamGetStatus(int32 channel)
 		return STREAM_ERROR;
 	CdReadInfo &request = gChannels[channel];
 	const int32 status = request.nStatus;
+	STREAM_TRACE(if(!IsBusy(request)) transfers[channel].Observe(channel, status));
 	// Polling consumes an error once; CdStreamSync does not.
 	if (!IsBusy(request))
 		request.nStatus = STREAM_NONE;
@@ -236,11 +244,16 @@ CdStreamGetLastPosn(void)
 int32
 CdStreamSync(int32 channel)
 {
+	STREAM_TRACE(StreamTrace::Span wait("wait", -1, channel));
 	std::unique_lock<std::mutex> lock(gStreamMutex);
 	if (channel < 0 || channel >= gNumChannels)
 		return STREAM_ERROR;
 	CdReadInfo &request = gChannels[channel];
+	STREAM_TRACE(wait.y = transfers[channel].CurrentTicket());
+	STREAM_TRACE(wait.z = IsBusy(request));
 	gReadDone.wait(lock, [&request] { return !IsBusy(request); });
+	STREAM_TRACE(wait.w = request.nStatus);
+	STREAM_TRACE(transfers[channel].Observe(channel, request.nStatus));
 	return request.nStatus;
 }
 

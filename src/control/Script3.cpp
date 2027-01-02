@@ -29,6 +29,7 @@
 #include "Restart.h"
 #include "Stats.h"
 #include "Streaming.h"
+#include "StreamTrace.h"
 #include "User.h"
 #include "WaterLevel.h"
 #include "Weather.h"
@@ -679,7 +680,9 @@ int8 CRunningScript::ProcessCommands500To599(int32 command)
 	case COMMAND_HAS_SPECIAL_CHARACTER_LOADED:
 	{
 		CollectParameters(&m_nIp, 1);
-		UpdateCompareFlag(CStreaming::HasSpecialCharLoaded(ScriptParams[0] - 1));
+		const bool loaded = CStreaming::HasSpecialCharLoaded(ScriptParams[0] - 1);
+		STREAM_TRACE(if(!loaded) StreamTrace::Mark("script_poll", MI_SPECIAL01 + ScriptParams[0] - 1));
+		UpdateCompareFlag(loaded);
 		return 0;
 	}
 	/*
@@ -769,7 +772,9 @@ int8 CRunningScript::ProcessCommands500To599(int32 command)
 		int model = ScriptParams[0];
 		if (model < 0)
 			model = CTheScripts::UsedObjectArray[-model].index;
-		UpdateCompareFlag(CStreaming::HasModelLoaded(model));
+		const bool loaded = CStreaming::HasModelLoaded(model);
+		STREAM_TRACE(if(!loaded) StreamTrace::Mark("script_poll", model));
+		UpdateCompareFlag(loaded);
 		return 0;
 	}
 	case COMMAND_MARK_MODEL_AS_NO_LONGER_NEEDED:

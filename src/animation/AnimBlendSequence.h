@@ -28,6 +28,17 @@ struct KeyFrameCompressed {
 		quat->z = rot[2]*scale;
 		quat->w = rot[3]*scale;
 	}
+	float GetAlignedRotations(KeyFrameCompressed *other, CQuaternion &a, CQuaternion &b){
+		// Align the decoded pair, never the keyframes shared by other animation instances.
+		GetRotation(&a);
+		other->GetRotation(&b);
+		float dot = DotProduct(a, b);
+		if(dot < 0.0f){
+			b = -b;
+			dot = -dot;
+		}
+		return dot;
+	}
 	void SetRotation(const CQuaternion &quat){
 		rot[0] = quat.x * 4096.0f;
 		rot[1] = quat.y * 4096.0f;

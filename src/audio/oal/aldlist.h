@@ -74,8 +74,7 @@ public:
 	int GetFirstFilteredDevice();
 	int GetNextFilteredDevice();
 
-private:
-	unsigned int GetMaxNumSources();
+	static unsigned int GetMaxNumSources();
 };
 #endif
 

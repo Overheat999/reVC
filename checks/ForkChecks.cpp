@@ -1600,6 +1600,14 @@ static void CheckDriveRules()
 	for (int32 d = 0; d < 60; d++)
 		CHECK(ApproachSpeed(18, (float)d) <= ApproachSpeed(18, (float)(d + 1)) && ApproachSpeed(18, (float)d) >= 7);
 	CHECK(IsAtPlace(0.0f) && IsAtPlace(12.0f) && !IsAtPlace(12.1f));
+	CHECK(IsStationary(0.0f) && IsStationary(0.5f) && !IsStationary(0.51f) && !IsStationary(3.5f));
+	CHECK(Dispatch::CanMeet(1.0f, 0.2f) && !Dispatch::CanMeet(1.0f, 15.0f) && !Dispatch::CanMeet(1.0f, -4.0f));
+	CHECK(!Dispatch::CanMeet(30.0f, 4.0f) && Dispatch::CanMeet(50.0f, 4.0f));
+	CHECK(Dispatch::CanReusePlace(Dispatch::REFUSE_BLOCKED, 20.0f, 0.0f));
+	CHECK(!Dispatch::CanReusePlace(Dispatch::REFUSE_BLOCKED, 7.0f, 0.0f));
+	CHECK(!Dispatch::CanReusePlace(Dispatch::REFUSE_NO_ROAD, 51.0f, 0.0f));
+	CHECK(!Dispatch::CanReusePlace(Dispatch::REFUSE_NO_ROAD, 20.0f, 20.0f));
+	CHECK(!Dispatch::CanReusePlace(Dispatch::REFUSE_WATER, 20.0f, 0.0f));
 
 	// Every candidate is counted once, under the first rule it fails; the usable ones come out
 	// the unseen first, nearest to the place, then the seen, farthest from the player.

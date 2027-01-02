@@ -83,6 +83,23 @@ SameLevel(float dist, float dz, const Limits &l)
 	return (dz < 0.0f ? -dz : dz) <= allowed;
 }
 
+inline bool
+CanReusePlace(eRefusal why, float dist, float dz)
+{
+	const Limits l = DefaultLimits();
+	return (why == REFUSE_NO_ROAD || why == REFUSE_BLOCKED) && dist >= l.minDist &&
+		TierOf(dist, l) != TIER_NONE && SameLevel(dist, dz, l);
+}
+
+// For an actual meeting, allow a slope but not a different floor directly overhead.
+inline bool
+CanMeet(float dist, float dz)
+{
+	Limits l = DefaultLimits();
+	l.levelBase = 2.5f;
+	return SameLevel(dist, dz, l);
+}
+
 // A spot on a road where the vehicle could stand.
 struct Candidate
 {

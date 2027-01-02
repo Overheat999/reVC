@@ -87,6 +87,7 @@ public:
 	bool HasCar() { return m_nModelIndex != 0; }
 	const CStoredCar &operator=(const CStoredCar& other);
 	void StoreCar(CVehicle*);
+	bool RequestModel() const;
 	CVehicle* RestoreCar();
 	void Save(uint8 *&buf) const;
 	void Load(uint8 *&buf);

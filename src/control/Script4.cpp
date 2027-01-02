@@ -35,6 +35,7 @@
 #include "SpecialFX.h"
 #include "Stats.h"
 #include "Streaming.h"
+#include "StreamTrace.h"
 #include "TxdStore.h"
 #include "User.h"
 #include "WaterLevel.h"
@@ -1300,7 +1301,7 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 #else
 		CTimer::Stop();
 #endif
-		CStreaming::LoadAllRequestedModels(false);
+		STREAM_TIME("script_sync", CStreaming::LoadAllRequestedModels(false));
 #ifdef FIX_BUGS
 		CTimer::Resume();
 #else

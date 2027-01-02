@@ -436,6 +436,13 @@ CSellerTruck::Update(void)
 		s_cooldownMs = Max(0.0f, s_cooldownMs - step);
 	if (s_unit == 0)
 		return;
+	if (CDeliveryPoint::ServicesPaused()) {
+		if (CTruckShop::IsOpen())
+			CTruckShop::Close();
+		s_wasShopOpen = false;
+		s_openAsked = false;
+		return;
+	}
 	CVehicle *truck = CGroundUnitMgr::GetVehicle(s_unit);
 	if (truck == nil) {
 		// Ordered and not made yet. An order the manager has dropped without a word is none.
@@ -482,7 +489,13 @@ CSellerTruck::Update(void)
 	if (!s_parked)
 		return;
 	if (!s_met) {
+		const float bottom = truck->GetPosition().z - truck->GetDistanceFromCentreOfMassToBaseOfModel();
+		CVehicle *vehicle = FindPlayerVehicle();
+		const float playerZ = FindPlayerCoors().z - (vehicle ? vehicle->GetDistanceFromCentreOfMassToBaseOfModel() : FEET_OFFSET);
 		if (!driver || !Seller::MetOnArrival(state.playerDist, numbers) ||
+		    !Drive::IsStationary(truck->GetMoveSpeed().Magnitude() * 50.0f) ||
+		    !Dispatch::CanMeet(state.playerDist, bottom - playerZ) ||
+		    CDeliveryPoint::PlayerState() != Dispatch::REFUSE_NONE ||
 		    (!s_debugCall && !MayDeliver())) {
 			debug("Seller: cannot start visit, %.0f m, fare %d\n", state.playerDist, numbers.callCost);
 			CGroundUnitMgr::Leave(s_unit, false);

@@ -2,6 +2,7 @@
 
 #include "GameHooks.h"
 #include "MapMode.h"
+#include "StreamTrace.h"
 #include "ActivitySlot.h"
 #include "AirUnitMgr.h"
 #include "AirVigilanteMgr.h"
@@ -328,6 +329,7 @@ const GameStageHook g_aGameStageHooks[] = {
 #ifdef BRICK_PHONE
 	{ GAMESTAGE_SHUTDOWN, CBrickPhoneUI::Shutdown },
 #endif
+	{ GAMESTAGE_SHUTDOWN, CCarShowroom::ShutdownRender },
 
 #ifdef GTA_REPLAY
 	// ---- a replay starts, before the engine copies its pools
@@ -398,6 +400,9 @@ const GameStageHook g_aGameStageHooks[] = {
 	{ GAMESTAGE_DEBUG_MENU, CRandomEventMgr::RegisterDebugMenu },
 	{ GAMESTAGE_DEBUG_MENU, CHotCar::RegisterDebugMenu },
 	{ GAMESTAGE_DEBUG_MENU, MapMode::RegisterDebugMenu },
+#ifdef STREAM_TRACE_ENABLED
+	{ GAMESTAGE_DEBUG_MENU, StreamTrace::RegisterDebugMenu },
+#endif
 #endif // DEBUGMENU
 
 	{ GAMESTAGE_NONE, nil }

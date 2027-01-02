@@ -35,6 +35,7 @@
 #include "Cranes.h"
 #include "PedAttractor.h"
 #include "Bike.h"
+#include "Boat.h"
 #include "Weather.h"
 #include "GameLogic.h"
 #include "Streaming.h"
@@ -870,7 +871,7 @@ bool GuardCar(CVehicle *v)
 		!GuardAir(v) && !CGroundVehicleMgr::HasInstantEntry(v);
 }
 
-const uint16 guardDoors[] = { CAR_DOOR_RF, CAR_DOOR_LR, CAR_DOOR_RR };
+const uint16 passengerDoors[] = { CAR_DOOR_RF, CAR_DOOR_LR, CAR_DOOR_RR };
 
 bool GuardSeatFree(CPed *p, CVehicle *v, uint16 door)
 {
@@ -882,8 +883,8 @@ bool GuardSeatFree(CPed *p, CVehicle *v, uint16 door)
 	CPed *leader = p->m_leader;
 	if (!leader->bInVehicle && (leader->m_vehDoor == door ||
 	    (leader->m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER && !leader->m_vehDoor))) return false;
-	for (int i = 0; i < ARRAY_SIZE(guardDoors) && i < v->m_nNumMaxPassengers; ++i) {
-		if (guardDoors[i] != door) continue;
+	for (int i = 0; i < ARRAY_SIZE(passengerDoors) && i < v->m_nNumMaxPassengers; ++i) {
+		if (passengerDoors[i] != door) continue;
 		return (!i || v->GetModelInfo()->m_numDoors == 4) && !v->pPassengers[i] &&
 			!PedConfig::GuardDoorReserved(p, v, door) && v->IsRoomForPedToLeaveCar(door, nil);
 	}
@@ -904,7 +905,7 @@ bool ClaimGuardSeat(CPed *p, Guard &g, CVehicle *v, uint32 now)
 	g.vehicle = -1;
 	g.door = 0;
 	float best = 0.f;
-	for (uint16 door : guardDoors) {
+	for (uint16 door : passengerDoors) {
 		if (!GuardSeatFree(p, v, door)) continue;
 		const float d = (p->GetPosition() - CPed::GetPositionToOpenCarDoor(v, door)).MagnitudeSqr2D();
 		if (!g.door || d < best) {
@@ -1315,6 +1316,35 @@ void UpdateGuard(CPed *p, Guard &g)
 	SetGuardObjective(p, g, OBJECTIVE_FOLLOW_CHAR_IN_FORMATION, leader);
 }
 } // namespace
+
+int32
+CPed::FindFreePassengerSeat(CVehicle *car)
+{
+	if (car->m_nNumPassengers >= car->m_nNumMaxPassengers || car->IsPassenger(this))
+		return -1;
+	const uint8 busy = car->m_nGettingInFlags | car->m_nGettingOutFlags;
+	for (int i = 0; i < car->m_nNumMaxPassengers; ++i) {
+		if (car->pPassengers[i])
+			continue;
+		uint16 door;
+		if (car->IsBike()) {
+			if (i || (busy & (CAR_DOOR_FLAG_LR | CAR_DOOR_FLAG_RR)))
+				continue;
+			door = CAR_DOOR_RR;
+		} else if (car->bIsBus) {
+			door = CAR_DOOR_RF;
+		} else {
+			if (i >= ARRAY_SIZE(passengerDoors))
+				break;
+			door = passengerDoors[i];
+		}
+		if ((busy & GetCarDoorFlag(door)) || PedConfig::GuardDoorReserved(this, car, door))
+			continue;
+		m_vehDoor = door;
+		return i;
+	}
+	return -1;
+}
 
 void
 CPed::ProcessObjective(void)
@@ -1769,41 +1799,9 @@ CPed::ProcessObjective(void)
 						break;
 					}
 					if (m_objectiveTimer && m_objectiveTimer < CTimer::GetTimeInMilliseconds()) {
-						if (!EnteringCar()) {
-							bool foundSeat = false;
-							if (m_carInObjective->IsBike()) {
-								if (!m_carInObjective->pPassengers[0] && !(m_carInObjective->m_nGettingInFlags & (CAR_DOOR_FLAG_RR | CAR_DOOR_FLAG_LR))) {
-									m_vehDoor = CAR_DOOR_RR;
-									foundSeat = true;
-								}
-							} else {
-								if (m_carInObjective->pPassengers[0] || m_carInObjective->m_nGettingInFlags & CAR_DOOR_FLAG_RF) {
-									if (m_carInObjective->pPassengers[1] || m_carInObjective->m_nGettingInFlags & CAR_DOOR_FLAG_LR) {
-										if (m_carInObjective->pPassengers[2] || m_carInObjective->m_nGettingInFlags & CAR_DOOR_FLAG_RR) {
-											foundSeat = false;
-										} else {
-											m_vehDoor = CAR_DOOR_RR;
-											foundSeat = true;
-										}
-									} else {
-										m_vehDoor = CAR_DOOR_LR;
-										foundSeat = true;
-									}
-								} else {
-									m_vehDoor = CAR_DOOR_RF;
-									foundSeat = true;
-								}
-							}
-							for (int i = 2; i < m_carInObjective->m_nNumMaxPassengers; ++i) {
-								if (!m_carInObjective->pPassengers[i] && !(m_carInObjective->m_nGettingInFlags & CAR_DOOR_FLAG_RF)) {
-									m_vehDoor = CAR_DOOR_RF;
-									foundSeat = true;
-								}
-							}
-							if (foundSeat) {
-								SetPosition(GetPositionToOpenCarDoor(m_carInObjective, m_vehDoor));
-								SetEnterCar(m_carInObjective, m_vehDoor);
-							}
+						if (!EnteringCar() && !bInVehicle && FindFreePassengerSeat(m_carInObjective) >= 0) {
+							SetPosition(GetPositionToOpenCarDoor(m_carInObjective, m_vehDoor));
+							SetEnterCar(m_carInObjective, m_vehDoor);
 						}
 						m_objectiveTimer = 0;
 					}
@@ -3252,7 +3250,8 @@ CPed::PedAnimDoorOpenCB(CAnimBlendAssociation* animAssoc, void* arg)
 		default: assert(0);
 	}
 
-	if (ped->m_fHealth == 0.0f || CPad::GetPad(0)->ArePlayerControlsDisabled() && pedInSeat && pedInSeat->IsPlayer()) {
+	if (ped->m_fHealth == 0.0f || (pedInSeat && !veh->bIsBus && ped->m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER) ||
+	    (CPad::GetPad(0)->ArePlayerControlsDisabled() && pedInSeat && pedInSeat->IsPlayer())) {
 		ped->QuitEnteringCar();
 		return;
 	}
@@ -3325,7 +3324,7 @@ CPed::PedAnimDoorOpenCB(CAnimBlendAssociation* animAssoc, void* arg)
 				ped->m_pVehicleAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_STD, ANIM_STD_CAR_GET_IN_RHS);
 			}
 
-			if (ped->m_vehDoor == CAR_DOOR_RF && pedInSeat && veh->IsCar())
+			if (ped->m_vehDoor == CAR_DOOR_RF && pedInSeat && veh->IsCar() && ped->m_objective != OBJECTIVE_ENTER_CAR_AS_PASSENGER)
 				pedInSeat->SetObjective(OBJECTIVE_LEAVE_CAR, veh);
 		}
 		
@@ -4667,6 +4666,15 @@ CPed::SetEnterCar(CVehicle *car, uint32 unused)
 void
 CPed::SetEnterCar_AllClear(CVehicle *car, uint32 doorNode, uint32 doorFlag)
 {
+	const bool instant = car->HasInstantEntry();
+	if (m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER && car->pDriver && car->pDriver != this &&
+	    (instant || (!IsPlayer() && CGroundVehicleMgr::HasSealedCabin(car)))) {
+		if (m_nPedState == PED_SEEK_CAR)
+			RestorePreviousState();
+		RestorePreviousObjective();
+		SetMoveState(PEDMOVE_STILL);
+		return;
+	}
 	float zDiff = 0.0f;
 	car->m_nGettingInFlags |= doorFlag;
 	bVehEnterDoorIsBlocked = false;
@@ -4677,10 +4685,7 @@ CPed::SetEnterCar_AllClear(CVehicle *car, uint32 doorNode, uint32 doorFlag)
 	m_pSeekTarget->RegisterReference((CEntity **) &m_pSeekTarget);
 	m_vehDoor = doorNode;
 	SetPedState(PED_ENTER_CAR);
-	const bool bUseInstantEntry = !car->IsBoat() && !car->IsBike() &&
-		((CVehicle::GetAircraftSpec(car) && CVehicle::GetAircraftSpec(car)->bInstantEntry) ||
-		 CGroundVehicleMgr::HasInstantEntry(car)) &&
-		car->CanPedOpenLocks(this) && car->CanPedEnterCar() && !car->bIsBeingCarJacked;
+	const bool bUseInstantEntry = instant && car->CanPedOpenLocks(this) && car->CanPedEnterCar() && !car->bIsBeingCarJacked;
 	if (!bUseInstantEntry && m_vehDoor == CAR_DOOR_RF && m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER && !car->IsBike()) {
 		car->bIsBeingCarJacked = true;
 	}
@@ -4712,6 +4717,7 @@ CPed::SetEnterCar_AllClear(CVehicle *car, uint32 doorNode, uint32 doorFlag)
 		car->AutoPilot.m_nCruiseSpeed = 0;
 
 	} else if (bUseInstantEntry) {
+		const CVector entryPos = GetPosition();
 		RemoveWeaponWhenEnteringVehicle();
 		bIsInTheAir = false;
 		RpAnimBlendClumpSetBlendDeltas(GetClump(), ASSOC_PARTIAL, -1000.0f);
@@ -4719,7 +4725,14 @@ CPed::SetEnterCar_AllClear(CVehicle *car, uint32 doorNode, uint32 doorFlag)
 		SetPosition(car->GetPosition());
 		CWorld::Add(this);
 		PedSetInCarCB(nil, this);
-		bVehExitWillBeInstant = true;
+		if (bInVehicle)
+			bVehExitWillBeInstant = true;
+		else {
+			CWorld::Remove(this);
+			SetPosition(entryPos);
+			CWorld::Add(this);
+			ReplaceWeaponWhenExitingVehicle();
+		}
 	} else {
 		if (m_vehDoor == CAR_DOOR_LF || m_vehDoor == CAR_DOOR_LR)
 			m_pVehicleAnim = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, zDiff > 4.4f ? ANIM_STD_CAR_ALIGNHI_DOOR_RHS : ANIM_STD_CAR_ALIGN_DOOR_RHS, 4.0f);
@@ -4830,6 +4843,24 @@ CPed::SetExitBoat(CVehicle *boat)
 	CVector newPos = GetPosition();
 	RemoveInCarAnims();
 	CColModel* boatCol = boat->GetColModel();
+	if (VehicleConfig::IsWaterPlane(boat->m_modelIndex) && CVehicle::IsAirborneAceCombatVehicle(boat)) {
+		const CVector velocity = boat->m_vecMoveSpeed;
+		const float clearance = boat->GetUp().z >= 0.0f ?
+			boatCol->boundingBox.max.z + FEET_OFFSET : boatCol->boundingBox.min.z - FEET_OFFSET;
+		newPos = boat->GetPosition() + clearance * boat->GetUp();
+		m_vehDoor = CAR_DOOR_RF;
+		PedSetOutCarCB(nil, this);
+		CWorld::Remove(this);
+		SetPosition(newPos);
+		CWorld::Add(this);
+		m_pCurSurface = nil;
+		m_pCurrentPhysSurface = nil;
+		bIsStanding = false;
+		bTryingToReachDryLand = false;
+		bIsInTheAir = true;
+		m_vecMoveSpeed = velocity;
+		return;
+	}
 	if (boat->IsUpsideDown()) {
 		newPos = CVector(0.0f, 0.0f, boatCol->boundingBox.min.z);
 		newPos = boat->GetMatrix() * newPos;
@@ -4842,7 +4873,7 @@ CPed::SetExitBoat(CVehicle *boat)
 		m_pCurrentPhysSurface = boat;
 	} else {
 		if (VehicleConfig::IsWaterPlane(boat->m_modelIndex)) {
-			if (!boat->bIsInWater) {
+			if (!boat->bIsInWater && !((CBoat*)boat)->bBoatInWater) {
 				m_vehDoor = CAR_DOOR_RF;
 				PedSetOutCarCB(nil, this);
 				bIsStanding = true;

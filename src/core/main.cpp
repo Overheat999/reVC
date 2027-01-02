@@ -12,6 +12,7 @@
 
 #include "main.h"
 #include "MapMode.h"
+#include "StreamTrace.h"
 #include "platform.h"
 #include "CdStream.h"
 #include "General.h"
@@ -47,6 +48,7 @@
 #include "Fluff.h"
 #include "Replay.h"
 #include "Camera.h"
+#include "CarShowroom.h"
 #include "World.h"
 #include "Ped.h"
 #include "Font.h"
@@ -397,7 +399,7 @@ DoRWStuffEndOfFrame(void)
 	FlushObrsPrintfs();
 	MapMode::DrawSwitchOverlay();
 	RwCameraEndUpdate(Scene.camera);
-	RsCameraShowRaster(Scene.camera);
+	STREAM_TIME("show", RsCameraShowRaster(Scene.camera));
 #ifndef MASTER
 	char s[48];
 #ifdef THIS_IS_STUPID
@@ -1344,6 +1346,7 @@ RenderScene_new(void)
 	DoRWRenderHorizon();
 
 	MattRenderScene();
+	CCarShowroom::RenderSign();
 	DefinedState();
 	// CMattRenderer::ResetRenderStates
 	// moved CRenderer::RenderBoats to before transparent water
@@ -1439,6 +1442,7 @@ RenderScene(void)
 	CRenderer::RenderRoads();
 	CCoronas::RenderReflections();
 	CRenderer::RenderEverythingBarRoads();
+	CCarShowroom::RenderSign();
 #ifdef ACE_GRASS
 	// After the opaque world, before water and the transparent entities.
 	CGrass::Render();
@@ -1626,8 +1630,9 @@ Idle(void *arg)
 {
 	if(MapMode::IsReloading())
 		return;
+	STREAM_TRACE(StreamTrace::Frame traceFrame);
 #if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
-	psWaitForPreviousFrame();
+	STREAM_TIME("previous", psWaitForPreviousFrame());
 #endif
 	if(!MapMode::BeginSwitchFrame())
 		return;
@@ -1644,7 +1649,7 @@ Idle(void *arg)
 
 	tbStartTimer(0, "CGame::Process");
 	if(!MapMode::FreezeOldWorld())
-		CGame::Process();
+		STREAM_TIME("game", CGame::Process());
 	tbEndTimer("CGame::Process");
 	POP_MEMID();
 
@@ -1690,11 +1695,11 @@ Idle(void *arg)
 			CRenderer::ClearForFrame();
 		}
 #endif
-		CRenderer::ConstructRenderList();
+		STREAM_TIME("list", CRenderer::ConstructRenderList());
 		tbEndTimer("CnstrRenderList");
 
 		tbStartTimer(0, "PreRender");
-		CRenderer::PreRender();
+		STREAM_TIME("pre", CRenderer::PreRender());
 		tbEndTimer("PreRender");
 
 #ifdef FIX_BUGS
@@ -1722,7 +1727,7 @@ Idle(void *arg)
 #endif
 
 		tbStartTimer(0, "RenderScene");
-		RenderScene();
+		STREAM_TIME("scene", RenderScene());
 		renderedWorld = true;
 		tbEndTimer("RenderScene");
 
@@ -1738,8 +1743,9 @@ Idle(void *arg)
 		        TheCamera.SetMotionBlurAlpha(150);
 
 #ifdef SCREEN_DROPLETS
-		CPostFX::GetBackBuffer(Scene.camera);
 		ScreenDroplets::Process();
+		if(ScreenDroplets::ms_numDrops > 0)
+			CPostFX::GetBackBuffer(Scene.camera);
 		ScreenDroplets::Render();
 #endif
 
@@ -1787,7 +1793,9 @@ Idle(void *arg)
 	if (gbShowTimebars)
 		tbDisplay();
 
-	DoRWStuffEndOfFrame();
+	STREAM_TRACE(StreamTrace::Mark("frame_end", -1, renderedWorld, FrontEndMenuManager.m_bMenuActive,
+	                               MapMode::IsSwitching(), MapMode::IsMyriad()));
+	STREAM_TIME("submit_frame", DoRWStuffEndOfFrame());
 	MapMode::EndSwitchFrame(renderedWorld);
 
 	POP_MEMID();	// MEMID_RENDER

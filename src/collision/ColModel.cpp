@@ -4,6 +4,62 @@
 #include "Game.h"
 #include "MemoryHeap.h"
 #include "Pools.h"
+#include <vector>
+
+// One snapshot per calibrated COL, not per car/handling. Its lifetime ends
+// before the allocator can reuse either the model or the sphere array.
+struct SuspensionBaseline
+{
+	CColModel *model;
+	float minZ, maxZ, radius;
+	std::vector<float> heights;
+	SuspensionBaseline *next;
+};
+static SuspensionBaseline *s_suspensionBaselines;
+
+static void
+ForgetSuspensionBaseline(CColModel *model)
+{
+	for(SuspensionBaseline **slot = &s_suspensionBaselines; *slot; slot = &(*slot)->next){
+		SuspensionBaseline *entry = *slot;
+		if(entry->model == model){
+			*slot = entry->next;
+			delete entry;
+			return;
+		}
+	}
+}
+
+void
+CColModel::PrepareSuspensionCalibration(bool calibrate)
+{
+	for(SuspensionBaseline *entry = s_suspensionBaselines; entry; entry = entry->next){
+		if(entry->model != this)
+			continue;
+		if(!spheres || numSpheres != (int32)entry->heights.size()){
+			ForgetSuspensionBaseline(this);
+			break;
+		}
+		for(int i = 0; i < numSpheres; i++)
+			spheres[i].center.z = entry->heights[i];
+		boundingBox.min.z = entry->minZ;
+		boundingBox.max.z = entry->maxZ;
+		boundingSphere.radius = entry->radius;
+		return;
+	}
+	if(!calibrate || !spheres || numSpheres <= 0)
+		return;
+	SuspensionBaseline *entry = new SuspensionBaseline;
+	entry->model = this;
+	entry->minZ = boundingBox.min.z;
+	entry->maxZ = boundingBox.max.z;
+	entry->radius = boundingSphere.radius;
+	entry->heights.resize(numSpheres);
+	for(int i = 0; i < numSpheres; i++)
+		entry->heights[i] = spheres[i].center.z;
+	entry->next = s_suspensionBaselines;
+	s_suspensionBaselines = entry;
+}
 
 CColModel::CColModel(void)
 {
@@ -43,6 +99,7 @@ CColModel::operator delete(void *p, size_t) throw()
 void
 CColModel::RemoveCollisionVolumes(void)
 {
+	ForgetSuspensionBaseline(this);
 	if(ownsCollisionVolumes){
 		RwFree(spheres);
 		RwFree(lines);
@@ -106,6 +163,9 @@ CColModel::GetTrianglePoint(CVector &v, int i) const
 CColModel&
 CColModel::operator=(const CColModel &other)
 {
+	if(this == &other)
+		return *this;
+	ForgetSuspensionBaseline(this);
 	int i;
 	int numVerts;
 

@@ -1077,7 +1077,7 @@ CAutomobile::ProcessControl(void)
 		}
 
 		static float fThrust;
-		static tWheelState WheelState[4];
+		tWheelState WheelState[4] = { m_aWheelState[0], m_aWheelState[1], m_aWheelState[2], m_aWheelState[3] };
 
 		bool rearWheelsFirst = !!(pHandling->Flags & HANDLING_REARWHEEL_1ST);
 
@@ -1109,7 +1109,6 @@ CAutomobile::ProcessControl(void)
 				float adhesion = CSurfaceTable::GetAdhesiveLimit(m_aWheelColPoints[CARWHEEL_FRONT_LEFT])*traction;
 				if(GetStatus() == STATUS_PLAYER)
 					adhesion *= CSurfaceTable::GetWetMultiplier(m_aWheelColPoints[CARWHEEL_FRONT_LEFT].surfaceB);
-				WheelState[CARWHEEL_FRONT_LEFT] = m_aWheelState[CARWHEEL_FRONT_LEFT];
 
 				if(Damage.GetWheelStatus(CARWHEEL_FRONT_LEFT) == WHEEL_STATUS_BURST)
 					ProcessWheel(wheelFwd, wheelRight,
@@ -1152,7 +1151,6 @@ CAutomobile::ProcessControl(void)
 				float adhesion = CSurfaceTable::GetAdhesiveLimit(m_aWheelColPoints[CARWHEEL_FRONT_RIGHT])*traction;
 				if(GetStatus() == STATUS_PLAYER)
 					adhesion *= CSurfaceTable::GetWetMultiplier(m_aWheelColPoints[CARWHEEL_FRONT_RIGHT].surfaceB);
-				WheelState[CARWHEEL_FRONT_RIGHT] = m_aWheelState[CARWHEEL_FRONT_RIGHT];
 
 				if(Damage.GetWheelStatus(CARWHEEL_FRONT_RIGHT) == WHEEL_STATUS_BURST)
 					ProcessWheel(wheelFwd, wheelRight,
@@ -1256,7 +1254,6 @@ CAutomobile::ProcessControl(void)
 				float adhesion = CSurfaceTable::GetAdhesiveLimit(m_aWheelColPoints[CARWHEEL_REAR_LEFT])*rearTraction;
 				if(GetStatus() == STATUS_PLAYER)
 					adhesion *= CSurfaceTable::GetWetMultiplier(m_aWheelColPoints[CARWHEEL_REAR_LEFT].surfaceB);
-				WheelState[CARWHEEL_REAR_LEFT] = m_aWheelState[CARWHEEL_REAR_LEFT];
 
 				if(Damage.GetWheelStatus(CARWHEEL_REAR_LEFT) == WHEEL_STATUS_BURST)
 					ProcessWheel(wheelFwd, wheelRight,
@@ -1301,7 +1298,6 @@ CAutomobile::ProcessControl(void)
 				float adhesion = CSurfaceTable::GetAdhesiveLimit(m_aWheelColPoints[CARWHEEL_REAR_RIGHT])*rearTraction;
 				if(GetStatus() == STATUS_PLAYER)
 					adhesion *= CSurfaceTable::GetWetMultiplier(m_aWheelColPoints[CARWHEEL_REAR_RIGHT].surfaceB);
-				WheelState[CARWHEEL_REAR_RIGHT] = m_aWheelState[CARWHEEL_REAR_RIGHT];
 
 				if(Damage.GetWheelStatus(CARWHEEL_REAR_RIGHT) == WHEEL_STATUS_BURST)
 					ProcessWheel(wheelFwd, wheelRight,
@@ -1400,7 +1396,6 @@ CAutomobile::ProcessControl(void)
 				float adhesion = CSurfaceTable::GetAdhesiveLimit(m_aWheelColPoints[CARWHEEL_FRONT_LEFT])*traction;
 				if(GetStatus() == STATUS_PLAYER)
 					adhesion *= CSurfaceTable::GetWetMultiplier(m_aWheelColPoints[CARWHEEL_FRONT_LEFT].surfaceB);
-				WheelState[CARWHEEL_FRONT_LEFT] = m_aWheelState[CARWHEEL_FRONT_LEFT];
 
 				if(Damage.GetWheelStatus(CARWHEEL_FRONT_LEFT) == WHEEL_STATUS_BURST)
 					ProcessWheel(wheelFwd, wheelRight,
@@ -1443,7 +1438,6 @@ CAutomobile::ProcessControl(void)
 				float adhesion = CSurfaceTable::GetAdhesiveLimit(m_aWheelColPoints[CARWHEEL_FRONT_RIGHT])*traction;
 				if(GetStatus() == STATUS_PLAYER)
 					adhesion *= CSurfaceTable::GetWetMultiplier(m_aWheelColPoints[CARWHEEL_FRONT_RIGHT].surfaceB);
-				WheelState[CARWHEEL_FRONT_RIGHT] = m_aWheelState[CARWHEEL_FRONT_RIGHT];
 
 				if(Damage.GetWheelStatus(CARWHEEL_FRONT_RIGHT) == WHEEL_STATUS_BURST)
 					ProcessWheel(wheelFwd, wheelRight,
@@ -5723,44 +5717,14 @@ CAutomobile::SetupSuspensionLines(void)
 	CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(GetModelIndex());
 	CColModel *colModel = mi->GetColModel();
 
-	struct CColSphereOrigCache
-	{
-		CColModel *pCol;
-		int32 modelIndex;
-		int32 numSpheres;
-		float origBoxMaxZ;
-		float origZ[32];
-		const CColSphere *spheres;
-	};
-	static CColSphereOrigCache s_aOrigColZ[MAX_HANDLINGS];
-
 	const CAircraftSpec *pSusSpec = CVehicle::GetAircraftSpecByModel(GetModelIndex());
 	bool bHasCalibGearZ = (pSusSpec && pSusSpec->fGearGroundZ < -0.1f);
+	colModel->PrepareSuspensionCalibration(bHasCalibGearZ);
 	float fSpringTravel = pHandling->fSuspensionUpperLimit - pHandling->fSuspensionLowerLimit;
 	float fRestCompress = fSpringTravel * (1.0f - 1.0f / (4.0f * Max(0.25f, pHandling->fSuspensionForceLevel)));
 	float fCalibWheelZ = bHasCalibGearZ
 		? (pSusSpec->fGearGroundZ + fRestCompress - pHandling->fSuspensionUpperLimit + mi->m_wheelScale * 0.5f)
 		: 0.0f;
-
-	CColSphereOrigCache *pOrigCache = nil;
-	if(colModel->spheres && colModel->numSpheres > 0){
-		int32 curModel = GetModelIndex();
-		CColSphereOrigCache &cached = s_aOrigColZ[mi->m_handlingId];
-		if (bHasCalibGearZ && cached.pCol == colModel && cached.modelIndex == curModel &&
-		    cached.spheres == colModel->spheres && cached.numSpheres == colModel->numSpheres)
-			pOrigCache = &cached;
-		if (!pOrigCache && bHasCalibGearZ) {
-			pOrigCache = &cached;
-			pOrigCache->spheres = colModel->spheres;
-			pOrigCache->pCol = colModel;
-			pOrigCache->modelIndex = curModel;
-			pOrigCache->numSpheres = colModel->numSpheres;
-			pOrigCache->origBoxMaxZ = colModel->boundingBox.max.z;
-			int32 cnt = Min(colModel->numSpheres, (int32)ARRAY_SIZE(pOrigCache->origZ));
-			for(i = 0; i < cnt; i++)
-				pOrigCache->origZ[i] = colModel->spheres[i].center.z;
-		}
-	}
 
 	// Each suspension line starts at the uppermost wheel position
 	// and extends down to the lowermost point on the tyre
@@ -5785,13 +5749,6 @@ CAutomobile::SetupSuspensionLines(void)
 		m_aSuspensionLineLength[i] = colModel->lines[i].p0.z - colModel->lines[i].p1.z;
 	}
 
-	// Restore original COL sphere heights & bounds before applying calibrated clearance (prevents hot-reload drift)
-	if(pOrigCache && colModel->spheres && colModel->numSpheres > 0){
-		int32 cnt = Min(colModel->numSpheres, (int32)ARRAY_SIZE(pOrigCache->origZ));
-		for(i = 0; i < cnt; i++)
-			colModel->spheres[i].center.z = pOrigCache->origZ[i];
-		colModel->boundingBox.max.z = pOrigCache->origBoxMaxZ;
-	}
 	// Keep rigid COL landing-gear spheres ~6 cm above resting tire contact so suspension rolls smoothly
 	if(bHasCalibGearZ && colModel->spheres && colModel->numSpheres > 0){
 		float minSphereBottom = pSusSpec->fGearGroundZ + 0.06f;

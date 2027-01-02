@@ -280,7 +280,7 @@ unsigned int ALDeviceList::GetMaxNumSources()
 	alDeleteSources(iSourceCount, uiSources);
 	if (alGetError() != AL_NO_ERROR)
 	{
-		for (unsigned int i = 0; i < 256; i++)
+		for (unsigned int i = 0; i < iSourceCount; i++)
 		{
 			alDeleteSources(1, &uiSources[i]);
 		}

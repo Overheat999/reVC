@@ -11,6 +11,7 @@ Source: [`src/core/config.h`](../src/core/config.h), [`src/renderer/WaterLevel.c
 - `CDistantCars`: up to `1,024` distant low-poly vehicles (`920 m`) and light streaks (`1,850 m`) on a `256 m` spatial road grid (toggle stored in `reVC.ini`).
 - `CjkFont`: batched `2048×2048` CPU shadow atlas flushed once per `CFont::RenderFontBuffer()` call.
 - Vegetation (`56b87828`, `f6f9d623`): washed 80s vegetation pack, high-altitude draw-distance cap, `golf_hedge1` alpha fix, timed hotel foliage cutout.
+- Streaming IDs cover models, TXDs, collision and animation blocks. `SetModelIsDeletable` rejects IDs outside the stream table and only looks up vehicle type below `STREAM_OFFSET_TXD`. Script ownership and the vehicle list still govern retention.
 
 ## 2. D3D9 Shaders & Runtime Controls
 
@@ -42,6 +43,12 @@ Commit `ab8c43cd` tracks [`vendor/librw`](../vendor/librw) directly in Git (matc
 
 - **Upgrading an old pre-migration checkout:** save local `librw` edits, then run `git submodule deinit -- vendor/librw` from the old commit before pulling.
 - **Startup/device diagnostics:** failed immediate-mode locks skip the draw; failed native D3D8/D3D9 texture reads abort. Check `reVC_d3d9.log` in the working directory (up to 64 entries per process: operation, `hr`, `coop`, parameters, and reset failures).
+
+### Streaming diagnostics (Windows, opt-in)
+
+Regenerate the project to include `src/core/StreamTrace.cpp`. Define `STREAMING_DIAGNOSTICS` for the entire non-`MASTER` test target, not just the new file. In `Ctrl+M` > `Debug`, use `Stream: start`, then `Stream: stop + export`. Capture starts on the next `Idle` and stops at a frame boundary. Export writes `StreamTrace-*.csv` to the game root. A full buffer stops recording without writing; export manually, shorten the run and retest. A failed export keeps the data until a successful retry or process exit.
+
+Run `python tools/stream_trace.py capture.csv --fps 60` on the saved CSV. Durations use monotonic microseconds. `self_us` excludes instrumented children on the game thread; do not add the worker's `io` duration to main-thread waits. `draw` and `show` time CPU submission, not GPU completion. Generation zero denotes a pre-existing or untracked resource.
 
 ## 4. Asset Deployment Pipeline
 

@@ -35,7 +35,7 @@ enum
 struct GroundUnit
 {
 	uint8 state;
-	uint8 generation;       // goes up whenever the slot is freed: an old handle no longer fits
+	uint32 generation;      // high 24 bits of a handle; the slot plus one occupies the low byte
 	GroundUnitOrder order;
 	float ageMs;            // in this state, in game time; a replay does not count
 	DeliveryPoint placed;   // ordered: the place found when the order came in.
@@ -70,7 +70,7 @@ static const float kMapSureDist = 110.0f;
 static uint32
 HandleOf(const GroundUnit &unit)
 {
-	return ((uint32)unit.generation << 8) | (uint32)(&unit - s_units + 1);
+	return (unit.generation << 8) | (uint32)(&unit - s_units + 1);
 }
 
 static GroundUnit *
@@ -80,15 +80,15 @@ Resolve(uint32 handle)
 	if (index >= CGroundUnitMgr::MAX_UNITS)
 		return nil;
 	GroundUnit *unit = &s_units[index];
-	return unit->state != UNIT_FREE && unit->generation == (uint8)(handle >> 8) ? unit : nil;
+	return unit->state != UNIT_FREE && unit->generation == (handle >> 8) ? unit : nil;
 }
 
 static void
 Free(GroundUnit &unit)
 {
-	const uint8 next = unit.generation + 1;
+	const uint32 next = (unit.generation + 1) & 0xFFFFFFu;
 	unit = GroundUnit();
-	unit.generation = next;
+	unit.generation = next ? next : 1;
 	unit.vehicleRef = -1;
 	unit.blip = -1;
 	unit.driverRef = -1;
@@ -259,8 +259,10 @@ SendTo(GroundUnit &unit, CVehicle *vehicle, const CVector &point, const Dispatch
 		return why;
 	float route = 0.0f;
 	int32 second = -1, arriveFrom = -1;
-	if (CGroundDrive::Route(CGroundDrive::NodeNear(vehicle), place, route, second, arriveFrom))
-		CGroundDrive::FaceArrival(place, arriveFrom, point);
+	const int32 start = CGroundDrive::NodeNear(vehicle);
+	if (start != place.node && !CGroundDrive::Route(start, place, route, second, arriveFrom))
+		return Dispatch::REFUSE_NO_ROAD;
+	CGroundDrive::FaceArrival(place, arriveFrom, point);
 	unit.placed = place;
 	unit.centre = point;
 	CGroundDrive::DriveTo(vehicle, place.pos, unit.order.profile);
@@ -278,10 +280,10 @@ PlaceWhenDue(GroundUnit &unit, DeliveryPoint &point)
 	LogSearch(unit.order.owner, why, point, report);
 	if (why == Dispatch::REFUSE_NONE)
 		return why;
-	// The player has gone where no vehicle follows, or the road around him has filled up.
-	// Farther off nobody would find the vehicle: it has no blip on the radar.
-	const float away = (unit.placed.pos - CentreOf(unit.order)).Magnitude2D();
-	if (Dispatch::TierOf(away, Dispatch::DefaultLimits()) == Dispatch::TIER_NONE || !CDeliveryPoint::IsUsable(unit.placed))
+	const CVector centre = CentreOf(unit.order);
+	const float away = (unit.placed.pos - centre).Magnitude2D();
+	if (!Dispatch::CanReusePlace(why, away, unit.placed.pos.z - (centre.z - 1.0f)) ||
+	    !CDeliveryPoint::IsUsable(unit.placed))
 		return why;
 	point = unit.placed;
 	debug("Dispatch %s: taking the place of the order\n", unit.order.owner);
@@ -306,12 +308,13 @@ Deliver(GroundUnit &unit)
 		End(unit, GROUNDUNIT_FAILED, Dispatch::REFUSE_NOT_READY);
 		return;
 	}
-	// One placed vehicle waits per owner.
+	// Releasing the previous delivery may synchronously replace this order.
+	const uint32 handle = HandleOf(unit);
 	for (GroundUnit &other : s_units)
 		if (&other != &unit && other.state == UNIT_WAITING && !other.order.driven &&
 		    strcmp(other.order.owner, unit.order.owner) == 0)
 			Stop(other, GROUNDUNIT_EXPIRED);
-	if (unit.state != UNIT_ORDERED)
+	if (Resolve(handle) != &unit || unit.state != UNIT_ORDERED)
 		return;   // the owner heard of that and cancelled this one
 
 	CAutomobile *car = new CAutomobile(unit.order.model, MISSION_VEHICLE);
@@ -464,9 +467,18 @@ UpdateEnRoute(GroundUnit &unit, float step)
 	if (profile.remote)
 		LogRemote(unit, vehicle, dist, step);
 
-	if (CGroundDrive::HasStopped(vehicle)) {
-		if (Drive::IsAtPlace(dist)) {
+	if (!CDeliveryPoint::IsOpenRoad(unit.placed.node)) {
+		LetGo(unit);
+		End(unit, GROUNDUNIT_BLOCKED, Dispatch::REFUSE_NO_ROAD);
+		return;
+	}
+	// The autopilot can finish on a bridge above its target, or while still rolling.
+	if (CGroundDrive::HasStopped(vehicle) || vehicle->AutoPilot.m_nCarMission == MISSION_STOP_FOREVER) {
+		const float bottom = pos.z - vehicle->GetDistanceFromCentreOfMassToBaseOfModel();
+		const bool here = Drive::IsAtPlace(dist) && Dispatch::CanMeet(dist, bottom - place.z);
+		if (here)
 			CGroundDrive::Halt(vehicle);
+		if (here && !vehicle->bIsStaticWaitingForCollision && Drive::IsStationary(vehicle->GetMoveSpeed().Magnitude() * 50.0f)) {
 			const float turned = CGeneral::LimitRadianAngle(vehicle->GetForward().Heading() - unit.placed.heading);
 			debug("Drive %s: unit %u stands %.1f m from its place, %.0f degrees off the road's heading, after %.1f s\n",
 				unit.order.owner, HandleOf(unit), dist, RADTODEG(Abs(turned)), unit.ageMs / 1000.0f);
@@ -477,7 +489,8 @@ UpdateEnRoute(GroundUnit &unit, float step)
 			return;
 		}
 		// The autopilot ended its drive somewhere else: on again. The watchdog goes on counting.
-		CGroundDrive::DriveTo(vehicle, place, profile);
+		if (!here)
+			CGroundDrive::DriveTo(vehicle, place, profile);
 	}
 
 	Drive::eStep todo = Drive::Step(unit.watch, pos.x, pos.y, step, CGroundDrive::IsHeldUp(vehicle), profile.watch);
@@ -860,12 +873,9 @@ CGroundUnitMgr::OwnsRadarBlip(int32 arrayIndex)
 void
 CGroundUnitMgr::Update(void)
 {
-	if (CReplay::IsPlayingBack())
+	if (CReplay::IsPlayingBack() || CDeliveryPoint::ServicesPaused())
 		return;
 	const float step = CTimer::GetTimeStep() * 20.0f;   // a time step of 50 is a second
-	// A cutscene the script plays in the world stops every vehicle (CWorld::Process). A driven
-	// unit's stands with the rest and is not stuck: its clocks stand too.
-	const bool worldStands = CWorld::bProcessCutsceneOnly;
 	for (GroundUnit &unit : s_units) {
 		if (unit.state == UNIT_ORDERED) {
 			unit.ageMs += step;
@@ -882,7 +892,6 @@ CGroundUnitMgr::Update(void)
 					End(unit, GROUNDUNIT_FAILED, Dispatch::REFUSE_NOT_READY);
 				continue;
 			}
-			// A cutscene holds the vehicle up; it does not drop the order.
 			if (CDeliveryPoint::PlayerState() == Dispatch::REFUSE_BUSY)
 				continue;
 			if (unit.order.driven)
@@ -890,14 +899,10 @@ CGroundUnitMgr::Update(void)
 			else
 				Deliver(unit);
 		} else if (unit.state == UNIT_ENROUTE) {
-			if (!worldStands)
-				UpdateEnRoute(unit, step);
+			UpdateEnRoute(unit, step);
 		} else if (unit.state == UNIT_CRUISING) {
-			if (!worldStands)
-				UpdateCruise(unit, step);
+			UpdateCruise(unit, step);
 		} else if (unit.state == UNIT_WAITING && unit.order.driven) {
-			if (worldStands)
-				continue;
 			unit.ageMs += step;
 			if (EndIfOver(unit, VehicleOf(unit)))
 				continue;

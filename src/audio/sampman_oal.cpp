@@ -1,6 +1,8 @@
 //#define JUICY_OAL
 
 #ifdef AUDIO_OAL
+#include <chrono>
+#include <thread>
 #include <time.h>
 
 #include "eax.h"
@@ -103,9 +105,7 @@ ALuint       ALEffect = AL_EFFECT_NULL;
 ALuint       ALEffectSlot = AL_EFFECTSLOT_NULL;
 struct
 { 
-	const char *id;
 	char name[256];
-	int sources;
 	bool bSupportsFx;
 }providers[MAXPROVIDERS];
 
@@ -189,69 +189,41 @@ void EAX_SetAll(const EAXLISTENERPROPERTIES *allparameters)
 		EFX_Set(ALEffect, allparameters);
 }
 
+static ALCdevice *
+OpenDefaultDevice()
+{
+	using Clock = std::chrono::steady_clock;
+	const auto deadline = Clock::now() + std::chrono::seconds(3);
+	const auto delay = std::chrono::milliseconds(100);
+	for(int attempt = 0; attempt < 30 && Clock::now() < deadline; ++attempt){
+		if(ALCdevice *device = alcOpenDevice(NULL))
+			return device;
+		if(attempt == 29 || Clock::now() + delay >= deadline)
+			break;
+		std::this_thread::sleep_for(delay);
+	}
+	return NULL;
+}
+
 static void
 add_providers()
 {
-	SampleManager.SetNum3DProvidersAvailable(0);
-
-	static ALDeviceList DeviceList;
-	ALDeviceList *pDeviceList = &DeviceList;
-
-	if ((pDeviceList) && (pDeviceList->GetNumDevices()))
-	{
-		const int devNumber = Min(pDeviceList->GetNumDevices(), MAXPROVIDERS);
-		int n = 0;
-		
-		//for (int i = 0; i < devNumber; i++) 
-		int i = pDeviceList->GetDefaultDevice();
-		{
-			if ( n < MAXPROVIDERS )
-			{ 
-				providers[n].id = pDeviceList->GetDeviceName(i);
-				strcpy(providers[n].name, "OPENAL SOFT");
-				providers[n].sources = pDeviceList->GetMaxNumSources(i);
-				SampleManager.Set3DProviderName(n, providers[n].name);
-				n++;
-			}
-
-			if ( alGetEnumValue("AL_EFFECT_EAXREVERB") != 0
-				|| pDeviceList->IsExtensionSupported(i, ADEXT_EAX2)
-				|| pDeviceList->IsExtensionSupported(i, ADEXT_EAX3) 
-				|| pDeviceList->IsExtensionSupported(i, ADEXT_EAX4)
-				|| pDeviceList->IsExtensionSupported(i, ADEXT_EAX5) )
-			{ 
-				providers[n - 1].bSupportsFx = true;
-				if ( n < MAXPROVIDERS )
-				{ 
-					providers[n].id = pDeviceList->GetDeviceName(i);
-					strcpy(providers[n].name, "OPENAL SOFT EAX");
-					providers[n].sources = pDeviceList->GetMaxNumSources(i);
-					providers[n].bSupportsFx = true;
-					SampleManager.Set3DProviderName(n, providers[n].name);
-					n++;
-				}
-				
-				if ( n < MAXPROVIDERS )
-				{ 
-					providers[n].id = pDeviceList->GetDeviceName(i);
-					strcpy(providers[n].name, "OPENAL SOFT EAX3");
-					providers[n].sources = pDeviceList->GetMaxNumSources(i);
-					providers[n].bSupportsFx = true;
-					SampleManager.Set3DProviderName(n, providers[n].name);
-					n++;
-				}
-			}
-		}
-		SampleManager.SetNum3DProvidersAvailable(n);
-	
-		for(int j=n;j<MAXPROVIDERS;j++)
-			SampleManager.Set3DProviderName(j, NULL);
-
-		// devices are gone now
-		//defaultProvider = pDeviceList->GetDefaultDevice();
-		//if ( defaultProvider > MAXPROVIDERS )
-		defaultProvider = 0;
+	// The menu entries are mixer presets for one live device, not device indices.
+	static const char *names[] = { "OPENAL SOFT", "OPENAL SOFT EAX", "OPENAL SOFT EAX3" };
+	const bool fx = alcIsExtensionPresent(ALDevice, ALC_EXT_EFX_NAME) &&
+		(alGetEnumValue("AL_EFFECT_EAXREVERB") != 0 ||
+		 alIsExtensionPresent("EAX2.0") || alIsExtensionPresent("EAX3.0") ||
+		 alIsExtensionPresent("EAX4.0") || alIsExtensionPresent("EAX5.0"));
+	const int count = fx ? ARRAY_SIZE(names) : 1;
+	for(int i = 0; i < count; ++i){
+		strcpy(providers[i].name, names[i]);
+		providers[i].bSupportsFx = fx;
+		SampleManager.Set3DProviderName(i, providers[i].name);
 	}
+	for(int i = count; i < MAXPROVIDERS; ++i)
+		SampleManager.Set3DProviderName(i, NULL);
+	SampleManager.SetNum3DProvidersAvailable(count);
+	defaultProvider = 0;
 }
 
 static void
@@ -912,11 +884,11 @@ cSampleManager::Initialise(void)
 			nChannelVolume[i] = 0;
 	}
 
-	add_providers();
+	SetNum3DProvidersAvailable(0);
+	_effectsSupported = false;
 
 	{
 		int index = 0;
-		_maxSamples = Min(MAXCHANNELS, providers[index].sources);
 		
 #ifdef FIX_BUGS
 		// Mix at 48 kHz instead of DIGITALRATE (32 kHz): radio stations, MP3s and high-rate voice WAVs
@@ -930,23 +902,32 @@ cSampleManager::Initialise(void)
 						0,
 						};
 		
-		ALDevice  = alcOpenDevice(providers[index].id);
+		ALDevice = OpenDefaultDevice();
 		ALContext = ALDevice ? alcCreateContext(ALDevice, attr) : NULL;
-		if ( ALContext == NULL )
+		if(!ALContext || !alcMakeContextCurrent(ALContext))
 		{
+			Error("OpenAL: default device or context unavailable; continuing without audio\n");
 			Terminate();
 			return FALSE;
 		}
-		
-		alcMakeContextCurrent(ALContext);
 	
 		const char* ext=(const char*)alGetString(AL_EXTENSIONS);
-		if ( strstr(ext,"AL_SOFT_loop_points")==NULL )
+		if(!ext || !alIsExtensionPresent("AL_SOFT_loop_points"))
 		{
-			ASSERT(strstr(ext, "AL_SOFT_loop_points") != NULL);
+			Error("OpenAL: missing AL_SOFT_loop_points; continuing without audio\n");
 			Terminate();
 			return FALSE;
 		}
+		const unsigned int sources = ALDeviceList::GetMaxNumSources();
+		const unsigned int required = NUM_CHANNELS + 2 * MAX_STREAMS;
+		if(alGetError() != AL_NO_ERROR || sources < required){
+			Error("OpenAL: source probe failed (%u available, %u required); continuing without audio\n",
+			      sources, required);
+			Terminate();
+			return FALSE;
+		}
+		add_providers();
+		_maxSamples = MAXCHANNELS;
 		
 		alListenerf (AL_GAIN,     1.0f);
 		alListener3f(AL_POSITION, 0.0f, 0.0f, 0.0f);

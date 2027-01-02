@@ -19,7 +19,6 @@ enum
 {
 	MAX_ENTRY_CANDIDATES = 48,   // the nearest to the place of the road nodes in the ring
 	MAX_ROUTE_TRIES = 8,         // of them, in their order, this many are asked for their way by road
-	MAX_ROUTE_NODES = 96,        // a way of more nodes than this is too long to say how it ends
 };
 
 static const int32 kReleaseSpeed = 12;      // the cruise speed of a vehicle that has become traffic
@@ -29,7 +28,8 @@ static const float kWatchedDist = 40.0f;    // closer to the player than this he
 bool
 CGroundDrive::Route(int32 fromNode, const DeliveryPoint &place, float &route, int32 &second, int32 &arriveFrom)
 {
-	if (fromNode < 0 || place.node < 0 || fromNode == place.node)
+	if (fromNode < 0 || fromNode >= ThePaths.m_numCarPathNodes ||
+	    !CDeliveryPoint::IsOpenRoad(place.node) || fromNode == place.node)
 		return false;
 	CPathNode *way[MAX_ROUTE_NODES];
 	int16 count = 0;
@@ -37,11 +37,14 @@ CGroundDrive::Route(int32 fromNode, const DeliveryPoint &place, float &route, in
 	// The way runs from fromNode (way[0]) to the place's node, or as far as way has room.
 	ThePaths.DoPathSearch(PATH_CAR, ThePaths.m_pathNodes[fromNode].GetPosition(), fromNode, place.pos,
 		way, &count, MAX_ROUTE_NODES, nil, &dist, 999999.9f, place.node);
-	if (count < 2)
-		return false;   // the two are not of one road network
+	if (count < 2 || way[0] != &ThePaths.m_pathNodes[fromNode] || way[count - 1] != &ThePaths.m_pathNodes[place.node])
+		return false;
+	for (int32 i = 0; i < count; i++)
+		if (way[i]->bWaterPath || (i > 0 && way[i]->bDisabled && !way[i - 1]->bDisabled))
+			return false;
 	route = dist;
 	second = (int32)(way[1] - ThePaths.m_pathNodes);
-	arriveFrom = way[count - 1] == &ThePaths.m_pathNodes[place.node] ? (int32)(way[count - 2] - ThePaths.m_pathNodes) : -1;
+	arriveFrom = (int32)(way[count - 2] - ThePaths.m_pathNodes);
 	return true;
 }
 
@@ -57,7 +60,7 @@ CGroundDrive::FindEntry(const DeliveryPoint &place, const Drive::EntryLimits &li
 	int32 count = 0;
 	for (int32 i = 0; i < ThePaths.m_numCarPathNodes; i++) {
 		const CPathNode &node = ThePaths.m_pathNodes[i];
-		if (node.bWaterPath || node.numLinks != 2 || (uint8)node.group != network)
+		if (node.numLinks != 2 || (uint8)node.group != network || !CDeliveryPoint::IsOpenRoad(i))
 			continue;
 		const float dx = node.x / 8.0f - place.pos.x, dy = node.y / 8.0f - place.pos.y;
 		const float d2 = dx * dx + dy * dy;

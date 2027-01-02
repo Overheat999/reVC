@@ -28,6 +28,7 @@ struct CColModel
 	CColModel(void);
 	~CColModel(void);
 	void RemoveCollisionVolumes(void);
+	void PrepareSuspensionCalibration(bool calibrate);
 	void CalculateTrianglePlanes(void);
 	void RemoveTrianglePlanes(void);
 	CLink<CColModel*> *GetLinkPtr(void);

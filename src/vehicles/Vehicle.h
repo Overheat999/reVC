@@ -501,6 +501,7 @@ public:
 	static bool IsAirborneAceCombatVehicle(const CVehicle *pVeh);
 	bool IsPlayerRCBaron(void) const;
 	bool CanPlayerEjectFromAircraft(void) const;
+	bool HasInstantEntry(void) const;
 	static float GetAceCombatThrottle(const CVehicle *pVeh);
 	static void SetAceCombatThrottle(CVehicle *pVeh, float throttle, float airbrake = 0.0f);
 	static float GetAceCombatAirbrake(const CVehicle *pVeh);

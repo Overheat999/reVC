@@ -6,6 +6,7 @@
 #define WITHD3D
 #endif
 #include "common.h"
+#include "StreamTrace.h"
 #ifdef ANISOTROPIC_FILTERING
 #include "rpanisot.h"
 #endif
@@ -53,8 +54,12 @@ RwTextureGtaStreamRead(RwStream *stream)
 	float preloadTime = (float)CTimer::GetCurrentTimeInCycles() / (float)CTimer::GetCyclesPerMillisecond();
 #endif
 
-	if(!READNATIVE(stream, &tex, size))
-		return nil;
+	{
+		STREAM_TRACE(StreamTrace::Span nativeRead("texture", StreamTrace::Span::CurrentTxd(), size));
+		if(!READNATIVE(stream, &tex, size))
+			return nil;
+		STREAM_TRACE(nativeRead.y = 1);
+	}
 
 #ifdef GTA_PC
 	if (gGameState == GS_INIT_PLAYING_GAME) {

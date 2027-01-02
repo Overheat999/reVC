@@ -20,6 +20,7 @@
 #include "Camera.h"
 #include "ModelIndices.h"
 #include "Streaming.h"
+#include "StreamTrace.h"
 #include "Shadows.h"
 #include "PointLights.h"
 #include "Occlusion.h"
@@ -458,18 +459,18 @@ CRenderer::RenderOneBuilding(CEntity *ent, float camdist)
 		alpha = (uint32)(mi->m_alpha * fadefactor);
 
 		if(alpha >= 255)
-			WorldRender::AtomicFirstPass(atomic, pass);
+			STREAM_DRAW(ent->GetModelIndex(), 2, WorldRender::AtomicFirstPass(atomic, pass));
 		else if(alpha > 0){
 			// not quite sure what this is about, do we have to do that?
 			RpGeometry *geo = lodatm ? RpAtomicGetGeometry(lodatm) : nil;
 			if(geo){
 				if(geo != RpAtomicGetGeometry(atomic))
 					RpAtomicSetGeometry(atomic, geo, rpATOMICSAMEBOUNDINGSPHERE);
-				WorldRender::AtomicFullyTransparent(atomic, pass, alpha);
+				STREAM_DRAW(ent->GetModelIndex(), 3, WorldRender::AtomicFullyTransparent(atomic, pass, alpha));
 			}
 		}
 	}else
-		WorldRender::AtomicFirstPass(atomic, pass);
+		STREAM_DRAW(ent->GetModelIndex(), 2, WorldRender::AtomicFirstPass(atomic, pass));
 
 	ent->bImBeingRendered = false;	// TODO: this seems wrong, but do we even need it?
 }
@@ -816,6 +817,8 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 		mi->m_isDamaged = true;
 
 	RpAtomic *a = mi->GetAtomicFromDistance(evalDist);
+	STREAM_TRACE(if(StreamTrace::Recording() && mi->m_numAtomics > 0 && evalDist < mi->GetLargestLodDistance())
+		StreamTrace::Visibility(ent->GetModelIndex(), dist, ent->IsBuilding(), a != nil));
 	if(a){
 		mi->m_isDamaged = false;
 		if(ent->m_rwObject == nil)
@@ -1050,6 +1053,7 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 void
 CRenderer::ConstructRenderList(void)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::RenderList));
 	COcclusion::ProcessBeforeRendering();
 #ifdef NEW_RENDERER
 	if(!gbNewRenderer)

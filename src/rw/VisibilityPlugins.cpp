@@ -1,4 +1,5 @@
 #include "common.h"
+#include "StreamTrace.h"
 
 #include "RwHelper.h"
 #include "templates.h"
@@ -283,7 +284,7 @@ UseFoliageCutout(const CSimpleModelInfo *mi)
 }
 #endif
 
-static RpAtomic *RenderFadingAtomicScaled(RpAtomic *atomic, float camdist, float scale);
+static RpAtomic *RenderFadingAtomicScaled(RpAtomic *atomic, float camdist, float scale, int modelId = -1);
 
 void
 CVisibilityPlugins::RenderFadingEntities(CLinkList<AlphaObjectInfo> &list)
@@ -322,8 +323,9 @@ CVisibilityPlugins::RenderFadingEntities(CLinkList<AlphaObjectInfo> &list)
 			e->bImBeingRendered = true;
 			PUSH_RENDERGROUP(mi->GetModelName());
 			// Keep the sort key in world units; only LOD evaluation is scaled.
+			const int id = e->GetModelIndex();
 			RenderFadingAtomicScaled((RpAtomic*)e->m_rwObject, node->item.sort,
-				CRenderer::GetVegetationDistScale(e->GetModelIndex()));
+				CRenderer::GetVegetationDistScale(id), id);
 			POP_RENDERGROUP();
 			e->bImBeingRendered = false;
 		}else
@@ -437,7 +439,7 @@ CVisibilityPlugins::RenderFadingAtomic(RpAtomic *atomic, float camdist)
 }
 
 static RpAtomic*
-RenderFadingAtomicScaled(RpAtomic *atomic, float camdist, float scale)
+RenderFadingAtomicScaled(RpAtomic *atomic, float camdist, float scale, int modelId)
 {
 	RpAtomic *lodatm;
 	float fadefactor;
@@ -448,7 +450,7 @@ RenderFadingAtomicScaled(RpAtomic *atomic, float camdist, float scale)
 		return nil;
 	mi = CVisibilityPlugins::GetAtomicModelInfo(atomic);
 	if(mi == nil){
-		RENDERCALLBACK(atomic);
+		STREAM_DRAW(modelId, 4, RENDERCALLBACK(atomic));
 		return atomic;
 	}
 	const float fadeDist = FADE_DISTANCE * scale;
@@ -466,7 +468,7 @@ RenderFadingAtomicScaled(RpAtomic *atomic, float camdist, float scale)
 		fadefactor = 0.0f;
 	alpha = (uint32)(mi->m_alpha * fadefactor);
 	if(alpha >= 255)
-		RENDERCALLBACK(atomic);
+		STREAM_DRAW(modelId, 4, RENDERCALLBACK(atomic));
 	else if(alpha > 0){
 		RpGeometry *geo = lodatm ? RpAtomicGetGeometry(lodatm) : nil;
 		if(geo){
@@ -485,7 +487,7 @@ RenderFadingAtomicScaled(RpAtomic *atomic, float camdist, float scale)
 				rw::SetRenderState(rw::ALPHATESTREF, Max(oldRef, alpha * foliageAlphaRef / 255u));
 			}
 #endif
-			RENDERCALLBACK(atomic);
+			STREAM_DRAW(modelId, 4, RENDERCALLBACK(atomic));
 #ifdef LIBRW
 			if(foliage)
 				rw::SetRenderState(rw::ALPHATESTREF, oldRef);

@@ -31,6 +31,7 @@
 #include "CutsceneMgr.h"
 #include "CdStream.h"
 #include "Streaming.h"
+#include "StreamTrace.h"
 #include "Replay.h"
 #include "main.h"
 #include "ColStore.h"
@@ -151,6 +152,7 @@ CStreamingInfo::RemoveFromList(void)
 void
 CStreaming::Init2(void)
 {
+	STREAM_TRACE(StreamTrace::ResetTable());
 	int i;
 
 	for(i = 0; i < NUMSTREAMINFO; i++){
@@ -313,6 +315,8 @@ CStreaming::Init(void)
 void
 CStreaming::ReInit(void)
 {
+	STREAM_TRACE(StreamTrace::Source source(StreamTrace::Reset));
+	STREAM_TRACE(StreamTrace::Mark("reinit"));
 	int i;
 	CStreaming::FlushRequestList();
 	CStreaming::DeleteAllRwObjects();
@@ -351,6 +355,8 @@ uint64 timeProcessingDFF;
 void
 CStreaming::Update(void)
 {
+	STREAM_TRACE(StreamTrace::Span stream("stream", -1, ms_numModelsRequested, ms_numPriorityRequests,
+	                                     ms_channel[0].state, ms_channel[1].state));
 	CStreamingInfo *si, *prev;
 	bool requestedSubway = false;
 
@@ -369,6 +375,8 @@ CStreaming::Update(void)
 	if(CTimer::GetIsPaused())
 		return;
 
+	STREAM_TRACE(StreamTrace::Mark("camera", -1, int(TheCamera.GetPosition().x * 10),
+	                               int(TheCamera.GetPosition().y * 10), int(TheCamera.GetPosition().z * 10), ms_disableStreaming));
 	LoadBigBuildingsWhenNeeded();
 #ifdef EXTENDED_AIRSPACE
 	constexpr float detailRequestHeight = 280.0f;
@@ -386,11 +394,12 @@ CStreaming::Update(void)
 	   !CRenderer::m_loadingPriority &&
 	   CGame::currArea == AREA_MAIN_MAP &&
 	   !CReplay::IsPlayingBack()){
+		STREAM_TRACE(StreamTrace::Source traffic(StreamTrace::Traffic));
 		StreamVehiclesAndPeds();
 		StreamZoneModels(FindPlayerCoors());
 	}
 
-	LoadRequestedModels();
+	STREAM_TIME("pump", LoadRequestedModels());
 
 	if(CWorld::Players[0].m_pRemoteVehicle){
 		CColStore::AddCollisionNeededAtPosn(FindPlayerCoors());
@@ -405,6 +414,7 @@ CStreaming::Update(void)
 	//if (CPad::GetPad(1)->GetLeftShoulder2JustDown() && CPad::GetPad(1)->GetRightShoulder1() && CPad::GetPad(1)->GetRightShoulder2())
 	//	PrintRequestList();
 
+	STREAM_TRACE(StreamTrace::Source purge(StreamTrace::Purge));
 	for(si = ms_endRequestedList.m_prev; si != &ms_startRequestedList; si = prev){
 		prev = si->m_prev;
 		if((si->m_flags & (STREAMFLAGS_KEEP_IN_MEMORY|STREAMFLAGS_PRIORITY)) == 0)
@@ -572,6 +582,8 @@ RegisterAtomicMemPtrsCB(RpAtomic *atomic, void *data)
 bool
 CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::Decode));
+	STREAM_TRACE(StreamTrace::Span conversion("convert", streamId, 0, ms_aInfoForModel[streamId].m_size));
 	RwMemory mem;
 	RwStream *stream;
 	int cdsize;
@@ -615,16 +627,16 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 		PUSH_MEMID(MEMID_STREAM_MODELS);
 		CTxdStore::SetCurrentTxd(mi->GetTxdSlot());
 		if(mi->IsSimple()){
-			success = CFileLoader::LoadAtomicFile(stream, streamId);
+			STREAM_ASSET("dff_atomic", streamId, success = CFileLoader::LoadAtomicFile(stream, streamId));
 			// TODO(MIAMI)? complain if file is not pre-instanced. we hardly are interested in that
 		} else if (mi->GetModelType() == MITYPE_VEHICLE) {
 			// load vehicles in two parts
 			CModelInfo::GetModelInfo(streamId)->AddRef();
-			success = CFileLoader::StartLoadClumpFile(stream, streamId);
+			STREAM_ASSET("dff_start", streamId, success = CFileLoader::StartLoadClumpFile(stream, streamId));
 			if(success)
 				ms_aInfoForModel[streamId].m_loadState = STREAMSTATE_STARTED;
 		}else{
-			success = CFileLoader::LoadClumpFile(stream, streamId);
+			STREAM_ASSET("dff_clump", streamId, success = CFileLoader::LoadClumpFile(stream, streamId));
 #ifdef USE_CUSTOM_ALLOCATOR
 			if(success)
 				RpClumpForAllAtomics((RpClump*)mi->GetRwObject(), RegisterAtomicMemPtrsCB, nil);
@@ -663,11 +675,11 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 
 		PUSH_MEMID(MEMID_STREAM_TEXUTRES);
 		if(ms_bLoadingBigModel || cdsize > 200){
-			success = CTxdStore::StartLoadTxd(streamId - STREAM_OFFSET_TXD, stream);
+			STREAM_ASSET("txd_start", streamId, success = CTxdStore::StartLoadTxd(streamId - STREAM_OFFSET_TXD, stream));
 			if(success)
 				ms_aInfoForModel[streamId].m_loadState = STREAMSTATE_STARTED;
 		}else
-		        success = CTxdStore::LoadTxd(streamId - STREAM_OFFSET_TXD, stream);
+			STREAM_ASSET("txd_load", streamId, success = CTxdStore::LoadTxd(streamId - STREAM_OFFSET_TXD, stream));
 		POP_MEMID();
 		UpdateMemoryUsed();
 
@@ -731,11 +743,13 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 	// Mark objects as loaded
 	if(ms_aInfoForModel[streamId].m_loadState != STREAMSTATE_STARTED){
 		ms_aInfoForModel[streamId].m_loadState = STREAMSTATE_LOADED;
+		STREAM_TRACE(StreamTrace::Ready(streamId));
 #ifndef USE_CUSTOM_ALLOCATOR
 		ms_memoryUsed += ms_aInfoForModel[streamId].GetCdSize() * CDSTREAM_SECTOR_SIZE;
 #endif
 	}
 
+	STREAM_TRACE(conversion.x = ms_aInfoForModel[streamId].m_loadState);
 	endTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond();
 	timeDiff = endTime - startTime;
 	if(timeDiff > 5)
@@ -747,6 +761,8 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 bool
 CStreaming::FinishLoadingLargeFile(int8 *buf, int32 streamId)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::Decode));
+	STREAM_TRACE(StreamTrace::Span finish("finish", streamId, 0, ms_aInfoForModel[streamId].m_size));
 	RwMemory mem;
 	RwStream *stream;
 	uint32 startTime, endTime, timeDiff;
@@ -770,7 +786,7 @@ CStreaming::FinishLoadingLargeFile(int8 *buf, int32 streamId)
 		mi = CModelInfo::GetModelInfo(streamId);
 		PUSH_MEMID(MEMID_STREAM_MODELS);
 		CTxdStore::SetCurrentTxd(mi->GetTxdSlot());
-		success = CFileLoader::FinishLoadClumpFile(stream, streamId);
+		STREAM_ASSET("dff_finish", streamId, success = CFileLoader::FinishLoadClumpFile(stream, streamId));
 		if(success){
 #ifdef USE_CUSTOM_ALLOCATOR
 			RpClumpForAllAtomics((RpClump*)mi->GetRwObject(), RegisterAtomicMemPtrsCB, nil);
@@ -788,7 +804,7 @@ CStreaming::FinishLoadingLargeFile(int8 *buf, int32 streamId)
 		// Txd
 		CTxdStore::AddRef(streamId - STREAM_OFFSET_TXD);
 		PUSH_MEMID(MEMID_STREAM_TEXUTRES);
-		success = CTxdStore::FinishLoadTxd(streamId - STREAM_OFFSET_TXD, stream);
+		STREAM_ASSET("txd_finish", streamId, success = CTxdStore::FinishLoadTxd(streamId - STREAM_OFFSET_TXD, stream));
 		POP_MEMID();
 		CTxdStore::RemoveRefWithoutDelete(streamId - STREAM_OFFSET_TXD);
 	}else{
@@ -809,6 +825,8 @@ CStreaming::FinishLoadingLargeFile(int8 *buf, int32 streamId)
 		return false;
 	}
 
+	STREAM_TRACE(finish.x = STREAMSTATE_LOADED);
+	STREAM_TRACE(StreamTrace::Ready(streamId));
 	UpdateMemoryUsed();
 
 	endTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond();
@@ -822,6 +840,9 @@ CStreaming::FinishLoadingLargeFile(int8 *buf, int32 streamId)
 void
 CStreaming::RequestModel(int32 id, int32 flags)
 {
+	STREAM_TRACE(StreamTrace::Request(id, flags));
+	STREAM_TRACE(StreamTrace::Span enqueue(StreamTrace::Recording() && ms_aInfoForModel[id].m_loadState == STREAMSTATE_NOTLOADED
+	                                       ? "enqueue" : nil, id));
 	CSimpleModelInfo *mi;
 
 	if(ms_aInfoForModel[id].m_loadState == STREAMSTATE_INQUEUE){
@@ -856,6 +877,7 @@ CStreaming::RequestModel(int32 id, int32 flags)
 		if(ms_aInfoForModel[id].m_loadState == STREAMSTATE_NOTLOADED){
 			if(id < STREAM_OFFSET_TXD){
 				mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(id);
+				STREAM_TRACE(StreamTrace::Source dependency(StreamTrace::Dependency, id));
 				RequestTxd(mi->GetTxdSlot(), flags);
 				int anim = mi->GetAnimFileIndex();
 				if(anim != -1)
@@ -1192,6 +1214,7 @@ CStreaming::StagePlayerModel(const CPlayerModelSource &source, CPedModelInfo &st
 void
 CStreaming::InstallPlayerModel(const CPlayerModelSource &source, CPedModelInfo &staged, RwObject *instance)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::Special));
 	CPedModelInfo *mi = (CPedModelInfo*)CModelInfo::GetModelInfo(MI_PLAYER);
 	assert(mi->GetNumRefs() == 0 && staged.m_clump && instance);
 	CStreamingInfo &info = ms_aInfoForModel[MI_PLAYER];
@@ -1210,6 +1233,7 @@ CStreaming::InstallPlayerModel(const CPlayerModelSource &source, CPedModelInfo &
 	info.m_nextID = -1;
 	info.m_flags = (flags & STREAMFLAGS_CANT_REMOVE) | STREAMFLAGS_DEPENDENCY;
 	info.m_loadState = STREAMSTATE_LOADED;
+	STREAM_TRACE(StreamTrace::Mark("install", MI_PLAYER, source.pos, source.size, source.txd));
 #ifdef USE_CUSTOM_ALLOCATOR
 	UpdateMemoryUsed();
 #else
@@ -1220,6 +1244,7 @@ CStreaming::InstallPlayerModel(const CPlayerModelSource &source, CPedModelInfo &
 void
 CStreaming::RequestSpecialModel(int32 modelId, const char *modelName, int32 flags)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::Special));
 	CBaseModelInfo *mi;
 	int txdId;
 	char oldName[48];
@@ -1351,6 +1376,8 @@ CStreaming::RemoveModel(int32 id)
 	if(ms_aInfoForModel[id].m_loadState == STREAMSTATE_NOTLOADED)
 		return;
 
+	STREAM_TRACE(StreamTrace::Span release("release", id));
+	STREAM_TRACE(StreamTrace::Remove(id));
 	if(ms_aInfoForModel[id].m_loadState == STREAMSTATE_LOADED){
 		if(id < STREAM_OFFSET_TXD)
 			CModelInfo::GetModelInfo(id)->DeleteRwObject();
@@ -1606,6 +1633,7 @@ CStreaming::RemoveBigBuildings(eLevelName level)
 bool
 CStreaming::RemoveLoadedVehicle(void)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::VehicleSlot));
 	int i, id;
 
 	for(i = 0; i < MAXVEHICLESLOADED; i++){
@@ -1631,6 +1659,7 @@ found:
 bool
 CStreaming::RemoveLeastUsedModel(uint32 excludeMask)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::Reclaim));
 	CStreamingInfo *si;
 	int streamId;
 
@@ -1714,11 +1743,13 @@ CStreaming::RemoveLoadedZoneModel(void)
 bool
 CStreaming::IsTxdUsedByRequestedModels(int32 txdId)
 {
+	STREAM_TRACE(StreamTrace::Span scan("txd_scan", txdId + STREAM_OFFSET_TXD, 0, 0, 1));
 	CStreamingInfo *si;
 	int streamId;
 	int i;
 
 	for(si = ms_startRequestedList.m_next; si != &ms_endRequestedList; si = si->m_next){
+		STREAM_TRACE(++scan.x);
 		streamId = si - ms_aInfoForModel;
 		if(streamId < STREAM_OFFSET_TXD &&
 		   CModelInfo::GetModelInfo(streamId)->GetTxdSlot() == txdId)
@@ -1726,27 +1757,32 @@ CStreaming::IsTxdUsedByRequestedModels(int32 txdId)
 	}
 
 	for(i = 0; i < 4; i++){
+		STREAM_TRACE(++scan.y);
 		streamId = ms_channel[0].streamIds[i];
 		if(streamId != -1 && streamId < STREAM_OFFSET_TXD &&
 		   CModelInfo::GetModelInfo(streamId)->GetTxdSlot() == txdId)
 			return true;
+		STREAM_TRACE(++scan.y);
 		streamId = ms_channel[1].streamIds[i];
 		if(streamId != -1 && streamId < STREAM_OFFSET_TXD &&
 		   CModelInfo::GetModelInfo(streamId)->GetTxdSlot() == txdId)
 			return true;
 	}
 
+	STREAM_TRACE(scan.z = 0);
 	return false;
 }
 
 bool
 CStreaming::AreAnimsUsedByRequestedModels(int32 animId)
 {
+	STREAM_TRACE(StreamTrace::Span scan("anim_scan", animId + STREAM_OFFSET_ANIM, 0, 0, 1));
 	CStreamingInfo *si;
 	int streamId;
 	int i;
 
 	for(si = ms_startRequestedList.m_next; si != &ms_endRequestedList; si = si->m_next){
+		STREAM_TRACE(++scan.x);
 		streamId = si - ms_aInfoForModel;
 		if(streamId < STREAM_OFFSET_TXD &&
 		   CModelInfo::GetModelInfo(streamId)->GetAnimFileIndex() == animId)
@@ -1754,16 +1790,19 @@ CStreaming::AreAnimsUsedByRequestedModels(int32 animId)
 	}
 
 	for(i = 0; i < 4; i++){
+		STREAM_TRACE(++scan.y);
 		streamId = ms_channel[0].streamIds[i];
 		if(streamId != -1 && streamId < STREAM_OFFSET_TXD &&
 		   CModelInfo::GetModelInfo(streamId)->GetAnimFileIndex() == animId)
 			return true;
+		STREAM_TRACE(++scan.y);
 		streamId = ms_channel[1].streamIds[i];
 		if(streamId != -1 && streamId < STREAM_OFFSET_TXD &&
 		   CModelInfo::GetModelInfo(streamId)->GetAnimFileIndex() == animId)
 			return true;
 	}
 
+	STREAM_TRACE(scan.z = 0);
 	return false;
 }
 
@@ -1843,8 +1882,12 @@ CStreaming::IsObjectInCdImage(int32 id)
 void
 CStreaming::SetModelIsDeletable(int32 id)
 {
+	if(id < 0 || id >= NUMSTREAMINFO){
+		Error("Streaming: invalid release id %d\n", id);
+		return;
+	}
 	ms_aInfoForModel[id].m_flags &= ~STREAMFLAGS_DONT_REMOVE;
-	if ((id >= STREAM_OFFSET_TXD && id < STREAM_OFFSET_COL || CModelInfo::GetModelInfo(id)->GetModelType() != MITYPE_VEHICLE) &&
+	if ((id >= STREAM_OFFSET_TXD || CModelInfo::GetModelInfo(id)->GetModelType() != MITYPE_VEHICLE) &&
 	   (ms_aInfoForModel[id].m_flags & STREAMFLAGS_SCRIPTOWNED) == 0){
 		if(ms_aInfoForModel[id].m_loadState != STREAMSTATE_LOADED)
 			RemoveModel(id);
@@ -2028,7 +2071,7 @@ CStreaming::StreamVehiclesAndPeds(void)
 			if(CCarCtrl::NumRequestsOfCarRating[i] > maxReq &&
 				((i == 0 && zone.carThreshold[0] != 0) ||
 #ifdef FIX_BUGS
-				(i < CCarCtrl::NUM_CAR_CLASSES && zone.carThreshold[i] != zone.carThreshold[i-1]) ||
+				(i > 0 && i < CCarCtrl::NUM_CAR_CLASSES && zone.carThreshold[i] != zone.carThreshold[i-1]) ||
 				(i == CCarCtrl::NUM_CAR_CLASSES && zone.boatThreshold[i - CCarCtrl::NUM_CAR_CLASSES] != 0) ||
 				(i > CCarCtrl::NUM_CAR_CLASSES && i < CCarCtrl::TOTAL_CUSTOM_CLASSES && zone.boatThreshold[i - CCarCtrl::NUM_CAR_CLASSES] != zone.boatThreshold[i - CCarCtrl::NUM_CAR_CLASSES - 1]))) {
 #else
@@ -2233,6 +2276,46 @@ CStreaming::RemoveCurrentZonesModels(void)
 	ms_loadedGangCars = 0;
 }
 
+#ifdef STREAM_TRACE_ENABLED
+static void
+TraceIslandResource(const char *label, int id)
+{
+	int kind = 0, txd = -1, anim = -1;
+	if(id < STREAM_OFFSET_TXD){
+		auto *mi = CModelInfo::GetModelInfo(id);
+		if(mi){
+			kind = mi->GetModelType() == MITYPE_PED ? 1 : mi->GetModelType() == MITYPE_VEHICLE ? 2 : 0;
+			int slot = mi->GetTxdSlot();
+			int block = mi->GetAnimFileIndex();
+			if(slot >= 0 && slot < TXDSTORESIZE)
+				txd = STREAM_OFFSET_TXD + slot;
+			if(block >= 0 && block < NUMANIMBLOCKS)
+				anim = STREAM_OFFSET_ANIM + block;
+		}else
+			kind = -1;
+	}
+	StreamTrace::Mark(label, id, CStreaming::ms_aInfoForModel[id].m_flags, kind, txd, anim);
+}
+
+static void
+TraceIslandQueue()
+{
+	if(!StreamTrace::Recording())
+		return;
+	StreamTrace::Span snapshot("snapshot");
+	for(auto *si = CStreaming::ms_startRequestedList.m_next; si != &CStreaming::ms_endRequestedList; si = si->m_next){
+		TraceIslandResource("queued", int(si - CStreaming::ms_aInfoForModel));
+		++snapshot.x;
+	}
+	for(int ch = 0; ch < 2; ++ch)
+		for(int id : CStreaming::ms_channel[ch].streamIds)
+			if(id >= 0 && id < NUMSTREAMINFO){
+				TraceIslandResource(ch ? "slot_1" : "slot_0", id);
+				++snapshot.y;
+			}
+}
+#endif
+
 void
 CStreaming::LoadBigBuildingsWhenNeeded(void)
 {
@@ -2244,6 +2327,15 @@ CStreaming::LoadBigBuildingsWhenNeeded(void)
 	   CTheZones::m_CurrLevel == CGame::currLevel)
 		return;
 
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::Island));
+	STREAM_TRACE(StreamTrace::Span island("island", -1, CGame::currLevel, CTheZones::m_CurrLevel,
+	                                     ms_numModelsRequested, ms_numPriorityRequests));
+#ifdef NO_ISLAND_LOADING
+	STREAM_TRACE(StreamTrace::Mark("tier", -1, FrontEndMenuManager.m_PrefsIslandLoading));
+#else
+	STREAM_TRACE(StreamTrace::Mark("tier", -1, 0));
+#endif
+	STREAM_TRACE(TraceIslandQueue());
 	CTimer::Suspend();
 	CGame::currLevel = CTheZones::m_CurrLevel;
 	ISLAND_LOADING_IS(LOW)
@@ -2256,11 +2348,11 @@ CStreaming::LoadBigBuildingsWhenNeeded(void)
 		RemoveUnusedBigBuildings(CGame::currLevel);
 		RemoveUnusedBuildings(CGame::currLevel);
 		RemoveUnusedModelsInLoadedList();
-		CGame::TidyUpMemory(true, true);
+		STREAM_TIME("tidy", CGame::TidyUpMemory(true, true));
 	}
-	CReplay::EmptyReplayBuffer();
+	STREAM_TIME("replay_clear", CReplay::EmptyReplayBuffer());
 	if(CGame::currLevel != LEVEL_GENERIC)
-		LoadSplash(GetLevelSplashScreen(CGame::currLevel));
+		STREAM_TIME("splash", LoadSplash(GetLevelSplashScreen(CGame::currLevel)));
 
 	ISLAND_LOADING_IS(LOW)
 		CStreaming::RequestBigBuildings(CGame::currLevel, TheCamera.GetPosition());
@@ -2273,7 +2365,7 @@ CStreaming::LoadBigBuildingsWhenNeeded(void)
 
 	CStreaming::LoadAllRequestedModels(false);
 
-	CGame::TidyUpMemory(true, true);
+	STREAM_TIME("tidy", CGame::TidyUpMemory(true, true));
 	CTimer::Resume();
 
 	ISLAND_LOADING_IS(LOW)
@@ -2332,6 +2424,8 @@ inline bool AnimNotLoaded(int32 animId) { return animId != -1 && ModelNotLoaded(
 int32
 CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::QueueScan));
+	STREAM_TRACE(StreamTrace::Span scan("select", -1, 0, -1, priority, ms_numModelsRequested));
 	CStreamingInfo *si, *next;
 	int streamId;
 	uint32 posn, size;
@@ -2344,6 +2438,7 @@ CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority)
 	posnNext = UINT32_MAX;
 
 	for(si = ms_startRequestedList.m_next; si != &ms_endRequestedList; si = next){
+		STREAM_TRACE(++scan.x);
 		next = si->m_next;
 		streamId = si - ms_aInfoForModel;
 
@@ -2382,6 +2477,7 @@ CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority)
 			DecrementRef(streamId);
 			si->RemoveFromList();
 			si->m_loadState = STREAMSTATE_LOADED;
+			STREAM_TRACE(StreamTrace::Mark("empty", streamId));
 		}
 	}
 
@@ -2395,6 +2491,8 @@ CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority)
 		streamIdNext = GetNextFileOnCd(lastPosn, false);
 	}
 
+	STREAM_TRACE(scan.Bind(streamIdNext));
+	STREAM_TRACE(scan.y = streamIdNext);
 	return streamIdNext;
 }
 
@@ -2432,6 +2530,7 @@ CStreaming::RequestModelStream(int32 ch)
 				break;
 		}else
 			break;
+		STREAM_TRACE(StreamTrace::Source unused(StreamTrace::Unused));
 		RemoveModel(streamId);
 		// so try next file
 		ms_aInfoForModel[streamId].GetCdPosnAndSize(posn, size);
@@ -2516,7 +2615,9 @@ CStreaming::RequestModelStream(int32 ch)
 	}
 	// Now read the data
 	assert(!(ms_bLoadingBigModel && ch == 1));	// this would clobber the buffer
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::AsyncRead));
 	const bool submitted = CdStreamRead(ch, ms_pStreamingBuffer[ch], imgOffset+posn, totalSize) == STREAM_SUCCESS;
+	STREAM_TRACE(if(!submitted) StreamTrace::Mark("reject", -1, ch, totalSize, StreamTrace::AsyncRead));
 	ms_channel[ch].state = submitted ? CHANNELSTATE_READING : CHANNELSTATE_ERROR;
 	if(!submitted)
 		ms_channelError = ch;
@@ -2530,10 +2631,12 @@ CStreaming::RequestModelStream(int32 ch)
 bool
 CStreaming::ProcessLoadingChannel(int32 ch)
 {
+	STREAM_TRACE(StreamTrace::Span process("channel", -1, ch, ms_channel[ch].state));
 	int status;
 	int i, id, cdsize;
 
 	status = CdStreamGetStatus(ch);
+	STREAM_TRACE(process.z = status);
 	if(status != STREAM_NONE){
 		// busy
 		if(status != STREAM_READING && status != STREAM_WAITING){
@@ -2606,12 +2709,17 @@ ReadStreamSectors(int ch, uint32 pos, uint32 size, int attempts)
 	int tries = 0;
 	while(inRange && tries < attempts){
 		++tries;
+		STREAM_TRACE(StreamTrace::Source from(attempts == 2 ? StreamTrace::RetryRead :
+		                                     tries == 1 ? StreamTrace::SyncRead : StreamTrace::RetrySync));
 		const int submitted = CdStreamRead(ch, CStreaming::ms_pStreamingBuffer[ch], pos, size);
+		STREAM_TRACE(if(submitted != STREAM_SUCCESS) StreamTrace::Mark("reject", -1, ch, size, tries));
 		const int result = CdStreamSync(ch);
 		if(submitted == STREAM_SUCCESS && result == STREAM_NONE)
 			return true;
 	}
 
+	STREAM_TRACE(StreamTrace::Source failure(StreamTrace::ReadFailure));
+	STREAM_TRACE(StreamTrace::Mark("read_failure", -1, ch, size, tries, inRange));
 	const int image = _GET_INDEX(pos);
 	const int id = channel.streamIds[0];
 	snprintf(streamReadError, sizeof(streamReadError), "%s: %s, id %d (%s), sector %u + %u, attempts %d",
@@ -2809,6 +2917,7 @@ CStreaming::LoadAllRequestedModels(bool priority)
 bool
 CStreaming::TryLoadAllRequestedModels(bool priority)
 {
+	STREAM_TRACE(StreamTrace::Span sync("load_all", -1, priority, ms_numModelsRequested, ms_numPriorityRequests));
 	int imgOffset, streamId;
 	int i;
 	uint32 posn, size;
@@ -2857,6 +2966,7 @@ CStreaming::TryLoadAllRequestedModels(bool priority)
 		}else{
 			// empty
 			ms_aInfoForModel[streamId].m_loadState = STREAMSTATE_LOADED;
+			STREAM_TRACE(StreamTrace::Mark("empty", streamId));
 		}
 		ms_channel[0].streamIds[0] = -1;
 	}
@@ -2868,6 +2978,7 @@ CStreaming::TryLoadAllRequestedModels(bool priority)
 	}
 	ms_channel[1].state = CHANNELSTATE_IDLE;
 	bInsideLoadAll = false;
+	STREAM_TRACE(sync.w = 1);
 	return true;
 }
 #endif
@@ -2875,6 +2986,7 @@ CStreaming::TryLoadAllRequestedModels(bool priority)
 void
 CStreaming::FlushChannels(void)
 {
+	STREAM_TRACE(StreamTrace::Span flush("flush", -1, ms_channel[0].state, ms_channel[1].state));
 	if(ms_channel[1].state == CHANNELSTATE_STARTED)
 		ProcessLoadingChannel(1);
 
@@ -2900,6 +3012,7 @@ CStreaming::FlushChannels(void)
 void
 CStreaming::FlushRequestList(void)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::Purge));
 	CStreamingInfo *si, *next;
 
 	for(si = ms_startRequestedList.m_next; si != &ms_endRequestedList; si = next){
@@ -2946,6 +3059,8 @@ CStreaming::UpdateMemoryUsed(void)
 void
 CStreaming::AddModelsToRequestList(const CVector &pos, int32 flags)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::Sector));
+	STREAM_TRACE(StreamTrace::Span sectors("sectors"));
 	float xmin, xmax, ymin, ymax;
 	int ixmin, ixmax, iymin, iymax;
 	int ix, iy;
@@ -3224,6 +3339,7 @@ CStreaming::DeleteRwObjectsAfterDeath(const CVector &pos)
 void
 CStreaming::DeleteRwObjectsBehindCamera(size_t mem)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::Reclaim));
 	int ix, iy;
 	int x, y;
 	int xmin, xmax, ymin, ymax;
@@ -3466,6 +3582,8 @@ CStreaming::DeleteRwObjectsNotInFrustumInSectorList(CPtrList &list, size_t mem)
 void
 CStreaming::MakeSpaceFor(int32 size)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::Reclaim));
+	STREAM_TRACE(StreamTrace::Span space("space", -1, size, int(ms_memoryUsed / 1024)));
 #ifdef FIX_BUGS
 	if(ms_memoryAvailable == 0)
 		CalcStreamingMemoryAvailable();
@@ -3480,6 +3598,8 @@ CStreaming::MakeSpaceFor(int32 size)
 void
 CStreaming::LoadScene(const CVector &pos)
 {
+	STREAM_TRACE(StreamTrace::Source from(StreamTrace::SceneLoad));
+	STREAM_TRACE(StreamTrace::Span load("load_scene"));
 	CStreamingInfo *si, *prev;
 	eLevelName level;
 

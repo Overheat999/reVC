@@ -69,6 +69,12 @@ IsAtPlace(float dist)
 	return dist <= 12.0f;
 }
 
+inline bool
+IsStationary(float speedMps)
+{
+	return speedMps <= 0.5f;   // the autopilot's 0.01 game speed
+}
+
 // ---- where the vehicle enters the world ----------------------------------------------
 
 struct EntryLimits

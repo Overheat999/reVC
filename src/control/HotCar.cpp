@@ -83,8 +83,9 @@ enum
 	DROP_WIDER,
 	DROP_NEAR,    // the debug menu's: 60 to 160 m
 	MAX_DROP_TRIES = 6,   // road nodes in the ring that are asked for a place and a way
-	MAX_WAY_NODES = 400,
+	MAX_SETTLE_TRIES = 20,
 };
+static const float kSettleIntervalMs = 500.0f;
 
 static int32 s_phase;
 static uint32 s_unit;         // offer: the car as CGroundUnitMgr knows it; 0 once its driver has lost it
@@ -96,6 +97,8 @@ static int32 s_value;         // what the buyer pays for it at its best
 static float s_leftMs;        // offer: of its time. Task: of the time for the way
 static DeliveryPoint s_point; // task: where the buyer is
 static bool s_pointRough;     // task: taken off the roads while the map there was not in memory; settled when it is
+static float s_settleWaitMs;
+static int32 s_settleTries;
 static bool s_carGone;        // task: it failed because the car is no longer in the world
 static int32 s_pointBlip = -1;
 static float s_worst;         // task: the lowest health the car has had
@@ -415,7 +418,7 @@ FindDropOff(CVehicle *car, int32 ring, DeliveryPoint &point, bool &rough, float 
 	int32 seen = 0, count = 0;
 	for (int32 i = 0; i < ThePaths.m_numCarPathNodes; i++) {
 		CPathNode &node = ThePaths.m_pathNodes[i];
-		if (node.bWaterPath || node.bDisabled || node.numLinks != 2 || (uint8)node.group != network)
+		if (node.numLinks != 2 || (uint8)node.group != network || !CDeliveryPoint::IsOpenRoad(i))
 			continue;
 		const float dist = (node.GetPosition() - from).Magnitude2D();
 		if (ring == DROP_NEAR ? dist < 60.0f || dist > 160.0f : !HotCar::InDropRing(dist, ring == DROP_WIDER, n))
@@ -443,23 +446,10 @@ FindDropOff(CVehicle *car, int32 ring, DeliveryPoint &point, bool &rough, float 
 		} else {
 			CDeliveryPoint::PointAtNode(picks[i], -1, false, centre, place);
 		}
-		if (place.node == start)
-			continue;
-		static CPathNode *way[MAX_WAY_NODES];
-		int16 length = 0;
+		int32 second, arriveFrom;
 		float dist = 0.0f;
-		ThePaths.DoPathSearch(PATH_CAR, ThePaths.m_pathNodes[start].GetPosition(), start, place.pos,
-			way, &length, MAX_WAY_NODES, nil, &dist, 999999.9f, place.node);
-		// The whole way is known, to the place's node: a longer one than the list holds is not taken.
-		bool open = length >= 2 && way[length - 1] == &ThePaths.m_pathNodes[place.node];
-		// The car may stand where the roads are switched off. From the first road that is
-		// not, none on the way may be.
-		int32 k = 0;
-		while (k < length && way[k]->bDisabled)
-			k++;
-		for (; k < length && open; k++)
-			open = !way[k]->bDisabled;
-		if (!open || !HotCar::RouteOk(dist, (place.pos - from).Magnitude2D(), n))
+		if (!CGroundDrive::Route(start, place, dist, second, arriveFrom) ||
+		    !HotCar::RouteOk(dist, (place.pos - from).Magnitude2D(), n))
 			continue;
 		point = place;
 		rough = !mapThere;
@@ -472,53 +462,61 @@ FindDropOff(CVehicle *car, int32 ring, DeliveryPoint &point, bool &rough, float 
 	return false;
 }
 
-// DoPathSearch can take a closed bridge even when an open route exists. If both
-// samples miss, walk the open roads once, without changing the engine's path nodes.
-static bool
-FindReachableDropOff(CVehicle *car, DeliveryPoint &point, bool &rough, float &route)
+// DoPathSearch can take a closed bridge even when an open route exists.
+static int16 s_openNodes[NUM_PATHNODES];
+static int32 s_openMetres[NUM_PATHNODES];
+
+static int32
+TraceOpenRoads(int32 start)
 {
-	const int32 start = CGroundDrive::NodeNear(car);
-	const int32 network = CDeliveryPoint::MainNetwork();
 	const int32 count = ThePaths.m_numCarPathNodes;
-	if (start < 0 || start >= count || network < 0 || ThePaths.m_pathNodes[start].bWaterPath)
-		return false;
+	if (start < 0 || start >= count || ThePaths.m_pathNodes[start].bWaterPath)
+		return 0;
 
 	// Each node enters the queue once. Keep the length of the actual route found
 	// (fewest links, not necessarily shortest), for the detour check and the clock.
-	static int16 queue[NUM_PATHNODES];
-	static int32 metres[NUM_PATHNODES];
 	for (int32 i = 0; i < count; i++)
-		metres[i] = -1;
-	metres[start] = 0;
-	queue[0] = (int16)start;
+		s_openMetres[i] = -1;
+	s_openMetres[start] = 0;
+	s_openNodes[0] = (int16)start;
 	int32 tail = 1, head = 0;
-	for (int32 depth = 1; head < tail && depth < MAX_WAY_NODES; depth++) {
+	for (int32 depth = 1; head < tail && depth < CGroundDrive::MAX_ROUTE_NODES; depth++) {
 		const int32 end = tail;
 		while (head < end) {
-			const int32 at = queue[head++];
+			const int32 at = s_openNodes[head++];
 			const CPathNode &node = ThePaths.m_pathNodes[at];
 			for (int32 j = 0; j < node.numLinks; j++) {
 				const int32 link = node.firstLink + j;
 				const int32 next = ThePaths.ConnectedNode(link);
-				if (next >= count || metres[next] >= 0)
+				if (next < 0 || next >= count || s_openMetres[next] >= 0)
 					continue;
 				const CPathNode &to = ThePaths.m_pathNodes[next];
 				// As above, allow leaving a disabled starting stretch, never entering one.
 				if (to.bWaterPath || (to.bDisabled && !node.bDisabled))
 					continue;
-				metres[next] = metres[at] + ThePaths.m_distances[link];
-				queue[tail++] = (int16)next;
+				s_openMetres[next] = s_openMetres[at] + ThePaths.m_distances[link];
+				s_openNodes[tail++] = (int16)next;
 			}
 		}
 	}
 
+	return tail;
+}
+
+static bool
+FindReachableDropOff(CVehicle *car, DeliveryPoint &point, bool &rough, float &route)
+{
+	const int32 network = CDeliveryPoint::MainNetwork();
+	const int32 tail = TraceOpenRoads(CGroundDrive::NodeNear(car));
+	if (network < 0 || tail == 0)
+		return false;
 	const HotCar::Numbers n = HotCar::DefaultNumbers();
 	const CVector from = car->GetPosition();
 	const int32 first = CGeneral::GetRandomNumberInRange(0, tail);
 	for (int32 i = 0; i < tail; i++) {
-		const int32 id = queue[(first + i) % tail];
+		const int32 id = s_openNodes[(first + i) % tail];
 		CPathNode &node = ThePaths.m_pathNodes[id];
-		if (node.bDisabled || node.numLinks != 2 || (uint8)node.group != network)
+		if (!CDeliveryPoint::IsOpenRoad(id) || node.numLinks != 2 || (uint8)node.group != network)
 			continue;
 		CVector centre = node.GetPosition();
 		if (!HotCar::InDropRing((centre - from).Magnitude2D(), true, n))
@@ -528,13 +526,13 @@ FindReachableDropOff(CVehicle *car, DeliveryPoint &point, bool &rough, float &ro
 		const bool loaded = CColStore::HasCollisionLoaded(CVector2D(centre));
 		const bool ground = CDeliveryPoint::PointAtNode(id, -1, false, centre, place);
 		const float dist = (place.pos - from).Magnitude2D();
-		if (!HotCar::InDropRing(dist, true, n) || !HotCar::RouteOk((float)metres[id], dist, n))
+		if (!HotCar::InDropRing(dist, true, n) || !HotCar::RouteOk((float)s_openMetres[id], dist, n))
 			continue;
 		if (loaded && (!ground || !CDeliveryPoint::IsUsable(place)))
 			continue;
 		point = place;
 		rough = !loaded;
-		route = (float)metres[id];
+		route = (float)s_openMetres[id];
 		debug("HotCar: reachable buyer %.0f m away, %.0f m by open roads\n", dist, route);
 		return true;
 	}
@@ -553,10 +551,9 @@ MarkPoint(void)
 	}
 }
 
-// The map where a rough place lies is in memory now: a place with room near it, or failing
-// that the lane at its node, on the ground this time. The ring and the dot go along.
-static void
-SettlePoint(void)
+// Only promote the exact place checked for ground, clearance and an open route.
+static bool
+SettlePoint(CVehicle *car)
 {
 	Dispatch::Limits limits = Dispatch::DefaultLimits();
 	limits.preferUnseen = false;
@@ -564,13 +561,26 @@ SettlePoint(void)
 	CVector centre = s_point.pos;
 	centre.z += 1.0f;
 	DeliveryPoint place;
-	if (CDeliveryPoint::FindAround(centre, limits, place) == Dispatch::REFUSE_NONE ||
-	    CDeliveryPoint::PointAtNode(s_point.node, -1, false, centre, place)) {
-		debug("HotCar: the buyer's place is settled %.1f m from where the roads had it\n", (place.pos - s_point.pos).Magnitude());
-		s_point = place;
-		MarkPoint();
+	if (CDeliveryPoint::FindAround(centre, limits, place, nil, car) != Dispatch::REFUSE_NONE ||
+	    !CColStore::HasCollisionLoaded(CVector2D(place.pos)))
+		return false;
+	const int32 start = CGroundDrive::NodeNear(car);
+	if (start != place.node) {
+		int32 second, arriveFrom;
+		float route;
+		if (!CGroundDrive::Route(start, place, route, second, arriveFrom)) {
+			if (!TraceOpenRoads(start))
+				return false;
+			route = (float)s_openMetres[place.node];
+		}
+		if (!HotCar::RouteOk(route, (place.pos - car->GetPosition()).Magnitude2D(), HotCar::DefaultNumbers()))
+			return false;
 	}
+	debug("HotCar: the buyer's place is settled %.1f m from where the roads had it\n", (place.pos - s_point.pos).Magnitude());
+	s_point = place;
+	MarkPoint();
 	s_pointRough = false;
+	return true;
 }
 
 void
@@ -590,6 +600,8 @@ CHotCar::TaskStart(void)
 	s_paid = 0;
 
 	s_pointRough = false;
+	s_settleWaitMs = 0.0f;
+	s_settleTries = 0;
 	s_carGone = false;
 
 	float route = 0.0f;
@@ -740,21 +752,54 @@ CHotCar::TaskUpdate(void)
 		player->GetPedState() != PED_DRAG_FROM_CAR;
 	const bool standing = car->GetMoveSpeed().Magnitude() * 50.0f <= n.stopSpeed;
 
-	if (s_pointRough && CColStore::HasCollisionLoaded(CVector2D(s_point.pos)))
-		SettlePoint();
+	const CVector fromPlayer = pos - FindPlayerCoors();
+	if (atWheel)
+		s_awayMs = 0.0f;
+	else {
+		if (!s_exiting)
+			s_awayMs += step;
+		if (HotCar::GivenUp(s_awayMs, fromPlayer.Magnitude2D(), n)) {
+			CTaskMgr::End(TASKEND_CANCELLED);
+			return;
+		}
+	}
+
+	if (!s_pointRough && !CDeliveryPoint::IsOpenRoad(s_point.node)) {
+		LetBuyerGo();
+		buyer = HotCar::BUYER_MISSING;
+		s_pointRough = true;
+		s_settleWaitMs = 0.0f;
+		s_settleTries = 0;
+	}
+	if (s_pointRough && CColStore::HasCollisionLoaded(CVector2D(s_point.pos))) {
+		s_settleWaitMs -= step;
+		if (s_settleWaitMs <= 0.0f && !SettlePoint(car)) {
+			s_settleWaitMs = kSettleIntervalMs;
+			if (++s_settleTries >= MAX_SETTLE_TRIES) {
+				s_noBuyer = true;
+				CTaskMgr::End(TASKEND_CANCELLED);
+				return;
+			}
+		}
+	}
 	// The loaded roadside can be outside the original ring. Never start an
 	// automatic exit at the tentative point or use it to complete delivery.
 	const bool inRing = !s_pointRough && CInteractPoints::IsAt(kRing, s_point.pos, pos);
-	CInteractPoints::DrawMarker(kRing, kRingId, s_point.pos);
+	if (!s_pointRough)
+		CInteractPoints::DrawMarker(kRing, kRingId, s_point.pos);
 	if (buyer == HotCar::BUYER_MISSING && !s_pointRough && (pos - s_point.pos).MagnitudeSqr2D() < SQR(n.buyerNear))
 		buyer = CheckBuyer(RestoreBuyer());
 
-	if (buyer == HotCar::BUYER_READY && inRing && standing && out) {
+	CPed *recipient = Buyer();
+	const bool ready = buyer == HotCar::BUYER_READY && recipient && !recipient->bInVehicle && !recipient->EnteringCar() &&
+		(recipient->GetPosition() - s_point.pos).MagnitudeSqr() <= SQR(n.buyerNear);
+	if (ready && inRing && standing && out && !car->pDriver && !car->m_nNumGettingIn && !car->bIsBeingCarJacked &&
+	    Dispatch::CanMeet(fromPlayer.Magnitude2D(), fromPlayer.z)) {
 		GiveControlsBack();
 		HandOver(car);
 		return;
 	}
-	if (!inRing || buyer != HotCar::BUYER_READY) {
+	if (!inRing || !ready || (car->pDriver && !atWheel)) {
 		// Never force the player out or hold his controls while waiting for a buyer.
 		GiveControlsBack();
 		s_exitTried = false;
@@ -777,13 +822,6 @@ CHotCar::TaskUpdate(void)
 		player->SetObjective(OBJECTIVE_LEAVE_CAR, car);
 	}
 
-	if (atWheel) {
-		s_awayMs = 0.0f;
-	} else if (!s_exiting) {
-		s_awayMs += step;
-		if (HotCar::GivenUp(s_awayMs, (pos - FindPlayerCoors()).Magnitude2D(), n))
-			CTaskMgr::End(TASKEND_CANCELLED);
-	}
 }
 
 void
@@ -874,7 +912,7 @@ void
 CHotCar::Update(void)
 {
 	// A cutscene the script plays in the world stops the buyer with everything else.
-	if (s_phase != PHASE_HANDOVER || CReplay::IsPlayingBack() || CWorld::bProcessCutsceneOnly)
+	if (s_phase != PHASE_HANDOVER || CReplay::IsPlayingBack() || CDeliveryPoint::ServicesPaused())
 		return;
 	const HotCar::Numbers n = HotCar::DefaultNumbers();
 	CVehicle *car = Car();
@@ -882,10 +920,9 @@ CHotCar::Update(void)
 	const bool usable = car != nil && car->GetStatus() != STATUS_WRECKED && !car->bIsDrowning;
 	const HotCar::eBuyer state = CheckBuyer(buyer);
 	const bool atWheel = usable && buyer && car->pDriver == buyer && buyer->bInVehicle;
-	// In the door he is not hurried: the clock stands.
-	if (!buyer || !buyer->EnteringCar())
-		s_handoverMs += StepMs();
-	switch (usable ? HotCar::HandoverStep(state, atWheel, s_handoverMs, n) : HotCar::HANDOVER_LEAVE_LOCKED) {
+	s_handoverMs += StepMs();
+	switch (usable && (!car->pDriver || car->pDriver == buyer) ?
+	        HotCar::HandoverStep(state, atWheel, s_handoverMs, n) : HotCar::HANDOVER_LEAVE_LOCKED) {
 	case HotCar::HANDOVER_DRIVE_OFF:
 		// Car and buyer become traffic, and the engine takes them away in time.
 		CCarCtrl::RemoveFromInterestingVehicleList(car);
@@ -898,6 +935,8 @@ CHotCar::Update(void)
 	case HotCar::HANDOVER_LEAVE_LOCKED:
 		if (car != nil)
 			CCarCtrl::RemoveFromInterestingVehicleList(car);
+		if (buyer && buyer->EnteringCar() && buyer->m_pMyVehicle == car)
+			buyer->QuitEnteringCar();
 		LetBuyerGo();
 		debug("HotCar: no buyer at the wheel after %.1f s: the car stays, locked\n", s_handoverMs / 1000.0f);
 		Forget();
@@ -911,7 +950,7 @@ CHotCar::Update(void)
 		if (buyer->EnteringCar() || buyer->bInVehicle)
 			break;
 		// Reserve the rest of the existing 15 s for normal door seeking if
-		// the approach is obstructed. Never interrupt an entry animation.
+		// the approach is obstructed.
 		if (s_handoverMs < 8000.0f && ApproachFreeDoor(buyer, car))
 			break;
 		if (buyer->m_objective != OBJECTIVE_ENTER_CAR_AS_DRIVER)

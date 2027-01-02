@@ -823,6 +823,7 @@ public:
 	CVector GetFormationPosition(void);
 	void GetNearestDoor(CVehicle*, CVector&);
 	bool GetNearestPassengerDoor(CVehicle*, CVector&);
+	int32 FindFreePassengerSeat(CVehicle*);
 	int GetNextPointOnRoute(void);
 	int GetWeaponSlot(eWeaponType);
 	bool CanWeRunAndFireWithWeapon(void);

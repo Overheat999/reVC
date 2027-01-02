@@ -11,6 +11,7 @@
 
 #include "Game.h"
 #include "MapMode.h"
+#include "StreamTrace.h"
 #include "main.h"
 #include "RwHelper.h"
 #include "Accident.h"
@@ -1012,6 +1013,8 @@ void CGame::Process(void)
 	uint32 startTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond();
 	CStreaming::Update();
 	uint32 processTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond() - startTime;
+	STREAM_TRACE(if(StreamTrace::Recording()) StreamTrace::Mark("world", -1, CGame::currLevel, CGame::currArea,
+	                                                         CTheScripts::IsPlayerOnAMission(), CCutsceneMgr::IsCutsceneProcessing()));
 	CWindModifiers::Number = 0;
 	const bool slowMoFocused = s_windowFocused && !s_lostFocus;
 	s_lostFocus = false;
@@ -1072,13 +1075,16 @@ void CGame::Process(void)
 		// Give pedestrians and vehicles separate, bounded retry opportunities.
 		static uint32 skippedPedFrames, skippedCarFrames;
 		if (skipPeds && ++skippedPedFrames < 16) {
+			STREAM_TRACE(StreamTrace::Span peds("peds", -1, 0, processTime, skippedPedFrames, CPopulation::ms_nTotalPeds));
 			CPopulation::Update(false);
 		} else {
+			STREAM_TRACE(StreamTrace::Span peds("peds", -1, skipPeds ? 2 : 1, processTime, skippedPedFrames, CPopulation::ms_nTotalPeds));
 			skippedPedFrames = 0;
 			uint32 startTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond();
 			CPopulation::Update(true);
 			processTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond() - startTime;
 		}
+		STREAM_TRACE(StreamTrace::Mark("ped_count", -1, CPopulation::ms_nTotalPeds));
 		CWeapon::UpdateWeapons();
 		if (!CCutsceneMgr::IsRunning())
 			CTheCarGenerators::Process();
@@ -1117,10 +1123,13 @@ void CGame::Process(void)
 		if (!CReplay::IsPlayingBack())
 		{
 			PUSH_MEMID(MEMID_CARS);
+			STREAM_TRACE(StreamTrace::Span cars("cars", -1, 0, processTime, skippedCarFrames, CCarCtrl::NumRandomCars));
 			if (processTime <= spawnBudgetMs || ++skippedCarFrames >= 12) {
+				STREAM_TRACE(cars.x = processTime > spawnBudgetMs ? 2 : 1);
 				skippedCarFrames = 0;
-				CCarCtrl::GenerateRandomCars();
+				STREAM_TIME("spawn_cars", CCarCtrl::GenerateRandomCars());
 			}
+			STREAM_TRACE(StreamTrace::Mark("car_count", -1, CCarCtrl::NumRandomCars));
 			CRoadBlocks::GenerateRoadBlocks();
 			CCarCtrl::RemoveDistantCars();
 			CCarCtrl::RemoveCarsIfThePoolGetsFull();

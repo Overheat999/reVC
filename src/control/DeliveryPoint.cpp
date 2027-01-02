@@ -23,13 +23,40 @@ static const float kBodyLift = 0.6f;         // and this far above the ground, s
 static const float kCarrierRadius = 200.0f;  // around the carrier's origin: the whole deck
 static const float kFlyingHeight = 6.0f;     // an aircraft higher than this is flying; a parked jet's centre is 3 m up
 
+bool
+CDeliveryPoint::ServicesPaused(void)
+{
+	return CWorld::bProcessCutsceneOnly || CCutsceneMgr::IsRunning();
+}
+
+static bool
+OpenLandNode(int32 index)
+{
+	if (index < 0 || index >= ThePaths.m_numCarPathNodes)
+		return false;
+	const CPathNode &node = ThePaths.m_pathNodes[index];
+	return !node.bDisabled && !node.bWaterPath && node.numLinks > 0;
+}
+
+bool
+CDeliveryPoint::IsOpenRoad(int32 index)
+{
+	if (!OpenLandNode(index))
+		return false;
+	const CPathNode &node = ThePaths.m_pathNodes[index];
+	for (int32 i = 0; i < node.numLinks; i++)
+		if (OpenLandNode(ThePaths.ConnectedNode(node.firstLink + i)))
+			return true;
+	return false;
+}
+
 Dispatch::eRefusal
 CDeliveryPoint::PlayerState(void)
 {
 	CPlayerInfo &info = CWorld::Players[CWorld::PlayerInFocus];
 	CPlayerPed *ped = FindPlayerPed();
 	if (ped == nil || info.m_WBState != WBSTATE_PLAYING || ped->DyingOrDead() || ped->GetPedState() == PED_ARRESTED ||
-	    CReplay::IsPlayingBack() || CCutsceneMgr::IsRunning() || info.IsPlayerInRemoteMode())
+	    CReplay::IsPlayingBack() || ServicesPaused() || info.IsPlayerInRemoteMode())
 		return Dispatch::REFUSE_BUSY;
 	if (CGame::IsInInterior())
 		return Dispatch::REFUSE_INDOORS;
@@ -74,12 +101,16 @@ SpotAtNode(int32 index, int32 neighbour, bool away, CVector &pos, float &heading
 	CPathNode &node = ThePaths.m_pathNodes[index];
 	pos = node.GetPosition();
 	int32 slot = -1;
-	for (int32 i = 0; i < node.numLinks && neighbour >= 0; i++)
-		if (ThePaths.ConnectedNode(node.firstLink + i) == neighbour)
+	for (int32 i = 0; i < node.numLinks; i++) {
+		const int32 next = ThePaths.ConnectedNode(node.firstLink + i);
+		if ((neighbour < 0 || next == neighbour) && OpenLandNode(next)) {
 			slot = node.firstLink + i;
-	const bool given = slot >= 0;
-	if (!given)
-		slot = node.firstLink;
+			break;
+		}
+	}
+	if (slot < 0)
+		return false;
+	const bool given = neighbour >= 0;
 	const int32 other = ThePaths.ConnectedNode(slot);
 	// A link's left lanes lead to the node it names, its right lanes away from it
 	// (CCarCtrl::GenerateOneRandomCar, CCarCtrl::PickNextNodeToFollowPath).
@@ -111,14 +142,15 @@ SpotAtNode(int32 index, int32 neighbour, bool away, CVector &pos, float &heading
 // Nothing in the way of a vehicle standing at ground: no traffic and nobody near, and nothing
 // solid where its body will be.
 static bool
-IsClear(const CVector &ground)
+IsClear(const CVector &ground, const CVehicle *arriving = nil)
 {
 	int16 found = 0;
-	CEntity *hit[2];
+	CEntity *hit[3]; // the arriving car, its player, and at least one real obstacle
 	CWorld::FindObjectsKindaColliding(CVector(ground.x, ground.y, ground.z + 1.0f), kTrafficRadius, false,
 		&found, ARRAY_SIZE(hit), hit, false, true, true, false, false);
-	if (found != 0)
-		return false;
+	for (int16 i = 0; i < found; i++)
+		if (!arriving || (hit[i] != arriving && !(hit[i] == FindPlayerPed() && FindPlayerVehicle() == arriving)))
+			return false;
 	return CWorld::TestSphereAgainstWorld(CVector(ground.x, ground.y, ground.z + kBodyRadius + kBodyLift), kBodyRadius, nil,
 		true, false, false, true, true, false) == nil;
 }
@@ -171,7 +203,7 @@ CDeliveryPoint::Find(DeliveryPoint &point, Dispatch::Report *report)
 
 Dispatch::eRefusal
 CDeliveryPoint::FindAround(const CVector &centre, const Dispatch::Limits &limits, DeliveryPoint &point,
-	Dispatch::Report *report)
+	Dispatch::Report *report, const CVehicle *arriving)
 {
 	const float feet = centre.z - 1.0f;   // a ped's or a car's centre is about a metre above the ground
 
@@ -185,11 +217,11 @@ CDeliveryPoint::FindAround(const CVector &centre, const Dispatch::Limits &limits
 	for (int32 i = 0; i < ThePaths.m_numCarPathNodes; i++) {
 		const CPathNode &node = ThePaths.m_pathNodes[i];
 		// Not on water, and not where roads meet: a car parked there stands in the junction.
-		if (node.bWaterPath || node.numLinks == 0 || node.numLinks > 2)
+		if (node.numLinks > 2 || !OpenLandNode(i))
 			continue;
 		const float dx = node.x / 8.0f - centre.x, dy = node.y / 8.0f - centre.y;
 		const float d2 = dx * dx + dy * dy;
-		if (d2 > SQR(reach))
+		if (d2 > SQR(reach) || !IsOpenRoad(i))
 			continue;
 		if ((uint8)node.group != network) {
 			offNetwork++;
@@ -214,7 +246,7 @@ CDeliveryPoint::FindAround(const CVector &centre, const Dispatch::Limits &limits
 		const bool ground = PointAtNode(nodes[i], -1, false, centre, spot);
 		candidates[i].dist = spot.dist;
 		candidates[i].dz = spot.pos.z - feet;
-		candidates[i].clear = ground && IsClear(spot.pos);
+		candidates[i].clear = ground && IsClear(spot.pos, arriving);
 		candidates[i].visible = spot.visible;
 	}
 
@@ -233,6 +265,10 @@ bool
 CDeliveryPoint::PointAtNode(int32 node, int32 neighbour, bool away, const CVector &centre, DeliveryPoint &point,
 	bool *withTraffic)
 {
+	if (withTraffic)
+		*withTraffic = false;
+	if (!IsOpenRoad(node))
+		return false;
 	const bool ground = SpotAtNode(node, neighbour, away, point.pos, point.heading, withTraffic);
 	point.dist = (point.pos - centre).Magnitude2D();
 	point.visible = IsSeen(point.pos);
@@ -244,7 +280,7 @@ bool
 CDeliveryPoint::IsUsable(const DeliveryPoint &point)
 {
 	CVector pos = point.pos;
-	return GroundAt(pos) && IsClear(pos);
+	return IsOpenRoad(point.node) && GroundAt(pos) && IsClear(pos);
 }
 
 wchar *

@@ -279,6 +279,7 @@ CVehicle::~CVehicle()
 	if (!CReplay::IsPlayingBack())
 #endif
 	{
+		CCarCtrl::RemoveFromInterestingVehicleList(this);
 #ifdef FIGHTER_MISSILES
 		CFighterMissiles::ClearLauncher(this);
 #endif
@@ -5228,6 +5229,15 @@ CVehicle::CanPedExitCar(bool jumpExit)
 			return false;
 		return true;
 	}
+}
+
+bool
+CVehicle::HasInstantEntry(void) const
+{
+	if(m_vehType == VEHICLE_TYPE_BOAT || m_vehType == VEHICLE_TYPE_BIKE)
+		return false;
+	const CAircraftSpec *spec = GetAircraftSpec(this);
+	return (spec && spec->bInstantEntry) || CGroundVehicleMgr::HasInstantEntry(this);
 }
 
 bool
