@@ -16,6 +16,7 @@
 #include "ControllerConfig.h"
 #include "Pad.h"
 #include "Frontend.h"
+#include "Performance.h"
 #include "General.h"
 #include "Timecycle.h"
 #include "Renderer.h"
@@ -128,6 +129,10 @@ CCam::Init(void)
 float PLAYERPED_LEVEL_SMOOTHING_CONST_INV = 0.6f;
 float PLAYERPED_TREND_SMOOTHING_CONST_INV = 0.8f;
 
+#ifdef PC_PLAYER_CONTROLS
+static CCam *fadeMouseOwner;
+#endif
+
 void
 CCam::Process(void)
 {
@@ -207,6 +212,22 @@ CCam::Process(void)
 #ifdef MODERN_TPS_COMBAT
 	if(this == &TheCamera.Cams[TheCamera.ActiveCam] && Mode != MODE_FOLLOWPED)
 		ResetTpsCamera();
+#endif
+#ifdef PC_PLAYER_CONTROLS
+	if(this == &TheCamera.Cams[TheCamera.ActiveCam]){
+		// The menu advances the frame counter without processing the follow camera.
+		static CCam *padCam;
+		const bool follow = Performance::CameraFixes && Mode == MODE_FOLLOWPED;
+		const bool mouse = follow && CCamera::m_bUseMouse3rdPerson;
+		if(!mouse || ResetStatics || fadeMouseOwner != this)
+			fadeMouseOwner = nil;
+		if(mouse && padCam == this && !ResetStatics && !TheCamera.m_bUseTransitionBeta &&
+		   !TheCamera.m_bCamDirectlyBehind && !TheCamera.m_bCamDirectlyInFront && Front.Magnitude2D() > 0.001f){
+			Beta = CGeneral::GetATanOfXY(-Front.x, -Front.y);
+			Alpha = Atan2(Front.z, Front.Magnitude2D());
+		}
+		padCam = follow && !mouse ? this : nil;
+	}
 #endif
 	switch(Mode){
 	case MODE_TOPDOWN:
@@ -1470,6 +1491,24 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 	}
 #endif
 
+	const bool fadingIn = TheCamera.GetFading() && TheCamera.GetFadingDirection() == FADE_IN;
+	bool resetPitch = (fadingIn && nFadeControlThreshhold < CDraw::FadeValue) || CDraw::FadeValue > 200;
+#ifdef PC_PLAYER_CONTROLS
+	if(Performance::CameraFixes && this == &TheCamera.Cams[TheCamera.ActiveCam]){
+		// Keep the player's pitch between mouse samples, but only for this fade.
+		static uint32 mouseFade;
+		CPad *pad = CPad::GetPad(0);
+		if(!fadingIn || CDraw::FadeValue > 250 || pad->ArePlayerControlsDisabled() || TheCamera.m_bUseTransitionBeta ||
+		   TheCamera.m_bCamDirectlyBehind || TheCamera.m_bCamDirectlyInFront || OnTrain)
+			fadeMouseOwner = nil;
+		else if(pad->GetMouseX() != 0.0f || pad->GetMouseY() != 0.0f){
+			fadeMouseOwner = this;
+			mouseFade = TheCamera.m_uiFadeTimeStarted;
+		}
+		if(fadeMouseOwner == this && mouseFade == TheCamera.m_uiFadeTimeStarted)
+			resetPitch = false;
+	}
+#endif
 	float AlphaOffset, BetaOffset;
 	if(CPad::GetPad(0)->IsPlayerControlsDisabledBy(PLAYERCONTROL_PLAYERINFO)){
 #ifdef MODERN_TPS_COMBAT
@@ -1516,8 +1555,7 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 		if (tps) {
 			const bool stickActive = !UseMouse && (LookLeftRight != 0.0f || LookUpDown != 0.0f);
 			const bool camOverridden = CPad::GetPad(0)->ArePlayerControlsDisabled() ||
-				(TheCamera.GetFading() && TheCamera.GetFadingDirection() == FADE_IN && nFadeControlThreshhold < CDraw::FadeValue) ||
-				CDraw::FadeValue > 200 || TheCamera.m_bUseTransitionBeta ||
+				resetPitch || TheCamera.m_bUseTransitionBeta ||
 				TheCamera.m_bCamDirectlyBehind || TheCamera.m_bCamDirectlyInFront || OnTrain;
 			const float tau = (gTpsPrefs.aimSmoothTimeMs * 0.001f) * gTpsCombat.aimBlend;
 			if (stickActive || camOverridden) {
@@ -1543,9 +1581,7 @@ CCam::Process_FollowPedWithMouse(const CVector &CameraTarget, float TargetOrient
 #endif
 	}
 
-	if(TheCamera.GetFading() && TheCamera.GetFadingDirection() == FADE_IN && nFadeControlThreshhold < CDraw::FadeValue ||
-	   CDraw::FadeValue > 200 ||
-	   CPad::GetPad(0)->IsPlayerControlsDisabledBy(PLAYERCONTROL_PLAYERINFO)){
+	if(resetPitch || CPad::GetPad(0)->IsPlayerControlsDisabledBy(PLAYERCONTROL_PLAYERINFO)){
 		if(Alpha < fDefaultAlphaOrient-0.05f)
 			AlphaOffset = 0.05f;
 		else if(Alpha < fDefaultAlphaOrient)

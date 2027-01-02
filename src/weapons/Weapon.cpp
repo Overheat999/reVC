@@ -3705,14 +3705,18 @@ CWeapon::DoTankDoomAiming(CEntity *shooter, CEntity *driver, CVector *source, CV
 	CEntity entity; // unused
 #endif
 
+	const CVector src2D(source->x, source->y, 0.0f), dst2D(target->x, target->y, 0.0f);
+	const CVector aim = dst2D - src2D;
+	const float range = aim.Magnitude();
+	if(range <= 0.001f)
+		return;
+	const float slope = (target->z - source->z) / range;
 	int16 lastEntity;
 	CEntity *entities[16];
 	CWorld::FindObjectsInRange(*source, (*target-*source).Magnitude(), true, &lastEntity, 15, entities, false, true, false, false, false);
 
 	float closestEntityDist = 10000.0f;
-	int16 closestEntity;
-
-	float normZ = (target->z - source->z) / (*target-*source).Magnitude();
+	int16 closestEntity = -1;
 
 	for ( int32 i = 0; i < lastEntity; i++ )
 	{
@@ -3729,14 +3733,16 @@ CWeapon::DoTankDoomAiming(CEntity *shooter, CEntity *driver, CVector *source, CV
 			{
 				if ( !(victim->IsVehicle() && victim->bRenderScorched) )
 				{
-					float distToVictim  = (shooter->GetPosition()-victim->GetPosition()).Magnitude2D();
-					float distToVictimZ = Abs(shooter->GetPosition().z - (distToVictim*normZ + victim->GetPosition().z));
+					const CVector &pos = victim->GetPosition();
+					const CVector tmp(pos.x, pos.y, 0.0f);
+					const float distToVictim = (tmp - src2D).Magnitude();
+					if(distToVictim <= 0.001f || DotProduct(tmp - src2D, aim) <= 0.0f)
+						continue;
+					const float distToVictimZ = Abs(source->z + distToVictim * slope - (pos.z + 0.3f));
 
 					if ( 3.0f*distToVictimZ < distToVictim )
 					{
-						CVector tmp = CVector(victim->GetPosition().x, victim->GetPosition().y, 0.0f);
-						if ( CCollision::DistToLine(source, target,
-								&tmp) < victim->GetBoundRadius()*3.0f )
+						if ( CCollision::DistToLine(&src2D, &dst2D, &tmp) < victim->GetBoundRadius()*3.0f )
 						{
 							float vehicleDist = Sqrt(SQR(distToVictim) + SQR(distToVictimZ));
 							if ( vehicleDist < closestEntityDist )
@@ -3751,15 +3757,14 @@ CWeapon::DoTankDoomAiming(CEntity *shooter, CEntity *driver, CVector *source, CV
 		}
 	}
 
-	if ( closestEntityDist < DOOMAUTOAIMING_MAXDIST )
+	if ( closestEntity >= 0 && closestEntityDist < DOOMAUTOAIMING_MAXDIST )
 	{
 		CEntity *victim = entities[closestEntity];
 		ASSERT(victim!=nil);
 
-		float distToTarget = (*target - *source).Magnitude2D();
 		float distToSource = (victim->GetPosition() - *source).Magnitude2D();
 
-		(*target).z = (distToTarget / distToSource) * (0.3f + victim->GetPosition().z - (*source).z) + (*source).z;
+		target->z = (range / distToSource) * (0.3f + victim->GetPosition().z - source->z) + source->z;
 	}
 }
 

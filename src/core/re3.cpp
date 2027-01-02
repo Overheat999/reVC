@@ -23,6 +23,7 @@
 #include "Vehicle.h"
 #include "ModelIndices.h"
 #include "Streaming.h"
+#include "Performance.h"
 #include "Boat.h"
 #include "Heli.h"
 #include "Automobile.h"
@@ -83,6 +84,18 @@
 #endif
 
 #include <list>
+
+namespace Performance
+{
+int32 ReclaimMode = RECLAIM_RANKED;
+bool IslandPrefetch = true;
+bool StreamTime = true;
+bool FramePacing = false;
+bool DisplayTime = true;
+bool ScaleDebugMenu = true;
+bool CameraFixes = true;
+bool LightCubes = false;
+}
 
 #ifdef RWLIBS
 extern "C" int vsprintf(char* const _Buffer, char const* const _Format, va_list  _ArgList);
@@ -552,6 +565,25 @@ void SaveINIControllerSettings()
 	ini.write(cfg);
 }
 
+template<typename T>
+static void
+ReadPerformanceSetting(const char *category, const char *key, T &out, int32 low = 0, int32 high = 1, int32 fallback = 0)
+{
+	auto section = cfg.get(category);
+	if(!section.has(key))
+		return;
+	const std::string raw = section.get(key);
+	const char *start = raw.c_str();
+	char *end;
+	errno = 0;
+	long value = strtol(start, &end, 10);
+	if(end == start || end[strspn(end, " \t\r\n")] != '\0' || errno == ERANGE || value < low || value > high){
+		Error("reVC.ini [%s] %s='%s' is invalid; using %d\n", category, key, start, fallback);
+		value = fallback;
+	}
+	out = static_cast<T>(value);
+}
+
 bool LoadINISettings()
 {
 	if (!ini.read(cfg))
@@ -585,6 +617,7 @@ bool LoadINISettings()
 	ReadIniIfExists("Display", "Subtitles", &FrontEndMenuManager.m_PrefsShowSubtitles);
 	ReadIniIfExists("Graphics", "AspectRatio", &FrontEndMenuManager.m_PrefsUseWideScreen);
 	ReadIniIfExists("Graphics", "FrameLimiter", &FrontEndMenuManager.m_PrefsFrameLimiter);
+	ReadPerformanceSetting("Graphics", "MaxFPS", RsGlobal.maxFPS, 1, 1000, RsGlobal.maxFPS);
 #ifdef ANISOTROPIC_FILTERING
 	gMaxAnisotropy = 0;
 	ReadIniIfExists("Graphics", "MaxAnisotropy", &gMaxAnisotropy);
@@ -613,6 +646,15 @@ bool LoadINISettings()
 	ReadIniIfExists("CustomPipesValues", "GlossMult", &CustomPipes::GlossMult);
 #endif
 	ReadIniIfExists("Rendering", "BackfaceCulling", &gBackfaceCulling);
+	ReadPerformanceSetting("Performance", "IslandPrefetch", Performance::IslandPrefetch);
+	ReadPerformanceSetting("Performance", "ReclaimMode", Performance::ReclaimMode,
+	                       Performance::RECLAIM_STOCK, Performance::RECLAIM_RANKED);
+	ReadPerformanceSetting("Performance", "StreamTime", Performance::StreamTime);
+	ReadPerformanceSetting("Performance", "FramePacing", Performance::FramePacing);
+	ReadPerformanceSetting("Performance", "DisplayTime", Performance::DisplayTime);
+	ReadPerformanceSetting("Performance", "ScaleDebugMenu", Performance::ScaleDebugMenu);
+	ReadPerformanceSetting("Performance", "CameraFixes", Performance::CameraFixes);
+	ReadPerformanceSetting("Rendering", "LightCubes", Performance::LightCubes);
 #if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
 	ReadIniIfExists("Rendering", "D3D9LowLatency", &gbD3D9LowLatency);
 #endif
@@ -860,6 +902,7 @@ void SaveINISettings()
 	StoreIni("Graphics", "Trails", CMBlur::BlurOn);
 #endif
 	StoreIni("Graphics", "FrameLimiter", FrontEndMenuManager.m_PrefsFrameLimiter);
+	StoreIni("Graphics", "MaxFPS", int32(RsGlobal.maxFPS));
 #ifdef ANISOTROPIC_FILTERING
 	StoreIni("Graphics", "MaxAnisotropy", gMaxAnisotropy);
 #endif
@@ -881,6 +924,14 @@ void SaveINISettings()
 	StoreIni("CustomPipesValues", "GlossMult", CustomPipes::GlossMult);
 #endif
 	StoreIni("Rendering", "BackfaceCulling", gBackfaceCulling);
+	StoreIni("Performance", "IslandPrefetch", Performance::IslandPrefetch);
+	StoreIni("Performance", "ReclaimMode", Performance::ReclaimMode);
+	StoreIni("Performance", "StreamTime", Performance::StreamTime);
+	StoreIni("Performance", "FramePacing", Performance::FramePacing);
+	StoreIni("Performance", "DisplayTime", Performance::DisplayTime);
+	StoreIni("Performance", "ScaleDebugMenu", Performance::ScaleDebugMenu);
+	StoreIni("Performance", "CameraFixes", Performance::CameraFixes);
+	StoreIni("Rendering", "LightCubes", Performance::LightCubes);
 #if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
 	StoreIni("Rendering", "D3D9LowLatency", gbD3D9LowLatency);
 #endif

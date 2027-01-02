@@ -155,6 +155,9 @@ class Capture:
         self.tier = self.snapshot = None
         self.sources = Counter()
         self.reasons = Counter()
+        self.settings = {}
+        self.pacing_modes = Counter()
+        self.tail = set()
         self.memory = []
         self.warnings = []
 
@@ -283,12 +286,37 @@ class Capture:
             self.transfer(e)
         elif k in ("tier", "snapshot", "queued", "slot_0", "slot_1", "island"):
             self.crossing(e)
+        elif k in ("performance", "display_options"):
+            require(k not in self.settings and not e.frame, "bad performance header")
+            self.settings[k] = e[7:]
+        elif k == "pace":
+            self.pacing_modes[e[7:]] += 1
+        elif k in ("island_tail", "tail_parent"):
+            self.tail.add((e.asset, e.gen))
+            f[k] += 1
+        elif k in ("tail_ready", "tail_drop"):
+            stats["tail_unpaired"] += (e.asset, e.gen) not in self.tail
+            self.tail.discard((e.asset, e.gen))
+            stats["tail_max_ms"] = max(stats["tail_max_ms"], e.x)
+        elif k == "evict_choice":
+            stats["alternate"] += e.x >= 0 and e.x != e.asset
+            stats["no_victim"] += e.x < 0
+            stats["evict_scanned"] += e.y
+        elif k == "rotation_tick":
+            stats["vehicle_ms" if e.x else "ped_ms"] += e.y
+        elif k == "rotation":
+            stats["vehicle_turns" if e.x else "ped_turns"] += 1
+        elif k == "fade_full" and e.x >= 0:
+            self.samples["fade_game_ms"].append(e.x)
         elif k in ("reset", "reinit"):
             self.world += 1
             self.near.clear()
             self.polled.clear()
+            stats["tail_interrupted"] += len(self.tail)
+            self.tail.clear()
         elif k == "near":
             self.near[e.asset] = e.frame
+            stats["tail_near"] += (e.asset, e.gen) in self.tail
         elif k == "script_poll":
             self.polled[e.asset, e.gen] = e.frame
         elif k in ("select", "txd_scan", "anim_scan"):
@@ -445,6 +473,9 @@ class Capture:
         for e, tier, snap, roles in self.crossings:
             print(f"cross #{e.frame} {LEVELS.get(e.x, e.x)}->{LEVELS.get(e.y, e.y)} {TIERS[tier]} "
                   f"wall={e.wall/1000:.3f}ms pending={e.z} priority={e.w} slots={snap.y} queue={dict(roles)}")
+            if "performance" in self.settings:
+                frame = self.frames[e.frame - 1]
+                print(f"  deferred TXD={frame['island_tail']} DFF={frame['tail_parent']}")
             for seconds in (2, 5):
                 left, right = e.us - seconds*1_000_000, e.us + seconds*1_000_000
                 complete = self.frames[0]["start"] <= left and self.frames[-1]["start"] >= right
@@ -466,6 +497,20 @@ class Capture:
         s, c, budget = self.stats, self.count, 1_000_000 / fps
         print(f"rows={self.end.x} idle={len(self.frames)} target={fps}Hz capture={self.end.us/1e6:.3f}s "
               f"buffer_MiB={self.fmt.z*self.fmt.w/2**20:.1f} dropped={self.end.y} in_flight={self.end.z}")
+        if "performance" in self.settings:
+            print("IslandPrefetch,ReclaimMode,StreamTime,FramePacing =", self.settings["performance"])
+            print("DisplayTime,LightCubes,ScaleDebugMenu,CameraFixes =", self.settings.get("display_options"))
+            print("shows (cap,vsync_request,menu,pacing_Hz):", dict(self.pacing_modes))
+            print(f"tail TXD={c['island_tail']} DFF={c['tail_parent']} ready={c['tail_ready']} "
+                  f"dropped={c['tail_drop']} near_hits={s['tail_near']} max_game_ms={s['tail_max_ms']} "
+                  f"pending={len(self.tail)} interrupted={s['tail_interrupted']} unpaired={s['tail_unpaired']}")
+            print(f"evict trials={c['evict_choice']} alternate={s['alternate']} no_victim={s['no_victim']} "
+                  f"scanned={s['evict_scanned']}")
+            print(f"rotation vehicle={s['vehicle_turns']}/{s['vehicle_ms']}ms "
+                  f"ped={s['ped_turns']}/{s['ped_ms']}ms group_resets={c['zone_group']}")
+            fades = self.samples["fade_game_ms"]
+            print(f"fade starts={c['fade_start']} natural_full={c['fade_full']} "
+                  f"game_ms_min_max={(min(fades), max(fades)) if fades else 'n/a'}")
         print("Idle start intervals (not GPU Present):", pacing(self.frames[:-1], budget))
         print("Idle CPU wall:", timings([f["idle"] for f in self.frames]),
               "non_world_or_paused=", sum(not f["world"] or f["paused"] for f in self.frames))

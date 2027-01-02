@@ -44,7 +44,8 @@ public:
 	virtual void SetAtomic(int n, RpAtomic *atomic);
 
 	void Init(void);
-	void IncreaseAlpha(void);
+	void StartFade(int32 id);
+	void IncreaseAlpha(int32 id);
 	void SetLodDistances(float *dist);
 	float GetLodDistance(int i);
 	float GetNearDistance(void);

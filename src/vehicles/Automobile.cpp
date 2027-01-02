@@ -3952,7 +3952,10 @@ CAutomobile::TankControl(void)
 		CWeapon::DoTankDoomAiming(FindPlayerVehicle(), FindPlayerPed(), &point1, &point2);
 		CColPoint colpoint;
 		CEntity *entity = nil;
+		CEntity *previousIgnore = CWorld::pIgnoreEntity;
+		CWorld::pIgnoreEntity = this;
 		CWorld::ProcessLineOfSight(point1, point2, colpoint, entity, true, true, true, true, true, true, false);
+		CWorld::pIgnoreEntity = previousIgnore;
 		if(entity)
 			point2 = colpoint.point - 0.04f*(colpoint.point - point1);
 

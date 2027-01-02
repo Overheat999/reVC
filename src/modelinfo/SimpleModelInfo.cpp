@@ -4,6 +4,9 @@
 #include "Camera.h"
 #include "Renderer.h"
 #include "ModelInfo.h"
+#include "Performance.h"
+#include "StreamTrace.h"
+#include "Timer.h"
 #include "AnimManager.h"
 #include "custompipes.h"
 
@@ -164,13 +167,40 @@ CSimpleModelInfo::SetLodDistances(float *dist)
 	m_lodDistances[2] = dist[2];
 }
 
+// Alpha belongs to the model, not to each entity or render pass.
+static struct ModelFade {
+	uint32 frame, elapsed;
+} fades[MODELINFOSIZE];
+
 void
-CSimpleModelInfo::IncreaseAlpha(void)
+CSimpleModelInfo::StartFade(int32 id)
 {
+	m_alpha = 0;
+	fades[id] = {CTimer::GetFrameCounter() - 1, 0};
+}
+
+void
+CSimpleModelInfo::IncreaseAlpha(int32 id)
+{
+	if(m_alpha == 255)
+		return;
+	if(Performance::StreamTime){
+		ModelFade &fade = fades[id];
+		if(fade.frame != CTimer::GetFrameCounter()){
+			fade.frame = CTimer::GetFrameCounter();
+			STREAM_TRACE(if(!fade.elapsed && CTimer::GetGameFrameMs()) StreamTrace::Mark("fade_start", id));
+			fade.elapsed += CTimer::GetGameFrameMs();
+			m_alpha = uint8(Min(255u, (fade.elapsed * 16u * 30u + 500u) / 1000u));
+			STREAM_TRACE(if(m_alpha == 255) StreamTrace::Mark("fade_full", id, fade.elapsed));
+		}
+		return;
+	}
+	STREAM_TRACE(if(!m_alpha) StreamTrace::Mark("fade_start", id));
 	if(m_alpha >= 0xEF)
 		m_alpha = 0xFF;
 	else
 		m_alpha += 0x10;
+	STREAM_TRACE(if(m_alpha == 255) StreamTrace::Mark("fade_full", id, -1));
 }
 
 float

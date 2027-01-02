@@ -8,6 +8,7 @@
 #include "FileLoader.h"
 #include "TxdStore.h"
 #include "Timer.h"
+#include "Performance.h"
 #include "Weather.h"
 #include "Camera.h"
 #include "Vehicle.h"
@@ -1243,6 +1244,33 @@ _RenderOneFlatOceanTile(float fX, float fY, float fSize, float fZ, RwRGBA const 
 }
 #endif
 
+static void
+AdvanceWaterUV(float windAddUV, float angle)
+{
+	static uint32 advanced = UINT32_MAX;
+	if(CTimer::GetIsPaused() || (Performance::DisplayTime && advanced == CTimer::GetFrameCounter()))
+		return;
+	advanced = CTimer::GetFrameCounter();
+	const float step = Performance::DisplayTime ? CTimer::GetGameFrameMs() * 0.03f : 1.0f;
+	auto advance = [step](float &phase, float speed){
+		phase += speed * step;
+		if(Performance::DisplayTime)
+			phase -= Floor(phase);
+		if(phase >= 1.0f)
+			phase = 0.0f;
+	};
+	advance(TEXTURE_ADDU, windAddUV);
+	advance(TEXTURE_ADDV, windAddUV);
+	advance(_TEXTURE_MASK_ADDU, Sin(angle) * 0.0005f + 1.1f * windAddUV);
+	advance(_TEXTURE_MASK_ADDV, -(Cos(angle * 1.3f) * 0.0005f + 1.2f * windAddUV));
+
+	const float wakeStep = CTimer::GetTimeStep();
+	_TEXTURE_WAKE_ADDU -= (Sin(angle) * 0.0003f + windAddUV) * wakeStep;
+	_TEXTURE_WAKE_ADDV += (Cos(angle * 0.7f) * 0.0003f + windAddUV) * wakeStep;
+	_TEXTURE_WAKE_ADDU -= Floor(_TEXTURE_WAKE_ADDU);
+	_TEXTURE_WAKE_ADDV -= Floor(_TEXTURE_WAKE_ADDV);
+}
+
 void
 CWaterLevel::RenderWater()
 {
@@ -1273,30 +1301,7 @@ CWaterLevel::RenderWater()
 	
 	float fAngle = (CTimer::GetTimeInMilliseconds() & 4095) * (TWOPI / 4096.0f);
 	
-	if ( !CTimer::GetIsPaused() )
-	{
-		TEXTURE_ADDU       += windAddUV;
-		TEXTURE_ADDV       += windAddUV;
-		
-		_TEXTURE_MASK_ADDU += Sin(fAngle) 		 * 0.0005f + 1.1f * windAddUV;
-		_TEXTURE_MASK_ADDV -= Cos(fAngle * 1.3f) * 0.0005f + 1.2f * windAddUV;
-		
-		const float wakeStep = CTimer::GetTimeStep();
-		_TEXTURE_WAKE_ADDU -= (Sin(fAngle) * 0.0003f + windAddUV) * wakeStep;
-		_TEXTURE_WAKE_ADDV += (Cos(fAngle * 0.7f) * 0.0003f + windAddUV) * wakeStep;
-		_TEXTURE_WAKE_ADDU -= Floor(_TEXTURE_WAKE_ADDU);
-		_TEXTURE_WAKE_ADDV -= Floor(_TEXTURE_WAKE_ADDV);
-	}
-	
-	if ( _TEXTURE_MASK_ADDU >= 1.0f )
-		_TEXTURE_MASK_ADDU = 0.0f;
-	if ( _TEXTURE_MASK_ADDV >= 1.0f )
-		_TEXTURE_MASK_ADDV = 0.0f;
-	
-	if ( TEXTURE_ADDU >= 1.0f )
-		TEXTURE_ADDU = 0.0f;
-	if ( TEXTURE_ADDV >= 1.0f )
-		TEXTURE_ADDV = 0.0f;
+	AdvanceWaterUV(windAddUV, fAngle);
 	
 #ifdef PC_WATER
 	_fWaterZOffset = CWeather::WindClipped * 0.5f + 0.25f;

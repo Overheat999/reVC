@@ -32,6 +32,7 @@
 #include "CdStream.h"
 #include "Streaming.h"
 #include "StreamTrace.h"
+#include "Performance.h"
 #include "Replay.h"
 #include "main.h"
 #include "ColStore.h"
@@ -82,6 +83,112 @@ int32 CStreaming::ms_imageOffsets[NUMCDIMAGES];
 int32 CStreaming::ms_lastImageRead;
 int32 CStreaming::ms_imageSize;
 size_t CStreaming::ms_memoryAvailable;
+
+namespace
+{
+struct ModelView {
+	uint32 frame, seen;
+	float x, y, z, distance, lead;
+	bool valid;
+};
+ModelView views[MODELINFOSIZE];
+uint32 lastTxdRelease[TXDSTORESIZE];
+enum RequestKind : uint8 { Ordinary, ViewOnly, IslandTail, PromotedTail };
+RequestKind requestKind[NUMSTREAMINFO];
+constexpr uint32 IslandTailMs = 200;
+uint32 tailStart, cameraFrame;
+CVector previousCamera;
+float cameraStep;
+bool inWorldPump;
+
+bool IsIslandTail(int32 id)
+{
+	return requestKind[id] == IslandTail || requestKind[id] == PromotedTail;
+}
+
+bool HighFreeRoam()
+{
+#ifdef NO_ISLAND_LOADING
+	return FrontEndMenuManager.m_PrefsIslandLoading == CMenuManager::ISLAND_LOADING_HIGH &&
+	       CGame::currArea == AREA_MAIN_MAP && !CStreaming::ms_disableStreaming &&
+	       !MapMode::IsMyriad() && !MapMode::IsSwitching() && !MapMode::IsReloading() &&
+	       !CTheScripts::IsPlayerOnAMission() && !CCutsceneMgr::IsCutsceneProcessing() &&
+	       !CWorld::bProcessCutsceneOnly && !CWorld::Players[0].m_pRemoteVehicle &&
+	       !CReplay::IsPlayingBack() && !CRecordDataForGame::IsRecording() && !CRecordDataForGame::IsPlayingBack();
+#else
+	return false;
+#endif
+}
+
+struct RotationDelay {
+	int32 remaining;
+	uint32 frame;
+
+	void Start(int ticks)
+	{
+		remaining = ticks * 1000;
+		frame = CTimer::GetFrameCounter();
+	}
+	bool Due(bool vehicle)
+	{
+		const int32 dt = CTimer::GetGameFrameMs();
+		if(Performance::StreamTime && (frame == CTimer::GetFrameCounter() || !dt))
+			return false;
+		frame = CTimer::GetFrameCounter();
+		STREAM_TRACE(StreamTrace::Mark("rotation_tick", -1, vehicle, dt, remaining));
+		if(remaining < 0)
+			return true;
+		if(!Performance::StreamTime || remaining == 0){
+			remaining -= 1000;
+			return false;
+		}
+		remaining -= dt * 30;
+		if(remaining <= 0)
+			remaining = -1;
+		return remaining < 0;
+	}
+};
+RotationDelay vehicleDelay, pedDelay;
+
+void ResetStreamHistory()
+{
+	memset(views, 0, sizeof(views));
+	memset(lastTxdRelease, 0, sizeof(lastTxdRelease));
+	memset(requestKind, 0, sizeof(requestKind));
+	cameraFrame = UINT32_MAX;
+	cameraStep = STREAM_DISTANCE;
+	if(Performance::StreamTime)
+		vehicleDelay = pedDelay = RotationDelay{};
+}
+
+void FinishRequest(int32 id)
+{
+	STREAM_TRACE(if(IsIslandTail(id))
+		StreamTrace::Mark("tail_ready", id, CTimer::GetTimeInMilliseconds() - tailStart));
+	requestKind[id] = Ordinary;
+	STREAM_TRACE(StreamTrace::Ready(id));
+}
+}
+
+void
+CStreaming::RecordView(int32 id, const CVector &pos, float distance, float lead)
+{
+	ModelView &v = views[id];
+	const uint32 frame = CTimer::GetFrameCounter();
+	if(v.valid && v.frame == frame){
+		v.lead = Min(v.lead, lead);
+		if(distance >= v.distance)
+			return;
+	}else
+		v.lead = lead;
+	v.valid = true;
+	v.frame = frame;
+	v.seen = CTimer::GetTimeInMilliseconds();
+	v.distance = distance;
+	v.x = pos.x;
+	v.y = pos.y;
+	v.z = pos.z;
+}
 
 #ifdef FIX_BUGS
 static void
@@ -152,6 +259,7 @@ CStreamingInfo::RemoveFromList(void)
 void
 CStreaming::Init2(void)
 {
+	ResetStreamHistory();
 	STREAM_TRACE(StreamTrace::ResetTable());
 	int i;
 
@@ -319,6 +427,7 @@ CStreaming::ReInit(void)
 	STREAM_TRACE(StreamTrace::Mark("reinit"));
 	int i;
 	CStreaming::FlushRequestList();
+	ResetStreamHistory();
 	CStreaming::DeleteAllRwObjects();
 	CStreaming::RemoveAllUnusedModels();
 	for(i = 0; i < MODELINFOSIZE; i++)
@@ -377,6 +486,12 @@ CStreaming::Update(void)
 
 	STREAM_TRACE(StreamTrace::Mark("camera", -1, int(TheCamera.GetPosition().x * 10),
 	                               int(TheCamera.GetPosition().y * 10), int(TheCamera.GetPosition().z * 10), ms_disableStreaming));
+	if(Performance::IslandPrefetch){
+		cameraStep = CTimer::GetFrameCounter() - cameraFrame == 1 ?
+		             (TheCamera.GetPosition() - previousCamera).Magnitude() : STREAM_DISTANCE;
+		previousCamera = TheCamera.GetPosition();
+		cameraFrame = CTimer::GetFrameCounter();
+	}
 	LoadBigBuildingsWhenNeeded();
 #ifdef EXTENDED_AIRSPACE
 	constexpr float detailRequestHeight = 280.0f;
@@ -399,7 +514,9 @@ CStreaming::Update(void)
 		StreamZoneModels(FindPlayerCoors());
 	}
 
+	inWorldPump = true;
 	STREAM_TIME("pump", LoadRequestedModels());
+	inWorldPump = false;
 
 	if(CWorld::Players[0].m_pRemoteVehicle){
 		CColStore::AddCollisionNeededAtPosn(FindPlayerCoors());
@@ -417,6 +534,9 @@ CStreaming::Update(void)
 	STREAM_TRACE(StreamTrace::Source purge(StreamTrace::Purge));
 	for(si = ms_endRequestedList.m_prev; si != &ms_startRequestedList; si = prev){
 		prev = si->m_prev;
+		// Let the ordinary two-channel pump consume the crossing tail before dropping stale prefetches.
+		if(IsIslandTail(si - ms_aInfoForModel) && CTimer::GetTimeInMilliseconds() - tailStart < IslandTailMs)
+			continue;
 		if((si->m_flags & (STREAMFLAGS_KEEP_IN_MEMORY|STREAMFLAGS_PRIORITY)) == 0)
 			RemoveModel(si - ms_aInfoForModel);
 	}
@@ -723,10 +843,10 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 
 			// Set fading for some objects
 			if(mi->IsSimple() && !smi->m_isBigBuilding){
-				if(ms_aInfoForModel[streamId].m_flags & STREAMFLAGS_NOFADE)
+				if((ms_aInfoForModel[streamId].m_flags & STREAMFLAGS_NOFADE) || IsIslandTail(streamId))
 					smi->m_alpha = 255;
 				else
-					smi->m_alpha = 0;
+					smi->StartFade(streamId);
 			}
 
 			if(CanRemoveModel(streamId))
@@ -743,7 +863,7 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 	// Mark objects as loaded
 	if(ms_aInfoForModel[streamId].m_loadState != STREAMSTATE_STARTED){
 		ms_aInfoForModel[streamId].m_loadState = STREAMSTATE_LOADED;
-		STREAM_TRACE(StreamTrace::Ready(streamId));
+		FinishRequest(streamId);
 #ifndef USE_CUSTOM_ALLOCATOR
 		ms_memoryUsed += ms_aInfoForModel[streamId].GetCdSize() * CDSTREAM_SECTOR_SIZE;
 #endif
@@ -826,7 +946,7 @@ CStreaming::FinishLoadingLargeFile(int8 *buf, int32 streamId)
 	}
 
 	STREAM_TRACE(finish.x = STREAMSTATE_LOADED);
-	STREAM_TRACE(StreamTrace::Ready(streamId));
+	FinishRequest(streamId);
 	UpdateMemoryUsed();
 
 	endTime = CTimer::GetCurrentTimeInCycles() / CTimer::GetCyclesPerMillisecond();
@@ -838,7 +958,7 @@ CStreaming::FinishLoadingLargeFile(int8 *buf, int32 streamId)
 }
 
 void
-CStreaming::RequestModel(int32 id, int32 flags)
+CStreaming::RequestModel(int32 id, int32 flags, bool fromView)
 {
 	STREAM_TRACE(StreamTrace::Request(id, flags));
 	STREAM_TRACE(StreamTrace::Span enqueue(StreamTrace::Recording() && ms_aInfoForModel[id].m_loadState == STREAMSTATE_NOTLOADED
@@ -846,6 +966,20 @@ CStreaming::RequestModel(int32 id, int32 flags)
 	CSimpleModelInfo *mi;
 
 	if(ms_aInfoForModel[id].m_loadState == STREAMSTATE_INQUEUE){
+		if(!fromView || flags){
+			if(requestKind[id] == ViewOnly)
+				requestKind[id] = Ordinary;
+			else if(IsIslandTail(id)){
+				// A new consumer can require the parent during the crossing itself.
+				// Priority-only drains must include its dictionary in their budget.
+				requestKind[id] = PromotedTail;
+				if(id < STREAM_OFFSET_TXD){
+					const int slot = CModelInfo::GetModelInfo(id)->GetTxdSlot();
+					if(!HasTxdLoaded(slot))
+						RequestTxd(slot, flags & STREAMFLAGS_PRIORITY);
+				}
+			}
+		}
 		// updgrade to priority
 		if(flags & STREAMFLAGS_PRIORITY && !ms_aInfoForModel[id].IsPriority()){
 			ms_numPriorityRequests++;
@@ -875,10 +1009,11 @@ CStreaming::RequestModel(int32 id, int32 flags)
 	         ms_aInfoForModel[id].m_loadState == STREAMSTATE_LOADED){	// how can this be true again?
 
 		if(ms_aInfoForModel[id].m_loadState == STREAMSTATE_NOTLOADED){
+			requestKind[id] = fromView && !flags ? ViewOnly : Ordinary;
 			if(id < STREAM_OFFSET_TXD){
 				mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(id);
 				STREAM_TRACE(StreamTrace::Source dependency(StreamTrace::Dependency, id));
-				RequestTxd(mi->GetTxdSlot(), flags);
+				RequestModel(STREAM_OFFSET_TXD + mi->GetTxdSlot(), flags, fromView);
 				int anim = mi->GetAnimFileIndex();
 				if(anim != -1)
 					RequestAnim(anim, STREAMFLAGS_DEPENDENCY);
@@ -1377,13 +1512,18 @@ CStreaming::RemoveModel(int32 id)
 		return;
 
 	STREAM_TRACE(StreamTrace::Span release("release", id));
+	STREAM_TRACE(if(IsIslandTail(id))
+		StreamTrace::Mark("tail_drop", id, CTimer::GetTimeInMilliseconds() - tailStart));
 	STREAM_TRACE(StreamTrace::Remove(id));
+	requestKind[id] = Ordinary;
 	if(ms_aInfoForModel[id].m_loadState == STREAMSTATE_LOADED){
 		if(id < STREAM_OFFSET_TXD)
 			CModelInfo::GetModelInfo(id)->DeleteRwObject();
-		else if(id >= STREAM_OFFSET_TXD && id < STREAM_OFFSET_COL)
+		else if(id >= STREAM_OFFSET_TXD && id < STREAM_OFFSET_COL){
+			if(inWorldPump && Performance::ReclaimMode != Performance::RECLAIM_STOCK)
+				lastTxdRelease[id - STREAM_OFFSET_TXD] = CTimer::GetTimeInMilliseconds();
 			CTxdStore::RemoveTxd(id - STREAM_OFFSET_TXD);
-		else if(id >= STREAM_OFFSET_COL && id < STREAM_OFFSET_ANIM)
+		}else if(id >= STREAM_OFFSET_COL && id < STREAM_OFFSET_ANIM)
 			CColStore::RemoveCol(id - STREAM_OFFSET_COL);
 		else if(id >= STREAM_OFFSET_ANIM){
 			assert(id < NUMSTREAMINFO);
@@ -1656,6 +1796,68 @@ found:
 	return true;
 }
 
+// A detail eviction can destroy its entire dictionary on the last atomic.
+// Look only at a bounded part of the LRU tail; never pin a whole island.
+static int32
+RankDetailVictim(CStreamingInfo *first, uint32 excludeMask)
+{
+	const int32 stock = int32(first - CStreaming::ms_aInfoForModel);
+	int32 pick = -1;
+	int bestTier = -1;
+	float farthest = 0.0f;
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	int scanned = 0, eligible = 0;
+	const uint32 protectedFlags = excludeMask | STREAMFLAGS_CANT_REMOVE | STREAMFLAGS_PRIORITY;
+	for(auto *si = first; si != &CStreaming::ms_startLoadedList && scanned < 32 && eligible < 8; si = si->m_prev){
+		// If the LRU entry itself was unsafe, let the outer loop advance once.
+		if(scanned && !eligible)
+			break;
+		++scanned;
+		const int32 id = int32(si - CStreaming::ms_aInfoForModel);
+		if(id >= STREAM_OFFSET_TXD || si->m_loadState != STREAMSTATE_LOADED ||
+		   (si->m_flags & protectedFlags))
+			continue;
+		auto *base = CModelInfo::GetModelInfo(id);
+		if(!base || base->GetModelType() != MITYPE_SIMPLE || base->GetNumRefs() || base->GetAnimFileIndex() != -1)
+			continue;
+		auto *mi = (CSimpleModelInfo*)base;
+		const int slot = mi->GetTxdSlot();
+		if(slot < 0 || slot >= TXDSTORESIZE || !CTxdStore::GetSlot(slot))
+			continue;
+		const bool last = CTxdStore::GetNumRefs(slot) <= mi->m_numAtomics;
+		const uint32 txdFlags = last ? CStreaming::ms_aInfoForModel[STREAM_OFFSET_TXD + slot].m_flags : 0;
+		if(last && ((txdFlags & protectedFlags) || CStreaming::IsTxdUsedByRequestedModels(slot)))
+			continue;
+		// DEPENDENCY can persist after loading. Never promote it, or pin it forever.
+		const bool dependency = (si->m_flags | txdFlags) & STREAMFLAGS_DEPENDENCY;
+		if(dependency && id != stock)
+			continue;
+
+		++eligible;
+		const ModelView &v = views[id];
+		const float d2 = v.valid ? (TheCamera.GetPosition() - CVector(v.x, v.y, v.z)).MagnitudeSqr() : 0.0f;
+		const bool recent = v.valid && now - v.seen <= 2000;
+		// Avoid a second last-reference eviction on a hot turn when cold detail is available.
+		const bool reused = last && lastTxdRelease[slot] && now - lastTxdRelease[slot] <= 20000;
+		int tier = 3;
+		if(dependency)
+			tier = 0;
+		else if(mi->m_isBigBuilding)
+			tier = recent ? 0 : 2;
+		else if(recent && d2 <= sq(300.0f))
+			tier = 1;
+		else if(reused)
+			tier = 2;
+		if(tier > bestTier || (tier == bestTier && d2 > farthest)){
+			pick = id;
+			bestTier = tier;
+			farthest = d2;
+		}
+	}
+	STREAM_TRACE(StreamTrace::Mark("evict_choice", stock, pick, scanned, eligible, bestTier));
+	return Performance::ReclaimMode == Performance::RECLAIM_OBSERVE ? stock : pick;
+}
+
 bool
 CStreaming::RemoveLeastUsedModel(uint32 excludeMask)
 {
@@ -1663,12 +1865,18 @@ CStreaming::RemoveLeastUsedModel(uint32 excludeMask)
 	CStreamingInfo *si;
 	int streamId;
 
+	const bool rank = inWorldPump && Performance::ReclaimMode != Performance::RECLAIM_STOCK && HighFreeRoam();
 	for(si = ms_endLoadedList.m_prev; si != &ms_startLoadedList; si = si->m_prev){
 		if(si->m_flags & excludeMask)
 			continue;
 		streamId = si - ms_aInfoForModel;
 		if(streamId < STREAM_OFFSET_TXD){
 			if (CModelInfo::GetModelInfo(streamId)->GetNumRefs() == 0) {
+				if(rank && CModelInfo::GetModelInfo(streamId)->GetModelType() == MITYPE_SIMPLE){
+					streamId = RankDetailVictim(si, excludeMask);
+					if(streamId == -1)
+						continue;
+				}
 				RemoveModel(streamId);
 				return true;
 			}
@@ -1943,7 +2151,6 @@ void
 CStreaming::StreamVehiclesAndPeds(void)
 {
 	int i, model;
-	static int timeBeforeNextLoad = 0;
 	static int modelQualityClass = 0;
 
 	if(CRecordDataForGame::IsRecording() ||
@@ -2059,9 +2266,7 @@ CStreaming::StreamVehiclesAndPeds(void)
 		SetModelIsDeletable(MI_VICE8);
 	}
 
-	if(timeBeforeNextLoad >= 0)
-		timeBeforeNextLoad--;
-	else if(ms_numVehiclesLoaded <= desiredNumVehiclesLoaded){
+	if(vehicleDelay.Due(true) && ms_numVehiclesLoaded <= desiredNumVehiclesLoaded){
 		CZoneInfo zone;
 		CVector coors = FindPlayerCoors();
 		CTheZones::GetZoneInfoForTimeOfDay(&coors, &zone);
@@ -2084,7 +2289,8 @@ CStreaming::StreamVehiclesAndPeds(void)
 		model = CCarCtrl::ChooseCarModelToLoad(mostRequestedRating);
 		if(!HasModelLoaded(model)){
 			RequestModel(model, STREAMFLAGS_DEPENDENCY);
-			timeBeforeNextLoad = 350;
+			vehicleDelay.Start(350);
+			STREAM_TRACE(StreamTrace::Mark("rotation", model, 1, 350));
 		}
 		CCarCtrl::NumRequestsOfCarRating[mostRequestedRating] = 0;
 	}
@@ -2096,7 +2302,6 @@ CStreaming::StreamZoneModels(const CVector &pos)
 	int i, j;
 	uint16 gangsToLoad, gangCarsToLoad, bit;
 	CZoneInfo info;
-	static int timeBeforeNextLoad = 0;
 
 	CTheZones::GetZoneInfoForTimeOfDay(&pos, &info);
 
@@ -2138,12 +2343,11 @@ CStreaming::StreamZoneModels(const CVector &pos)
 				RequestModel(CPopulation::ms_pPedGroups[ms_currentPedGrp].models[j], STREAMFLAGS_DEPENDENCY);
 		}
 		ms_numPedsLoaded = i;
-		timeBeforeNextLoad = 300;
+		pedDelay.Start(300);
+		STREAM_TRACE(StreamTrace::Mark("zone_group", -1, ms_currentPedGrp, 300));
 	}
 
-	if(timeBeforeNextLoad >= 0)
-		timeBeforeNextLoad--;
-	else if(ms_currentPedGrp != -1){
+	if(pedDelay.Due(false) && ms_currentPedGrp != -1){
 		if(grpCount > targetLoaded || ms_numPedsLoaded < targetLoaded){
 			// Switch a ped
 			int oldMI = -1;
@@ -2181,7 +2385,8 @@ CStreaming::StreamZoneModels(const CVector &pos)
 					}else if(!replacing)
 						ms_numPedsLoaded++;
 				}
-				timeBeforeNextLoad = 300;
+				pedDelay.Start(300);
+				STREAM_TRACE(StreamTrace::Mark("rotation", newMI, 0, 300));
 			}
 		}
 	}
@@ -2316,6 +2521,90 @@ TraceIslandQueue()
 }
 #endif
 
+// Only renderer prefetches outside the fade band can wait. A single shared
+// dictionary user without positive distance evidence keeps the group synchronous.
+static bool
+DeferIslandTail()
+{
+	using S = CStreaming;
+	if(S::ms_numPriorityRequests || S::ms_numModelsRequested > 64 ||
+	   S::ms_channelError != -1 || S::ms_bLoadingBigModel ||
+	   S::ms_channel[0].state != CHANNELSTATE_IDLE || S::ms_channel[1].state != CHANNELSTATE_IDLE)
+		return false;
+	for(auto *si = S::ms_startRequestedList.m_next; si != &S::ms_endRequestedList; si = si->m_next)
+		if(IsIslandTail(si - S::ms_aInfoForModel))
+			return false;
+
+	// A two-stage TXD and two non-adjacent parents take five pump calls
+	// to submit, even without I/O stalls. Never extend queue retention to fit.
+	const uint32 frameMs = CTimer::GetGameFrameMs();
+	float margin = Max(12.0f, 8.0f * cameraStep);
+	if(!frameMs || 5 * frameMs > IslandTailMs || !(cameraStep >= 0.0f && margin < STREAM_DISTANCE))
+		return false;
+	struct Group { int txd, parents[2], count; uint32 sectors; float lead; };
+	Group best[2] = {};
+	for(auto *tx = S::ms_endRequestedList.m_prev; tx != &S::ms_startRequestedList; tx = tx->m_prev){
+		const int txd = int(tx - S::ms_aInfoForModel);
+		if(txd < STREAM_OFFSET_TXD || txd >= STREAM_OFFSET_COL || requestKind[txd] != ViewOnly ||
+		   tx->m_flags || !tx->m_size || tx->m_size > uint32(S::ms_streamingBufferSize))
+			continue;
+		Group group = {txd, {-1, -1}, 0, tx->m_size, STREAM_DISTANCE};
+		for(auto *si = S::ms_startRequestedList.m_next; si != &S::ms_endRequestedList; si = si->m_next){
+			const int id = int(si - S::ms_aInfoForModel);
+			if(id >= STREAM_OFFSET_TXD)
+				continue;
+			auto *mi = CModelInfo::GetModelInfo(id);
+			if(!mi)
+				return false;
+			if(mi->GetTxdSlot() != txd - STREAM_OFFSET_TXD)
+				continue;
+			const ModelView &v = views[id];
+			if(group.count == 2 || requestKind[id] != ViewOnly || si->m_flags || !si->m_size ||
+			   si->m_size > uint32(S::ms_streamingBufferSize) || mi->GetModelType() != MITYPE_SIMPLE ||
+			   ((CSimpleModelInfo*)mi)->m_isBigBuilding || mi->GetAnimFileIndex() != -1 ||
+			   !v.valid || CTimer::GetFrameCounter() - v.frame != 1 || !(v.distance > 150.0f && v.lead > margin)){
+				group.count = 0;
+				break;
+			}
+			group.lead = Min(group.lead, v.lead);
+			group.parents[group.count++] = id;
+		}
+		if(!group.count)
+			continue;
+		if(group.sectors > best[0].sectors){
+			best[1] = best[0];
+			best[0] = group;
+		}else if(group.sectors > best[1].sectors)
+			best[1] = group;
+	}
+	if(!best[0].count)
+		return false;
+	if(best[1].count){
+		// With both dictionaries, the last parent can be submitted on
+		// pump eight and converted on pump ten. Fall back to one group.
+		const float bothMargin = Max(12.0f, 10.0f * cameraStep);
+		if(8 * frameMs <= IslandTailMs && Min(best[0].lead, best[1].lead) > bothMargin)
+			margin = bothMargin;
+		else
+			best[1].count = 0;
+	}
+	tailStart = CTimer::GetTimeInMilliseconds();
+	for(const Group &group : best){
+		if(!group.count)
+			break;
+		requestKind[group.txd] = IslandTail;
+		STREAM_TRACE(StreamTrace::Mark("island_tail", group.txd, group.count, group.parents[0], group.parents[1],
+		                               int(margin * 10)));
+		for(int i = 0; i < group.count; ++i){
+			const int id = group.parents[i];
+			requestKind[id] = IslandTail;
+			STREAM_TRACE(StreamTrace::Mark("tail_parent", id, group.txd, int(views[id].distance * 10),
+			                               int(views[id].lead * 10), int(margin * 10)));
+		}
+	}
+	return true;
+}
+
 void
 CStreaming::LoadBigBuildingsWhenNeeded(void)
 {
@@ -2336,6 +2625,9 @@ CStreaming::LoadBigBuildingsWhenNeeded(void)
 	STREAM_TRACE(StreamTrace::Mark("tier", -1, 0));
 #endif
 	STREAM_TRACE(TraceIslandQueue());
+	const bool highCrossing = Performance::IslandPrefetch && HighFreeRoam() &&
+	                         ((CGame::currLevel == LEVEL_BEACH && CTheZones::m_CurrLevel == LEVEL_MAINLAND) ||
+	                          (CGame::currLevel == LEVEL_MAINLAND && CTheZones::m_CurrLevel == LEVEL_BEACH));
 	CTimer::Suspend();
 	CGame::currLevel = CTheZones::m_CurrLevel;
 	ISLAND_LOADING_IS(LOW)
@@ -2363,7 +2655,7 @@ CStreaming::LoadBigBuildingsWhenNeeded(void)
 	}
 #endif
 
-	CStreaming::LoadAllRequestedModels(false);
+	CStreaming::LoadAllRequestedModels(false, highCrossing);
 
 	STREAM_TIME("tidy", CGame::TidyUpMemory(true, true));
 	CTimer::Resume();
@@ -2420,9 +2712,20 @@ ModelNotLoaded(int32 modelId)
 inline bool TxdNotLoaded(int32 txdId) { return ModelNotLoaded(txdId + STREAM_OFFSET_TXD); }
 inline bool AnimNotLoaded(int32 animId) { return animId != -1 && ModelNotLoaded(animId + STREAM_OFFSET_ANIM); }
 
+// A synchronous flush may finish channel 0 before a dictionary on channel 1.
+// Do not submit a deferred parent until its dictionary is fully converted.
+static bool
+IslandTxdInFlight(int32 id, int32 slot)
+{
+	if(!IsIslandTail(id))
+		return false;
+	const auto state = CStreaming::ms_aInfoForModel[STREAM_OFFSET_TXD + slot].m_loadState;
+	return state == STREAMSTATE_READING || state == STREAMSTATE_STARTED;
+}
+
 // Find stream id of next requested file in cdimage
 int32
-CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority)
+CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority, bool islandPass)
 {
 	STREAM_TRACE(StreamTrace::Source from(StreamTrace::QueueScan));
 	STREAM_TRACE(StreamTrace::Span scan("select", -1, 0, -1, priority, ms_numModelsRequested));
@@ -2431,6 +2734,7 @@ CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority)
 	uint32 posn, size;
 	int streamIdFirst, streamIdNext;
 	uint32 posnFirst, posnNext;
+	bool waitingPriority = false;
 
 	streamIdFirst = -1;
 	streamIdNext = -1;
@@ -2441,6 +2745,8 @@ CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority)
 		STREAM_TRACE(++scan.x);
 		next = si->m_next;
 		streamId = si - ms_aInfoForModel;
+		if(islandPass && requestKind[streamId] == IslandTail && !si->m_flags)
+			continue;
 
 		// only priority requests if there are any
 		if(priority && ms_numPriorityRequests != 0 && !si->IsPriority())
@@ -2449,6 +2755,10 @@ CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority)
 		// request Txds or anims if necessary
 		if(streamId < STREAM_OFFSET_TXD){
 			int txdId = CModelInfo::GetModelInfo(streamId)->GetTxdSlot();
+			if(IslandTxdInFlight(streamId, txdId)){
+				waitingPriority |= si->IsPriority();
+				continue;
+			}
 			if(TxdNotLoaded(txdId)){
 				ReRequestTxd(txdId);
 				continue;
@@ -2485,10 +2795,10 @@ CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority)
 	if(streamIdNext == -1)
 		streamIdNext = streamIdFirst;
 
-	if(streamIdNext == -1 && ms_numPriorityRequests != 0){
+	if(streamIdNext == -1 && ms_numPriorityRequests != 0 && !waitingPriority){
 		// try non-priority files
 		ms_numPriorityRequests = 0;
-		streamIdNext = GetNextFileOnCd(lastPosn, false);
+		streamIdNext = GetNextFileOnCd(lastPosn, false, islandPass);
 	}
 
 	STREAM_TRACE(scan.Bind(streamIdNext));
@@ -2570,9 +2880,10 @@ CStreaming::RequestModelStream(int32 ch)
 
 		// Can't load certain combinations of files together
 		if(streamId < STREAM_OFFSET_TXD){
+			const int slot = CModelInfo::GetModelInfo(streamId)->GetTxdSlot();
 			if (havePed && CModelInfo::GetModelInfo(streamId)->GetModelType() == MITYPE_PED ||
 			    haveBigFile && CModelInfo::GetModelInfo(streamId)->GetModelType() == MITYPE_VEHICLE ||
-			    TxdNotLoaded(CModelInfo::GetModelInfo(streamId)->GetTxdSlot()) ||
+			    TxdNotLoaded(slot) || IslandTxdInFlight(streamId, slot) ||
 			    AnimNotLoaded(CModelInfo::GetModelInfo(streamId)->GetAnimFileIndex()))
 				break;
 		}else{
@@ -2907,15 +3218,15 @@ CStreaming::LoadAllRequestedModels(bool priority)
 static bool bInsideLoadAll;
 
 void
-CStreaming::LoadAllRequestedModels(bool priority)
+CStreaming::LoadAllRequestedModels(bool priority, bool highCrossing)
 {
 	// Legacy callers immediately dereference required assets.
-	if(!bInsideLoadAll && !TryLoadAllRequestedModels(priority))
+	if(!bInsideLoadAll && !TryLoadAllRequestedModels(priority, highCrossing))
 		MapMode::FatalAssetError("Streaming failed", streamReadError);
 }
 
 bool
-CStreaming::TryLoadAllRequestedModels(bool priority)
+CStreaming::TryLoadAllRequestedModels(bool priority, bool highCrossing)
 {
 	STREAM_TRACE(StreamTrace::Span sync("load_all", -1, priority, ms_numModelsRequested, ms_numPriorityRequests));
 	int imgOffset, streamId;
@@ -2934,11 +3245,12 @@ CStreaming::TryLoadAllRequestedModels(bool priority)
 		numRequests = ms_numPriorityRequests;
 
 	FlushChannels();
+	const bool islandPass = highCrossing && !priority && DeferIslandTail();
 	imgOffset = GetCdImageOffset(CdStreamGetLastPosn());
 
 	while(ms_endRequestedList.m_prev != &ms_startRequestedList && numRequests > 0){
 		numRequests--;
-		streamId = GetNextFileOnCd(0, priority);
+		streamId = GetNextFileOnCd(0, priority, islandPass);
 		if(streamId == -1)
 			break;
 

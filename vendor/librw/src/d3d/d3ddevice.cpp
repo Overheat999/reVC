@@ -29,6 +29,14 @@ D3d9Globals d3d9Globals;
 static bool resetInProgress, resourcesReleased, deviceLost, sceneActive;
 static DWORD lastRetry;
 
+static void (*releaseOcclusionQueries)(void);
+
+void
+setOcclusionQueryReleaseCallback(void (*callback)(void))
+{
+	releaseOcclusionQueries = callback;
+}
+
 static IDirect3DQuery9 *frameQuery;
 static bool lowLatency, framePending, queryFailed;
 
@@ -1285,6 +1293,8 @@ recreateDynamicIBs(void)
 static void
 releaseVideoMemory(void)
 {
+	if(releaseOcclusionQueries)
+		releaseOcclusionQueries();
 	releaseFrameQuery();
 	queryFailed = false;
 	int32 i;

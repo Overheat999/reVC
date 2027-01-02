@@ -100,6 +100,9 @@ static psGlobalType PsGlobal;
 #include "DMAudio.h"
 #include "ControllerConfig.h"
 #include "Frontend.h"
+#include "Performance.h"
+#include "StreamTrace.h"
+#include "FramePacer.h"
 #include "Game.h"
 #include "PCSave.h"
 #include "AnimViewer.h"
@@ -248,19 +251,43 @@ psCameraBeginUpdate(RwCamera *camera)
 /*
  *****************************************************************************
  */
+static WinFramePacer framePacer;
+
+static bool
+WaitForVSync()
+{
+#ifdef LEGACY_MENU_OPTIONS
+	return FrontEndMenuManager.m_PrefsVsync || FrontEndMenuManager.m_bMenuActive;
+#else
+	return FrontEndMenuManager.m_PrefsFrameLimiter || FrontEndMenuManager.m_bMenuActive;
+#endif
+}
+
+static bool
+FrameReady(bool frontend)
+{
+	const bool limited = FrontEndMenuManager.m_PrefsFrameLimiter;
+	if(!Performance::FramePacing){
+		framePacer.Reset();
+		return frontend || !limited || 1000.0f / RsGlobal.maxFPS <
+		       (float)CTimer::GetCurrentTimeInCycles() / (float)CTimer::GetCyclesPerMillisecond();
+	}
+	return framePacer.Ready(PSGLOBAL(window), limited ? RsGlobal.maxFPS : 0,
+	                        frontend || FrontEndMenuManager.m_bMenuActive, WaitForVSync());
+}
+
 void
 psCameraShowRaster(RwCamera *camera)
 {
-#ifdef LEGACY_MENU_OPTIONS
-	if (FrontEndMenuManager.m_PrefsVsync || FrontEndMenuManager.m_bMenuActive)
-#else
-	if (FrontEndMenuManager.m_PrefsFrameLimiter || FrontEndMenuManager.m_bMenuActive)
-#endif
+	if(WaitForVSync())
 		RwCameraShowRaster(camera, PSGLOBAL(window), rwRASTERFLIPWAITVSYNC);
 	else
 		RwCameraShowRaster(camera, PSGLOBAL(window), rwRASTERFLIPDONTWAIT);
 
-	return;
+	if(Performance::FramePacing)
+		framePacer.Presented(WinFramePacer::Now());
+	STREAM_TRACE(StreamTrace::Mark("pace", -1, FrontEndMenuManager.m_PrefsFrameLimiter ? RsGlobal.maxFPS : 0,
+	                               WaitForVSync(), FrontEndMenuManager.m_bMenuActive, framePacer.PacingHz()));
 }
 
 #if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
@@ -1041,8 +1068,15 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 			break; // is this correct ?
 		}
 		
+		case WM_DISPLAYCHANGE:
+		case WM_MOVE:
+		case WM_EXITSIZEMOVE:
+			framePacer.Reset();
+			break;
+
 		case WM_SIZE:
 		{
+			framePacer.Reset();
 #if defined(LIBRW) && defined(RW_D3D9)
 			if(RwInitialised && (MapMode::IsReloading() || !rw::d3d::canResizeWindow())){
 				sPendingCameraResize = (LOWORD(lParam) > 0 && HIWORD(lParam) > 0);
@@ -1261,6 +1295,7 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 
 		case WM_ACTIVATEAPP:
 		{
+			framePacer.Reset();
 #ifdef AUDIO_OAL
 			s_bAppActiveForAudio = wParam != FALSE;
 			if (!s_bAppActiveForAudio || ForegroundApp)
@@ -2638,6 +2673,7 @@ WinMain(HINSTANCE instance,
 		
 		WINDOWPLACEMENT		wp;
 		wp.length = sizeof(WINDOWPLACEMENT);
+		framePacer.Reset();
 
 		/*
 		* Enter the message processing loop...
@@ -2839,6 +2875,8 @@ WinMain(HINSTANCE instance,
 					
 					case GS_FRONTEND:
 					{
+						if(!FrameReady(true))
+							break;
 						GetWindowPlacement(PSGLOBAL(window), &wp);
 						
 						if (wp.showCmd != SW_SHOWMINIMIZED)
@@ -2905,7 +2943,6 @@ WinMain(HINSTANCE instance,
 					
 					case GS_PLAYING_GAME:
 					{
-						float ms = (float)CTimer::GetCurrentTimeInCycles() / (float)CTimer::GetCyclesPerMillisecond();
 						if ( RwInitialised )
 						{
 #if defined(LIBRW) && defined(RW_D3D9)
@@ -2923,7 +2960,7 @@ WinMain(HINSTANCE instance,
 								}
 							}
 #endif
-							if (!FrontEndMenuManager.m_PrefsFrameLimiter || (1000.0f / (float)RsGlobal.maxFPS) < ms)
+							if(FrameReady(false))
 								RsEventHandler(rsIDLE, (void *)TRUE);
 						}
 						break;
@@ -2932,6 +2969,7 @@ WinMain(HINSTANCE instance,
 			}
 			else
 			{
+				framePacer.Reset();
 #if defined(FIX_BUGS) && defined(LIBRW) && defined(RW_D3D9)
 				psReleaseFrameQuery();
 #endif

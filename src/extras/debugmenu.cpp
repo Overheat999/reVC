@@ -4,6 +4,7 @@
 #include "Pad.h"
 #include "ControllerConfig.h"
 #include "Timer.h"
+#include "Performance.h"
 #include "CutsceneMgr.h"
 #include "Frontend.h"
 #include "Replay.h"
@@ -40,7 +41,69 @@ enum MenuFontStyle
 
 RtCharset *fontStyles[4];
 RtCharsetDesc fontDesc;
-int fontscale = 1;	// not supported right now
+int fontscale = 1;
+
+#ifdef LIBRW
+// The native buffered printer has no scale argument. Keep its atlas and metrics.
+static RwIm2DVertex glyphVerts[4*128];
+static RwImVertexIndex glyphIndices[6*128];
+static RwRaster *glyphRaster;
+static int glyphCount;
+
+static void
+FlushMenuText()
+{
+	if(!glyphCount)
+		return;
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, glyphRaster);
+	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERNEAREST);
+	RwIm2DRenderIndexedPrimitive(rwPRIMTYPETRILIST, glyphVerts, 4*glyphCount, glyphIndices, 6*glyphCount);
+	glyphCount = 0;
+	glyphRaster = nil;
+}
+
+static void
+PrintScaled(const char *s, float x, float y, RtCharset *font)
+{
+	const float left = x;
+	const float z = RwCameraGetNearClipPlane(RwCameraGetCurrentCamera());
+	const float invZ = 1.0f / z;
+	const float tw = RwRasterGetWidth(font->raster), th = RwRasterGetHeight(font->raster);
+	const int w = fontDesc.width_internal, h = fontDesc.height_internal;
+	for(; *s; ++s){
+		int c = uint8(*s);
+		if(c == '\n'){
+			x = left;
+			y += fontDesc.height * fontscale;
+			continue;
+		}
+		if(c >= fontDesc.count)
+			c = '?';
+		if(glyphRaster != font->raster || glyphCount == 128)
+			FlushMenuText();
+		glyphRaster = font->raster;
+		const int base = 4 * glyphCount;
+		const int u = (c % fontDesc.tileWidth) * w, v = (c / fontDesc.tileWidth) * h;
+		for(int i = 0; i < 4; ++i){
+			RwIm2DVertex *vert = &glyphVerts[base + i];
+			const int dx = (i & 1) ? w : 0, dy = (i & 2) ? h : 0;
+			RwIm2DVertexSetScreenX(vert, x + dx * fontscale - HALFPX);
+			RwIm2DVertexSetScreenY(vert, y + dy * fontscale - HALFPX);
+			RwIm2DVertexSetScreenZ(vert, RwIm2DGetNearScreenZ());
+			RwIm2DVertexSetCameraZ(vert, z);
+			RwIm2DVertexSetRecipCameraZ(vert, invZ);
+			RwIm2DVertexSetIntRGBA(vert, 255, 255, 255, 255);
+			RwIm2DVertexSetU(vert, (u + dx) / tw, invZ);
+			RwIm2DVertexSetV(vert, (v + dy) / th, invZ);
+		}
+		static const int quad[] = {0, 1, 2, 2, 1, 3};
+		for(int i = 0; i < 6; ++i)
+			glyphIndices[6*glyphCount + i] = base + quad[i];
+		++glyphCount;
+		x += fontDesc.width * fontscale;
+	}
+}
+#endif
 
 Pt
 fontGetStringSize(const char *s)
@@ -67,7 +130,12 @@ fontGetStringSize(const char *s)
 Pt
 fontPrint(const char *s, float x, float y, int style)
 {
-	RtCharsetPrintBuffered(fontStyles[style], s, x, y, false);
+#ifdef LIBRW
+	if(fontscale > 1)
+		PrintScaled(s, x, y, fontStyles[style]);
+	else
+#endif
+		RtCharsetPrintBuffered(fontStyles[style], s, x, y, false);
 	return fontGetStringSize(s);
 }
 
@@ -655,8 +723,8 @@ Menu::update(void)
 	MenuEntry *e;
 	int onscreen;
 	x = this->r.x;
-	y = this->r.y + 18;
-	int end = this->r.y+this->r.h - 18;
+	y = this->r.y + 18*fontscale;
+	int end = this->r.y+this->r.h - 18*fontscale;
 	this->numVisible = 0;
 
 	deepestMenu = this;
@@ -710,16 +778,16 @@ Menu::update(void)
 		this->r.w = maxNameWidth + maxValWidth + gap*fontscale;
 
 	this->scrollUpR = this->r;
-	this->scrollUpR.h = 16;
+	this->scrollUpR.h = 16*fontscale;
 	this->scrollDownR = this->scrollUpR;
 	this->scrollDownR.y = bottomy;
 
 	// Update active submenu
 	if(this->selectedEntry && this->selectedEntry->type == MENUSUB){
 		Menu *submenu = ((MenuEntry_Sub*)this->selectedEntry)->submenu;
-		submenu->r.x = this->r.x+this->r.w + 10;
+		submenu->r.x = this->r.x+this->r.w + 10*fontscale;
 		submenu->r.y = this->r.y;
-		submenu->r.w = minwidth;	// update menu will expand
+		submenu->r.w = minwidth*fontscale;
 		submenu->r.h = this->r.h;
 		submenu->update();
 	}
@@ -1284,24 +1352,28 @@ DebugMenuRender(void)
 	screenWidth = RwRasterGetWidth(RwCameraGetRaster(cam));
 	screenHeight = RwRasterGetHeight(RwCameraGetRaster(cam));
 
-//	if(screenHeight > 1080)
-//		fontscale = 2;
-//	else
-		fontscale = 1;
+	fontscale = 1;
+#ifdef LIBRW
+	if(Performance::ScaleDebugMenu)
+		fontscale = Clamp(Min(int(screenWidth)/1280, int(screenHeight)/720), 1, 4);
+#endif
 
-	Pt sz;
-	sz = fontPrint(menuRoot == &toplevel ? "Debug Menu" : "Weapon Support", firstBorder*fontscale+30, topBorder, 0);
+	const int titleX = (firstBorder + 30)*fontscale;
+	Pt sz = fontPrint(menuRoot == &toplevel ? "Debug Menu" : "Weapon Support", titleX, topBorder*fontscale, 0);
 
 	if (menuNotice && CTimer::GetTimeInMillisecondsPauseMode() - menuNoticeStart < 4500u)
-		fontPrint(menuNotice, firstBorder*fontscale + 30 + sz.x + 20, topBorder, 0);
+		fontPrint(menuNotice, titleX + sz.x + 20*fontscale, topBorder*fontscale, 0);
 
 	DebugMenuSyncValues();
 	menuRoot->r.x = firstBorder*fontscale;
-	menuRoot->r.y = topBorder + sz.y + 10;
-	menuRoot->r.w = minwidth;
-	menuRoot->r.h = screenHeight - 10 - menuRoot->r.y;
+	menuRoot->r.y = (topBorder + 10)*fontscale + sz.y;
+	menuRoot->r.w = minwidth*fontscale;
+	menuRoot->r.h = screenHeight - 10*fontscale - menuRoot->r.y;
 	menuRoot->update();
 	menuRoot->draw();
+#ifdef LIBRW
+	FlushMenuText();
+#endif
 	processInput();
 	RtCharsetBufferFlush();
 
@@ -1322,8 +1394,8 @@ drawArrow(RwRect r, int direction, int style)
 	int width = RwRasterGetWidth(arrow);
 	int height = RwRasterGetHeight(arrow);
 
-	int left = r.x + (r.w - width)/2;
-	int right = left + width;
+	int left = r.x + (r.w - width*fontscale)/2;
+	int right = left + width*fontscale;
 	int top = r.y;
 	int bottom = r.y+r.h;
 
@@ -1430,6 +1502,8 @@ drawMouse(void)
 	float vmin = HALFPX / h;
 	float umax = (w + HALFPX) / w;
 	float vmax = (h + HALFPX) / h;
+	w *= fontscale;
+	h *= fontscale;
 
 	vert = vertices;
 	RwIm2DVertexSetScreenX(vert, x);

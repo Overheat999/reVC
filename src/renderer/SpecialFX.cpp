@@ -5,6 +5,7 @@
 #endif
 
 #include "SpecialFX.h"
+#include "Performance.h"
 #include "DistantCars.h"
 #include "RenderBuffer.h"
 #include "Timer.h"
@@ -1160,12 +1161,15 @@ CBrightLights::Render(void)
 			a = 255;
 		else
 			a = 255*(1.0f - (aBrightLights[i].m_camDist-BRIGHTLIGHTS_FADE_DIST)/(BRIGHTLIGHTS_MAX_DIST-BRIGHTLIGHTS_FADE_DIST));
-		// fade car lights down to 31 as they come near
+		// Skip invisible cubes entirely: the geometry also writes depth.
 		if(aBrightLights[i].m_type >= BRIGHTLIGHT_FRONT_LONG && aBrightLights[i].m_type <= BRIGHTLIGHT_REAR_TALL){
+			const int nearAlpha = Performance::LightCubes ? 31 : 0;
 			if(aBrightLights[i].m_camDist < CARLIGHTS_FADE_DIST)
-				a = 31;
+				a = nearAlpha;
 			else if(aBrightLights[i].m_camDist < CARLIGHTS_MAX_DIST)
-				a = 31 + (255-31)*((aBrightLights[i].m_camDist-CARLIGHTS_FADE_DIST)/(CARLIGHTS_MAX_DIST-CARLIGHTS_FADE_DIST));
+				a = nearAlpha + (255-nearAlpha)*((aBrightLights[i].m_camDist-CARLIGHTS_FADE_DIST)/(CARLIGHTS_MAX_DIST-CARLIGHTS_FADE_DIST));
+			if(!a && !Performance::LightCubes && aBrightLights[i].m_camDist < CARLIGHTS_MAX_DIST)
+				continue;
 		}
 
 		switch(aBrightLights[i].m_type){

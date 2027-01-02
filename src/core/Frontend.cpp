@@ -6,6 +6,7 @@
 #include "crossplatform.h"
 #include "platform.h"
 #include "Frontend.h"
+#include "Performance.h"
 #include "Font.h"
 #include "Pad.h"
 #include "Text.h"
@@ -3521,22 +3522,14 @@ CMenuManager::Process(void)
 }
 
 #ifdef MAP_ENHANCEMENTS
-#define ZOOM(x, y, in) \
-	do { \
-		if(m_fMapSize >= MENU_Y(1000.0f) && in) \
-			break; \
-		float z2 = in? 1.1f : 1.f/1.1f; \
-		m_fMapCenterX += (x - m_fMapCenterX) * (1.0f - z2); \
-		m_fMapCenterY += (y - m_fMapCenterY) * (1.0f - z2); \
-		\
-		if (m_fMapSize <= MENU_Y(MAP_MIN_SIZE) && !in) \
-			break; \
-		\
-		m_fMapSize *= z2; \
-		m_fMapCenterX = Clamp(m_fMapCenterX, SCREEN_WIDTH/2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)), m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH/2); \
-		m_fMapCenterY = Clamp(m_fMapCenterY, SCREEN_HEIGHT/2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)), m_fMapSize - MENU_Y(MAP_MIN_SIZE) + SCREEN_HEIGHT/2); \
-	} while(0)
-
+static float
+MapHoldStep(int &previous, int direction, uint32 elapsed)
+{
+	// One step for the press, then real menu time. Never repay time spent off the map.
+	const bool pressed = previous != direction || elapsed > 100;
+	previous = direction;
+	return !direction ? 0.0f : pressed ? 1.0f : elapsed * 0.03f;
+}
 #endif
 
 // Handles Map, Audio and Stats
@@ -3547,6 +3540,9 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 		case MENUPAGE_MAP:
 		{
 			static uint32 lastMapTick = 0;
+			const uint32 now = CTimer::GetTimeInMillisecondsPauseMode();
+			const uint32 elapsed = now - lastMapTick;
+			CPad *pad = CPad::GetPad(0);
 
 			// FIX: All those macros were hardcoded values originally.
 
@@ -3596,21 +3592,34 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 				}
 			}
 
-			if (CPad::GetPad(0)->GetMouseWheelDown() || CPad::GetPad(0)->GetPageDown() || CPad::GetPad(0)->GetRightShoulder2()) {
-				if (CPad::GetPad(0)->GetMouseWheelDown() && m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE))
-					ZOOM(mapCrosshair.x, mapCrosshair.y, false);
-				else
-					ZOOM(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, false);
-
-			} else if (CPad::GetPad(0)->GetMouseWheelUp() || CPad::GetPad(0)->GetPageUp() || CPad::GetPad(0)->GetRightShoulder1()) {
-				if (CPad::GetPad(0)->GetMouseWheelUp())
-					ZOOM(mapCrosshair.x, mapCrosshair.y, true);
-				else
-					ZOOM(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, true);
+			static int heldZoom, heldX, heldY;
+			const bool zoomOut = pad->GetMouseWheelDown() || pad->GetPageDown() || pad->GetRightShoulder2();
+			const bool zoomIn = !zoomOut && (pad->GetMouseWheelUp() || pad->GetPageUp() || pad->GetRightShoulder1());
+			const bool wheel = zoomOut ? pad->GetMouseWheelDown() : pad->GetMouseWheelUp();
+			const int direction = int(zoomIn) - int(zoomOut);
+			const float hold = MapHoldStep(heldZoom, wheel ? 0 : direction, elapsed);
+			if(direction && !(zoomIn && m_fMapSize >= MENU_Y(1000.0f))){
+				const bool cursor = wheel && (zoomIn || m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE));
+				const float x = cursor ? mapCrosshair.x : SCREEN_WIDTH / 2;
+				const float y = cursor ? mapCrosshair.y : SCREEN_HEIGHT / 2;
+				float factor = zoomIn ? 1.1f : 1.0f / 1.1f;
+				if(Performance::DisplayTime){
+					if(!wheel)
+						factor = Pow(1.1f, direction * hold);
+					factor = Clamp(m_fMapSize * factor, MENU_Y(MAP_MIN_SIZE), MENU_Y(1000.0f)) / m_fMapSize;
+				}
+				m_fMapCenterX += (x - m_fMapCenterX) * (1.0f - factor);
+				m_fMapCenterY += (y - m_fMapCenterY) * (1.0f - factor);
+				if(zoomIn || m_fMapSize > MENU_Y(MAP_MIN_SIZE)){
+					m_fMapSize *= factor;
+					m_fMapCenterX = Clamp(m_fMapCenterX, SCREEN_WIDTH/2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)), m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH/2);
+					m_fMapCenterY = Clamp(m_fMapCenterY, SCREEN_HEIGHT/2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)), m_fMapSize - MENU_Y(MAP_MIN_SIZE) + SCREEN_HEIGHT/2);
+				}
 			}
 			
 			static bool justResetPointer = false;
 			if (CPad::GetPad(0)->GetLeftMouse()) {
+				heldX = heldY = 0;
 				if (!justResetPointer) {
 					m_fMapCenterX += m_nMousePosX - m_nMouseOldPosX;
 					m_fMapCenterY += m_nMousePosY - m_nMouseOldPosY;
@@ -3620,37 +3629,39 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 				justResetPointer = false;
 
 			} else
-#undef ZOOM
 #endif
 
 			{
-				// This is else block of GetLeftMouse() if MAP_ENHANCEMENTS defined, so all of GetLeftMouse() conditions below being rendered useless. 
-
-				if (CPad::GetPad(0)->GetLeftMouse() && m_nMousePosY < m_nMouseOldPosY || CPad::GetPad(0)->GetUp() ||
-					CPad::GetPad(0)->GetDPadUp() || CPad::GetPad(0)->GetAnalogueUpDown() < 0) {
-					if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
-						if ((m_fMapSize - MENU_Y(MAP_MIN_SIZE)) + SCREEN_HEIGHT/2 > m_fMapCenterY)
-							m_fMapCenterY += MENU_Y(15.f);
+				const bool up = (pad->GetLeftMouse() && m_nMousePosY < m_nMouseOldPosY) || pad->GetUp() || pad->GetDPadUp() || pad->GetAnalogueUpDown() < 0;
+				const bool down = (pad->GetLeftMouse() && m_nMousePosY > m_nMouseOldPosY) || pad->GetDown() || pad->GetDPadDown() || pad->GetAnalogueUpDown() > 0;
+				const bool left = (pad->GetLeftMouse() && m_nMousePosX < m_nMouseOldPosX) || pad->GetLeft() || pad->GetDPadLeft() || pad->GetAnalogueLeftRight() < 0;
+				const bool right = (pad->GetLeftMouse() && m_nMousePosX > m_nMouseOldPosX) || pad->GetRight() || pad->GetDPadRight() || pad->GetAnalogueLeftRight() > 0;
+				const float limitX = m_fMapSize - MENU_X(MAP_MIN_SIZE);
+				const float limitY = m_fMapSize - MENU_Y(MAP_MIN_SIZE);
+#ifdef MAP_ENHANCEMENTS
+				if(Performance::DisplayTime){
+					const int dx = int(left) - int(right), dy = int(up) - int(down);
+					const float sx = MapHoldStep(heldX, dx, elapsed);
+					const float sy = MapHoldStep(heldY, dy, elapsed);
+					if(dx && m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE))
+						m_fMapCenterX = Clamp(m_fMapCenterX + MENU_X(15.f) * dx * sx, SCREEN_WIDTH/2 - limitX, SCREEN_WIDTH/2 + limitX);
+					if(dy)
+						m_fMapCenterY = Clamp(m_fMapCenterY + MENU_Y(15.f) * dy * sy, SCREEN_HEIGHT/2 - limitY, SCREEN_HEIGHT/2 + limitY);
+					if(dx || dy)
 						m_bShowMouse = false;
-					}				
-				}
-
-				if (CPad::GetPad(0)->GetLeftMouse() && m_nMousePosY > m_nMouseOldPosY || CPad::GetPad(0)->GetDown() ||
-					CPad::GetPad(0)->GetDPadDown() || CPad::GetPad(0)->GetAnalogueUpDown() > 0) {
-					if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
-						if (SCREEN_HEIGHT/2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)) < m_fMapCenterY)
-							m_fMapCenterY -= MENU_Y(15.f);
+				}else
+#endif
+				if(elapsed > 10){
+					if(up && SCREEN_HEIGHT/2 + limitY > m_fMapCenterY)
+						m_fMapCenterY += MENU_Y(15.f);
+					if(down && SCREEN_HEIGHT/2 - limitY < m_fMapCenterY)
+						m_fMapCenterY -= MENU_Y(15.f);
+					if(left && m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE) && SCREEN_WIDTH/2 + limitX > m_fMapCenterX)
+						m_fMapCenterX += MENU_X(15.f);
+					if(right && m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE) && SCREEN_WIDTH/2 - limitX < m_fMapCenterX)
+						m_fMapCenterX -= MENU_X(15.f);
+					if(up || down || left || right)
 						m_bShowMouse = false;
-					}				
-				}
-
-				if (CPad::GetPad(0)->GetLeftMouse() && m_nMousePosX < m_nMouseOldPosX || CPad::GetPad(0)->GetLeft() ||
-					CPad::GetPad(0)->GetDPadLeft() || CPad::GetPad(0)->GetAnalogueLeftRight() < 0) {
-					if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
-						if (m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE) && m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH/2 > m_fMapCenterX)
-							m_fMapCenterX += MENU_X(15.f);
-						m_bShowMouse = false;
-					}				
 				}
 
 				if (CPad::GetPad(0)->GetLeftMouseJustUp()) {
@@ -3663,19 +3674,14 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 					}
 				}
 
-				if (CPad::GetPad(0)->GetLeftMouse() && m_nMousePosX > m_nMouseOldPosX || CPad::GetPad(0)->GetRight() ||
-					CPad::GetPad(0)->GetDPadRight() || CPad::GetPad(0)->GetAnalogueLeftRight() > 0) {
-					if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
-						if (m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE) && SCREEN_WIDTH/2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)) < m_fMapCenterX)
-							m_fMapCenterX -= MENU_X(15.f);
-						m_bShowMouse = false;
-					}				
-				}
 			}
 
-
-			if (CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10)
-				lastMapTick = CTimer::GetTimeInMillisecondsPauseMode();
+#ifdef MAP_ENHANCEMENTS
+			if(Performance::DisplayTime || elapsed > 10)
+#else
+			if(elapsed > 10)
+#endif
+				lastMapTick = now;
 
 #ifndef MAP_ENHANCEMENTS
 			if (CPad::GetPad(0)->GetLeftMouseJustUp())

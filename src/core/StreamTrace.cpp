@@ -12,6 +12,7 @@
 #endif
 #include "CdStream.h"
 #include "Streaming.h"
+#include "Performance.h"
 #include "Timer.h"
 #include "FileMgr.h"
 #include "Debug.h"
@@ -394,6 +395,10 @@ Frame::Frame() : active(false)
 		epoch = nextMemory = Now();
 		Mark("format", -1, 1, CDSTREAM_SECTOR_SIZE, Capacity, sizeof(Event));
 		Mark("layout", -1, STREAM_OFFSET_TXD, STREAM_OFFSET_COL, STREAM_OFFSET_ANIM, NUMSTREAMINFO);
+		Mark("performance", -1, Performance::IslandPrefetch, Performance::ReclaimMode,
+		     Performance::StreamTime, Performance::FramePacing);
+		Mark("display_options", -1, Performance::DisplayTime, Performance::LightCubes,
+		     Performance::ScaleDebugMenu, Performance::CameraFixes);
 	}
 	if(!recording)
 		return;

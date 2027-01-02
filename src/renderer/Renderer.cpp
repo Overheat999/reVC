@@ -21,6 +21,7 @@
 #include "ModelIndices.h"
 #include "Streaming.h"
 #include "StreamTrace.h"
+#include "Performance.h"
 #include "Shadows.h"
 #include "PointLights.h"
 #include "Occlusion.h"
@@ -817,6 +818,13 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 		mi->m_isDamaged = true;
 
 	RpAtomic *a = mi->GetAtomicFromDistance(evalDist);
+	if(((!a && Performance::IslandPrefetch) || Performance::ReclaimMode != Performance::RECLAIM_STOCK) &&
+	   mi->GetModelType() == MITYPE_SIMPLE && mi->m_numAtomics > 0){
+		const float lead = a ? 0.0f : dist - mi->GetLargestLodDistance() / scale - (mi->m_noFade ? 0.0f : FADE_DISTANCE);
+		if(lead <= STREAM_DISTANCE)
+			CStreaming::RecordView(ent->GetModelIndex(), ent->GetPosition(), dist,
+			                       ent->IsBuilding() && !mi->m_firstDamaged ? lead : 0.0f);
+	}
 	STREAM_TRACE(if(StreamTrace::Recording() && mi->m_numAtomics > 0 && evalDist < mi->GetLargestLodDistance())
 		StreamTrace::Visibility(ent->GetModelIndex(), dist, ent->IsBuilding(), a != nil));
 	if(a){
@@ -831,7 +839,7 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 		// that of an atomic for another draw distance.
 		if(RpAtomicGetGeometry(a) != RpAtomicGetGeometry(rwobj))
 			RpAtomicSetGeometry(rwobj, RpAtomicGetGeometry(a), rpATOMICSAMEBOUNDINGSPHERE); // originally 5 (mistake?)
-		mi->IncreaseAlpha();
+		mi->IncreaseAlpha(ent->GetModelIndex());
 		if(ent->m_rwObject == nil || !ent->bIsVisible)
 			return VIS_INVISIBLE;
 
@@ -884,7 +892,7 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 	RpAtomic *rwobj = (RpAtomic*)ent->m_rwObject;
 	if(RpAtomicGetGeometry(a) != RpAtomicGetGeometry(rwobj))
 		RpAtomicSetGeometry(rwobj, RpAtomicGetGeometry(a), rpATOMICSAMEBOUNDINGSPHERE); // originally 5 (mistake?)
-	mi->IncreaseAlpha();
+	mi->IncreaseAlpha(ent->GetModelIndex());
 	if(ent->m_rwObject == nil || !ent->bIsVisible)
 		return VIS_INVISIBLE;
 
@@ -988,11 +996,13 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 		// that of an atomic for another draw distance.
 		if(RpAtomicGetGeometry(a) != RpAtomicGetGeometry(rwobj))
 			RpAtomicSetGeometry(rwobj, RpAtomicGetGeometry(a), rpATOMICSAMEBOUNDINGSPHERE); // originally 5 (mistake?)
-		mi->IncreaseAlpha();
+		mi->IncreaseAlpha(ent->GetModelIndex());
 		if(!ent->IsVisible() || !ent->GetIsOnScreenComplex() || ent->IsEntityOccluded()){
 			mi->m_alpha = 255;
 			return VIS_INVISIBLE;
 		}
+		if(Performance::ReclaimMode != Performance::RECLAIM_STOCK)
+			CStreaming::RecordView(ent->GetModelIndex(), ent->GetPosition(), handoffDist, 0.0f);
 
 		if(mi->m_alpha != 255){
 			CVisibilityPlugins::InsertEntityIntoSortedList(ent, evalDist);
@@ -1040,11 +1050,13 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 	RpAtomic *rwobj = (RpAtomic*)ent->m_rwObject;
 	if(RpAtomicGetGeometry(a) != RpAtomicGetGeometry(rwobj))
 		RpAtomicSetGeometry(rwobj, RpAtomicGetGeometry(a), rpATOMICSAMEBOUNDINGSPHERE); // originally 5 (mistake?)
-	mi->IncreaseAlpha();
+	mi->IncreaseAlpha(ent->GetModelIndex());
 	if(!ent->IsVisible() || !ent->GetIsOnScreenComplex() || ent->IsEntityOccluded()){
 		mi->m_alpha = 255;
 		return VIS_INVISIBLE;
 	}
+	if(Performance::ReclaimMode != Performance::RECLAIM_STOCK)
+		CStreaming::RecordView(ent->GetModelIndex(), ent->GetPosition(), handoffDist, 0.0f);
 	CVisibilityPlugins::InsertEntityIntoSortedList(ent, evalDist);
 	ent->bDistanceFade = true;
 	return VIS_INVISIBLE;
@@ -1313,7 +1325,7 @@ CRenderer::ScanWorld(void)
 		case VIS_STREAMME:
 			if(!CStreaming::ms_disableStreaming &&
 			   (!m_loadingPriority || CStreaming::ms_numModelsRequested < 10))
-				CStreaming::RequestModel(ent->GetModelIndex(), 0);
+				CStreaming::RequestModel(ent->GetModelIndex(), 0, true);
 			break;
 		}
 	};
@@ -1736,7 +1748,7 @@ CRenderer::ScanSectorList(CPtrList *lists)
 			case VIS_STREAMME:
 				if(!CStreaming::ms_disableStreaming)
 					if(!m_loadingPriority || CStreaming::ms_numModelsRequested < 10)
-						CStreaming::RequestModel(ent->GetModelIndex(), 0);
+						CStreaming::RequestModel(ent->GetModelIndex(), 0, true);
 				break;
 			}
 		}
@@ -1780,7 +1792,7 @@ CRenderer::ScanSectorList_Priority(CPtrList *lists)
 				break;
 			case VIS_STREAMME:
 				if(!CStreaming::ms_disableStreaming){
-					CStreaming::RequestModel(ent->GetModelIndex(), 0);
+					CStreaming::RequestModel(ent->GetModelIndex(), 0, true);
 					if(CStreaming::ms_aInfoForModel[ent->GetModelIndex()].m_loadState != STREAMSTATE_LOADED)
 						m_loadingPriority = true;
 				}

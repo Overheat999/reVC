@@ -139,7 +139,8 @@ public:
 	static bool CanRemoveTxd(int32 id) { return CanRemoveModel(id+STREAM_OFFSET_TXD); }
 	static bool CanRemoveCol(int32 id) { return CanRemoveModel(id+STREAM_OFFSET_COL); }
 	static bool CanRemoveAnim(int32 id) { return CanRemoveModel(id+STREAM_OFFSET_ANIM); }
-	static void RequestModel(int32 model, int32 flags);
+	static void RecordView(int32 model, const CVector &pos, float distance, float lead);
+	static void RequestModel(int32 model, int32 flags, bool fromView = false);
 	static void ReRequestModel(int32 model) { RequestModel(model, ms_aInfoForModel[model].m_flags); }
 	static void RequestTxd(int32 txd, int32 flags) { RequestModel(txd + STREAM_OFFSET_TXD, flags); }
 	static void ReRequestTxd(int32 txd) { ReRequestModel(txd + STREAM_OFFSET_TXD); }
@@ -196,13 +197,13 @@ public:
 	static void LoadBigBuildingsWhenNeeded(void);
 
 	static int32 GetCdImageOffset(int32 lastPosn);
-	static int32 GetNextFileOnCd(int32 position, bool priority);
+	static int32 GetNextFileOnCd(int32 position, bool priority, bool islandPass = false);
 	static void RequestModelStream(int32 ch);
 	static bool ProcessLoadingChannel(int32 ch);
 	static void RetryLoadFile(int32 ch);
 	static void LoadRequestedModels(void);
-	static void LoadAllRequestedModels(bool priority);
-	static bool TryLoadAllRequestedModels(bool priority);
+	static void LoadAllRequestedModels(bool priority, bool highCrossing = false);
+	static bool TryLoadAllRequestedModels(bool priority, bool highCrossing = false);
 	static void FlushChannels(void);
 	static void FlushRequestList(void);
 

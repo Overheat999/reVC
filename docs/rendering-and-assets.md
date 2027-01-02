@@ -13,6 +13,24 @@ Source: [`src/core/config.h`](../src/core/config.h), [`src/renderer/WaterLevel.c
 - Vegetation (`56b87828`, `f6f9d623`): washed 80s vegetation pack, high-altitude draw-distance cap, `golf_hedge1` alpha fix, timed hotel foliage cutout.
 - Streaming IDs cover models, TXDs, collision and animation blocks. `SetModelIsDeletable` rejects IDs outside the stream table and only looks up vehicle type below `STREAM_OFFSET_TXD`. Script ownership and the vehicle list still govern retention.
 
+### Streaming and frame pacing controls
+
+Set these in `reVC.ini` before starting the game. Defaults are shown below. Use decimal integers, 0 or 1 for switches. Invalid entries are logged and use 0 (stock for `ReclaimMode`); an invalid `MaxFPS` keeps the current target. Keep the same renderer, streaming budget, population sliders and frame target when comparing runs.
+
+| Section | Key | Default | Effect |
+|---|---|---:|---|
+| Performance | IslandPrefetch | 1 | At a HIGH VC free-roam crossing, leave up to two distant, renderer-only TXD groups in the normal asynchronous queue. Require extra lead for two groups. Reduce to one or none if the estimated submissions do not fit 200 game ms. Other synchronous callers keep their normal drain rules. |
+| Performance | ReclaimMode | 2 | 0: stock LRU. 1: evaluate alternatives but evict the stock victim. 2: rank a bounded LRU window during the regular HIGH VC free-roam pump. Prefer cold detail over nearby models, recently reloaded dictionaries and visible LODs. |
+| Performance | StreamTime | 1 | Use eligible game time for model rotation cooldowns and per-model fades. |
+| Performance | FramePacing | 0 | Win32: set to 1 to use interruptible timed waits; when VSync is requested, count refresh intervals from presentation instead of adding a second full delay. 0 restores the old polling loop. |
+| Graphics | MaxFPS | 30 | Target when `FrameLimiter` is on (1-1000). The display can limit actual presentation. A synchronized cap below refresh uses whole refresh intervals, e.g. 60 on 144 Hz targets 48, not 60. Menus still request VSync. |
+| Performance | DisplayTime | 1 | Scale held map controls by elapsed menu time and water UV motion by game time. Wheel notches and drag distances are not time-scaled. |
+| Performance | ScaleDebugMenu | 1 | Scale librw debug text, controls and cursor with the viewport. |
+| Performance | CameraFixes | 1 | Preserve view direction when switching from pad to mouse via the menu. Once the mouse takes over during a visible fade-in, keep pitch between samples until the fade ends or control changes. |
+| Rendering | LightCubes | 0 | Set to 1 to restore the old close-range car-light boxes. Does not control headlight beams or coronas. |
+
+Win32 tries a high-resolution timer, then a standard timer, then a message timeout. Only the last resort allows up to half a millisecond of clock rounding. If four consecutive present intervals are more than 2% shorter than the requested period, software pacing takes over until the mode changes or the pacer resets.
+
 ## 2. D3D9 Shaders & Runtime Controls
 
 All effects default **On** under `Ctrl+M -> Render` (session-only unless noted) and gracefully fall back when unavailable.
@@ -49,6 +67,10 @@ Commit `ab8c43cd` tracks [`vendor/librw`](../vendor/librw) directly in Git (matc
 Regenerate the project to include `src/core/StreamTrace.cpp`. Define `STREAMING_DIAGNOSTICS` for the entire non-`MASTER` test target, not just the new file. In `Ctrl+M` > `Debug`, use `Stream: start`, then `Stream: stop + export`. Capture starts on the next `Idle` and stops at a frame boundary. Export writes `StreamTrace-*.csv` to the game root. A full buffer stops recording without writing; export manually, shorten the run and retest. A failed export keeps the data until a successful retry or process exit.
 
 Run `python tools/stream_trace.py capture.csv --fps 60` on the saved CSV. Durations use monotonic microseconds. `self_us` excludes instrumented children on the game thread; do not add the worker's `io` duration to main-thread waits. `draw` and `show` time CPU submission, not GPU completion. Generation zero denotes a pre-existing or untracked resource.
+
+The analyzer also accepts earlier captures without option markers. `island_tail` lists the TXD and its parents; `tail_parent` records dictionary ID, distance, lead and safety margin (distances in decimeters). Compare `tail_ready`, `tail_drop` and near misses by generation. `evict_choice` records original ID, suggested ID (-1 if none), visited nodes, eligible models and tier. An alternative is not an actual eviction in observation mode. `rotation_tick` sums eligible game milliseconds, not total route time. `fade_full` counts natural completions, not forced opacity. `pace` shows requested cap (0 if off), requested VSync, menu state and the refresh used for pacing (0 if not used); it does not measure monitor output.
+
+For complete tail timings, start before crossing and record until the queue settles. `pending` counts open tail members at capture end, `interrupted` counts those open at a world reset, and `unpaired` counts completions or cancellations with no matching selection in the capture. These are not evidence of a successful or failed full group.
 
 ## 4. Asset Deployment Pipeline
 

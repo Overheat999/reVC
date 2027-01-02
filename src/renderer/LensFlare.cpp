@@ -221,6 +221,7 @@ static uint32 s_uQueryRetryTime;
 static void
 ReleaseSunQueries(void)
 {
+	rw::d3d::setOcclusionQueryReleaseCallback(nil);
 	if(s_pQueryVisible)
 		s_pQueryVisible->Release();
 	if(s_pQueryTotal)
@@ -235,7 +236,7 @@ static bool
 EnsureSunQueries(void)
 {
 	IDirect3DDevice9 *device = rw::d3d::d3ddevice;
-	if(s_bQueryUnsupported || device == nil)
+	if(s_bQueryUnsupported || device == nil || !rw::d3d::isSceneActive())
 		return false;
 	if(s_pQueryVisible && s_pQueryTotal)
 		return true;
@@ -253,6 +254,8 @@ EnsureSunQueries(void)
 		s_uQueryRetryTime = CTimer::GetTimeInMillisecondsPauseMode();
 		return false;
 	}
+	// Reset invalidates the pair. Recreate it lazily on the next sun pass.
+	rw::d3d::setOcclusionQueryReleaseCallback(ReleaseSunQueries);
 	return true;
 }
 
