@@ -35,7 +35,8 @@ Fork-owned UI strings live in UTF-8 `data/text.ini` as `[key]` sections with `zh
 
 Source: [`src/core/UiFocus.h`](../src/core/UiFocus.h), [`src/core/UiFocusRules.h`](../src/core/UiFocusRules.h), [`src/control/InteractPoints.h`](../src/control/InteractPoints.h)
 
-- `CUiFocus` arbitrates exclusive UI input using `eUiFocus` priority (`NONE < PHONE < HANGAR < DEBUG_MENU`, plus `UIFOCUS_SHOP` for the arms dealer truck).
+- `CUiFocus` arbitrates exclusive UI input using `eUiFocus` priority (`NONE < PHONE < HANGAR < SHOP < CARSHOP < DEBUG_MENU`).
+- The truck shop and showroom stay open behind pause. `CPad` waits for held confirmation keys to be released after resuming, and consumes the enter/exit action used to close a shop until release.
 - Call `MayOpen` / `Take` / `MayStay` / `Release`; `Take` and `Release` manage the matching `CPad::DisablePlayerControls` bit.
 - Opening a higher-priority UI closes the lower one. Global hotkeys (`G`/`J` carrier, `CapsLock`/`+` Air Vigilante, `Ctrl+O` outfits) check `CUiFocus::HotkeysAllowed`.
 - `CInteractPoints` manages ground rings and prompts (`DrawMarker`, `IsAt`, `WalkedInto`, moving-vehicle `PointOn`, `ShowPrompt` / `HidePrompt`). Help prompts record `CHud::m_HelpMessageOwner` so clearing a prompt never erases a newer script/game message.

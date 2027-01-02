@@ -22,6 +22,7 @@
 #include "Timer.h"
 #include "UiFocus.h"
 #include "Wanted.h"
+#include "WeaponInfo.h"
 #include "World.h"
 
 // The ring behind the truck: vanilla shop/mission pink, matching the hangar's selector marker.
@@ -54,7 +55,7 @@ static CObject *s_goods;        // the weapon in the doorway
 static int32 s_goodsModel = -1;
 static float s_goodsAngle;
 static Proofs s_playerProofs, s_truckProofs, s_driverProofs;
-static bool s_playerIgnored, s_truckDamageable;
+static bool s_playerIgnored, s_truckDamageable, s_truckTyresProtected;
 
 static Proofs
 TakeProofs(CEntity *entity)
@@ -234,6 +235,20 @@ AppendAscii(wchar *dst, int32 cap, const char *src)
 	Append(dst, cap, wide);
 }
 
+static Seller::eBuy
+PurchaseStatus(CPlayerPed *player, const CPlayerInfo &info, const TruckShopItem *items, int32 count)
+{
+	if (count <= 0)
+		return Seller::BUY_NOTHING;
+	const TruckShopItem &item = items[s_cursor];
+	if (item.armour)
+		return Seller::MayBuyArmour(info.m_nMoney, item.cost, count, player->m_fArmour, info.m_nMaxArmour);
+	const eWeaponType type = (eWeaponType)item.weapon;
+	const CWeapon &held = player->GetWeapon(player->GetWeaponSlot(type));
+	return Seller::MayBuy(info.m_nMoney, item.cost, count, held.m_eWeaponType == type,
+		held.m_nAmmoTotal, CWeaponInfo::GetAmmoLimit(type));
+}
+
 // The help box: the name of what the cursor is on, its price, what a purchase brings, why
 // it cannot be bought now (may: what Seller::MayBuy says of it), and the keys.
 static void
@@ -255,7 +270,8 @@ ShowLine(const TruckShopItem *items, int32 count, Seller::eBuy may)
 			sprintf(numbers, "  $%d  x%d  ", items[s_cursor].cost, items[s_cursor].ammo);
 		AppendAscii(text, HELP_MSG_LENGTH, numbers);
 		if (may == Seller::BUY_NO_MONEY || may == Seller::BUY_FULL) {
-			Append(text, HELP_MSG_LENGTH, CForkText::Get(may == Seller::BUY_FULL ? "dealer.armour_full" : "dealer.no_money"));
+			const char *full = items[s_cursor].armour ? "dealer.armour_full" : "dealer.ammo_full";
+			Append(text, HELP_MSG_LENGTH, CForkText::Get(may == Seller::BUY_FULL ? full : "dealer.no_money"));
 			AppendAscii(text, HELP_MSG_LENGTH, "~w~  ");   // that text colours what follows it
 		}
 		Append(text, HELP_MSG_LENGTH, CForkText::Get("dealer.keys"));
@@ -329,7 +345,9 @@ CTruckShop::Open(CVehicle *truck, CPed *driver)
 	player->m_pWanted->m_bIgnoredByEveryone = true;
 	s_truckProofs = TakeProofs(truck);
 	s_truckDamageable = !!truck->bCanBeDamaged;
+	s_truckTyresProtected = !!truck->bTyresDontBurst;
 	truck->bCanBeDamaged = false;
+	truck->bTyresDontBurst = true;
 	if (driver != nil)
 		s_driverProofs = TakeProofs(driver);
 	// No replay starts meanwhile: CReplay::Update does nothing while a control bit like the
@@ -359,6 +377,7 @@ CTruckShop::Close(void)
 		SetDoors(truck, 0.0f);
 		GiveProofs(truck, s_truckProofs);
 		truck->bCanBeDamaged = s_truckDamageable;
+		truck->bTyresDontBurst = s_truckTyresProtected;
 	}
 	if (driver != nil)
 		GiveProofs(driver, s_driverProofs);
@@ -409,8 +428,6 @@ CTruckShop::Update(CVehicle *truck, CPed *driver, const TruckShopItem *items, in
 
 	if (s_cursor >= count)
 		s_cursor = 0;
-	// The pause menu clears the pad when it shuts: a key still held then reads as pressed
-	// anew, and is no answer to the shop.
 	CPad *pad = CPad::GetPad(0);
 	const bool keys = pad->JustOutOfFrontend == 0;
 	const bool left = keys && (pad->GetLeftJustDown() || pad->GetDPadLeftJustDown() ||
@@ -427,6 +444,7 @@ CTruckShop::Update(CVehicle *truck, CPed *driver, const TruckShopItem *items, in
 	const bool buy = keys && !leave && left == right && pad->GetCrossJustDown() && count > 0 &&
 		CStreaming::HasModelLoaded(items[s_cursor].model);
 	if (leave) {
+		CPad::ConsumeShopExit();
 		Close();
 		return false;
 	}
@@ -435,17 +453,14 @@ CTruckShop::Update(CVehicle *truck, CPed *driver, const TruckShopItem *items, in
 
 	bool bought = false;
 	CPlayerInfo &info = CWorld::Players[CWorld::PlayerInFocus];
-	const int32 cost = count > 0 ? items[s_cursor].cost : 0;
-	const bool armour = count > 0 && items[s_cursor].armour;
-	const float maxArmour = info.m_nMaxArmour;
 	if (buy) {
-		switch (armour ? Seller::MayBuyArmour(info.m_nMoney, cost, count, player->m_fArmour, maxArmour) :
-		                 Seller::MayBuy(info.m_nMoney, cost, count)) {
+		const int32 cost = items[s_cursor].cost;
+		switch (PurchaseStatus(player, info, items, count)) {
 		case Seller::BUY_OK:
 		{
-			if (armour) {
+			if (items[s_cursor].armour) {
 				// As the armour pickup does.
-				player->m_fArmour = maxArmour;
+				player->m_fArmour = info.m_nMaxArmour;
 				info.m_nMoney -= cost;
 				DMAudio.PlayFrontEndSound(SOUND_PICKUP_ARMOUR, 0);
 				bought = true;
@@ -474,7 +489,6 @@ CTruckShop::Update(CVehicle *truck, CPed *driver, const TruckShopItem *items, in
 
 	ShowGoods(count > 0 ? items[s_cursor].model : -1, WorldOf(truck, layout.goods), CTimer::GetTimeStep() * 20.0f);
 	// What the line says of itself now, after the purchase if there was one.
-	ShowLine(items, count, armour ? Seller::MayBuyArmour(info.m_nMoney, cost, count, player->m_fArmour, maxArmour) :
-	                                Seller::MayBuy(info.m_nMoney, cost, count));
+	ShowLine(items, count, PurchaseStatus(player, info, items, count));
 	return bought;
 }

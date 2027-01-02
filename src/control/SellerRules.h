@@ -146,14 +146,16 @@ enum eBuy
 	BUY_OK,
 	BUY_NO_MONEY,
 	BUY_NOTHING,    // nothing is on offer, or the line has no price
-	BUY_FULL,       // body armour: the player wears all he can
+	BUY_FULL,       // all the armour or ammunition the player can carry
 };
 
 inline eBuy
-MayBuy(int32 money, int32 cost, int32 count)
+MayBuy(int32 money, int32 cost, int32 count, bool sameWeapon, int32 ammo, int32 limit)
 {
 	if (count <= 0 || cost <= 0)
 		return BUY_NOTHING;
+	if (sameWeapon && ammo >= limit)
+		return BUY_FULL;
 	return money >= cost ? BUY_OK : BUY_NO_MONEY;
 }
 

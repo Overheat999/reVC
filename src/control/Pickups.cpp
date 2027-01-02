@@ -1071,10 +1071,18 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 		uint32 timePassed = CTimer::GetTimeInMilliseconds() - m_nTimer;
 		m_nTimer = CTimer::GetTimeInMilliseconds();
 
-		if (Distance(FindPlayerCoors(), m_vecPos) > 10.0f)
-			m_fRevenue += float(timePassed * m_nMoneySpeed) / SQR(1200.0f);
-
-		m_fRevenue = Min(m_fRevenue, m_nQuantity);
+		const bool earning = Distance(FindPlayerCoors(), m_vecPos) > 10.0f;
+#ifdef AIRPORT_SAFEHOUSE
+		int32 rentIdx;
+		if (CPropertyMgr::GetPickupRole(*this, &rentIdx) == CPropertyMgr::ROLE_RENT)
+			CPropertyMgr::UpdateRent(rentIdx, *this, earning ? timePassed : 0);
+		else
+#endif
+		{
+			if (earning)
+				m_fRevenue += float(timePassed * m_nMoneySpeed) / SQR(1200.0f);
+			m_fRevenue = Min(m_fRevenue, m_nQuantity);
+		}
 
 		m_pObject->m_nCostValue = m_fRevenue < 10 ? 0 : m_fRevenue;
 	}
@@ -1352,7 +1360,12 @@ CPickup::Update(CPlayerPed *player, CVehicle *vehicle, int playerId)
 				player->Say(SOUND_PED_MUGGING);
 				break;
 			case PICKUP_ASSET_REVENUE:
-				CWorld::Players[CWorld::PlayerInFocus].m_nMoney += m_fRevenue;
+#ifdef AIRPORT_SAFEHOUSE
+				if (propertyRole == CPropertyMgr::ROLE_RENT)
+					CWorld::Players[CWorld::PlayerInFocus].m_nMoney += CPropertyMgr::CollectRent(propertyIdx);
+				else
+#endif
+					CWorld::Players[CWorld::PlayerInFocus].m_nMoney += m_fRevenue;
 				m_fRevenue = 0.0f;
 				DMAudio.PlayFrontEndSound(SOUND_PICKUP_MONEY, 0);
 				break;

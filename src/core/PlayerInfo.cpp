@@ -1,11 +1,13 @@
 #include "common.h"
 #include "GameHooks.h"
+#include "GameplayClocks.h"
 #include "VehicleConfig.h"
 
 #include "Automobile.h"
 #include "Bridge.h"
 #include "Camera.h"
 #include "CarCtrl.h"
+#include "CarShowroom.h"
 #include "ControllerConfig.h"
 #include "Cranes.h"
 #include "CutsceneMgr.h"
@@ -131,6 +133,7 @@ CPlayerInfo::Process(void)
 		return;
 #endif
 	if (!m_pPed) {
+		ResetHealthRegenState();
 		if (CRemote::bFreeRoamMode)
 			CRemote::CleanupRemoteOnResurrection();
 		return;
@@ -381,7 +384,8 @@ CPlayerInfo::Process(void)
 				float lastCloseness = 0.0f;
 				CVehicle *carBelow = nil;
 				CEntity *surfaceBelow = m_pPed->m_pCurrentPhysSurface;
-				if (surfaceBelow && surfaceBelow->IsVehicle()) {
+				if (surfaceBelow && surfaceBelow->IsVehicle() &&
+				    !CCarShowroom::IsManagedVehicle((CVehicle*)surfaceBelow)) {
 					carBelow = (CVehicle*)surfaceBelow;
 					if (carBelow->IsBoat() && !VehicleConfig::IsWaterPlane(carBelow->m_modelIndex)) {
 						weAreOnBoat = true;
@@ -614,13 +618,18 @@ struct CHealthRegenRuntime {
 	const CPlayerPed *trackedPed;
 	float  lastHealth;
 	float  lastArmour;
-	uint32 lastDamageMs;
-	uint32 lastProcessedMs;
+	GameplayClocks::RegenWait wait;
 	bool   active;
-	bool   initialised;
 };
 
 CHealthRegenRuntime s_healthRegen = {};
+
+bool
+HealthRegenSuspended(CPlayerInfo &player)
+{
+	return CTimer::GetIsPaused() || CReplay::IsPlayingBack() || CWorld::bProcessCutsceneOnly ||
+	       CCutsceneMgr::IsRunning() || CCutsceneMgr::IsCutsceneProcessing() || player.IsPlayerInRemoteMode();
+}
 }
 
 void
@@ -633,103 +642,50 @@ bool
 CPlayerInfo::IsHealthRegenActive(void)
 {
 	return gHealthRegenPrefs.enabled && s_healthRegen.active &&
-	       !CReplay::IsPlayingBack() && !CTimer::GetIsPaused();
+	       !HealthRegenSuspended(CWorld::Players[CWorld::PlayerInFocus]);
 }
 
 void
 CPlayerInfo::ProcessHealthRegen(void)
 {
-	if (!gHealthRegenPrefs.enabled || !m_pPed) {
-		s_healthRegen.active = false;
-		if (m_pPed) {
-			s_healthRegen.trackedPed = m_pPed;
-			s_healthRegen.lastHealth = m_pPed->m_fHealth;
-			s_healthRegen.lastArmour = m_pPed->m_fArmour;
-			s_healthRegen.lastProcessedMs = CTimer::GetTimeInMilliseconds();
-			s_healthRegen.initialised = true;
-		}
+	if (!m_pPed) {
+		ResetHealthRegenState();
 		return;
 	}
 
-	const uint32 now = CTimer::GetTimeInMilliseconds();
-	if (!s_healthRegen.initialised || s_healthRegen.trackedPed != m_pPed || now < s_healthRegen.lastProcessedMs) {
-		s_healthRegen.trackedPed = m_pPed;
-		s_healthRegen.lastHealth = m_pPed->m_fHealth;
-		s_healthRegen.lastArmour = m_pPed->m_fArmour;
-		s_healthRegen.lastProcessedMs = now;
-		s_healthRegen.active = false;
-		uint32 recentLoss = 0;
-		if (m_nTimeLastHealthLoss > 0 && m_nTimeLastHealthLoss <= now)
-			recentLoss = Max(recentLoss, m_nTimeLastHealthLoss);
-		if (m_nTimeLastArmourLoss > 0 && m_nTimeLastArmourLoss <= now)
-			recentLoss = Max(recentLoss, m_nTimeLastArmourLoss);
-		// Seed from current time if no recent damage timestamp exists (e.g. right after loading a save)
-		s_healthRegen.lastDamageMs = recentLoss ? recentLoss : now;
-		s_healthRegen.initialised = true;
-		return;
-	}
-
-	// 1. Detect any health or armour reduction (covers weapons, explosions, fire, drowning, crashes, scripts)
-	if (m_nTimeLastHealthLoss > 0 && m_nTimeLastHealthLoss <= now && m_nTimeLastHealthLoss > s_healthRegen.lastDamageMs)
-		s_healthRegen.lastDamageMs = m_nTimeLastHealthLoss;
-	if (m_nTimeLastArmourLoss > 0 && m_nTimeLastArmourLoss <= now && m_nTimeLastArmourLoss > s_healthRegen.lastDamageMs)
-		s_healthRegen.lastDamageMs = m_nTimeLastArmourLoss;
-	if (m_pPed->m_fHealth < s_healthRegen.lastHealth - 0.05f || m_pPed->m_fArmour < s_healthRegen.lastArmour - 0.05f)
-		s_healthRegen.lastDamageMs = now;
-
-	s_healthRegen.lastProcessedMs = now;
-
-	auto syncAndStop = [&](bool refreshHazardTimer) {
-		if (refreshHazardTimer)
-			s_healthRegen.lastDamageMs = now;
-		s_healthRegen.active = false;
-		s_healthRegen.lastHealth = m_pPed->m_fHealth;
-		s_healthRegen.lastArmour = m_pPed->m_fArmour;
-	};
-
-	// 2. Pause regen during cutscenes, pause, replay, or RC remote mode without penalizing timer
-	if (CCutsceneMgr::IsRunning() || CTimer::GetIsPaused() || CReplay::IsPlayingBack() || IsPlayerInRemoteMode()) {
-		syncAndStop(false);
-		return;
-	}
-
-	// 3. Block regen when dying/dead/arrested/wasted
-	if (m_WBState != WBSTATE_PLAYING || m_pPed->DyingOrDead() || m_pPed->m_fHealth < 1.0f ||
-	    m_pPed->GetPedState() == PED_ARRESTED || m_pPed->m_pArrestingCop != nil) {
-		syncAndStop(true);
-		return;
-	}
-
-	// 4. Block regen and hold combat timer while actively in environmental danger (fire, water, burning/sinking vehicle)
+	const bool suspended = HealthRegenSuspended(*this);
+	const bool lostHealthOrArmour = m_pPed->m_fHealth < s_healthRegen.lastHealth - 0.05f ||
+	                                m_pPed->m_fArmour < s_healthRegen.lastArmour - 0.05f;
+	const bool incapacitated = m_WBState != WBSTATE_PLAYING || m_pPed->DyingOrDead() || m_pPed->m_fHealth < 1.0f ||
+	                           m_pPed->GetPedState() == PED_ARRESTED || m_pPed->m_pArrestingCop != nil;
 	CVehicle *veh = m_pPed->bInVehicle ? m_pPed->m_pMyVehicle : nil;
 	const bool inBurningOrSinkingVeh = veh != nil &&
 		(veh->m_fHealth < 250.0f || veh->GetStatus() == STATUS_WRECKED || veh->bIsDrowning);
-	if (m_pPed->m_pFire != nil || m_pPed->bIsInWater || m_pPed->bIsDrowning || inBurningOrSinkingVeh) {
-		syncAndStop(true);
-		return;
-	}
+	const bool inDanger = m_pPed->m_pFire != nil || m_pPed->bIsInWater || m_pPed->bIsDrowning || inBurningOrSinkingVeh;
 
-	// 5. Compute 75% (configurable) cap relative to m_nMaxHealth; never clamp down health already above cap
+	// New damage still resets the wait while RC or a cutscene holds it.
+	s_healthRegen.wait.Update(CTimer::GetTimeInMilliseconds(), suspended ? 0u : CTimer::GetGameFrameMs(),
+	                          m_nTimeLastHealthLoss, m_nTimeLastArmourLoss,
+	                          s_healthRegen.trackedPed != m_pPed || lostHealthOrArmour || incapacitated || inDanger);
+	s_healthRegen.trackedPed = m_pPed;
+	s_healthRegen.lastHealth = m_pPed->m_fHealth;
+	s_healthRegen.lastArmour = m_pPed->m_fArmour;
+	s_healthRegen.active = false;
+	if (!gHealthRegenPrefs.enabled || suspended || incapacitated || inDanger)
+		return;
+
 	const float maxHealth = (m_nMaxHealth > 0) ? (float)m_nMaxHealth : 100.0f;
 	const float capFrac   = Clamp(gHealthRegenPrefs.capPercent, 25.0f, 100.0f) * 0.01f;
 	const float regenCap  = maxHealth * capFrac;
-	if (m_pPed->m_fHealth >= regenCap) {
-		syncAndStop(false);
-		return;
-	}
-
 	const uint32 delayMs = (uint32)(Clamp(gHealthRegenPrefs.delaySec, 1.0f, 20.0f) * 1000.0f);
-	if (now - s_healthRegen.lastDamageMs >= delayMs) {
-		const float dtSec = Clamp(CTimer::GetTimeStepInSeconds(), 0.0f, 0.25f);
-		const float rate  = Clamp(gHealthRegenPrefs.ratePerSec, 1.0f, 30.0f);
-		m_pPed->m_fHealth = Min(regenCap, m_pPed->m_fHealth + rate * dtSec);
-		s_healthRegen.active = (m_pPed->m_fHealth < regenCap);
-	} else {
-		s_healthRegen.active = false;
-	}
+	if (m_pPed->m_fHealth >= regenCap || s_healthRegen.wait.elapsedMs < delayMs)
+		return;
 
+	const float dtSec = Clamp(CTimer::GetTimeStepInSeconds(), 0.0f, 0.25f);
+	const float rate  = Clamp(gHealthRegenPrefs.ratePerSec, 1.0f, 30.0f);
+	m_pPed->m_fHealth = Min(regenCap, m_pPed->m_fHealth + rate * dtSec);
 	s_healthRegen.lastHealth = m_pPed->m_fHealth;
-	s_healthRegen.lastArmour = m_pPed->m_fArmour;
+	s_healthRegen.active = (m_pPed->m_fHealth < regenCap);
 }
 
 CSlowMoPrefs gSlowMoPrefs;
@@ -1089,7 +1045,7 @@ CPlayerInfo::FindClosestCarSectorList(CPtrList& carList, CPed* ped, float unk1, 
 	for (CPtrNode* node = carList.first; node; node = node->next) {
 		CVehicle *car = (CVehicle*)node->item;
 		if(car->m_scanCode != CWorld::GetCurrentScanCode()) {
-			if (!car->bUsesCollision || !car->IsVehicle())
+			if (!car->bUsesCollision || !car->IsVehicle() || CCarShowroom::IsManagedVehicle(car))
 				continue;
 
 			car->m_scanCode = CWorld::GetCurrentScanCode();

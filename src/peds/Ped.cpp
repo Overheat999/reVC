@@ -28,6 +28,7 @@
 #include "CopPed.h"
 #include "Script.h"
 #include "CarCtrl.h"
+#include "CarShowroom.h"
 #include "Garages.h"
 #include "WaterLevel.h"
 #include "Timecycle.h"
@@ -4853,13 +4854,8 @@ CPed::GiveWeapon(eWeaponType weaponType, uint32 ammo, bool unused)
 	}
 	if (m_weapons[slot].m_eWeaponType == weaponType) {
 		GetWeapon(slot).m_nAmmoTotal += ammo;
-		if (weaponType != WEAPONTYPE_UNARMED && CWeaponInfo::GetMaxAmmo(weaponType) >= 0) {
-
-			// Looks like abandoned idea. This block never runs, ms_aMaxAmmoForWeapon is always -1.
-			GetWeapon(slot).m_nAmmoTotal = Min(CWeaponInfo::GetMaxAmmo(weaponType), GetWeapon(slot).m_nAmmoTotal);
-		} else {
-			GetWeapon(slot).m_nAmmoTotal = Min(99999, GetWeapon(slot).m_nAmmoTotal);
-		}
+		const int32 limit = CWeaponInfo::GetAmmoLimit(weaponType);
+		GetWeapon(slot).m_nAmmoTotal = Min(limit, GetWeapon(slot).m_nAmmoTotal);
 		GetWeapon(slot).Reload();
 		if (GetWeapon(slot).m_eWeaponState == WEAPONSTATE_OUT_OF_AMMO && GetWeapon(slot).m_nAmmoTotal > 0)
 			GetWeapon(slot).m_eWeaponState = WEAPONSTATE_READY;
@@ -7704,10 +7700,30 @@ CPed::Teleport(CVector pos)
 	CWorld::Add(this);
 }
 
+bool
+CPed::RefuseShowroomEntry(CVehicle *car)
+{
+	if (!CCarShowroom::IsManagedVehicle(car))
+		return false;
+	// Refuse a new request without cancelling a seek or objective for another vehicle.
+	if (m_carInObjective == car && !bInVehicle) {
+		if (m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER || m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER)
+			RestorePreviousObjective();
+		if (m_nPedState == PED_SEEK_CAR)
+			RestorePreviousState();
+		if (m_pSeekTarget == car)
+			m_pSeekTarget = nil;
+		if (m_pMyVehicle == car)
+			m_pMyVehicle = nil;
+		m_carInObjective = nil;
+	}
+	return true;
+}
+
 void
 CPed::SetSeekCar(CVehicle *car, uint32 doorNode)
 {
-	if (m_nPedState == PED_SEEK_CAR)
+	if (RefuseShowroomEntry(car) || m_nPedState == PED_SEEK_CAR)
 		return;
 
 	if (!CanSetPedState() || m_nPedState == PED_DRIVING)
@@ -7736,6 +7752,8 @@ CPed::SeekCar(void)
 		RestorePreviousState();
 		return;
 	}
+	if (RefuseShowroomEntry(vehToSeek))
+		return;
 
 	if (m_objective != OBJECTIVE_ENTER_CAR_AS_PASSENGER) {
 		if (!vehToSeek->IsBike() && m_vehDoor && m_objective != OBJECTIVE_ENTER_CAR_AS_DRIVER) {
@@ -9671,6 +9689,8 @@ CPed::SetRadioStation(void)
 void
 CPed::WarpPedIntoCar(CVehicle *car)
 {
+	if (RefuseShowroomEntry(car))
+		return;
 	bInVehicle = true;
 	m_pMyVehicle = car;
 	m_pMyVehicle->RegisterReference((CEntity **) &m_pMyVehicle);

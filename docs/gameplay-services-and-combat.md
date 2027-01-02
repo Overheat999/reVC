@@ -32,7 +32,8 @@ Source: [`src/control/GroundUnitMgr.h`](../src/control/GroundUnitMgr.h), [`src/c
 
 Source: [`src/control/SellerTruck.h`](../src/control/SellerTruck.h), [`src/control/TruckShop.h`](../src/control/TruckShop.h), [`gamefiles/data/seller.ini`](../gamefiles/data/seller.ini) (commits `ab68797f`, `bf1bad2f`, `380c7fc5`)
 
-- Called via phone (`$100` on arrival; refused in missions or at `>= 2` stars). Parks a Pony; stepping into the rear ring and pressing `G` opens the cargo-bay shop (`UIFOCUS_SHOP`, `PLAYERCONTROL_SHOP`). Positions derive from rear door hinges or body edge.
+- Called via phone. The `$100` fare is charged once on arrival, only if the player is within `80 m`, can still pay in full and the dealer can serve them (no mission, at most one star, no withdrawal). Stepping into the rear ring of the parked Pony and pressing `G` opens the cargo-bay shop (`UIFOCUS_SHOP`, `PLAYERCONTROL_SHOP`).
+- A full ammunition reserve blocks repeat purchases of the same weapon, not replacements in the same slot. The truck's tyres are protected while browsing. Outside the shop, shooting a tyre counts as an attack: player attacks incur the `300 s` penalty even before a paid visit begins. Road spikes do not count as gunfire.
 - Stock comes from `seller.ini` (4 tiers, non-heavy guns, grenades, Molotovs, and `$200` body armour added in `bf1bad2f`). Tier 1 unlocks with the phone and in free roam; tiers 2–4 unlock via `g_aMissionPassedHooks` (`'SELL'` save chunk).
 - Leaves `15 s` after purchase or browsing (`bf1bad2f`), or immediately (hurried) when attacked, damaged, on mission start, `>= 2` stars, or player > `80 m` away. Cooldowns are session-only.
 - **Validate mission keys** (tiers 2–4 ship with placeholders):
@@ -45,7 +46,8 @@ Source: [`src/control/SellerTruck.h`](../src/control/SellerTruck.h), [`src/contr
 
 - **Random Events (`CRandomEventMgr`, `b37fc600`):** rows in `g_aRandomEvents` (`GameModules.cpp`) offer free-roam encounters every `8–15 min` (no `>= 2` stars, indoors, flight, boat, water, or carrier). Offers hold no activity slot and are not saved. Debug: `Ctrl+M -> Events`.
 - **Hot Car (`CHotCar`, `CCarValues`, `b37fc600`):** first random event. Models marked `Hot` in [`gamefiles/data/car_values.ini`](../gamefiles/data/car_values.ini) cruise lawfully within `100 m`. Taking the wheel starts the `CTaskHud` delivery task (`2` stars, Pay 'n' Spray blocked, value scales with worst damage state, buyer drives off after player exits). Debug: `Ctrl+M -> Hot car`.
-- **Owned Cars (`COwnedCars`, `1fdad946`):** record-only registry (max 32 vehicles by model name, single colour, shared durability `100%`/`150%`/`300%`, bulletproof tyres) persisted in `'OCAR'`. Not yet wired to a shop, delivery, or world vehicle tuning. Debug: `Ctrl+M -> Owned cars` (own current, disown, step durability/tyres, list).
+- **Owned Cars (`COwnedCars`, `1fdad946`):** record-only registry (max 32 vehicles by model name, single colour, shared durability `100%`/`150%`/`300%`, bulletproof tyres) persisted in `'OCAR'`. Not yet wired to delivery or world vehicle tuning. Debug: `Ctrl+M -> Owned cars` (own current, disown, step durability/tyres, list).
+- **Showroom (`CCarShowroom`):** [carshop.ini](../gamefiles/data/carshop.ini) lists the models. Only a matching, loaded display vehicle allows purchase or free repaint of an owned, paintable model. Retry after loading; confirmation is not queued. The preview cannot be entered, even after purchase. It uses no permanent streaming pin, is excluded from replay recording and is rebuilt after playback. Closing the menu still requires leaving the ring before re-entry.
 
 ## 6. Peds, Outfits & Extended Weapons
 
@@ -60,7 +62,7 @@ Source: `src/peds/PedConfig.{h,cpp}`, [`gamefiles/data/ped_models.ini`](../gamef
 Source: `src/peds/TpsCombat.*`, `src/peds/PlayerPed.cpp`, `src/core/Cam.cpp`, `src/core/PlayerInfo.cpp`, `src/renderer/Hud.cpp`, `src/audio/sampman_oal.cpp` (commits `d7fc4c94`, `667f3d18`, `4c808513`)
 
 - **`MODERN_TPS_COMBAT`:** enabled by default on PC. Right Mouse aims, Left Mouse fires; normalized `1:1` X/Y mouse sensitivity, `[TpsCombat]` in `reVC.ini` (`AdsSensMult`, `VerticalSensRatio`, `AimSmoothTimeMs`), `0.12 s` gait masking, moving-fire forward-step compensation, muzzle blocking, and hitmarkers (on-foot center cross, vehicle impact-point cross, air `HIT`/`DESTROYED`). Live-tunable in `Ctrl+M -> TPS Combat`.
-- **Health Regen:** `[HealthRegen]` in `reVC.ini` (`DelaySec = 6.0`, `RatePerSec = 9.0`, `CapPercent = 75`). Zero struct growth. Tunable in `Ctrl+M -> Gameplay`.
+- **Health Regen:** `[HealthRegen]` in `reVC.ini` (`DelaySec = 6.0`, `RatePerSec = 9.0`, `CapPercent = 75`). Pause, cutscenes and remote control suspend both healing and the remaining out-of-combat delay. New health or armour loss restarts the delay. For example, entering RC one game second after damage leaves five seconds to wait on return. No player or save layout changes. Tunable in `Ctrl+M -> Gameplay`.
 - **Slow-Motion (`0.35×`):** `[SlowMo]` in `reVC.ini` (default `TriggerKey = LALT`). Wall-clock resource bar, cyan vignette, in-memory synthesized OpenAL transition cues, Win32 `SC_KEYMENU`/`WM_SYSCHAR` freeze/beep suppression (preserving `Alt+F4`/`Alt+Tab`), arbitrates cleanly with script `COMMAND_SET_TIME_SCALE`, saves, focus loss, and replay. Tunable in `Ctrl+M -> Gameplay`.
 
 ## 8. Tactical NPC Combat (`TACTICAL_NPC_COMBAT`)

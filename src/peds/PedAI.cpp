@@ -210,6 +210,10 @@ CPed::SetObjective(eObjective newObj, void *entity)
 	if (DyingOrDead())
 		return;
 
+	if ((newObj == OBJECTIVE_ENTER_CAR_AS_DRIVER || newObj == OBJECTIVE_ENTER_CAR_AS_PASSENGER) &&
+	    RefuseShowroomEntry(static_cast<CVehicle *>(entity)))
+		return;
+
 	if (m_prevObjective == newObj && m_prevObjective != OBJECTIVE_NONE)
 		return;
 
@@ -4341,7 +4345,7 @@ CPed::SetCarJack(CVehicle* car)
 	eDoors door;
 	CPed *pedInSeat = nil;
 
-	if (car->IsBoat())
+	if (RefuseShowroomEntry(car) || car->IsBoat())
 		return;
 	if (!IsPlayer() && CGroundVehicleMgr::HasSealedCabin(car)) {
 		// Nobody pulls the crew out of a sealed cabin. Give up the seek instead of retrying
@@ -4585,6 +4589,8 @@ CPed::BeingDraggedFromCar(void)
 void
 CPed::SetEnterCar(CVehicle *car, uint32 unused)
 {
+	if (RefuseShowroomEntry(car))
+		return;
 	if (CCranes::IsThisCarBeingCarriedByAnyCrane(car)) {
 		RestorePreviousState();
 		RestorePreviousObjective();

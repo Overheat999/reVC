@@ -5667,8 +5667,7 @@ CMenuManager::SwitchMenuOnAndOff()
 				int16 start1 = CPad::GetPad(0)->PCTempJoyState.Start, start2 = CPad::GetPad(0)->PCTempKeyState.Start,
 					start3 = CPad::GetPad(0)->OldState.Start, start4 = CPad::GetPad(0)->NewState.Start;
 #endif
-				CPad::GetPad(0)->Clear(false);
-				CPad::GetPad(1)->Clear(false);
+				CPad::ClearAfterFrontend();
 #ifdef REGISTER_START_BUTTON
 				CPad::GetPad(0)->PCTempJoyState.Start = start1;
 				CPad::GetPad(0)->PCTempKeyState.Start = start2;

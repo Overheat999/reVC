@@ -228,7 +228,7 @@ void CBulletInfo::Update(void)
 				CEntity *source = pBullet->m_pSource;
 				if ( !source || !source->IsPed() || ((CPed*)source)->m_attachedTo != pHitEntity) {
 					if ( point.pieceB >= CAR_PIECE_WHEEL_LF && point.pieceB <= CAR_PIECE_WHEEL_RR ) {
-						((CVehicle*)pHitEntity)->BurstTyre(point.pieceB, true);
+						CWeapon::ShootTyre((CVehicle*)pHitEntity, point.pieceB, source);
 						for (int j=0; j<NUM_TYRE_POP_SMOKES; j++) {
 							CParticle::AddParticle(PARTICLE_BULLETHIT_SMOKE, point.point, point.normal / 20);
 						}

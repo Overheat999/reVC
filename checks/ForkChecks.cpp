@@ -15,6 +15,7 @@
 #include "ForkStandins.h"
 
 #include "../src/core/UiFocusRules.h"
+#include "../src/core/GameplayClocks.h"
 #include "../src/control/InteractRules.h"
 #include "../src/control/AirVigRadio.h"
 #include "../src/control/CommsQueue.cpp"
@@ -1443,6 +1444,44 @@ static void CheckCombatClock()
 	CHECK(Ticks(511, 511, true, 20000) == 0 && Ticks(20500, 500, true, 20000) == 0);
 }
 
+static void CheckGameplayClocks()
+{
+	GameplayClocks::RegenWait wait;
+	wait.Update(1000, 20, 1000, 0, true);
+	for (uint32 t = 1020; t <= 2000; t += 20)
+		wait.Update(t, 20, 1000, 0, false);
+	wait.Update(9020, 20, 1000, 0, false); // No player updates during a seven-second cutscene.
+	CHECK(wait.elapsedMs == 1020);
+	for (uint32 t = 9040; t <= 16020; t += 20)
+		wait.Update(t, 0, 1000, 0, false);
+	CHECK(wait.elapsedMs == 1020);
+	wait.Update(16040, 0, 1000, 16040, false);
+	CHECK(wait.elapsedMs == 0);
+	wait.Update(16060, 20, 1000, 16040, false);
+	CHECK(wait.elapsedMs == 20);
+	wait.Update(600, 20, 1000, 16040, false);
+	CHECK(wait.elapsedMs == 0);
+
+	for (uint32 hz : {30u, 60u, 120u, 144u}) {
+		GameplayClocks::JetHaze haze[2];
+		uint32 count[2] = {}, previous = 0;
+		for (uint32 frame = 1; frame <= 10 * hz; ++frame) {
+			const uint32 now = frame * 1000 / hz;
+			for (int nozzle = 0; nozzle < 2; ++nozzle) {
+				count[nozzle] += haze[nozzle].Due(7, now, now - previous);
+				CHECK(!haze[nozzle].Due(7, now, now - previous));
+			}
+			previous = now;
+		}
+		CHECK(count[0] == 150 && count[1] == 150);
+	}
+	GameplayClocks::JetHaze haze;
+	CHECK(!haze.Due(7, 60, 60));
+	CHECK(!haze.Due(8, 80, 20));    // A new jet cannot inherit the old jet's credit.
+	CHECK(!haze.Due(8, 5080, 60));  // No backlog after rain or loss of visibility.
+	CHECK(haze.Due(8, 5100, 20));
+}
+
 static void CheckDeliveryRules()
 {
 	using namespace Dispatch;
@@ -1913,8 +1952,10 @@ static void CheckSellerRules()
 	CHECK(Move(0, 1, 1) == 0 && Move(0, -1, 1) == 0 && Move(5, 1, 0) == 0 && Move(0, 0, 3) == 0);
 
 	// Buying.
-	CHECK(MayBuy(250, 250, 3) == BUY_OK && MayBuy(249, 250, 3) == BUY_NO_MONEY);
-	CHECK(MayBuy(1000, 250, 0) == BUY_NOTHING && MayBuy(1000, 0, 3) == BUY_NOTHING);
+	CHECK(MayBuy(250, 250, 3, true, 99998, 99999) == BUY_OK && MayBuy(249, 250, 3, false, 0, 99999) == BUY_NO_MONEY);
+	CHECK(MayBuy(1000, 250, 0, false, 0, 99999) == BUY_NOTHING && MayBuy(1000, 0, 3, true, 99999, 99999) == BUY_NOTHING);
+	CHECK(MayBuy(1000, 250, 3, true, 99999, 99999) == BUY_FULL && MayBuy(0, 250, 3, true, 101, 100) == BUY_FULL);
+	CHECK(MayBuy(1000, 250, 3, false, 99999, 99999) == BUY_OK); // changing weapon in the same slot
 	// Body armour: sold while the player can wear more, for the same money rules. Full armour
 	// is said before short money, and an empty list before either.
 	CHECK(MayBuyArmour(200, 200, 3, 0.0f, 100.0f) == BUY_OK && MayBuyArmour(199, 200, 3, 0.0f, 100.0f) == BUY_NO_MONEY);
@@ -2480,6 +2521,7 @@ int main(int argc, char **argv)
 	CheckRadarRules();
 	CheckAttackLoop();
 	CheckCombatClock();
+	CheckGameplayClocks();
 	CheckDeliveryRules();
 	CheckDriveRules();
 	CheckSellerRules();

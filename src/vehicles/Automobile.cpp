@@ -54,6 +54,10 @@
 #include "Automobile.h"
 #include "Bike.h"
 #include "Wanted.h"
+#ifdef JET_EXHAUST_FX
+#include "GameplayClocks.h"
+#include "Pools.h"
+#endif
 #include "SaveBuf.h"
 #include "TxdStore.h"
 #ifdef AERIAL_TARGETS_EXPANDED
@@ -2286,7 +2290,9 @@ CAutomobile::PreRender(void)
 			float nozzleCenterX = localNozzle.x;
 			float nozzleHalfSpan = (pExhaustSpec->nExhaustNozzles >= 2) ? Abs(pExhaustSpec->fExhaustSpacingX) : 0.0f;
 
-			int32 nNozzles = Clamp((int32)pExhaustSpec->nExhaustNozzles, 1, 2);
+			static GameplayClocks::JetHaze playerHaze[2];
+			const int32 nNozzles = Clamp((int32)pExhaustSpec->nExhaustNozzles, 1, (int32)ARRAY_SIZE(playerHaze));
+			const int32 hazeRef = GetStatus() == STATUS_PLAYER && CWeather::Rain == 0.0f ? CPools::GetVehicleRef(this) : -1;
 			float fAbThresh = Clamp(pExhaustSpec->fAbThreshold, 0.10f, 0.98f);
 			float cruiseRatio = Clamp(fThrottle / fAbThresh, 0.0f, 1.0f);
 			float abRatio = Clamp((fThrottle - fAbThresh) / (1.0f - fAbThresh), 0.0f, 1.0f);
@@ -2314,7 +2320,7 @@ CAutomobile::PreRender(void)
 					CCoronas::REFLECTION_ON, CCoronas::LOSCHECK_OFF,
 					CCoronas::STREAK_OFF, 0.0f);
 
-				if(GetStatus() == STATUS_PLAYER && (CTimer::GetFrameCounter() & 1) == 0 && CWeather::Rain == 0.0f){
+				if(hazeRef >= 0 && playerHaze[nIdx].Due(hazeRef, CTimer::GetTimeInMilliseconds(), CTimer::GetGameFrameMs())){
 					CVector hazePos = nozzleWorld - GetForward() * (0.8f + 1.8f * abRatio);
 					CParticle::AddParticle(PARTICLE_HEATHAZE, hazePos, -GetForward() * (0.25f + 0.4f * abRatio));
 				}

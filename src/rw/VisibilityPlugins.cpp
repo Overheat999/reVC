@@ -99,6 +99,17 @@ CVisibilityPlugins::InitAlphaEntityList(void)
 #endif
 }
 
+#ifdef LIBRW
+static bool
+IsFoliageCutoutModel(const CBaseModelInfo *model)
+{
+	if(model->GetModelType() != MITYPE_SIMPLE && model->GetModelType() != MITYPE_TIME)
+		return false;
+	const CSimpleModelInfo *mi = static_cast<const CSimpleModelInfo *>(model);
+	return mi->m_foliageCutout && mi->m_drawLast && !mi->m_additive && !mi->m_noZwrite;
+}
+#endif
+
 bool
 CVisibilityPlugins::InsertEntityIntoSortedList(CEntity *e, float dist)
 {
@@ -110,12 +121,22 @@ CVisibilityPlugins::InsertEntityIntoSortedList(CEntity *e, float dist)
 	item.entity = e;
 	item.sort = dist;
 #ifdef NEW_RENDERER
-	if(gbNewRenderer && e->IsBuilding())
+	const bool building = gbNewRenderer && e->IsBuilding();
+	// Building batches bypass the foliage cutout and its distance fade.
+	// DefinedState sets GSALPHATEST after list construction, so use the setting here.
+	if(building && (gPS2alphaTest || !IsFoliageCutoutModel(CModelInfo::GetModelInfo(e->GetModelIndex()))))
 		return !!m_alphaBuildingList.InsertSorted(item);
 #endif
 	if(e->bUnderwater && m_alphaUnderwaterEntityList.InsertSorted(item))
 		return true;
-	return !!m_alphaEntityList.InsertSorted(item);
+	if(m_alphaEntityList.InsertSorted(item))
+		return true;
+#ifdef NEW_RENDERER
+	// Keep the original building pass as a fallback if the entity list is full.
+	if(building)
+		return !!m_alphaBuildingList.InsertSorted(item);
+#endif
+	return false;
 }
 
 void
@@ -258,9 +279,7 @@ static const uint32 foliageAlphaRef = 144;
 static bool
 UseFoliageCutout(const CSimpleModelInfo *mi)
 {
-	return (mi->GetModelType() == MITYPE_SIMPLE || mi->GetModelType() == MITYPE_TIME) &&
-	       mi->m_foliageCutout && mi->m_drawLast && !mi->m_additive && !mi->m_noZwrite &&
-	       !rw::GetRenderState(rw::GSALPHATEST);
+	return IsFoliageCutoutModel(mi) && !rw::GetRenderState(rw::GSALPHATEST);
 }
 #endif
 

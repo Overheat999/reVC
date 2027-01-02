@@ -334,13 +334,20 @@ void CReplay::Update(void)
 	}
 }
 
+static bool
+RecordVehicle(CVehicle *v)
+{
+	return v && v->m_rwObject && v->GetModelIndex() != MI_AIRTRAIN && v->GetModelIndex() != MI_TRAIN &&
+		!CCarShowroom::IsManagedVehicle(v);
+}
+
 void CReplay::RecordThisFrame(void)
 {
 	uint32 memory_required = sizeof(tGeneralPacket) + sizeof(tClockPacket) + sizeof(tWeatherPacket) + sizeof(tTimerPacket) + sizeof(tMiscPacket);
 	CVehiclePool* vehiclesT = CPools::GetVehiclePool();
 	for (int i = 0; i < vehiclesT->GetSize(); i++) {
 		CVehicle* v = vehiclesT->GetSlot(i);
-		if (v && v->m_rwObject && v->GetModelIndex() != MI_AIRTRAIN && v->GetModelIndex() != MI_TRAIN) {
+		if (RecordVehicle(v)) {
 			if (v->IsBike())
 				memory_required += sizeof(tBikeUpdatePacket);
 			else
@@ -389,7 +396,7 @@ void CReplay::RecordThisFrame(void)
 	CVehiclePool* vehicles = CPools::GetVehiclePool();
 	for (int i = 0; i < vehicles->GetSize(); i++){
 		CVehicle* v = vehicles->GetSlot(i);
-		if (v && v->m_rwObject && v->GetModelIndex() != MI_AIRTRAIN && v->GetModelIndex() != MI_TRAIN) {
+		if (RecordVehicle(v)) {
 			if (v->IsBike())
 				StoreBikeUpdate(v, i);
 			else
@@ -483,7 +490,7 @@ void CReplay::StorePedUpdate(CPed *ped, int id)
 	pp->assoc_group_id = ped->m_animGroup;
 	pp->is_visible = ped->bIsVisible;
 	/* 	Would be more sane to use GetJustIndex(ped->m_pMyVehicle) in following assignment */
-	if (ped->InVehicle())
+	if (ped->InVehicle() && RecordVehicle(ped->m_pMyVehicle))
 		pp->vehicle_index = (CPools::GetVehiclePool()->GetIndex(ped->m_pMyVehicle) >> 8) + 1;
 	else
 		pp->vehicle_index = 0;
@@ -639,7 +646,7 @@ CPed *CReplay::ResolvePlaybackPed(int index, const tPedHeaderPacket *header, flo
 	return ped;
 }
 
-void CReplay::ProcessPedUpdate(CPed *ped, float interpolation, CAddressInReplayBuffer *buffer)
+void CReplay::ProcessPedUpdate(CPed *ped, float interpolation, CAddressInReplayBuffer *buffer, int vehicleEnd)
 {
 	tPedUpdatePacket *pp = (tPedUpdatePacket*)&buffer->m_pBase[buffer->m_nOffset];
 	if (!ped){
@@ -654,13 +661,11 @@ void CReplay::ProcessPedUpdate(CPed *ped, float interpolation, CAddressInReplayB
 	ped->GetMatrix() = ped->GetMatrix() * CMatrix(1.0f - interpolation);
 	ped->GetMatrix().GetPosition() *= (1.0f - interpolation);
 	ped->GetMatrix() += CMatrix(interpolation) * ped_matrix;
-	if (pp->vehicle_index) {
-		ped->m_pMyVehicle = CPools::GetVehiclePool()->GetSlot(pp->vehicle_index - 1);
-		ped->bInVehicle = true;
-	}
-	else {
-		ped->m_pMyVehicle = nil;
-		ped->bInVehicle = false;
+	if (interpolation >= 1.0f) {
+		// Vehicles precede peds. The tail beyond this frame's last vehicle is still awaiting deletion.
+		ped->m_pMyVehicle = pp->vehicle_index > 0 && pp->vehicle_index <= vehicleEnd ?
+			CPools::GetVehiclePool()->GetSlot(pp->vehicle_index - 1) : nil;
+		ped->bInVehicle = ped->m_pMyVehicle != nil;
 	}
 	if (pp->assoc_group_id != ped->m_animGroup) {
 		ped->m_animGroup = (AssocGroupId)pp->assoc_group_id;
@@ -810,6 +815,8 @@ void CReplay::TriggerPlaybackLastCoupleOfSeconds(uint32 start, uint8 cam_mode, f
 	if (Mode != MODE_RECORD)
 		return;
 	TriggerPlayback(cam_mode, cam_x, cam_y, cam_z, true);
+	if (Mode != MODE_PLAYBACK)
+		return;
 	SlowMotion = slomo;
 	bAllowLookAroundCam = false;
 	if (!FastForwardToTime(CTimer::GetTimeInMilliseconds() - start))
@@ -1042,6 +1049,77 @@ void CReplay::ProcessBikeUpdate(CVehicle* vehicle, float interpolation, CAddress
 	CWorld::Add(vehicle);
 }
 
+static void
+RemovePlaybackVehicles(int first, int end)
+{
+	for (int i = first; i < end; i++) {
+		CVehicle *v = CPools::GetVehiclePool()->GetSlot(i);
+		if (v) {
+			CWorld::Remove(v);
+			delete v;
+		}
+	}
+}
+
+static bool
+CanReplayVehicle(int index, int mi, int type, bool bikePacket)
+{
+	if (index >= CPools::GetVehiclePool()->GetSize() || mi >= MODELINFOSIZE ||
+	    type < 0 || type >= NUM_VEHICLE_TYPES || (type == VEHICLE_TYPE_BIKE) != bikePacket)
+		return false;
+	CBaseModelInfo *model = CModelInfo::GetModelInfo(mi);
+	return model && model->GetModelType() == MITYPE_VEHICLE && CModelInfo::IsBikeModel(mi) == bikePacket &&
+		(!VehicleConfig::IsWaterPlane(mi) || type == VEHICLE_TYPE_BOAT);
+}
+
+template<class Packet>
+static CVehicle *
+ResolvePlaybackVehicle(Packet *vp, int type, bool bikePacket, int &first, float interpolation)
+{
+	const int index = vp->index, mi = vp->mi;
+	if (!CanReplayVehicle(index, mi, type, bikePacket)) {
+		Error("Replay: incompatible vehicle %d, type %d, slot %d\n", mi, type, index);
+		return nil;
+	}
+	if (interpolation >= 1.0f)
+		RemovePlaybackVehicles(first, index);
+	first = index + 1;
+	CVehicle *v = CPools::GetVehiclePool()->GetSlot(index);
+	if (v && v->GetModelIndex() == mi && v->m_vehType == type)
+		return v;
+	// Packets carry the slot, not its generation. Never blend or cast across a replacement.
+	if (interpolation < 1.0f)
+		return nil;
+	if (v)
+		RemovePlaybackVehicles(index, index + 1);
+	if (!CStreaming::HasModelLoaded(mi)) {
+		CStreaming::RequestModel(mi, 0);
+		return nil;
+	}
+	const int handle = index << 8;
+	switch (type) {
+	case VEHICLE_TYPE_CAR:   v = new(handle) CAutomobile(mi, 2); break;
+	case VEHICLE_TYPE_BOAT:  v = new(handle) CBoat(mi, 2); break;
+	case VEHICLE_TYPE_TRAIN: v = new(handle) CTrain(mi, 2); break;
+	case VEHICLE_TYPE_HELI:  v = new(handle) CHeli(mi, 2); break;
+	case VEHICLE_TYPE_PLANE: v = new(handle) CPlane(mi, 2); break;
+	case VEHICLE_TYPE_BIKE:  v = new(handle) CBike(mi, 2); break;
+	default:
+		Error("Replay: unsupported vehicle type %d\n", type);
+		return nil;
+	}
+	if (!v) {
+		Error("Replay: cannot create vehicle %d in slot %d\n", mi, index);
+		return nil;
+	}
+	v->SetStatus(STATUS_PLAYER_PLAYBACKFROMBUFFER);
+	vp->matrix.DecompressIntoFullMatrix(v->GetMatrix());
+	v->m_currentColour1 = vp->primary_color;
+	v->m_currentColour2 = vp->secondary_color;
+	CWorld::Add(v);
+	return v;
+}
+
 bool CReplay::PlayBackThisFrameInterpolation(CAddressInReplayBuffer *buffer, float interpolation, uint32 *pTimer)
 {
 	CBulletTraces::Init();
@@ -1074,83 +1152,18 @@ bool CReplay::PlayBackThisFrameInterpolation(CAddressInReplayBuffer *buffer, flo
 		case REPLAYPACKET_VEHICLE:
 		{
 			tVehicleUpdatePacket* vp = (tVehicleUpdatePacket*)&ptr[offset];
-			for (int i = vehicle_min_index; i < vp->index; i++) {
-				CVehicle* v = CPools::GetVehiclePool()->GetSlot(i);
-				if (!v)
-					continue;
-				/* Removing vehicles not present in this frame. */
-				CWorld::Remove(v);
-				delete v;
-			}
-			vehicle_min_index = vp->index + 1;
-			CVehicle* v = CPools::GetVehiclePool()->GetSlot(vp->index);
-			CVehicle* new_v;
-			if (!v) {
-				int mi = vp->mi;
-				if (CStreaming::ms_aInfoForModel[mi].m_loadState != 1) {
-					CStreaming::RequestModel(mi, 0);
-				}
-				else {
-					switch (vp->vehicle_type) {
-					case VEHICLE_TYPE_CAR:
-						new_v = new(vp->index << 8) CAutomobile(mi, 2);	
-						break;
-					case VEHICLE_TYPE_BOAT:
-						new_v = new(vp->index << 8) CBoat(mi, 2);
-						break;
-					case VEHICLE_TYPE_TRAIN:
-						new_v = new(vp->index << 8) CTrain(mi, 2);
-						break;
-					case VEHICLE_TYPE_HELI:
-						new_v = new(vp->index << 8) CHeli(mi, 2);
-						break;
-					case VEHICLE_TYPE_PLANE:
-						new_v = new(vp->index << 8) CPlane(mi, 2);
-						break;
-					case VEHICLE_TYPE_BIKE: // not possible
-						new_v = new(vp->index << 8) CBike(mi, 2);
-						break;
-					}
-					new_v->SetStatus(STATUS_PLAYER_PLAYBACKFROMBUFFER);
-					vp->matrix.DecompressIntoFullMatrix(new_v->GetMatrix());
-					new_v->m_currentColour1 = vp->primary_color;
-					new_v->m_currentColour2 = vp->secondary_color;
-					CWorld::Add(new_v);
-				}
-			}
-			ProcessCarUpdate(CPools::GetVehiclePool()->GetSlot(vp->index), interpolation, buffer);
+			CVehicle *v = ResolvePlaybackVehicle(vp, vp->vehicle_type, false, vehicle_min_index, interpolation);
+			if (v)
+				ProcessCarUpdate(v, interpolation, buffer);
 			buffer->m_nOffset += sizeof(tVehicleUpdatePacket);
 			break;
 		}
 		case REPLAYPACKET_BIKE:
 		{
 			tBikeUpdatePacket* vp = (tBikeUpdatePacket*)&ptr[offset];
-			for (int i = vehicle_min_index; i < vp->index; i++) {
-				CVehicle* v = CPools::GetVehiclePool()->GetSlot(i);
-				if (!v)
-					continue;
-				/* Removing vehicles not present in this frame. */
-				CWorld::Remove(v);
-				delete v;
-			}
-			vehicle_min_index = vp->index + 1;
-			CVehicle* v = CPools::GetVehiclePool()->GetSlot(vp->index);
-			CVehicle* new_v;
-			if (!v) {
-				int mi = vp->mi;
-				if (CStreaming::ms_aInfoForModel[mi].m_loadState != 1) {
-					CStreaming::RequestModel(mi, 0);
-				}
-				else {
-					new_v = new(vp->index << 8) CBike(mi, 2);
-					new_v->SetStatus(STATUS_PLAYER_PLAYBACKFROMBUFFER);
-					vp->matrix.DecompressIntoFullMatrix(new_v->GetMatrix());
-					new_v->m_currentColour1 = vp->primary_color;
-					new_v->m_currentColour2 = vp->secondary_color;
-					CWorld::Add(new_v);
-				}
-			}
-			ProcessBikeUpdate(CPools::GetVehiclePool()->GetSlot(vp->index), interpolation, buffer);
+			CVehicle *v = ResolvePlaybackVehicle(vp, VEHICLE_TYPE_BIKE, true, vehicle_min_index, interpolation);
+			if (v)
+				ProcessBikeUpdate(v, interpolation, buffer);
 			buffer->m_nOffset += sizeof(tBikeUpdatePacket);
 			break;
 		}
@@ -1178,7 +1191,7 @@ bool CReplay::PlayBackThisFrameInterpolation(CAddressInReplayBuffer *buffer, flo
 			const tPedHeaderPacket *header = pu->index == headerIndex ? frameHeader : PlaybackHeaders[pu->index];
 			CPed *actor = ResolvePlaybackPed(pu->index, header, interpolation);
 			if (actor)
-				ProcessPedUpdate(actor, interpolation, buffer);
+				ProcessPedUpdate(actor, interpolation, buffer, vehicle_min_index);
 			else
 				buffer->m_nOffset += sizeof(tPedUpdatePacket);
 			break;
@@ -1272,14 +1285,8 @@ bool CReplay::PlayBackThisFrameInterpolation(CAddressInReplayBuffer *buffer, flo
 		}
 	}
 	buffer->m_nOffset += 4;
-	for (int i = vehicle_min_index; i < CPools::GetVehiclePool()->GetSize(); i++) {
-		CVehicle* v = CPools::GetVehiclePool()->GetSlot(i);
-		if (!v)
-			continue;
-		/* Removing vehicles not present in this frame. */
-		CWorld::Remove(v);
-		delete v;
-	}
+	if (interpolation >= 1.0f)
+		RemovePlaybackVehicles(vehicle_min_index, CPools::GetVehiclePool()->GetSize());
 	for (int i = ped_min_index; i < CPools::GetPedPool()->GetSize(); i++)
 		ResolvePlaybackPed(i, nil, interpolation);
 	ProcessReplayCamera();
@@ -1382,7 +1389,7 @@ extern CWeaponEffects gCrossHair;
 
 void CReplay::TriggerPlayback(uint8 cam_mode, float cam_x, float cam_y, float cam_z, bool load_scene)
 {
-	if (Mode != MODE_RECORD)
+	if (Mode != MODE_RECORD || !CCarShowroom::CanStartReplay())
 		return;
 	CPlayerInfo::StopSlowMo(true);
 	CameraFixedX = cam_x;
@@ -1878,6 +1885,8 @@ void CReplay::SaveReplayToHD(void)
 
 void CReplay::PlayReplayFromHD(void)
 {
+	if (Mode != MODE_RECORD || !CCarShowroom::CanStartReplay())
+		return;
 	CFileMgr::SetDirMyDocuments();
 	int fr = CFileMgr::OpenFile(ReplayFileName(), "rb");
 	CFileMgr::SetDir("");
@@ -1946,12 +1955,18 @@ void CReplay::StreamAllNecessaryCarsAndPeds(void)
 			continue;
 		for (size_t offset = 0; Buffers[slot][offset] != REPLAYPACKET_END; offset += FindSizeOfPacket(Buffers[slot][offset])) {
 			switch (Buffers[slot][offset]) {
-			case REPLAYPACKET_VEHICLE:
-				CStreaming::RequestModel(((tVehicleUpdatePacket*)&Buffers[slot][offset])->mi, 0);
+			case REPLAYPACKET_VEHICLE: {
+				const tVehicleUpdatePacket *vp = (const tVehicleUpdatePacket*)&Buffers[slot][offset];
+				if (CanReplayVehicle(vp->index, vp->mi, vp->vehicle_type, false))
+					CStreaming::RequestModel(vp->mi, 0);
 				break;
-			case REPLAYPACKET_BIKE:
-				CStreaming::RequestModel(((tBikeUpdatePacket*)&Buffers[slot][offset])->mi, 0);
+			}
+			case REPLAYPACKET_BIKE: {
+				const tBikeUpdatePacket *vp = (const tBikeUpdatePacket*)&Buffers[slot][offset];
+				if (CanReplayVehicle(vp->index, vp->mi, VEHICLE_TYPE_BIKE, true))
+					CStreaming::RequestModel(vp->mi, 0);
 				break;
+			}
 			case REPLAYPACKET_PED_HEADER: {
 				const tPedHeaderPacket *ph = (const tPedHeaderPacket*)&Buffers[slot][offset];
 				if (PedConfig::CanReplayPed(ph->mi, ph->pedtype, ph->index))

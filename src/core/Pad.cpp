@@ -793,8 +793,87 @@ CPad::GetPrimaryFlightRT(bool justDown)
 }
 #endif
 
+static bool s_shopExitHeld;
+static bool s_shopResume;
+
+#ifdef GTA_PC_CONTROLS
+static bool
+ShopBindingDown(e_ControllerAction action)
+{
+	return ControlsManager.GetIsKeyboardKeyDown((RsKeyCodes)ControlsManager.GetControllerKeyAssociatedWithAction(action, KEYBOARD)) ||
+		ControlsManager.GetIsKeyboardKeyDown((RsKeyCodes)ControlsManager.GetControllerKeyAssociatedWithAction(action, OPTIONAL_EXTRA)) ||
+		ControlsManager.GetIsMouseButtonDown((RsKeyCodes)ControlsManager.GetControllerKeyAssociatedWithAction(action, MOUSE));
+}
+#endif
+
+static bool
+ShopConfirmDown(CPad *pad)
+{
+#ifdef GTA_PC_CONTROLS
+	if (pad->GetEnter() || pad->GetPadEnter() || ShopBindingDown(PED_SPRINT))
+		return true;
+#endif
+	return pad->GetCross();
+}
+
+void
+CPad::ClearAfterFrontend(void)
+{
+	CPad *pad = GetPad(0);
+	s_shopResume = (pad->DisablePlayerControls & (PLAYERCONTROL_SHOP | PLAYERCONTROL_CARSHOP)) && ShopConfirmDown(pad);
+	if (s_shopExitHeld)
+		ConsumeShopExit();
+#ifdef GTA_PC_CONTROLS
+	const CKeyboardState keys = TempKeyState;
+#endif
+	pad->Clear(false);
+	GetPad(1)->Clear(false);
+#ifdef GTA_PC_CONTROLS
+	// Keyboard state is event-driven: don't turn a held key's next auto-repeat into a new press.
+	if (s_shopResume || s_shopExitHeld)
+		OldKeyState = NewKeyState = TempKeyState = keys;
+#endif
+}
+
+void
+CPad::ConsumeShopExit(void)
+{
+	CPad *pad = GetPad(0);
+	s_shopExitHeld = pad->NewState.Triangle != 0;
+#ifdef GTA_PC_CONTROLS
+	s_shopExitHeld = s_shopExitHeld || ShopBindingDown(VEHICLE_ENTER_EXIT);
+#endif
+	pad->NewState.Triangle = pad->OldState.Triangle = 0;
+}
+
+static void
+FilterShopButtons(void)
+{
+	if (s_shopExitHeld)
+		CPad::ConsumeShopExit();
+	if (!s_shopResume)
+		return;
+	CPad *pad = CPad::GetPad(0);
+	if (!(pad->DisablePlayerControls & (PLAYERCONTROL_SHOP | PLAYERCONTROL_CARSHOP))) {
+		s_shopResume = false;
+		return;
+	}
+	// Only a real sample can re-arm confirmation, not Clear(false)'s artificial zero.
+	s_shopResume = ShopConfirmDown(pad);
+	pad->OldState.Cross = pad->NewState.Cross;
+#ifdef GTA_PC_CONTROLS
+	if (pad->GetEnter() || pad->GetPadEnter()) {
+		CPad::OldKeyState.ENTER = CPad::NewKeyState.ENTER;
+		CPad::OldKeyState.EXTENTER = CPad::NewKeyState.EXTENTER;
+		pad->OldState.Triangle = pad->NewState.Triangle; // Enter is also bound to enter/exit.
+	}
+#endif
+}
+
 void CPad::Clear(bool bResetPlayerControls)
 {
+	if (bResetPlayerControls && this == GetPad(0))
+		s_shopExitHeld = s_shopResume = false;
 	NewState.Clear();
 	OldState.Clear();
 
@@ -1851,6 +1930,8 @@ void CPad::UpdatePads(void)
 	NewKeyState = TempKeyState;
 #endif
 #endif
+	if (!FrontEndMenuManager.m_bMenuActive)
+		FilterShopButtons();
 }
 
 void CPad::ProcessPCSpecificStuff(void)

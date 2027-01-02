@@ -49,6 +49,7 @@ enum eShowroomNotice
 	NOTICE_GARAGE_FULL,
 	NOTICE_MISSING_MODEL,
 	NOTICE_LOADING,
+	NOTICE_NOT_READY,
 };
 
 enum
@@ -109,8 +110,6 @@ static int32 s_numPalette = 0;
 // Persistent in-memory showroom state (canceling keeps the last previewed car/colour).
 static int32 s_displayModel = -1;
 static int32 s_displayColour = 1; // white fallback
-static int32 s_requestedModel = -1;
-static bool s_hasRequestedModel = false;
 
 // Live display entity (never saved).
 static CVehicle *s_pDisplayVeh = nil;
@@ -127,7 +126,6 @@ static uint32 s_showcaseEndMs = 0;
 static const char *s_showcaseMsgKey = nil;
 static bool s_bWasFrontendBusy = false;
 static bool s_bWaitStepOut = false;
-static bool s_bSwallowExitUntilRelease = false;
 
 static eShowroomStep s_step = STEP_CATEGORY;
 static int32 s_catCursor = 0;
@@ -292,31 +290,54 @@ ResolveDisplayVehicle(void)
 	return v;
 }
 
-static void
-ReleaseRequestedModel(void)
+static bool
+DisplayInUse(const CVehicle *v)
 {
-	if (s_hasRequestedModel && s_requestedModel >= 0) {
-		if (s_requestedModel != s_spawnedModel)
-			CStreaming::SetModelIsDeletable(s_requestedModel);
-		s_hasRequestedModel = false;
-		s_requestedModel = -1;
-	}
+	if (!v)
+		return false;
+	if (v->pDriver || v->m_nNumPassengers || v->m_nNumGettingIn || v->m_nGettingInFlags ||
+	    v->m_nGettingOutFlags || v->bIsBeingCarJacked)
+		return true;
+	for (int32 i = 0; i < ARRAY_SIZE(v->pPassengers); i++)
+		if (v->pPassengers[i])
+			return true;
+	return false;
+}
+
+static bool
+DisplayReady(int32 model)
+{
+	CVehicle *v = ResolveDisplayVehicle();
+	return model >= 0 && model == s_displayModel && model == s_spawnedModel &&
+		v && v->GetModelIndex() == model && v->m_rwObject && !v->bRemoveFromWorld &&
+		CStreaming::HasModelLoaded(model) && !DisplayInUse(v);
 }
 
 static void
+RejectPreview(int32 model)
+{
+	if (model < 0)
+		ShowNotice(NOTICE_MISSING_MODEL);
+	else
+		ShowNotice(CStreaming::HasModelLoaded(model) ? NOTICE_NOT_READY : NOTICE_LOADING, 900);
+	DMAudio.PlayFrontEndSound(SOUND_FRONTEND_FAIL, 0);
+}
+
+static bool
 DestroyDisplayVehicle(void)
 {
 	CVehicle *v = ResolveDisplayVehicle();
+	// A vehicle destructor flags its occupants for removal, including the player.
+	if (DisplayInUse(v))
+		return false;
 	if (v) {
 		CWorld::Remove(v);
 		delete v;
 	}
-	if (s_spawnedModel >= 0)
-		CStreaming::SetModelIsDeletable(s_spawnedModel);
 	s_pDisplayVeh = nil;
 	s_savedVehRef = -1;
 	s_spawnedModel = -1;
-	ReleaseRequestedModel();
+	return true;
 }
 
 static void
@@ -324,6 +345,7 @@ LockDownDisplayVehicle(CVehicle *v)
 {
 	v->m_nDoorLock = CARLOCK_LOCKED;
 	v->bBulletProof = true;
+	v->bTyresDontBurst = true;
 	v->bFireProof = true;
 	v->bExplosionProof = true;
 	v->bCollisionProof = true;
@@ -475,14 +497,8 @@ CloseShowroomMenu(bool swallowExit = false)
 {
 	if (OwnsShowroomCamera() && FindPlayerPed())
 		TheCamera.RestoreWithJumpCut();
-	if (swallowExit) {
-		if (CPad *pad = CPad::GetPad(0)) {
-			pad->JustOutOfFrontend = 12;
-			pad->NewState.Triangle = 0;
-			pad->OldState.Triangle = 0;
-		}
-		s_bSwallowExitUntilRelease = true;
-	}
+	if (swallowExit)
+		CPad::ConsumeShopExit();
 	ResetMenuState(true);
 }
 
@@ -568,11 +584,13 @@ UpdateDisplayVehicle(const CVector &playerPos)
 	CVehicle *cur = ResolveDisplayVehicle();
 
 	if (dist > kDespawnRange) {
-		if (cur || s_hasRequestedModel)
+		if (cur)
 			DestroyDisplayVehicle();
 		return;
 	}
 
+	if (DisplayInUse(cur))
+		return;
 	if (cur) {
 		// Enforce locked/invincible/immovable state against any physics nudge.
 		LockDownDisplayVehicle(cur);
@@ -594,19 +612,15 @@ UpdateDisplayVehicle(const CVector &playerPos)
 	// Already displaying the requested model: just ensure colour matches.
 	if (cur && s_spawnedModel == s_displayModel) {
 		ApplyColourToVehicle(cur, s_displayColour);
-		if (s_hasRequestedModel && s_requestedModel != s_spawnedModel)
-			ReleaseRequestedModel();
 		return;
 	}
 
-	// Stream target model non-blocking; keep the old display vehicle visible until ready.
-	if (!CStreaming::HasModelLoaded(s_displayModel)) {
-		if (s_requestedModel != s_displayModel) {
-			ReleaseRequestedModel();
-			CStreaming::RequestModel(s_displayModel, STREAMFLAGS_DONT_REMOVE);
-			s_requestedModel = s_displayModel;
-			s_hasRequestedModel = true;
-		}
+	// Keep an ordinary request queued, not pinned. Leave other owners' protected requests untouched.
+	const CStreamingInfo &stream = CStreaming::ms_aInfoForModel[s_displayModel];
+	if (stream.m_loadState != STREAMSTATE_LOADED) {
+		if (stream.m_loadState == STREAMSTATE_NOTLOADED ||
+		    (stream.m_loadState == STREAMSTATE_INQUEUE && !(stream.m_flags & (STREAMFLAGS_KEEP_IN_MEMORY | STREAMFLAGS_PRIORITY))))
+			CStreaming::RequestModel(s_displayModel, STREAMFLAGS_DEPENDENCY);
 		if (s_bMenuActive)
 			ShowNotice(NOTICE_LOADING, 400);
 		return;
@@ -626,23 +640,19 @@ UpdateDisplayVehicle(const CVector &playerPos)
 		return;
 
 	// Replace old vehicle now that the new model is resident and collision is ready.
-	if (cur) {
-		CWorld::Remove(cur);
-		delete cur;
-		if (s_spawnedModel >= 0 && s_spawnedModel != s_displayModel)
-			CStreaming::SetModelIsDeletable(s_spawnedModel);
-		s_pDisplayVeh = nil;
-		s_savedVehRef = -1;
-		s_spawnedModel = -1;
-	}
+	if (cur && !DestroyDisplayVehicle())
+		return;
 
 	CVehicle *v = nil;
 	if (vt == VEHICLE_TYPE_BIKE)
 		v = new CBike(s_displayModel, MISSION_VEHICLE);
 	else
 		v = new CAutomobile(s_displayModel, MISSION_VEHICLE);
-	if (!v)
+	if (!v) {
+		if (s_bMenuActive)
+			ShowNotice(NOTICE_NOT_READY, 400);
 		return;
+	}
 
 	LockDownDisplayVehicle(v);
 	ApplyColourToVehicle(v, s_displayColour);
@@ -660,8 +670,8 @@ UpdateDisplayVehicle(const CVector &playerPos)
 	s_pDisplayVeh = v;
 	s_savedVehRef = CPools::GetVehicleRef(v);
 	s_spawnedModel = s_displayModel;
-	s_hasRequestedModel = false;
-	s_requestedModel = -1;
+	if (s_notice == NOTICE_LOADING || s_notice == NOTICE_NOT_READY)
+		s_notice = NOTICE_NONE;
 }
 
 static void
@@ -862,13 +872,10 @@ CCarShowroom::Reset(void)
 {
 	ResetMenuState(false);
 	s_bWaitStepOut = false;
-	s_bSwallowExitUntilRelease = false;
 	s_pDisplayVeh = nil;
 	s_savedVehRef = -1;
 	s_spawnedModel = -1;
 	s_blip = -1;
-	s_requestedModel = -1;
-	s_hasRequestedModel = false;
 	s_displayModel = -1;
 	s_displayColour = FirstAllowedColour();
 	s_step = STEP_CATEGORY;
@@ -900,6 +907,8 @@ CCarShowroom::OwnsRadarBlip(int32 arrayIndex)
 void
 CCarShowroom::Update(void)
 {
+	if (CReplay::IsPlayingBack())
+		return;
 	if (!MapMode::HasFeature(MAPFEAT_VC_SHOPS) || s_numCats <= 0) {
 		ClearShowroomBlip();
 		if (IsMenuActive())
@@ -912,16 +921,6 @@ CCarShowroom::Update(void)
 	CPlayerPed *pPed = FindPlayerPed();
 	CPad *pad = CPad::GetPad(0);
 
-	// Keep suppressing Enter/Exit vehicle (F) until the key pressed to leave the menu is released.
-	if (s_bSwallowExitUntilRelease) {
-		if (pad && (pad->GetChar('F') || pad->GetChar('f') || pad->NewState.Triangle)) {
-			pad->JustOutOfFrontend = Max((int8)pad->JustOutOfFrontend, (int8)6);
-			pad->NewState.Triangle = 0;
-			pad->OldState.Triangle = 0;
-		} else {
-			s_bSwallowExitUntilRelease = false;
-		}
-	}
 	const uint32 inTheWay = CUiFocus::InTheWay(UIFOCUS_CARSHOP);
 	const bool bFrontendBusy = (inTheWay & UIBUSY_MENU) != 0;
 	const bool bSuppressEdge = s_bWasFrontendBusy;
@@ -1008,9 +1007,8 @@ CCarShowroom::Update(void)
 				DMAudio.PlayFrontEndSound(SOUND_FRONTEND_HIGHLIGHT_OPTION, 0);
 			} else if (bConfirm && s_carCursor >= 0 && s_carCursor < cat.numCars) {
 				const int32 mid = ResolveCarModel(cat.cars[s_carCursor]);
-				if (mid < 0) {
-					ShowNotice(NOTICE_MISSING_MODEL);
-					DMAudio.PlayFrontEndSound(SOUND_FRONTEND_FAIL, 0);
+				if (!DisplayReady(mid)) {
+					RejectPreview(mid);
 				} else {
 					int32 colIdx = -1;
 					const int32 owned = COwnedCars::Find(mid);
@@ -1041,7 +1039,8 @@ CCarShowroom::Update(void)
 		} else if (s_step == STEP_COLOR) {
 			ShowroomCar &activeCar = s_cats[s_catCursor].cars[s_carCursor];
 			const int32 activeMid = ResolveCarModel(activeCar);
-			const bool bPaintable = activeMid < 0 || !CStreaming::HasModelLoaded(activeMid) || HasEditablePaint(activeMid);
+			const bool ready = DisplayReady(activeMid);
+			const bool bPaintable = ready && HasEditablePaint(activeMid);
 			if (bPaintable && (bUp || bDown) && s_numPalette > 1) {
 				const int32 dir = bUp ? -1 : 1;
 				for (int32 step = 1; step <= s_numPalette; step++) {
@@ -1055,7 +1054,11 @@ CCarShowroom::Update(void)
 					PreviewCar(activeMid, s_palette[s_colCursor].id);
 				DMAudio.PlayFrontEndSound(SOUND_FRONTEND_HIGHLIGHT_OPTION, 0);
 			} else if (bConfirm) {
-				if (activeMid < 0 || !IsPaletteIndexAllowed(s_colCursor)) {
+				if (!ready) {
+					RejectPreview(activeMid);
+					return;
+				}
+				if (!IsPaletteIndexAllowed(s_colCursor)) {
 					DMAudio.PlayFrontEndSound(SOUND_FRONTEND_FAIL, 0);
 					return;
 				}
@@ -1209,6 +1212,8 @@ CCarShowroom::DrawMenu(void)
 			helpText = CForkText::Get("carshop.err.missing");
 		else if (s_notice == NOTICE_LOADING)
 			helpText = CForkText::Get("carshop.loading");
+		else if (s_notice == NOTICE_NOT_READY)
+			helpText = CForkText::Get("carshop.err.notready");
 		helpCol = CRGBA(255, 190, 90, 255);
 	}
 	CFont::SetColor(helpCol);
@@ -1435,6 +1440,12 @@ CCarShowroom::DrawMenu(void)
 }
 
 #ifdef GTA_REPLAY
+bool
+CCarShowroom::CanStartReplay(void)
+{
+	return !DisplayInUse(ResolveDisplayVehicle());
+}
+
 void
 CCarShowroom::SaveForReplay(void)
 {
@@ -1451,7 +1462,6 @@ CCarShowroom::RestoreAfterReplay(void)
 {
 	s_displayModel = s_replaySavedModel;
 	s_displayColour = s_replaySavedColour;
-	s_bWaitStepOut = false;
 	s_pDisplayVeh = nil;
 	s_savedVehRef = -1;
 	s_spawnedModel = -1;

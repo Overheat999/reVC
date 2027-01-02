@@ -967,6 +967,7 @@ public:
 	void PointGunAt(void);
 	bool ServiceTalkingWhenDead(void);
 	void SetShootTimer(uint32);
+	bool RefuseShowroomEntry(CVehicle*);
 	void SetSeekCar(CVehicle*, uint32);
 	void SetSeekBoatPosition(CVehicle*);
 	void WanderRange(void);

@@ -12,7 +12,8 @@ class CVehicle;
 // Prices come from CCarValues (data/car_values.ini) when present, with optional fallback
 // prices from data/carshop.ini. Purchased vehicles are recorded in COwnedCars ('OCAR' v1,
 // single primary colour). Black and near-black colours are excluded from the showroom palette.
-// Already-owned models are marked [OWNED] and can be repainted for free in STEP_COLOR.
+// Only the current, fully spawned preview can be bought or repainted. Already-owned models
+// with editable paint can be repainted for free. The display itself is never enterable.
 class CCarShowroom
 {
 public:
@@ -28,6 +29,7 @@ public:
 	static bool OwnsRadarBlip(int32 arrayIndex);
 
 #ifdef GTA_REPLAY
+	static bool CanStartReplay(void);    // before changing mode or replacing the recording
 	static void SaveForReplay(void);
 	static void RestoreAfterReplay(void);
 #endif

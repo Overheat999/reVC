@@ -214,6 +214,8 @@ public:
 	static void Initialise(void);
 #endif
 	void Clear(bool bResetPlayerControls);
+	static void ClearAfterFrontend(void);
+	static void ConsumeShopExit(void);
 	void ClearMouseHistory();
 	void ClearKeyBoardHistory();
 	void UpdateMouse();

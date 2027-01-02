@@ -86,6 +86,7 @@ public:
 	static bool ProcessLineOfSight(CVector const &point1, CVector const &point2, CColPoint &point, CEntity *&entity, eWeaponType type, CEntity *shooter, bool checkBuildings, bool checkVehicles, bool checkPeds, bool checkObjects, bool checkDummies, bool ignoreSeeThrough, bool ignoreSomeObjects);
 
 	static void CheckForShootingVehicleOccupant(CEntity **victim, CColPoint *point, eWeaponType weapon, CVector const& source, CVector const& target);
+	static void ShootTyre(CVehicle *vehicle, uint8 wheel, const CEntity *shooter);
 
 	void Save(uint8*& buf);
 	void Load(uint8*& buf);

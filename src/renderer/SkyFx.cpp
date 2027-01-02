@@ -300,6 +300,8 @@ static bool s_bRainPrimed;
 static float s_fRainSmoothed;
 static float s_fRainRoof = 1.0f;
 static bool s_bRainCovered;
+static bool s_bRoofCheckPending;
+static uint32 s_nRoofCheckMs;
 static CVector s_vecRainPrevCam;
 static CVector s_vecRainCamVel;
 static RwTexture *s_pRainTex;
@@ -425,6 +427,7 @@ UpdateRain(const CVector &cam, float dt)
 		s_vecRainCamVel = CVector(0.0f, 0.0f, 0.0f);
 		s_fRainRoof = 1.0f;
 		s_bRainCovered = false;
+		s_bRoofCheckPending = true;
 		s_bRainPrimed = true;
 	}else if(dt > 0.0f){
 		s_fRainSmoothed += (target - s_fRainSmoothed) * Min(1.0f, dt / RAIN_SMOOTH_TIME);
@@ -453,7 +456,13 @@ UpdateRain(const CVector &cam, float dt)
 
 	if(level > 0.0f){
 		// Thin out the near box under a roof, bridge or awning.
-		if((CTimer::GetFrameCounter() & 7) == 0){
+		// Sample at 20 Hz in game time. Skip missed samples, but keep the fractional interval.
+		const uint32 now = CTimer::GetTimeInMilliseconds();
+		const uint32 interval = 50;
+		const uint32 elapsed = now - s_nRoofCheckMs;
+		if(s_bRoofCheckPending || now < s_nRoofCheckMs || elapsed >= interval){
+			s_nRoofCheckMs = s_bRoofCheckPending || now < s_nRoofCheckMs ? now : now - elapsed % interval;
+			s_bRoofCheckPending = false;
 			CColPoint point;
 			CEntity *entity = nil;
 			const CVector above(cam.x, cam.y, cam.z + RAIN_ROOF_HEIGHT);
@@ -462,6 +471,8 @@ UpdateRain(const CVector &cam, float dt)
 		}
 		const float roofTarget = s_bRainCovered ? RAIN_ROOF_LEVEL : 1.0f;
 		s_fRainRoof += (roofTarget - s_fRainRoof) * Min(1.0f, dt / RAIN_ROOF_FADE_TIME);
+	}else{
+		s_bRoofCheckPending = true;
 	}
 	return level;
 }

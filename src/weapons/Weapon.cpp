@@ -25,6 +25,7 @@
 #include "ProjectileInfo.h"
 #include "Replay.h"
 #include "RpAnimBlend.h"
+#include "SellerTruck.h"
 #include "ShotInfo.h"
 #include "SpecialFX.h"
 #include "Stats.h"
@@ -2100,6 +2101,13 @@ CWeapon::AddGunshell(CEntity *shooter, CVector const &source, CVector2D const &d
 
 
 void
+CWeapon::ShootTyre(CVehicle *vehicle, uint8 wheel, const CEntity *shooter)
+{
+	vehicle->BurstTyre(wheel, true);
+	CSellerTruck::OnTyreShot(vehicle, shooter);
+}
+
+void
 CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 		CVector *source, CVector *target, CColPoint *point, CVector2D ahead, const CVector &rayOrigin, float customDamage)
 {
@@ -2345,7 +2353,7 @@ CWeapon::DoBulletImpact(CEntity *shooter, CEntity *victim,
 				case ENTITY_TYPE_VEHICLE:
 				{
 					if (point->pieceB >= CAR_PIECE_WHEEL_LF && point->pieceB <= CAR_PIECE_WHEEL_RR) {
-						((CVehicle*)victim)->BurstTyre(point->pieceB, true);
+						ShootTyre((CVehicle*)victim, point->pieceB, shooter);
 
 						for (int32 i = 0; i < 4; i++)
 							CParticle::AddParticle(PARTICLE_BULLETHIT_SMOKE, point->point, point->normal * 0.05f);
@@ -2849,7 +2857,7 @@ CWeapon::FireShotgun(CEntity *shooter, CVector *fireSource)
 					case ENTITY_TYPE_VEHICLE:
 					{
 						if (point.pieceB >= CAR_PIECE_WHEEL_LF && point.pieceB <= CAR_PIECE_WHEEL_RR) {
-							((CVehicle*)victim)->BurstTyre(point.pieceB, true);
+							ShootTyre((CVehicle*)victim, point.pieceB, shooter);
 
 							for (int32 i = 0; i < 4; i++)
 								CParticle::AddParticle(PARTICLE_BULLETHIT_SMOKE, point.point, point.normal * 0.05f);

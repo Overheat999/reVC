@@ -3,6 +3,8 @@
 
 class CSaveWriter;
 class CSaveReader;
+class CEntity;
+class CVehicle;
 
 // The arms dealer: a truck the player calls by phone that drives up, parks and sells weapons
 // out of its back. The first service built on a driven ground unit (GroundUnitMgr.h); the
@@ -23,6 +25,7 @@ public:
 	static void LoadData(void);   // GAMESTAGE_LOAD_DATA: data/seller.ini
 	static void Reset(void);      // GAMESTAGE_RESET: no truck, no wait; the tiers stay
 	static void Update(void);     // GAMESTAGE_UPDATE, after CGroundUnitMgr::Update
+	static void OnTyreShot(CVehicle *vehicle, const CEntity *source);
 	static void OnMissionPassed(const char *missionKey);   // g_aMissionPassedHooks
 
 	// The dealer's entry among the phone's contacts; called where the phone registers its own.

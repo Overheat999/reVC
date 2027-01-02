@@ -48,6 +48,8 @@ public:
 	static bool OwnsPickup(const CPickup &pickup);
 	static bool OwnsObject(const CObject *object);
 	static int32 GetPickupRole(const CPickup &pickup, int32 *outIdx);
+	static void UpdateRent(int32 idx, CPickup &pickup, uint32 elapsedMs);
+	static int32 CollectRent(int32 idx);
 	static void BuildBuyPrompt(int32 idx, wchar *dst);   // dst: gUString
 	static wchar *GetLockedPrompt(int32 idx);
 	static bool Purchase(int32 idx);          // false: nothing changed; a refusal is explained to the player

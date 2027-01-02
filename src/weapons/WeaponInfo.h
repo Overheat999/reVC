@@ -70,6 +70,10 @@ public:
 	static eWeaponType FindWeaponTypeNoCase(const char *name);
 	static uint16 GetReloadSampleTime(eWeaponType weapon);
 	static int32 GetMaxAmmo(eWeaponType weapon);
+	static int32 GetAmmoLimit(eWeaponType weapon) {
+		const int32 limit = weapon == WEAPONTYPE_UNARMED ? -1 : GetMaxAmmo(weapon);
+		return limit >= 0 ? limit : 99999;
+	}
 	static bool IsExtendedModelAvailable(int32 model);
 	static void Shutdown(void);
 	static bool IsWeaponSlotAmmoMergeable(uint32 slot) { return slot == WEAPONSLOT_SHOTGUN || slot == WEAPONSLOT_SUBMACHINEGUN || slot == WEAPONSLOT_RIFLE; }

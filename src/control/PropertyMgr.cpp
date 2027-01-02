@@ -69,10 +69,12 @@ struct Property
 	int32 line;
 };
 
+// One game day is 1,440,000 ms. Keep the numerator exact; only PROP v1 uses floats.
+const uint64 RENT_UNITS = 1440000;
 struct State
 {
 	uint8 flags;
-	float revenue;       // rent not collected yet; the icon holds the live amount
+	uint64 rentUnits;    // authoritative even if the icon is removed between checks
 	bool bWaitStepOut;
 	int32 blip;          // radar handle, -1: none
 };
@@ -506,8 +508,6 @@ EnsureIcon(int32 idx, int32 slot, int32 want)
 		}
 		if (iconIdx == idx || iconIdx >= s_nProps) {
 			// Wrong role for the state, a second copy, or an icon of a property that no longer exists.
-			if (role == CPropertyMgr::ROLE_RENT && iconIdx == idx)
-				st.revenue = pickup.m_fRevenue;
 			RemoveIcon(pickup);
 		}
 	}
@@ -529,7 +529,7 @@ EnsureIcon(int32 idx, int32 slot, int32 want)
 			return false;
 		found = &CPickups::aPickUps[handle & 0xFFFF];
 		if (want == CPropertyMgr::ROLE_RENT)
-			found->m_fRevenue = st.revenue;
+			found->m_fRevenue = (float)(st.rentUnits / RENT_UNITS);
 	} else if (found->m_pObject == nil) {
 		found->GiveUsAPickUpObject(&found->m_pObject, &found->m_pExtraObject, -1, -1);
 		if (found->m_pObject != nil)
@@ -638,7 +638,7 @@ CPropertyMgr::ResetSaveState(void)
 {
 	for (int32 i = 0; i < MAX_PROPERTIES; i++) {
 		s_state[i].flags = 0;
-		s_state[i].revenue = 0.0f;
+		s_state[i].rentUnits = 0;
 		s_state[i].bWaitStepOut = false;
 		s_state[i].blip = -1;
 	}
@@ -685,14 +685,11 @@ CPropertyMgr::Update(void)
 			EnsureAll();
 	} else if ((CTimer::GetFrameCounter() & 63u) == 0) {
 		// Something else may have cleared an icon (area clean-ups, a full pickup table).
-		// The same pass keeps the rent in step with what the icon holds.
 		for (int32 i = 0; i < s_nProps; i++) {
 			const int32 mainRole = WantedMainRole(i);
 			const int32 rentRole = WantedRentRole(i);
 			CPickup *mainIcon = FindIcon(i, SLOT_MAIN);
 			CPickup *rentIcon = FindIcon(i, SLOT_RENT);
-			if (rentIcon != nil)
-				s_state[i].revenue = rentIcon->m_fRevenue;
 			if ((mainRole != ROLE_NONE) != (mainIcon != nil) || (rentRole != ROLE_NONE) != (rentIcon != nil)) {
 				RequestSetup("icon missing", 0);
 				break;
@@ -807,6 +804,29 @@ CPropertyMgr::GetPickupRole(const CPickup &pickup, int32 *outIdx)
 }
 
 void
+CPropertyMgr::UpdateRent(int32 idx, CPickup &pickup, uint32 elapsedMs)
+{
+	if (!IsOwned(idx)) {
+		pickup.m_fRevenue = 0.0f;
+		return;
+	}
+	State &st = s_state[idx];
+	st.rentUnits = Min(st.rentUnits + (uint64)elapsedMs * s_props[idx].rent, RENT_UNITS * s_props[idx].rentCap);
+	pickup.m_fRevenue = (float)(st.rentUnits / RENT_UNITS);
+}
+
+int32
+CPropertyMgr::CollectRent(int32 idx)
+{
+	if (!IsOwned(idx))
+		return 0;
+	State &st = s_state[idx];
+	const int32 amount = (int32)(st.rentUnits / RENT_UNITS);
+	st.rentUnits %= RENT_UNITS;
+	return amount;
+}
+
+void
 CPropertyMgr::BuildBuyPrompt(int32 idx, wchar *dst)
 {
 	CForkText::Fill(s_textBuf, (int32)ARRAY_SIZE(s_textBuf), CForkText::Get("property.buy"), GetName(idx));
@@ -844,7 +864,7 @@ CPropertyMgr::Purchase(int32 idx)
 	}
 
 	st.flags |= STATE_OWNED;
-	st.revenue = 0.0f;
+	st.rentUnits = 0;
 	st.bWaitStepOut = true;
 #ifdef AIRPORT_SAFEHOUSE
 	if (p.facility == FACILITY_HANGAR)
@@ -912,16 +932,11 @@ CPropertyMgr::OwnsRadarBlip(int32 arrayIndex)
 void
 CPropertyMgr::SaveChunk(CSaveWriter &w)
 {
-	for (int32 i = 0; i < s_nProps; i++) {
-		CPickup *rentIcon = FindIcon(i, SLOT_RENT);
-		if (rentIcon != nil)
-			s_state[i].revenue = rentIcon->m_fRevenue;
-	}
 	w.PutU16((uint16)(s_nProps + s_nOrphans));
 	for (int32 i = 0; i < s_nProps; i++) {
 		w.PutU32(s_props[i].hash);
 		w.PutU8(s_state[i].flags & (STATE_OWNED | STATE_UNLOCKED));
-		w.PutFloat((s_state[i].flags & STATE_OWNED) ? s_state[i].revenue : 0.0f);
+		w.PutFloat((s_state[i].flags & STATE_OWNED) ? (float)((double)s_state[i].rentUnits / RENT_UNITS) : 0.0f);
 	}
 	for (int32 i = 0; i < s_nOrphans; i++) {
 		w.PutU32(s_orphans[i].hash);
@@ -953,7 +968,8 @@ CPropertyMgr::LoadChunk(uint16 version, CSaveReader &r)
 		}
 		if (idx != -1) {
 			s_state[idx].flags = entries[k].flags & (STATE_OWNED | STATE_UNLOCKED);
-			s_state[idx].revenue = Min(entries[k].revenue, (float)s_props[idx].rentCap);
+			const double rent = Min(entries[k].revenue, (float)s_props[idx].rentCap);
+			s_state[idx].rentUnits = (uint64)(rent * RENT_UNITS + 0.5);
 		} else if (s_nOrphans < MAX_ORPHANS) {
 			s_orphans[s_nOrphans++] = entries[k];
 		}
@@ -983,7 +999,7 @@ CPropertyMgr::RegisterDebugMenu(void)
 			if ((s_state[i].flags & STATE_OWNED) && CStats::NumPropertyOwned > 0)
 				CStats::NumPropertyOwned--;
 			s_state[i].flags = 0;
-			s_state[i].revenue = 0.0f;
+			s_state[i].rentUnits = 0;
 		}
 		CPropertyMgr::RequestSetup("debug menu", 0);
 	});

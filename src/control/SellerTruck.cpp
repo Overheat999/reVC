@@ -8,6 +8,7 @@
 #include "Font.h"
 #include "ForkText.h"
 #include "GroundUnitMgr.h"
+#include "GroundVehicleMgr.h"
 #include "Hud.h"
 #include "ModelIndices.h"
 #include "ModelInfo.h"
@@ -84,6 +85,7 @@ static bool s_parked;           // it stands at its place
 static bool s_met;              // and the player was there when it arrived: the visit has begun
 static bool s_debugCall;        // called from the debug menu: no charge, no wait afterwards
 static bool s_attackedByPlayer;
+static bool s_tyreShot;
 static bool s_fetched;          // the models of what is on offer have been asked for
 static bool s_openAsked;        // the debug menu has asked for the shop: it opens once the menu is shut
 static bool s_wasShopOpen;      // last frame's CTruckShop::IsOpen(), to detect closing after browsing
@@ -317,26 +319,8 @@ OnUnitEvent(uint32 unit, eGroundUnitEvent event, Dispatch::eRefusal)
 		return;
 	const Seller::Numbers numbers = Seller::DefaultNumbers();
 	if (event == GROUNDUNIT_DELIVERED) {
-		if (s_parked)
-			return;
-		CVehicle *truck = CGroundUnitMgr::GetVehicle(unit);
+		// Update checks this frame's damage, mission and wanted state before taking the fare.
 		s_parked = true;
-		s_leftMs = numbers.waitMs;
-		s_healthParked = truck != nil ? truck->m_fHealth : 1000.0f;
-		// The player has gone off since he called: no fare, and Update sends the truck away.
-		s_met = truck != nil &&
-			Seller::MetOnArrival((truck->GetPosition() - FindPlayerCoors()).Magnitude2D(), numbers);
-		if (!s_met)
-			return;
-		if (!s_debugCall) {
-			// The money is taken here, not when he is called: a truck that does not arrive costs nothing.
-			int32 &money = CWorld::Players[CWorld::PlayerInFocus].m_nMoney;
-			money = Max(0, money - numbers.callCost);
-		}
-		Help("phone.help.dealer_arrived");
-#ifdef BRICK_PHONE
-		CPhoneServiceMgr::PlayUiSound("phone_delivered.wav");
-#endif
 		return;
 	}
 
@@ -356,6 +340,7 @@ OnUnitEvent(uint32 unit, eGroundUnitEvent event, Dispatch::eRefusal)
 	s_unit = 0;
 	s_parked = false;
 	s_met = false;
+	s_tyreShot = false;
 	s_wasShopOpen = false;
 }
 
@@ -397,6 +382,7 @@ Call(bool debugCall, const wchar **why)
 	s_met = false;
 	s_debugCall = debugCall;
 	s_attackedByPlayer = false;
+	s_tyreShot = false;
 	s_fetched = false;
 	s_openAsked = false;
 	s_wasShopOpen = false;
@@ -413,6 +399,19 @@ IsWeaponHit(int32 weapon)
 }
 
 void
+CSellerTruck::OnTyreShot(CVehicle *vehicle, const CEntity *source)
+{
+	if (!s_unit || CReplay::IsPlayingBack() || CTruckShop::IsOpen() ||
+	    !vehicle || vehicle != CGroundUnitMgr::GetVehicle(s_unit) ||
+	    vehicle->bTyresDontBurst || CGroundVehicleMgr::HasBulletproofTyres(vehicle))
+		return;
+	// A tyre shot bypasses InflictDamage. Keep attribution even if a later pellet hits something else.
+	s_tyreShot = true;
+	if (IsPlayerAttacker(source))
+		s_attackedByPlayer = true;
+}
+
+void
 CSellerTruck::Reset(void)
 {
 	CTruckShop::Reset();
@@ -422,6 +421,7 @@ CSellerTruck::Reset(void)
 	s_wasShopOpen = false;
 	s_debugCall = false;
 	s_attackedByPlayer = false;
+	s_tyreShot = false;
 	s_cooldownMs = 0.0f;
 	s_angry = false;
 }
@@ -444,8 +444,14 @@ CSellerTruck::Update(void)
 			s_unit = 0;
 			s_parked = false;
 			s_met = false;
+			s_tyreShot = false;
 			s_wasShopOpen = false;
 		}
+		return;
+	}
+	if (!FindPlayerPed()) {
+		debug("Seller: cannot continue the visit without the player\n");
+		CGroundUnitMgr::Leave(s_unit, false);
 		return;
 	}
 	CPed *driver = CGroundUnitMgr::GetDriver(s_unit);
@@ -453,32 +459,45 @@ CSellerTruck::Update(void)
 		s_driverHealth = driver->m_fHealth;
 
 	const Seller::Numbers numbers = Seller::DefaultNumbers();
-	const CPlayerPed *player = FindPlayerPed();
 	const bool driverHurt = driver != nil && driver->m_fHealth < s_driverHealth - 0.5f;
 	const bool truckHit = IsWeaponHit(truck->m_nLastWeaponDamage);
-	// The debug menu's truck minds neither a mission nor the stars, as its call did not.
+	// Keep the road health threshold through the arrival frame, until the visit actually begins.
 	const Seller::Truck state = {
-		s_parked, CTruckShop::IsOpen(), truckHit || driverHurt,
+		s_met, CTruckShop::IsOpen(), truckHit || driverHurt || s_tyreShot,
 		truck->m_fHealth, s_healthParked, (truck->GetPosition() - FindPlayerCoors()).Magnitude2D(),
 		!s_debugCall && OnMission(), s_debugCall ? 0 : WantedLevel(), s_leftMs
 	};
 	const Seller::eLeave why = Seller::WhyLeave(state, numbers);
 	if (why != Seller::STAY) {
-		const CEntity *playerCar = FindPlayerVehicle();
-		const CEntity *byTruck = truck->m_pLastDamageEntity;
-		const CEntity *byDriver = driver != nil ? driver->m_lastDamEntity : nil;
 		// Who hit last is only asked of what was hit by a weapon: a bump leaves its name too.
-		s_attackedByPlayer = why == Seller::LEAVE_ATTACKED &&
-			((truckHit && byTruck != nil && (byTruck == player || byTruck == playerCar)) ||
-			 (driverHurt && byDriver != nil && (byDriver == player || byDriver == playerCar)));
+		if ((truckHit && IsPlayerAttacker(truck->m_pLastDamageEntity)) ||
+		    (driverHurt && IsPlayerAttacker(driver->m_lastDamEntity)))
+			s_attackedByPlayer = true;
 		debug("Seller: he leaves, reason %d%s; health %.0f, %.0f m from the player, %.0f s left\n", (int)why,
 			s_attackedByPlayer ? ", attacked by the player" : "", truck->m_fHealth, state.playerDist, s_leftMs / 1000.0f);
 		CTruckShop::Close();
 		CGroundUnitMgr::Leave(s_unit, Seller::Hurries(why));   // OnUnitEvent does the rest
 		return;
 	}
-	if (!s_met)
+	if (!s_parked)
 		return;
+	if (!s_met) {
+		if (!driver || !Seller::MetOnArrival(state.playerDist, numbers) ||
+		    (!s_debugCall && !MayDeliver())) {
+			debug("Seller: cannot start visit, %.0f m, fare %d\n", state.playerDist, numbers.callCost);
+			CGroundUnitMgr::Leave(s_unit, false);
+			return;
+		}
+		if (!s_debugCall)
+			CWorld::Players[CWorld::PlayerInFocus].m_nMoney -= numbers.callCost;
+		s_met = true;
+		s_leftMs = numbers.waitMs;
+		s_healthParked = truck->m_fHealth;
+		Help("phone.help.dealer_arrived");
+#ifdef BRICK_PHONE
+		CPhoneServiceMgr::PlayUiSound("phone_delivered.wav");
+#endif
+	}
 
 	TruckShopItem items[Seller::MAX_ITEMS];
 	const int32 count = BuildOffer(items);
